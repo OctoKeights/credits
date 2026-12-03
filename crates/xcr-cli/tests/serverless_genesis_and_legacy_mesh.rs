@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! End-to-end Credits 4.0 integration suite across real multi-process P2P mesh peers:
-//! 1. Zero-server 160-byte Bitcoin header Genesis PoW proof & pre-2027 Mainnet standby enforcement.
+//! 1. Zero-server checkpointed Bitcoin header-chain Genesis proof & pre-2027 Mainnet standby enforcement.
 //! 2. On-chain Safety Vault deposits, queued withdrawals, and zero-fee WOTS+ Guardian emergency cancel.
 //! 3. Multi-recipient stealth-blinded Heartbeat Legacy Splits (`50%` spouse + encrypted note, `30%`
 //!    friend + encrypted note, `20%` charity Pocket), strict "Never Inform While Alive" privacy
@@ -26,15 +26,16 @@ use xcr_cli::vault_and_legacy_cli::{
     cli_vault_cancel, cli_vault_deposit, cli_vault_status, cli_vault_withdraw,
     export_executor_card, fetch_legacy_owner_status,
     scan_and_optionally_claim_finalized_legacies_with_seed, set_legacy_policy_with_seed,
-    sweep_legacy_pool, unlock_genesis_with_headers_hex,
+    sweep_legacy_pool, unlock_genesis_with_headers, unlock_genesis_with_headers_hex,
 };
 use xcr_cli::{
     cli_get_balance, cli_get_status, cli_init_wallet, cli_shutdown_daemon, cli_stealth_address,
-    load_wallet_seed, set_cli_network,
+    cli_unlock_mainnet_genesis, load_wallet_seed, set_cli_network,
 };
 use xcr_consensus::{
-    BitcoinGenesisProof, MAINNET_GENESIS_UNIX, NetworkProfile, RuleSchedule,
-    VerifiableGenesisBeacon,
+    BitcoinCheckpoint, BitcoinGenesisChainProof, BitcoinHeaderRules,
+    MAINNET_BTC_GENESIS_CHECKPOINT, MAINNET_GENESIS_UNIX, MAX_GENESIS_CHAIN_HEADERS,
+    NetworkProfile, RuleSchedule, VerifiableGenesisBeacon,
 };
 use xcr_net::NodeRpcResponse;
 use xcr_node::{MeshPeerConfig, run_mesh_peer};
@@ -171,54 +172,147 @@ fn now_secs() -> u64 {
 }
 
 #[test]
-fn trustless_160b_bitcoin_genesis_proof_and_pre_2027_mainnet_standby_gate() {
+fn bitcoin_header_chain_genesis_proof_and_pre_2027_mainnet_standby_gate() {
     if child_peer_entrypoint() {
         return;
     }
-    let proof = BitcoinGenesisProof::mine_for_test(MAINNET_GENESIS_UNIX, 8, 0x42);
-    let b1 =
-        VerifiableGenesisBeacon::from_verified_bitcoin_proof(MAINNET_GENESIS_UNIX + 20, &proof, 8)
-            .expect("valid 160B Bitcoin header PoW proof must unlock at 2027-01-01T00:00:20Z");
+    // A synthetic Bitcoin chain on a synthetic checkpoint: two blocks before midnight, the
+    // crossing block, and six confirmations.
+    let rules = BitcoinHeaderRules {
+        pow_limit_bits: 0x207f_ffff,
+        min_zero_bits: 0,
+    };
+    let g = MAINNET_GENESIS_UNIX as u32;
+    let checkpoint =
+        BitcoinCheckpoint::mine_for_test(967_000, g - 86_400, g - 386_400, 0x2000_ffff, 0, 0x41);
+    let times: Vec<u32> = [-1_200i64, -600, 15, 600, 1_200, 1_800, 2_400, 3_000, 3_600]
+        .iter()
+        .map(|off| (i64::from(g) + off) as u32)
+        .collect();
+    let proof = BitcoinGenesisChainProof::mine_for_test(&checkpoint, &rules, &times, 0x42);
+    let later = MAINNET_GENESIS_UNIX + 2 * 3_600;
+    let (b1, crossing) =
+        VerifiableGenesisBeacon::from_bitcoin_header_chain(later, &proof, &checkpoint, &rules)
+            .expect("a checkpointed, 6-confirmed Bitcoin header chain must verify after genesis");
+    assert_eq!(crossing.index, 2);
     let mut b2 = b1.clone();
     b2.public_headline = "Different local memo cannot fork Epoch 0 seed!".to_owned();
     assert_eq!(
         b1.derive_epoch0_seed(),
         b2.derive_epoch0_seed(),
-        "Epoch 0 seed must depend strictly on chain_id + Bitcoin block hash, never free-text memo"
+        "Epoch 0 seed must depend strictly on the Bitcoin crossing block, never free-text memo"
     );
 
-    // Tampering with 1 bit of child header must fail SHA-256d PoW / linkage check:
-    let mut tampered = proof;
-    tampered.child_header[10] ^= 0x01;
+    // Tampering with 1 bit of any header must fail the SHA-256d PoW / linkage check:
+    let mut tampered = proof.clone();
+    tampered.headers[2][10] ^= 0x01;
     assert!(
-        VerifiableGenesisBeacon::from_verified_bitcoin_proof(
-            MAINNET_GENESIS_UNIX + 20,
-            &tampered,
-            8
-        )
-        .is_err()
+        VerifiableGenesisBeacon::from_bitcoin_header_chain(later, &tampered, &checkpoint, &rules)
+            .is_err()
+    );
+    // Mainnet's own verifier takes no checkpoint from its caller, so it refuses this chain
+    // whenever it is asked:
+    assert!(VerifiableGenesisBeacon::from_mainnet_bitcoin_chain(later, &proof).is_err());
+
+    // The command-line parser refuses the old 320-character header pair before any network use:
+    let old_pair_hex = xcr_types::hex_encode(&proof.to_bytes()[..160]);
+    let nowhere: SocketAddr = "127.0.0.1:9".parse().unwrap();
+    assert_eq!(
+        unlock_genesis_with_headers_hex(&old_pair_hex, nowhere)
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::InvalidInput
     );
 
-    // Live Mainnet standby peer before 2027-01-01T00:00:00Z refuses premature unlock:
+    // Live Mainnet standby peer before 2027-01-01T00:00:00Z refuses premature unlock, and
+    // refuses a chain that is not built on its compiled-in checkpoint:
     if now_secs() < MAINNET_GENESIS_UNIX {
         let dir = env::temp_dir().join(format!("xcr_c4_mainnet_standby_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let peer = spawn_peer(
-            "trustless_160b_bitcoin_genesis_proof_and_pre_2027_mainnet_standby_gate",
+            "bitcoin_header_chain_genesis_proof_and_pre_2027_mainnet_standby_gate",
             &dir.join("p0"),
             "mainnet",
             None,
         );
+        let standby_seed =
+            match unlock_genesis_with_headers(proof.headers.clone(), peer.addr).unwrap() {
+                NodeRpcResponse::GenesisUnlocked {
+                    unlocked,
+                    epoch0_seed,
+                    ..
+                } => {
+                    assert!(
+                        !unlocked,
+                        "Mainnet standby must stay locked before 2027-01-01 UTC"
+                    );
+                    epoch0_seed
+                }
+                other => panic!("expected GenesisUnlocked reply, got {other:?}"),
+            };
+        // The same chain as hexadecimal, and a bare Bitcoin block hash: both refused, and the
+        // node's seed is the same afterwards.
         let combined_hex = xcr_types::hex_encode(&proof.to_bytes());
-        match unlock_genesis_with_headers_hex(&combined_hex, "", peer.addr).unwrap() {
-            NodeRpcResponse::GenesisUnlocked { unlocked, .. } => {
-                assert!(
-                    !unlocked,
-                    "Mainnet standby must stay locked before 2027-01-01 UTC"
-                );
+        let replies = [
+            unlock_genesis_with_headers_hex(&combined_hex, peer.addr).unwrap(),
+            cli_unlock_mainnet_genesis(
+                &crossing.block_hash.to_hex(),
+                "a block hash is not a proof",
+                peer.addr,
+            )
+            .unwrap(),
+        ];
+        for reply in replies {
+            match reply {
+                NodeRpcResponse::GenesisUnlocked {
+                    unlocked,
+                    epoch0_seed,
+                    ..
+                } => {
+                    assert!(!unlocked);
+                    assert_eq!(epoch0_seed, standby_seed);
+                }
+                other => panic!("expected GenesisUnlocked reply, got {other:?}"),
+            }
+        }
+        // A chain of the largest permitted size (46 KB, sent as fragments) reaches the node
+        // and is answered the same way; one header more is refused before it is sent.
+        let mut long_times = times.clone();
+        long_times
+            .extend((0..MAX_GENESIS_CHAIN_HEADERS - times.len()).map(|i| g + 3_700 + i as u32));
+        let longest =
+            BitcoinGenesisChainProof::mine_for_test(&checkpoint, &rules, &long_times, 0x43);
+        assert_eq!(longest.len(), MAX_GENESIS_CHAIN_HEADERS);
+        match unlock_genesis_with_headers(longest.headers.clone(), peer.addr).unwrap() {
+            NodeRpcResponse::GenesisUnlocked {
+                unlocked,
+                epoch0_seed,
+                message,
+                ..
+            } => {
+                assert!(!unlocked);
+                assert_eq!(epoch0_seed, standby_seed);
+                if MAINNET_BTC_GENESIS_CHECKPOINT.is_none() {
+                    assert!(
+                        message.contains("no pinned Bitcoin genesis checkpoint"),
+                        "{message}"
+                    );
+                }
             }
             other => panic!("expected GenesisUnlocked reply, got {other:?}"),
         }
+        let mut too_long = longest.headers;
+        too_long.push([0u8; 80]);
+        assert_eq!(
+            unlock_genesis_with_headers(too_long, peer.addr)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert!(
+            !dir.join("p0").join("genesis_headers.bin").exists(),
+            "a refused proof must not be kept"
+        );
         peer.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }

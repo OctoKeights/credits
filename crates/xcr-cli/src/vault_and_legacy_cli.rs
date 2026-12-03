@@ -2,7 +2,7 @@
 
 //! Shared wallet-side logic for **On-Chain Safety Vaults (`VaultState` + WOTS+ Guardian Cancel)**,
 //! **Protocol-Native Multi-Recipient Heartbeat Legacy Splits (`LegacySplitPolicy`)**, and
-//! **Trustless 160-Byte Bitcoin Header Genesis Proofs**, shared across `xcr-cli`, `xcr-desktop`,
+//! **Bitcoin Header-Chain Genesis Proofs**, shared across `xcr-cli`, `xcr-desktop`,
 //! and `xcr-mobile`.
 //!
 //! ### Privacy Invariant ("Never Inform While Alive")
@@ -15,6 +15,8 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
+
+use xcr_consensus::{MAX_GENESIS_CHAIN_HEADERS, MIN_GENESIS_CHAIN_HEADERS};
 
 use xcr_crypto::{StealthMetaAddress, os_random_16, os_random_32};
 use xcr_net::{
@@ -700,56 +702,162 @@ pub fn sweep_legacy_pool(
 }
 
 // ============================================================================
-// 3. Trustless 160-Byte Bitcoin Header Genesis Proof (`UnlockGenesisWithHeaders`)
+// 3. Bitcoin Header-Chain Genesis Proof (`UnlockGenesisWithHeaders`)
 // ============================================================================
 
-/// Parses either a single `320`-hex string (`parent80 || child80`) or two `160`-hex strings
-/// (`parent_header_hex`, `child_header_hex`) and submits `UnlockGenesisWithHeaders` to `node`.
-pub fn unlock_genesis_with_headers_hex(
-    parent_or_combined_hex: &str,
-    child_hex_opt: &str,
+/// Splits raw bytes into the 80-byte Bitcoin headers of a genesis proof, refusing anything that
+/// is not a whole number of headers within the proof's size limits.
+fn genesis_header_chain_from_bytes(raw: &[u8]) -> io::Result<Vec<[u8; 80]>> {
+    let (headers, rest) = raw.as_chunks::<80>();
+    if !rest.is_empty() {
+        return Err(bad_input(format!(
+            "Bitcoin header chain must be a whole number of 80-byte headers, got {} bytes",
+            raw.len()
+        )));
+    }
+    if !(MIN_GENESIS_CHAIN_HEADERS..=MAX_GENESIS_CHAIN_HEADERS).contains(&headers.len()) {
+        return Err(bad_input(format!(
+            "Bitcoin header chain must hold {MIN_GENESIS_CHAIN_HEADERS} to {MAX_GENESIS_CHAIN_HEADERS} headers (every header from the block after the pinned checkpoint up to the 6th confirmation of the first block of 2027), got {}",
+            headers.len()
+        )));
+    }
+    Ok(headers.to_vec())
+}
+
+/// Parses a genesis proof written as hexadecimal: the 80-byte Bitcoin headers back to back, 160
+/// hex characters each, starting with the block after the release's pinned checkpoint. Spaces
+/// and line breaks between headers are ignored.
+pub fn parse_genesis_header_chain_hex(headers_hex: &str) -> io::Result<Vec<[u8; 80]>> {
+    let compact: String = headers_hex.split_whitespace().collect();
+    // Checked before decoding so an oversized argument is refused without being parsed.
+    if compact.len() > 2 * 80 * MAX_GENESIS_CHAIN_HEADERS {
+        return Err(bad_input(format!(
+            "Bitcoin header chain is too long: at most {MAX_GENESIS_CHAIN_HEADERS} headers ({} hex characters)",
+            2 * 80 * MAX_GENESIS_CHAIN_HEADERS
+        )));
+    }
+    let raw = hex_decode(&compact).ok_or_else(|| {
+        bad_input("Bitcoin header chain must be hexadecimal, 160 characters per header")
+    })?;
+    genesis_header_chain_from_bytes(&raw)
+}
+
+/// Reads a genesis proof from a file: either the raw headers (the node's own
+/// `genesis_headers.bin`) or the same bytes as hexadecimal text.
+pub fn read_genesis_header_chain_file(path: &Path) -> io::Result<Vec<[u8; 80]>> {
+    let len = std::fs::metadata(path)?.len();
+    // Hex text with a line break after every header is the largest form accepted.
+    if len > (2 * 80 + 2) as u64 * MAX_GENESIS_CHAIN_HEADERS as u64 {
+        return Err(bad_input(format!(
+            "{} is too large to be a Bitcoin header chain of at most {MAX_GENESIS_CHAIN_HEADERS} headers",
+            path.display()
+        )));
+    }
+    let raw = std::fs::read(path)?;
+    match std::str::from_utf8(&raw) {
+        Ok(text)
+            if text
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || b.is_ascii_whitespace()) =>
+        {
+            parse_genesis_header_chain_hex(text)
+        }
+        _ => genesis_header_chain_from_bytes(&raw),
+    }
+}
+
+/// Submits `UnlockGenesisWithHeaders` to `node`. The node verifies the chain against the
+/// checkpoint compiled into it; nothing the caller sends can change that.
+pub fn unlock_genesis_with_headers(
+    headers: Vec<[u8; 80]>,
     node: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
-    let p_clean = parent_or_combined_hex.trim();
-    let c_clean = child_hex_opt.trim();
-    let (parent_header, child_header): ([u8; 80], [u8; 80]) = if c_clean.is_empty() {
-        let raw = hex_decode(p_clean).ok_or_else(|| {
-            bad_input(
-                "pass either 320 hex chars (160-byte parent+child headers) or two 160-hex headers",
-            )
-        })?;
-        if raw.len() != 160 {
-            return Err(bad_input(format!(
-                "combined Bitcoin header proof must be exactly 160 bytes (320 hex chars), got {} bytes",
-                raw.len()
-            )));
-        }
-        (
-            raw[..80].try_into().unwrap(),
-            raw[80..160].try_into().unwrap(),
-        )
-    } else {
-        let p = hex_decode(p_clean)
-            .filter(|b| b.len() == 80)
-            .ok_or_else(|| bad_input("parent Bitcoin header must be 80 bytes (160 hex chars)"))?;
-        let c = hex_decode(c_clean)
-            .filter(|b| b.len() == 80)
-            .ok_or_else(|| bad_input("child Bitcoin header must be 80 bytes (160 hex chars)"))?;
-        (p.try_into().unwrap(), c.try_into().unwrap())
-    };
-    let req = crate::wrap_admin_rpc(
-        node,
-        NodeRpcRequest::UnlockGenesisWithHeaders {
-            parent_header,
-            child_header,
-        },
-    )?;
+    // The node would not even decode a chain outside the size limits; say so here instead.
+    if !(MIN_GENESIS_CHAIN_HEADERS..=MAX_GENESIS_CHAIN_HEADERS).contains(&headers.len()) {
+        return Err(bad_input(format!(
+            "Bitcoin header chain must hold {MIN_GENESIS_CHAIN_HEADERS} to {MAX_GENESIS_CHAIN_HEADERS} headers, got {}",
+            headers.len()
+        )));
+    }
+    let req = crate::wrap_admin_rpc(node, NodeRpcRequest::UnlockGenesisWithHeaders { headers })?;
     rpc_call(node, &req, RPC_TIMEOUT)
+}
+
+/// Parses `headers_hex` ([`parse_genesis_header_chain_hex`]) and submits it to `node`.
+pub fn unlock_genesis_with_headers_hex(
+    headers_hex: &str,
+    node: SocketAddr,
+) -> io::Result<NodeRpcResponse> {
+    unlock_genesis_with_headers(parse_genesis_header_chain_hex(headers_hex)?, node)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn genesis_header_chain_input_is_bounded_and_the_old_header_pair_is_refused() {
+        let hex_of = |n: usize| "ab".repeat(80 * n);
+
+        assert_eq!(
+            parse_genesis_header_chain_hex(&hex_of(MIN_GENESIS_CHAIN_HEADERS))
+                .unwrap()
+                .len(),
+            MIN_GENESIS_CHAIN_HEADERS
+        );
+        assert_eq!(
+            parse_genesis_header_chain_hex(&hex_of(MAX_GENESIS_CHAIN_HEADERS))
+                .unwrap()
+                .len(),
+            MAX_GENESIS_CHAIN_HEADERS
+        );
+        // One header per line, as an operator would paste it.
+        let lines = vec!["cd".repeat(80); 9].join("\n");
+        assert_eq!(
+            parse_genesis_header_chain_hex(&lines).unwrap(),
+            vec![[0xcd; 80]; 9]
+        );
+
+        // The 320-character parent+child pair of the old command, and other short input.
+        for n in [0, 1, 2, MIN_GENESIS_CHAIN_HEADERS - 1] {
+            assert!(
+                parse_genesis_header_chain_hex(&hex_of(n)).is_err(),
+                "{n} headers"
+            );
+        }
+        assert!(parse_genesis_header_chain_hex(&hex_of(MAX_GENESIS_CHAIN_HEADERS + 1)).is_err());
+        assert!(parse_genesis_header_chain_hex(&"ab".repeat(80 * 8 + 1)).is_err());
+        assert!(parse_genesis_header_chain_hex(&"zz".repeat(80 * 8)).is_err());
+        assert!(parse_genesis_header_chain_hex(&"a".repeat(10_000_000)).is_err());
+
+        // Files: raw headers or hex text, with the same limits.
+        let dir =
+            std::env::temp_dir().join(format!("xcr_genesis_chain_cli_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw_path = dir.join("genesis_headers.bin");
+        std::fs::write(&raw_path, vec![0x9c; 80 * 10]).unwrap();
+        assert_eq!(
+            read_genesis_header_chain_file(&raw_path).unwrap(),
+            vec![[0x9c; 80]; 10]
+        );
+        let hex_path = dir.join("headers.hex");
+        std::fs::write(&hex_path, format!("{lines}\n")).unwrap();
+        assert_eq!(
+            read_genesis_header_chain_file(&hex_path).unwrap(),
+            vec![[0xcd; 80]; 9]
+        );
+        std::fs::write(&raw_path, vec![0x9c; 160]).unwrap();
+        assert!(read_genesis_header_chain_file(&raw_path).is_err());
+        std::fs::write(&raw_path, vec![0x9c; 80 * 10 + 1]).unwrap();
+        assert!(read_genesis_header_chain_file(&raw_path).is_err());
+        std::fs::write(&raw_path, vec![0x9c; 80 * (MAX_GENESIS_CHAIN_HEADERS + 1)]).unwrap();
+        assert!(read_genesis_header_chain_file(&raw_path).is_err());
+        std::fs::write(&raw_path, vec![0x9c; 4 * 80 * MAX_GENESIS_CHAIN_HEADERS]).unwrap();
+        assert!(read_genesis_header_chain_file(&raw_path).is_err());
+        assert!(read_genesis_header_chain_file(&dir.join("missing")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn parses_multi_recipient_percentages_and_personal_messages() {

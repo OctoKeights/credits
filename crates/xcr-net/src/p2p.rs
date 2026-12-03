@@ -9,7 +9,10 @@
 
 use std::net::SocketAddr;
 
-use xcr_consensus::{InclusionProof, QuorumCertificate};
+use xcr_consensus::{
+    BITCOIN_HEADER_BYTES, InclusionProof, MAX_GENESIS_CHAIN_HEADERS, MIN_GENESIS_CHAIN_HEADERS,
+    QuorumCertificate,
+};
 use xcr_crypto::{
     HYBRID_KEY_BUNDLE_BYTES, HYBRID_SIGNATURE_WITH_KEY_BYTES, HandshakeInit, HandshakeResp,
     HybridKeyBundle, PublicKey, STEALTH_KEM_CT_BYTES, STEALTH_META_ADDRESS_BYTES, SignatureScheme,
@@ -568,6 +571,9 @@ pub enum P2pMessage {
         sender: Address,
         from_nonce: u64,
     },
+    /// Retired. A bare Bitcoin block hash proves nothing, so nodes never send this and ignore it
+    /// when received; `Epoch 0` is unlocked only by [`Self::AnnounceGenesisProof`]. The tag stays
+    /// reserved so it is never reused.
     AnnounceGenesisBeacon {
         btc_block_hash_hex: String,
         public_headline: String,
@@ -641,10 +647,12 @@ pub enum P2pMessage {
         /// Optional capabilities; none are defined yet.
         feature_bits: u64,
     },
-    /// Self-verifying 160-byte Bitcoin SPV Genesis Header Proof (`tag 27`, zero watcher servers).
+    /// Bitcoin header chain that unlocks Mainnet `Epoch 0` (`tag 27`): the consecutive 80-byte
+    /// headers from the block after the release's pinned checkpoint up to the sixth confirmation
+    /// of the first block of 2027 (`xcr_consensus::btc_genesis`). On the wire: a `u16` header
+    /// count ([`MIN_GENESIS_CHAIN_HEADERS`]`..=`[`MAX_GENESIS_CHAIN_HEADERS`]) and the headers.
     AnnounceGenesisProof {
-        parent_header: [u8; 80],
-        child_header: [u8; 80],
+        headers: Vec<[u8; 80]>,
     },
     /// Quorum-certified `EpochSeal` (`tag 28`) computing `settled_fees` locally rather than
     /// trusting an unauthenticated wire amount.
@@ -689,6 +697,10 @@ pub enum P2pMessage {
         chunk_bytes: Vec<u8>,
         merkle_proof: Vec<Hash32>,
     },
+    /// Sent by a Mainnet node still in genesis standby to ask a peer for its
+    /// [`Self::AnnounceGenesisProof`] (`tag 34`, no body). A peer that has unlocked answers with
+    /// its proof; one that has not stays silent.
+    RequestGenesisProof,
 }
 
 /// The network commitment carried in [`P2pMessage::Hello`]: the chain id and which run of that
@@ -773,7 +785,7 @@ impl P2pMessage {
             Self::ReliableGossip { payload, .. } => 1 + 8 + 4 + payload.len(),
             Self::GossipAck { .. } => 9,
             Self::Hello { .. } => 1 + 32 + 2 + 2 + 8 + 8,
-            Self::AnnounceGenesisProof { .. } => 1 + 160,
+            Self::AnnounceGenesisProof { headers } => 1 + btc_header_chain_encoded_len(headers),
             Self::CertifiedEpochSeal {
                 shares,
                 certificate,
@@ -814,6 +826,7 @@ impl P2pMessage {
                     + 4
                     + merkle_proof.len() * 32
             }
+            Self::RequestGenesisProof => 1,
         }
     }
 
@@ -1063,13 +1076,9 @@ impl P2pMessage {
                 out.extend_from_slice(&build_number.to_le_bytes());
                 out.extend_from_slice(&feature_bits.to_le_bytes());
             }
-            Self::AnnounceGenesisProof {
-                parent_header,
-                child_header,
-            } => {
+            Self::AnnounceGenesisProof { headers } => {
                 out.push(27);
-                out.extend_from_slice(parent_header);
-                out.extend_from_slice(child_header);
+                encode_btc_header_chain(headers, &mut out);
             }
             Self::CertifiedEpochSeal {
                 epoch,
@@ -1149,6 +1158,7 @@ impl P2pMessage {
                     out.extend_from_slice(h.as_bytes());
                 }
             }
+            Self::RequestGenesisProof => out.push(34),
         }
         out
     }
@@ -1453,16 +1463,9 @@ impl P2pMessage {
                     bundle: HybridKeyBundle::from_bytes(raw)?,
                 }
             }
-            27 => {
-                let parent_header: [u8; 80] = bytes.get(pos..pos + 80)?.try_into().ok()?;
-                pos += 80;
-                let child_header: [u8; 80] = bytes.get(pos..pos + 80)?.try_into().ok()?;
-                pos += 80;
-                Self::AnnounceGenesisProof {
-                    parent_header,
-                    child_header,
-                }
-            }
+            27 => Self::AnnounceGenesisProof {
+                headers: decode_btc_header_chain(bytes, &mut pos)?,
+            },
             28 => {
                 let epoch = EpochId(take_u64(bytes, &mut pos)?);
                 let sh_count = take_u32(bytes, &mut pos)? as usize;
@@ -1590,10 +1593,42 @@ impl P2pMessage {
                     merkle_proof,
                 }
             }
+            34 => Self::RequestGenesisProof,
             _ => return None,
         };
         if pos == bytes.len() { Some(msg) } else { None }
     }
+}
+
+/// Wire size of a Bitcoin header chain: a `u16` count and 80 bytes per header.
+pub(crate) fn btc_header_chain_encoded_len(headers: &[[u8; 80]]) -> usize {
+    2 + headers.len() * BITCOIN_HEADER_BYTES
+}
+
+/// Writes a Bitcoin header chain as a `u16` little-endian count followed by the headers. Shared
+/// by P2P `AnnounceGenesisProof` (`tag 27`) and RPC `UnlockGenesisWithHeaders` (`tag 190`).
+pub(crate) fn encode_btc_header_chain(headers: &[[u8; 80]], out: &mut Vec<u8>) {
+    out.extend_from_slice(&(headers.len().min(usize::from(u16::MAX)) as u16).to_le_bytes());
+    for hdr in headers.iter().take(usize::from(u16::MAX)) {
+        out.extend_from_slice(hdr);
+    }
+}
+
+/// Reads a Bitcoin header chain written by [`encode_btc_header_chain`]. `None` when the count is
+/// outside [`MIN_GENESIS_CHAIN_HEADERS`]`..=`[`MAX_GENESIS_CHAIN_HEADERS`] or the bytes that
+/// follow are fewer than the count claims; nothing is allocated before both checks pass. The
+/// old two-header form (160 bytes, no count) never decodes.
+pub(crate) fn decode_btc_header_chain(bytes: &[u8], pos: &mut usize) -> Option<Vec<[u8; 80]>> {
+    let raw = bytes.get(*pos..pos.checked_add(2)?)?;
+    let count = usize::from(u16::from_le_bytes([raw[0], raw[1]]));
+    if !(MIN_GENESIS_CHAIN_HEADERS..=MAX_GENESIS_CHAIN_HEADERS).contains(&count) {
+        return None;
+    }
+    let start = *pos + 2;
+    let body = bytes.get(start..start.checked_add(count * BITCOIN_HEADER_BYTES)?)?;
+    let (headers, _) = body.as_chunks::<80>();
+    *pos = start + body.len();
+    Some(headers.to_vec())
 }
 
 #[inline]
@@ -2197,6 +2232,62 @@ mod tests {
         for m in msgs {
             assert_eq!(P2pMessage::decode(&m.encode()), Some(m));
         }
+    }
+
+    #[test]
+    fn genesis_proof_carries_a_bounded_header_chain_and_no_header_pair() {
+        let chain = |n: usize| -> Vec<[u8; 80]> { (0..n).map(|i| [i as u8; 80]).collect() };
+        for n in [MIN_GENESIS_CHAIN_HEADERS, 300, MAX_GENESIS_CHAIN_HEADERS] {
+            let msg = P2pMessage::AnnounceGenesisProof { headers: chain(n) };
+            let raw = msg.encode();
+            assert_eq!(raw.len(), 1 + 2 + n * 80);
+            assert_eq!(raw.len(), msg.encoded_size_hint());
+            assert_eq!(P2pMessage::decode(&raw), Some(msg));
+        }
+        // The largest proof fits one fragmented transport packet with room for framing.
+        const {
+            assert!(
+                1 + 2 + MAX_GENESIS_CHAIN_HEADERS * 80
+                    < crate::transport::MAX_FRAGMENTED_PACKET_BYTES / 2
+            )
+        };
+
+        // Too few or too many headers, a count that disagrees with the bytes, trailing bytes.
+        for n in [
+            0,
+            1,
+            2,
+            MIN_GENESIS_CHAIN_HEADERS - 1,
+            MAX_GENESIS_CHAIN_HEADERS + 1,
+        ] {
+            let raw = P2pMessage::AnnounceGenesisProof { headers: chain(n) }.encode_unchecked();
+            assert!(P2pMessage::decode(&raw).is_none(), "{n} headers");
+        }
+        let good = P2pMessage::AnnounceGenesisProof { headers: chain(8) }.encode();
+        assert!(P2pMessage::decode(&good[..good.len() - 1]).is_none());
+        let mut trailing = good.clone();
+        trailing.push(0);
+        assert!(P2pMessage::decode(&trailing).is_none());
+        let mut overclaims = good.clone();
+        overclaims[1..3].copy_from_slice(&(MAX_GENESIS_CHAIN_HEADERS as u16).to_le_bytes());
+        assert!(P2pMessage::decode(&overclaims).is_none());
+        let mut forged_count = vec![27u8];
+        forged_count.extend_from_slice(&u16::MAX.to_le_bytes());
+        assert!(P2pMessage::decode(&forged_count).is_none());
+
+        // The retired 161-byte message (tag, parent header, child header) is not accepted,
+        // whatever its first bytes happen to be.
+        for fill in [0x00u8, 0x02, 0x07, 0xff] {
+            let mut legacy = vec![27u8];
+            legacy.extend_from_slice(&[fill; 160]);
+            assert!(P2pMessage::decode(&legacy).is_none(), "fill {fill:#x}");
+        }
+
+        let ask = P2pMessage::RequestGenesisProof;
+        assert_eq!(ask.encode(), vec![34u8]);
+        assert_eq!(ask.encoded_size_hint(), 1);
+        assert_eq!(P2pMessage::decode(&[34]), Some(ask));
+        assert!(P2pMessage::decode(&[34, 0]).is_none());
     }
 
     #[test]

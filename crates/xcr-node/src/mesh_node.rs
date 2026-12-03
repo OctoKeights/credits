@@ -21,10 +21,10 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use xcr_consensus::{
-    BatchVote, BitcoinGenesisProof, COMMITTEE_DECODE_BOUND, GenesisStandbyStatus, InclusionProof,
-    MAINNET_GENESIS_UNIX, MAX_VOTE_BATCH, NetworkProfile, ProtocolRules, QuorumCertificate,
-    QuorumCommittee, QuorumMember, RuleSchedule, VerifiableGenesisBeacon, VerifiedVoteCache,
-    VoteBatch, tx_signing_digest,
+    BatchVote, BitcoinGenesisChainProof, COMMITTEE_DECODE_BOUND, GENESIS_CROSSING_CONFIRMATIONS,
+    InclusionProof, MAINNET_BTC_GENESIS_CHECKPOINT, MAINNET_GENESIS_UNIX, MAX_VOTE_BATCH,
+    NetworkProfile, ProtocolRules, QuorumCertificate, QuorumCommittee, QuorumMember, RuleSchedule,
+    VerifiableGenesisBeacon, VerifiedVoteCache, VoteBatch, tx_signing_digest,
 };
 use xcr_crypto::{
     HybridKeyBundle, InitiatorHandshake, Keypair, PeerIdentity, PublicKey, STEALTH_KEM_CT_BYTES,
@@ -52,6 +52,7 @@ use xcr_types::{
 use xcr_zk::{BulletproofRange64, PedersenCommitment};
 
 use crate::build_light_account_proof;
+use crate::genesis_unlock::{GenesisProofVerdict, GenesisUnlock, judge_genesis_proof};
 
 const NODE_KEY_MAGIC: [u8; 8] = *b"XCRNKEY1";
 const WALLET_FILE_MAGIC: [u8; 8] = *b"XCRSEED1";
@@ -1579,15 +1580,7 @@ impl<K: PartialEq, V> SyncSnapshotCache<K, V> {
 
 /// Runs a live distributed P2P Credits node (`xcr-node peer`).
 pub fn run_mesh_peer(cfg: MeshPeerConfig) -> io::Result<()> {
-    run_mesh_peer_with_beacon(cfg, None)
-}
-
-/// Runs a live distributed P2P Credits node with an optional Mainnet Genesis Beacon commitment.
-pub fn run_mesh_peer_with_beacon(
-    cfg: MeshPeerConfig,
-    initial_beacon: Option<(String, String)>,
-) -> io::Result<()> {
-    run_mesh_peer_with_reward_pubkey(cfg, initial_beacon, None)
+    run_mesh_peer_with_reward_pubkey(cfg, None)
 }
 type SyncSnapshotKey = (
     EpochId,
@@ -1614,7 +1607,7 @@ struct NodeState {
     bg_ponc_pool: BackgroundPoncPool,
     boot_instant: Instant,
     bp_pool: BulletproofVerifierPool,
-    btc_proof_rx: Option<mpsc::Receiver<BitcoinGenesisProof>>,
+    btc_proof_rx: Option<mpsc::Receiver<BitcoinGenesisChainProof>>,
     bundle_sent_to: BTreeSet<SocketAddr>,
     cfg: MeshPeerConfig,
     commit_tracker: CommitTracker,
@@ -1629,7 +1622,15 @@ struct NodeState {
     epoch_state_writer: EpochStateWriter,
     failed_sync_peers: BTreeMap<SocketAddr, Instant>,
     genesis_headers_file: PathBuf,
-    genesis_proof: Option<[u8; 160]>,
+    /// The proof this node unlocked `Epoch 0` with, in its shortest form, kept to hand to peers
+    /// still in standby.
+    genesis_proof: Option<GenesisUnlock>,
+    /// When each peer was last sent `genesis_proof` on request, so one peer cannot have the
+    /// whole proof sent to it over and over.
+    genesis_proof_served: BTreeMap<SocketAddr, Instant>,
+    /// When this node, in standby, last asked a peer for the genesis proof, and how many times
+    /// it has asked (the peers are asked in turn).
+    genesis_proof_asked: (Instant, usize),
     gossip_outbox: GossipOutbox,
     handshake_counter: u64,
     has_mined_current_epoch: bool,
@@ -1663,7 +1664,6 @@ struct NodeState {
     peers_seen: BTreeMap<Address, Instant>,
     pending_handshakes: BTreeMap<SocketAddr, (InitiatorHandshake, Instant)>,
     pending_votes: BTreeMap<u64, PendingQuorumRequest>,
-    persisted_or_cli_beacon: Option<(String, String)>,
     /// The protocol rules this release defines for the network, looked up by epoch.
     rules: RuleSchedule,
     saved_epoch_state: Option<EpochStateSnapshot>,
@@ -1678,7 +1678,6 @@ struct NodeState {
     swap_offers: BTreeMap<Hash32, (u64, Vec<u8>)>,
     swarm_updater: crate::self_update::NodeSwarmUpdater,
     sync_snapshots: SyncSnapshotCache<SyncSnapshotKey, SyncPages>,
-    unlocked_beacon: Option<VerifiableGenesisBeacon>,
     unsettled_fee_bits: i64,
     validator_bundles: BTreeMap<Address, HybridKeyBundle>,
     verified_cache: BTreeMap<Hash32, ([u8; 32], Hash32)>,
@@ -1789,7 +1788,6 @@ pub fn set_aside_refused_data_folder(
 /// (allowing `xcr-desktop` to mine directly into an `XCRENC01`-encrypted user wallet).
 pub fn run_mesh_peer_with_reward_pubkey(
     cfg: MeshPeerConfig,
-    initial_beacon: Option<(String, String)>,
     reward_pubkey_override: Option<PublicKey>,
 ) -> io::Result<()> {
     fs::create_dir_all(&cfg.data_dir)?;
@@ -1859,59 +1857,37 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let mut standby_locked = cfg.network == NetworkProfile::Mainnet
         && ledger.circulating_supply.is_zero()
         && ledger.latest_epoch == EpochId(0);
-    let mut unlocked_beacon: Option<VerifiableGenesisBeacon> = None;
-    let mut genesis_proof: Option<[u8; 160]> = None;
+    // Mainnet leaves standby in exactly one way: a Bitcoin header chain that
+    // `VerifiableGenesisBeacon::from_mainnet_bitcoin_chain` accepts against the checkpoint
+    // compiled into this release. A proof kept from an earlier run is checked again like any
+    // other; a bare block hash (the old `genesis_beacon.txt` and `--genesis-beacon`) unlocks
+    // nothing.
+    let mut genesis_proof: Option<GenesisUnlock> = None;
     let beacon_file = cfg.data_dir.join("genesis_beacon.txt");
     let genesis_headers_file = cfg.data_dir.join("genesis_headers.bin");
-    let persisted_or_cli_beacon = initial_beacon.or_else(|| {
-        let raw = fs::read_to_string(&beacon_file).ok()?;
-        let mut lines = raw.lines();
-        Some((
-            lines.next()?.trim().to_owned(),
-            lines.next()?.trim().to_owned(),
-        ))
-    });
-    if standby_locked
+    if cfg.network == NetworkProfile::Mainnet
         && let Ok(raw_hdrs) = fs::read(&genesis_headers_file)
-        && let Some(proof) = BitcoinGenesisProof::from_bytes(&raw_hdrs)
+        && let Some(proof) = BitcoinGenesisChainProof::from_bytes(&raw_hdrs)
+        && let Ok((b, crossing)) =
+            VerifiableGenesisBeacon::from_mainnet_bitcoin_chain(current_unix_secs(), &proof)
     {
-        let now_unix = current_unix_secs();
-        let min_z = rules.rules_at(EpochId(0)).min_btc_genesis_zero_bits;
-        if let Ok(b) = VerifiableGenesisBeacon::from_verified_bitcoin_proof(now_unix, &proof, min_z)
-        {
+        if standby_locked {
             active_epoch_seed = b.derive_epoch0_seed();
             standby_locked = false;
-            genesis_proof = Some(proof.to_bytes());
-            unlocked_beacon = Some(b);
         }
+        // Kept after `Epoch 0` too, to answer peers that join later.
+        genesis_proof = Some(GenesisUnlock {
+            proof: proof.canonical(&crossing),
+            crossing_hash: crossing.block_hash,
+        });
     }
-    if standby_locked
-        && let Some((ref btc_hex, ref headline)) = persisted_or_cli_beacon
-        && is_valid_64_hex(btc_hex)
-    {
-        let now_unix = current_unix_secs();
-        if let GenesisStandbyStatus::ReadyToLaunch(b) =
-            VerifiableGenesisBeacon::evaluate_genesis_standby(
-                now_unix,
-                Some(btc_hex),
-                Some(headline),
-            )
-        {
-            active_epoch_seed = b.derive_epoch0_seed();
-            standby_locked = false;
-            let _ = fs::write(&beacon_file, format!("{btc_hex}\n{headline}\n"));
-            unlocked_beacon = Some(b);
-        }
-    }
-    let btc_proof_rx = if standby_locked {
-        let min_z = rules.rules_at(EpochId(0)).min_btc_genesis_zero_bits;
-        let (tx, rx) = mpsc::channel::<BitcoinGenesisProof>();
+    let btc_proof_rx = if standby_locked && MAINNET_BTC_GENESIS_CHECKPOINT.is_some() {
+        let (tx, rx) = mpsc::channel::<BitcoinGenesisChainProof>();
         thread::spawn(move || {
             loop {
-                let now_unix = current_unix_secs();
-                if now_unix >= MAINNET_GENESIS_UNIX
+                if current_unix_secs() >= MAINNET_GENESIS_UNIX
                     && let Some(proof) =
-                        crate::vault_and_legacy::try_fetch_mainnet_bitcoin_genesis_proof(min_z)
+                        crate::vault_and_legacy::try_fetch_mainnet_bitcoin_genesis_chain()
                 {
                     let _ = tx.send(proof);
                     break;
@@ -2163,6 +2139,8 @@ pub fn run_mesh_peer_with_reward_pubkey(
         failed_sync_peers,
         genesis_headers_file,
         genesis_proof,
+        genesis_proof_served: BTreeMap::new(),
+        genesis_proof_asked: (Instant::now(), 0),
         gossip_outbox,
         handshake_counter,
         has_mined_current_epoch,
@@ -2192,7 +2170,6 @@ pub fn run_mesh_peer_with_reward_pubkey(
         peers_seen,
         pending_handshakes,
         pending_votes,
-        persisted_or_cli_beacon,
         rules,
         saved_epoch_state,
         sessions,
@@ -2206,7 +2183,6 @@ pub fn run_mesh_peer_with_reward_pubkey(
         swap_offers,
         swarm_updater,
         sync_snapshots,
-        unlocked_beacon,
         unsettled_fee_bits,
         validator_bundles,
         verified_cache,
@@ -2653,49 +2629,9 @@ impl NodeState {
             && let Some(rx) = &self.btc_proof_rx
             && let Ok(proof) = rx.try_recv()
         {
-            let now_unix = current_unix_secs();
-            let min_z = self.rules.rules_at(EpochId(0)).min_btc_genesis_zero_bits;
-            if let Ok(b) =
-                VerifiableGenesisBeacon::from_verified_bitcoin_proof(now_unix, &proof, min_z)
-            {
-                let proof_160 = proof.to_bytes();
-                self.unlock_with_beacon_and_proof(b, Some(proof_160));
-                broadcast_encrypted(
-                    &mut self.endpoint,
-                    &mut self.sessions,
-                    None,
-                    &P2pMessage::AnnounceGenesisProof {
-                        parent_header: proof.parent_header,
-                        child_header: proof.child_header,
-                    },
-                );
-            }
-        }
-        // Auto-check CLI/persisted beacon if Mainnet Genesis timestamp (`2027-01-01T00:00:00Z`) just arrived!
-        if self.standby_locked
-            && let Some((ref btc_hex, ref headline)) = self.persisted_or_cli_beacon.clone()
-            && is_valid_64_hex(btc_hex)
-        {
-            let now_unix = current_unix_secs();
-            if let GenesisStandbyStatus::ReadyToLaunch(b) =
-                VerifiableGenesisBeacon::evaluate_genesis_standby(
-                    now_unix,
-                    Some(btc_hex),
-                    Some(headline),
-                )
-            {
-                self.unlock_with_beacon_and_proof(b.clone(), None);
-                broadcast_encrypted(
-                    &mut self.endpoint,
-                    &mut self.sessions,
-                    None,
-                    &P2pMessage::AnnounceGenesisBeacon {
-                        btc_block_hash_hex: b.external_randomness_hex,
-                        public_headline: b.public_headline,
-                        timestamp_unix: b.launch_timestamp_unix,
-                    },
-                );
-            }
+            // Fetched from Bitcoin peers by the background thread; checked again here like a
+            // proof from anywhere else.
+            let _ = self.apply_genesis_proof(&proof, None);
         }
 
         let prev_tracked_epoch = lock_or_recover(&self.bg_gpu_zk_pool.state).epoch;
@@ -2935,30 +2871,7 @@ impl NodeState {
                         target: self.local_address,
                     },
                 );
-                if let Some(proof_160) = self.genesis_proof
-                    && let Some(p) = BitcoinGenesisProof::from_bytes(&proof_160)
-                {
-                    broadcast_encrypted(
-                        &mut self.endpoint,
-                        &mut self.sessions,
-                        None,
-                        &P2pMessage::AnnounceGenesisProof {
-                            parent_header: p.parent_header,
-                            child_header: p.child_header,
-                        },
-                    );
-                } else if let Some(ref b) = self.unlocked_beacon {
-                    broadcast_encrypted(
-                        &mut self.endpoint,
-                        &mut self.sessions,
-                        None,
-                        &P2pMessage::AnnounceGenesisBeacon {
-                            btc_block_hash_hex: b.external_randomness_hex.clone(),
-                            public_headline: b.public_headline.clone(),
-                            timestamp_unix: b.launch_timestamp_unix,
-                        },
-                    );
-                }
+                self.ask_for_genesis_proof();
                 for sh in self.share_dag.shares() {
                     if let Some(&(val_pk, rew_pk)) = self.share_meta.get(&sh.author) {
                         broadcast_encrypted(
@@ -3605,6 +3518,7 @@ impl NodeState {
                 msg @ P2pMessage::AnnounceGenesisProof { .. } => {
                     return self.on_announce_genesis_proof(src, msg);
                 }
+                P2pMessage::RequestGenesisProof => self.on_request_genesis_proof(src),
                 msg @ P2pMessage::CertifiedEpochSeal { .. } => {
                     return self.on_certified_epoch_seal(src, msg);
                 }
@@ -4807,11 +4721,8 @@ impl NodeState {
         Ok(Flow::Continue)
     }
 
-    fn unlock_with_beacon_and_proof(
-        &mut self,
-        b: VerifiableGenesisBeacon,
-        proof_160: Option<[u8; 160]>,
-    ) {
+    /// Starts `Epoch 0` from a verified genesis beacon and keeps the proof behind it.
+    fn unlock_epoch0(&mut self, b: &VerifiableGenesisBeacon, unlock: GenesisUnlock) {
         self.active_epoch = EpochId(0);
         self.active_epoch_seed = b.derive_epoch0_seed();
         self.share_dag = new_share_dag(&self.rules, self.active_epoch, self.active_epoch_seed);
@@ -4819,90 +4730,119 @@ impl NodeState {
         self.has_mined_current_epoch = false;
         self.epoch_started_at = Instant::now();
         self.standby_locked = false;
+        // A note for the operator. Nothing reads it back: only the header chain unlocks a node.
         let _ = fs::write(
             &self.beacon_file,
             format!("{}\n{}\n", b.external_randomness_hex, b.public_headline),
         );
-        if let Some(p) = proof_160 {
-            let _ = fs::write(&self.genesis_headers_file, p);
-            self.genesis_proof = Some(p);
+        let _ = fs::write(&self.genesis_headers_file, unlock.proof.to_bytes());
+        println!(
+            "[GENESIS] Mainnet Epoch 0 unlocked: {} (seed {})",
+            b.public_headline, self.active_epoch_seed
+        );
+        self.genesis_proof = Some(unlock);
+    }
+
+    /// Hands this node a genesis proof, from a peer (`heard_from`), the operator or the node's
+    /// own Bitcoin fetcher. The proof is verified against the checkpoint compiled into this
+    /// release and nothing else. A node in standby then starts `Epoch 0` and passes the proof
+    /// on; a node that has already started keeps its seed whatever the proof says.
+    fn apply_genesis_proof(
+        &mut self,
+        proof: &BitcoinGenesisChainProof,
+        heard_from: Option<SocketAddr>,
+    ) -> Result<GenesisProofVerdict, &'static str> {
+        let verdict = judge_genesis_proof(
+            self.standby_locked,
+            self.genesis_proof.as_ref(),
+            proof,
+            |p| VerifiableGenesisBeacon::from_mainnet_bitcoin_chain(current_unix_secs(), p),
+        )?;
+        if let GenesisProofVerdict::Unlock { beacon, unlock, .. } = &verdict {
+            self.unlock_epoch0(beacon, unlock.clone());
+            broadcast_reliable(
+                &mut self.endpoint,
+                &mut self.sessions,
+                &mut self.gossip_outbox,
+                heard_from,
+                &P2pMessage::AnnounceGenesisProof {
+                    headers: unlock.proof.headers.clone(),
+                },
+            );
         }
-        self.unlocked_beacon = Some(b);
+        Ok(verdict)
     }
 
     fn on_announce_genesis_proof(&mut self, src: SocketAddr, msg: P2pMessage) -> io::Result<Flow> {
-        let P2pMessage::AnnounceGenesisProof {
-            parent_header,
-            child_header,
-        } = msg
-        else {
+        let P2pMessage::AnnounceGenesisProof { headers } = msg else {
             unreachable!("dispatched by message type")
         };
-        let proof = BitcoinGenesisProof {
-            parent_header,
-            child_header,
-        };
+        // Once out of standby there is nothing a proof could change, so it is not even checked.
         if self.standby_locked {
-            let now_unix = current_unix_secs();
-            let min_z = self.rules.rules_at(EpochId(0)).min_btc_genesis_zero_bits;
-            if let Ok(b) =
-                VerifiableGenesisBeacon::from_verified_bitcoin_proof(now_unix, &proof, min_z)
-            {
-                self.unlock_with_beacon_and_proof(b, Some(proof.to_bytes()));
-                broadcast_encrypted(
-                    &mut self.endpoint,
-                    &mut self.sessions,
-                    Some(src),
-                    &P2pMessage::AnnounceGenesisProof {
-                        parent_header,
-                        child_header,
-                    },
-                );
-            }
+            let _ = self.apply_genesis_proof(&BitcoinGenesisChainProof { headers }, Some(src));
         }
         Ok(Flow::Continue)
     }
 
-    fn on_announce_genesis_beacon(&mut self, src: SocketAddr, msg: P2pMessage) -> io::Result<Flow> {
-        let P2pMessage::AnnounceGenesisBeacon {
-            btc_block_hash_hex,
-            public_headline,
-            timestamp_unix,
-        } = msg
-        else {
-            unreachable!("dispatched by message type")
+    /// A peer in standby asks for the genesis proof: send it, at most once per
+    /// [`GENESIS_PROOF_SERVE_INTERVAL`] to the same peer.
+    fn on_request_genesis_proof(&mut self, src: SocketAddr) {
+        let Some(unlock) = &self.genesis_proof else {
+            return;
         };
-        {
-            // On Mainnet (`min_btc_genesis_zero_bits > 0`), unverified string-only genesis beacons
-            // from remote P2P peers are refused — peers MUST gossip a 160-byte PoW-verified
-            // `AnnounceGenesisProof` so nobody can spoof an arbitrary 64-hex string!
-            if self.rules.rules_at(EpochId(0)).min_btc_genesis_zero_bits > 0 {
-                return Ok(Flow::Continue);
-            }
-            let now_unix = current_unix_secs();
-            if self.standby_locked
-                && is_valid_64_hex(&btc_block_hash_hex)
-                && timestamp_unix >= MAINNET_GENESIS_UNIX
-                && let GenesisStandbyStatus::ReadyToLaunch(b) =
-                    VerifiableGenesisBeacon::evaluate_genesis_standby(
-                        now_unix,
-                        Some(&btc_block_hash_hex),
-                        Some(&public_headline),
-                    )
-            {
-                self.unlock_with_beacon_and_proof(b.clone(), None);
-                broadcast_encrypted(
-                    &mut self.endpoint,
-                    &mut self.sessions,
-                    Some(src),
-                    &P2pMessage::AnnounceGenesisBeacon {
-                        btc_block_hash_hex,
-                        public_headline,
-                        timestamp_unix: b.launch_timestamp_unix,
-                    },
-                );
-            }
+        let now = Instant::now();
+        self.genesis_proof_served
+            .retain(|_, at| now.saturating_duration_since(*at) < GENESIS_PROOF_SERVE_INTERVAL);
+        if self.genesis_proof_served.contains_key(&src) {
+            return;
         }
+        self.genesis_proof_served.insert(src, now);
+        let _ = send_encrypted(
+            &mut self.endpoint,
+            &mut self.sessions,
+            src,
+            &P2pMessage::AnnounceGenesisProof {
+                headers: unlock.proof.headers.clone(),
+            },
+        );
+    }
+
+    /// While in standby after the genesis time, asks one peer at a time, in turn, for the
+    /// genesis proof. The proof is some tens of kilobytes, so unlocked nodes send it when asked
+    /// and once when they unlock, not on a timer.
+    fn ask_for_genesis_proof(&mut self) {
+        if !self.standby_locked
+            || current_unix_secs() < MAINNET_GENESIS_UNIX
+            || self.genesis_proof_asked.0.elapsed() < GENESIS_PROOF_ASK_INTERVAL
+        {
+            return;
+        }
+        let peers: Vec<SocketAddr> = self
+            .sessions
+            .iter()
+            .filter(|(_, peer)| peer.hello.is_some())
+            .map(|(&addr, _)| addr)
+            .collect();
+        if peers.is_empty() {
+            return;
+        }
+        let turn = self.genesis_proof_asked.1;
+        self.genesis_proof_asked = (Instant::now(), turn.wrapping_add(1));
+        let _ = send_encrypted(
+            &mut self.endpoint,
+            &mut self.sessions,
+            peers[turn % peers.len()],
+            &P2pMessage::RequestGenesisProof,
+        );
+    }
+
+    /// Retired: a bare Bitcoin block hash proves nothing, so it never unlocks `Epoch 0` on any
+    /// network. Only a header chain does (`on_announce_genesis_proof`).
+    fn on_announce_genesis_beacon(
+        &mut self,
+        _src: SocketAddr,
+        _msg: P2pMessage,
+    ) -> io::Result<Flow> {
         Ok(Flow::Continue)
     }
 
@@ -6003,122 +5943,36 @@ impl NodeState {
         }
     }
 
+    /// `UnlockMainnetGenesis` carries a bare Bitcoin block hash, which proves nothing. It is
+    /// answered, and always refused, on every network; `Epoch 0` is unlocked only by
+    /// `UnlockGenesisWithHeaders`.
     fn rpc_unlock_mainnet_genesis(
         &mut self,
         src: SocketAddr,
         admin_verified: bool,
-        req: NodeRpcRequest,
+        _req: NodeRpcRequest,
     ) -> io::Result<Flow> {
-        let NodeRpcRequest::UnlockMainnetGenesis {
-            btc_block_hash_hex,
-            public_headline,
-        } = req
-        else {
-            unreachable!("dispatched by message type")
-        };
-        {
-            if !src.ip().is_loopback() || !admin_verified {
-                let _ = send_rpc_reply(
-                    &mut self.endpoint,
-                    src,
-                    &NodeRpcResponse::Error(
-                        "UnlockMainnetGenesis requires loopback and valid admin.cookie".to_owned(),
-                    ),
-                );
-                return Ok(Flow::Continue);
-            }
-            if self.rules.rules_at(EpochId(0)).min_btc_genesis_zero_bits > 0 {
-                let _ = send_rpc_reply(
-                    &mut self.endpoint,
-                    src,
-                    &NodeRpcResponse::GenesisUnlocked {
-                        unlocked: false,
-                        active_epoch: self.active_epoch,
-                        epoch0_seed: self.active_epoch_seed,
-                        message:
-                            "Mainnet requires self-verifying 160B Bitcoin headers (unlock-genesis-headers)"
-                                .to_owned(),
-                    },
-                );
-                return Ok(Flow::Continue);
-            }
-            let now_unix = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            if !is_valid_64_hex(&btc_block_hash_hex) {
-                let _ = send_rpc_reply(
-                    &mut self.endpoint,
-                    src,
-                    &NodeRpcResponse::GenesisUnlocked {
-                        unlocked: false,
-                        active_epoch: self.active_epoch,
-                        epoch0_seed: self.active_epoch_seed,
-                        message: "btc_block_hash_hex must be 64 hex characters".to_owned(),
-                    },
-                );
-                return Ok(Flow::Continue);
-            }
-            match VerifiableGenesisBeacon::evaluate_genesis_standby(
-                now_unix,
-                Some(&btc_block_hash_hex),
-                Some(&public_headline),
-            ) {
-                GenesisStandbyStatus::ReadyToLaunch(b) => {
-                    if self.standby_locked {
-                        self.unlock_with_beacon_and_proof(b.clone(), None);
-                        broadcast_encrypted(
-                            &mut self.endpoint,
-                            &mut self.sessions,
-                            None,
-                            &P2pMessage::AnnounceGenesisBeacon {
-                                btc_block_hash_hex,
-                                public_headline,
-                                timestamp_unix: b.launch_timestamp_unix,
-                            },
-                        );
-                    }
-                    let _ = send_rpc_reply(
-                        &mut self.endpoint,
-                        src,
-                        &NodeRpcResponse::GenesisUnlocked {
-                            unlocked: true,
-                            active_epoch: self.active_epoch,
-                            epoch0_seed: self.active_epoch_seed,
-                            message: "Mainnet Epoch 0 unlocked and gossiped".to_owned(),
-                        },
-                    );
-                }
-                GenesisStandbyStatus::StandbyCountdown {
-                    seconds_remaining, ..
-                } => {
-                    let _ = send_rpc_reply(
-                        &mut self.endpoint,
-                        src,
-                        &NodeRpcResponse::GenesisUnlocked {
-                            unlocked: false,
-                            active_epoch: self.active_epoch,
-                            epoch0_seed: self.active_epoch_seed,
-                            message: format!(
-                                "still in Genesis Standby ({seconds_remaining}s remaining until 2027-01-01T00:00:00Z)"
-                            ),
-                        },
-                    );
-                }
-                GenesisStandbyStatus::AwaitingPublicBeacon { .. } => {
-                    let _ = send_rpc_reply(
-                        &mut self.endpoint,
-                        src,
-                        &NodeRpcResponse::GenesisUnlocked {
-                            unlocked: false,
-                            active_epoch: self.active_epoch,
-                            epoch0_seed: self.active_epoch_seed,
-                            message: "awaiting non-empty Bitcoin block hash & headline".to_owned(),
-                        },
-                    );
-                }
-            }
+        if !src.ip().is_loopback() || !admin_verified {
+            let _ = send_rpc_reply(
+                &mut self.endpoint,
+                src,
+                &NodeRpcResponse::Error(
+                    "UnlockMainnetGenesis requires loopback and valid admin.cookie".to_owned(),
+                ),
+            );
+            return Ok(Flow::Continue);
         }
+        let _ = send_rpc_reply(
+            &mut self.endpoint,
+            src,
+            &NodeRpcResponse::GenesisUnlocked {
+                unlocked: false,
+                active_epoch: self.active_epoch,
+                epoch0_seed: self.active_epoch_seed,
+                message: "a Bitcoin block hash alone cannot unlock Epoch 0; Mainnet requires the Bitcoin header chain from the pinned checkpoint (unlock-genesis-headers)"
+                    .to_owned(),
+            },
+        );
         Ok(Flow::Continue)
     }
 
@@ -6128,11 +5982,7 @@ impl NodeState {
         admin_verified: bool,
         req: NodeRpcRequest,
     ) -> io::Result<Flow> {
-        let NodeRpcRequest::UnlockGenesisWithHeaders {
-            parent_header,
-            child_header,
-        } = req
-        else {
+        let NodeRpcRequest::UnlockGenesisWithHeaders { headers } = req else {
             unreachable!("dispatched by message type")
         };
         if !src.ip().is_loopback() || !admin_verified {
@@ -6145,51 +5995,38 @@ impl NodeState {
             );
             return Ok(Flow::Continue);
         }
-        let proof = BitcoinGenesisProof {
-            parent_header,
-            child_header,
-        };
-        let now_unix = current_unix_secs();
-        let min_z = self.rules.rules_at(EpochId(0)).min_btc_genesis_zero_bits;
-        match VerifiableGenesisBeacon::from_verified_bitcoin_proof(now_unix, &proof, min_z) {
-            Ok(b) => {
-                if self.standby_locked {
-                    self.unlock_with_beacon_and_proof(b, Some(proof.to_bytes()));
-                    broadcast_encrypted(
-                        &mut self.endpoint,
-                        &mut self.sessions,
-                        None,
-                        &P2pMessage::AnnounceGenesisProof {
-                            parent_header,
-                            child_header,
-                        },
-                    );
-                }
-                let _ = send_rpc_reply(
-                    &mut self.endpoint,
-                    src,
-                    &NodeRpcResponse::GenesisUnlocked {
-                        unlocked: true,
-                        active_epoch: self.active_epoch,
-                        epoch0_seed: self.active_epoch_seed,
-                        message: "Epoch 0 unlocked via self-verifying 160B Bitcoin header proof"
-                            .to_owned(),
-                    },
-                );
-            }
-            Err(why) => {
-                let _ = send_rpc_reply(
-                    &mut self.endpoint,
-                    src,
-                    &NodeRpcResponse::GenesisUnlocked {
-                        unlocked: false,
-                        active_epoch: self.active_epoch,
-                        epoch0_seed: self.active_epoch_seed,
-                        message: why.to_owned(),
-                    },
-                );
-            }
-        }
+        let (unlocked, message) =
+            match self.apply_genesis_proof(&BitcoinGenesisChainProof { headers }, None) {
+                Ok(GenesisProofVerdict::Unlock { crossing, .. }) => (
+                    true,
+                    format!(
+                        "Epoch 0 unlocked from Bitcoin block {} (height {}), verified from the pinned checkpoint with {GENESIS_CROSSING_CONFIRMATIONS} confirmations",
+                        crossing.block_hash.to_hex(),
+                        crossing.height
+                    ),
+                ),
+                Ok(GenesisProofVerdict::AlreadyUnlocked { same_block: true }) => (
+                    true,
+                    "Epoch 0 was already unlocked; the proof is valid and nothing changed"
+                        .to_owned(),
+                ),
+                Ok(GenesisProofVerdict::AlreadyUnlocked { same_block: false }) => (
+                    false,
+                    "this node already unlocked Epoch 0 from a different Bitcoin block; the proof was ignored and nothing changed"
+                        .to_owned(),
+                ),
+                Err(why) => (false, why.to_owned()),
+            };
+        let _ = send_rpc_reply(
+            &mut self.endpoint,
+            src,
+            &NodeRpcResponse::GenesisUnlocked {
+                unlocked,
+                active_epoch: self.active_epoch,
+                epoch0_seed: self.active_epoch_seed,
+                message,
+            },
+        );
         Ok(Flow::Continue)
     }
 
@@ -7440,6 +7277,11 @@ fn send_encrypted(
     Ok(())
 }
 
+/// A node in genesis standby asks one peer for the genesis proof this often.
+const GENESIS_PROOF_ASK_INTERVAL: Duration = Duration::from_secs(5);
+/// An unlocked node sends the genesis proof to the same asking peer at most this often.
+const GENESIS_PROOF_SERVE_INTERVAL: Duration = Duration::from_secs(10);
+
 /// How long to wait for a gossip acknowledgement before sending the message again.
 const GOSSIP_RETRY: Duration = Duration::from_millis(400);
 /// Sends of one gossip message to one peer before giving up on it.
@@ -7742,10 +7584,6 @@ fn send_rpc_reply(
 ) -> io::Result<u64> {
     let payload = response.encode();
     endpoint.send_1rtt_raw(peer, ChannelTag::ClientRpcResponse, &payload)
-}
-
-fn is_valid_64_hex(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// A stealth output announcement: `(ephemeral_pub, view_tag, kem_ciphertext)`.

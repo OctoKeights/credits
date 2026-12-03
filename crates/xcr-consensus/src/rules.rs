@@ -53,8 +53,6 @@ pub struct ProtocolRules {
     /// share that commits to none pays only its author's own key. Without it, reward-bound shares
     /// are refused and any reward key may be named next to a share.
     pub reward_bound_shares: bool,
-    /// Minimum SHA-256d leading zero bits required on the 160-byte Bitcoin Genesis Header Proof.
-    pub min_btc_genesis_zero_bits: u32,
     /// Bounds on inactivity and live-veto grace epochs for `LegacySplitPolicy` plans.
     pub legacy_window: LegacyWindowRules,
     /// Whether P2P fiat escrows may use the legacy dev/testnet hardcoded demo mediator key.
@@ -215,7 +213,6 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     max_offline_allowance_bits: MAX_OFFLINE_ALLOWANCE_AT_GENESIS_BITS,
     cancel_window: CancelWindowRules::PUBLIC,
     reward_bound_shares: true,
-    min_btc_genesis_zero_bits: 8,
     legacy_window: LegacyWindowRules::PUBLIC,
     demo_fiat_mediator_enabled: true,
     earn_only_cpu_enabled: true,
@@ -234,7 +231,6 @@ static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
         ponc_vm: PoncVmConfig::laptop_l3_profile(),
         hybrid_accounts_only: true,
         polls_enabled: false,
-        min_btc_genesis_zero_bits: crate::lifecycle::MAINNET_BTC_HEADER_MIN_ZERO_BITS,
         legacy_window: LegacyWindowRules::MAINNET_GENERATIONAL,
         demo_fiat_mediator_enabled: false,
         earn_only_cpu_enabled: false,
@@ -659,7 +655,6 @@ mod tests {
                     settle_grace_secs: 300,
                 },
                 reward_bound_shares: true,
-                min_btc_genesis_zero_bits: 68,
                 legacy_window: LegacyWindowRules::MAINNET_GENERATIONAL,
                 demo_fiat_mediator_enabled: false,
                 earn_only_cpu_enabled: false,
@@ -688,7 +683,6 @@ mod tests {
                     hybrid_accounts_only: false,
                     polls_enabled: true,
                     cancel_window,
-                    min_btc_genesis_zero_bits: 8,
                     legacy_window,
                     demo_fiat_mediator_enabled: true,
                     earn_only_cpu_enabled: true,

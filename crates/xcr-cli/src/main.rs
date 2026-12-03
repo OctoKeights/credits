@@ -148,8 +148,8 @@ struct CliOpts {
     grace_epochs: u64,
     deeds_recipient_index: u8,
     legacy_recipients: Vec<String>,
-    parent_header_hex: String,
-    child_header_hex: String,
+    genesis_headers_hex: String,
+    genesis_headers_file: Option<PathBuf>,
     executor_key_uri: String,
     manifest_path: Option<PathBuf>,
     target_arg: String,
@@ -280,8 +280,8 @@ fn main() {
     let mut grace_epochs: u64 = xcr_sdk::DEFAULT_LEGACY_GRACE_EPOCHS;
     let mut deeds_recipient_index: u8 = 0;
     let mut legacy_recipients: Vec<String> = Vec::new();
-    let mut parent_header_hex = String::new();
-    let mut child_header_hex = String::new();
+    let mut genesis_headers_hex = String::new();
+    let mut genesis_headers_file: Option<PathBuf> = None;
     let mut executor_key_uri = String::new();
     let mut manifest_path: Option<PathBuf> = None;
     let mut target_arg = String::new();
@@ -648,13 +648,19 @@ fn main() {
                 deeds_recipient_index = args[i + 1].parse().unwrap_or(0);
                 i += 2;
             }
-            "--headers" | "--parent-header" if i + 1 < args.len() => {
-                parent_header_hex = args[i + 1].clone();
+            "--headers" if i + 1 < args.len() => {
+                genesis_headers_hex = args[i + 1].clone();
                 i += 2;
             }
-            "--child-header" if i + 1 < args.len() => {
-                child_header_hex = args[i + 1].clone();
+            "--headers-file" if i + 1 < args.len() => {
+                genesis_headers_file = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
+            }
+            flag @ ("--parent-header" | "--child-header") => {
+                eprintln!(
+                    "{flag} was removed: two Bitcoin headers no longer unlock Mainnet. Pass the whole header chain from the block after the pinned checkpoint with --headers or --headers-file."
+                );
+                process::exit(2);
             }
             "--executor-key" if i + 1 < args.len() => {
                 executor_key_uri = args[i + 1].clone();
@@ -788,8 +794,8 @@ fn main() {
         grace_epochs,
         deeds_recipient_index,
         legacy_recipients: legacy_recipients.clone(),
-        parent_header_hex: parent_header_hex.clone(),
-        child_header_hex: child_header_hex.clone(),
+        genesis_headers_hex: genesis_headers_hex.clone(),
+        genesis_headers_file: genesis_headers_file.clone(),
         executor_key_uri: executor_key_uri.clone(),
         manifest_path: manifest_path.clone(),
         target_arg: target_arg.clone(),
@@ -5428,13 +5434,27 @@ fn cmd_legacy_scan(opts: &CliOpts) {
     }
 }
 
+/// `xcr-cli unlock-genesis-headers --headers <hex> | --headers-file <path>`.
 fn cmd_unlock_genesis_headers(opts: &CliOpts) {
+    use xcr_cli::vault_and_legacy_cli::{
+        parse_genesis_header_chain_hex, read_genesis_header_chain_file, unlock_genesis_with_headers,
+    };
     xcr_sdk::set_explicit_admin_cookie_path(opts.admin_cookie_path.clone());
-    match xcr_cli::vault_and_legacy_cli::unlock_genesis_with_headers_hex(
-        &opts.parent_header_hex,
-        &opts.child_header_hex,
-        opts.node_addr,
+    let headers = match (
+        &opts.genesis_headers_file,
+        opts.genesis_headers_hex.is_empty(),
     ) {
+        (Some(path), true) => read_genesis_header_chain_file(path),
+        (None, false) => parse_genesis_header_chain_hex(&opts.genesis_headers_hex),
+        _ => fail(
+            "unlock-genesis-headers needs exactly one of --headers <hex> or --headers-file <path>",
+        ),
+    };
+    let headers = match headers {
+        Ok(headers) => headers,
+        Err(e) => fail(&format!("unlock-genesis-headers failed: {e}")),
+    };
+    match unlock_genesis_with_headers(headers, opts.node_addr) {
         Ok(NodeRpcResponse::GenesisUnlocked {
             unlocked,
             active_epoch,
@@ -5444,8 +5464,11 @@ fn cmd_unlock_genesis_headers(opts: &CliOpts) {
             println!("Unlock Genesis With Bitcoin Headers : {unlocked} ({message})");
             println!("Active Epoch                        : {}", active_epoch.0);
             println!("Epoch 0 Seed                        : {epoch0_seed}");
+            if !unlocked {
+                process::exit(3);
+            }
         }
-        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Ok(other) => fail(&format!("unexpected reply: {other:?}")),
         Err(e) => fail(&format!("unlock-genesis-headers failed: {e}")),
     }
 }

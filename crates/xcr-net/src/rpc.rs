@@ -633,10 +633,12 @@ pub enum NodeRpcRequest {
         owner: Option<Address>,
         finalized_start_index: u32,
     },
-    /// Unlocks Mainnet Epoch 0 using a self-verifying 160-byte Bitcoin header pair (`tag 190`).
+    /// Unlocks Mainnet Epoch 0 with a Bitcoin header chain (`tag 190`): the consecutive 80-byte
+    /// headers from the block after the release's pinned checkpoint up to at least the sixth
+    /// confirmation of the first block of 2027 (`xcr_consensus::btc_genesis`). On the wire: a
+    /// `u16` header count (`7..=576`) and the headers. The earlier 160-byte header pair is gone.
     UnlockGenesisWithHeaders {
-        parent_header: [u8; 80],
-        child_header: [u8; 80],
+        headers: Vec<[u8; 80]>,
     },
     /// Streams a `32 KiB` Merkle-verified `xcr-node` binary chunk into the node's P2P release
     /// swarm store and broadcasts `AnnounceNodeRelease` (`tag 191`).

@@ -38,9 +38,8 @@ use xcr_consensus::{
 };
 use xcr_node::{
     AutoUpdateMode, MeshPeerConfig, check_startup_boot_watchdog, current_ponc_miner_threads,
-    execute_local_self_check, gpu_zk_device_name, run_genesis_simulation,
-    run_mesh_peer_with_beacon, run_node_daemon, set_gpu_zk_boost_enabled,
-    set_node_auto_update_mode, set_ponc_miner_threads,
+    execute_local_self_check, gpu_zk_device_name, run_genesis_simulation, run_mesh_peer,
+    run_node_daemon, set_gpu_zk_boost_enabled, set_node_auto_update_mode, set_ponc_miner_threads,
 };
 use xcr_storage::PersistentLedger;
 
@@ -109,6 +108,20 @@ fn main() {
                 println!("  Gate Status        : LIVE");
             }
         }
+        match xcr_consensus::MAINNET_BTC_GENESIS_CHECKPOINT {
+            Some(checkpoint) => println!(
+                "  Bitcoin Checkpoint : height {} ({})",
+                checkpoint.height,
+                checkpoint.block_hash().to_hex()
+            ),
+            None => println!(
+                "  Bitcoin Checkpoint : NOT PINNED — this build cannot unlock Mainnet Epoch 0"
+            ),
+        }
+        println!(
+            "  Epoch 0 Seed From  : first Bitcoin block dated >= genesis, after {} confirmations",
+            xcr_consensus::GENESIS_CROSSING_CONFIRMATIONS
+        );
         println!("==========================================================================");
         return;
     }
@@ -119,9 +132,6 @@ fn main() {
         let mut seed_peers: Vec<SocketAddr> = Vec::new();
         let mut min_quorum_peers: usize = 3;
         let mut epoch_ms: u64 = 60_000;
-        let mut genesis_btc_hex: Option<String> = None;
-        let mut genesis_headline =
-            String::from("2027-01-01 00:00 UTC — Credits (XCR) Fair Open Monetary Genesis");
         let mut auto_update_mode: Option<AutoUpdateMode> = None;
 
         let mut i = 1usize;
@@ -135,13 +145,13 @@ fn main() {
                     network = NetworkProfile::Mainnet;
                     i += 1;
                 }
-                "--genesis-beacon" if i + 1 < args.len() => {
-                    genesis_btc_hex = Some(args[i + 1].clone());
-                    i += 2;
-                }
-                "--genesis-headline" if i + 1 < args.len() => {
-                    genesis_headline = args[i + 1].clone();
-                    i += 2;
+                flag @ ("--genesis-beacon" | "--genesis-headline") => {
+                    eprintln!(
+                        "{flag} was removed: a Bitcoin block hash alone cannot unlock Mainnet. \
+                         The node fetches and verifies the Bitcoin header chain from its pinned \
+                         checkpoint by itself, or takes one from `xcr-cli unlock-genesis-headers`."
+                    );
+                    process::exit(2);
                 }
                 "--network" if i + 1 < args.len() => {
                     network = match args[i + 1].as_str() {
@@ -290,9 +300,15 @@ fn main() {
                 let hours = (seconds_remaining % 86_400) / 3_600;
                 let mins = (seconds_remaining % 3_600) / 60;
                 println!(
-                    "[STANDBY] Mainnet ({}) armed in Live Standby Mesh — {days}d {hours}h {mins}m until {} (auto-unlocks at 00:00:00 UTC).",
+                    "[STANDBY] Mainnet ({}) armed in Live Standby Mesh — {days}d {hours}h {mins}m until {} (auto-unlocks once the first Bitcoin block of 2027 has {} confirmations, about an hour later).",
                     network.chain_id(),
-                    MAINNET_GENESIS_ISO8601
+                    MAINNET_GENESIS_ISO8601,
+                    xcr_consensus::GENESIS_CROSSING_CONFIRMATIONS
+                );
+            }
+            if xcr_consensus::MAINNET_BTC_GENESIS_CHECKPOINT.is_none() {
+                eprintln!(
+                    "[STANDBY] WARNING: this build has no pinned Bitcoin genesis checkpoint and can never unlock Mainnet Epoch 0. Install the final Mainnet readiness release before {MAINNET_GENESIS_ISO8601}."
                 );
             }
         }
@@ -320,19 +336,15 @@ fn main() {
             // Normal attempt 1 or 2 under watchdog; cleared once `READY` is reached.
         }
 
-        let initial_beacon = genesis_btc_hex.map(|hex| (hex, genesis_headline));
-        if let Err(err) = run_mesh_peer_with_beacon(
-            MeshPeerConfig {
-                network,
-                bind_addr,
-                data_dir,
-                seed_peers,
-                min_quorum_peers,
-                epoch_interval: Duration::from_millis(epoch_ms.max(100)),
-                rules: None,
-            },
-            initial_beacon,
-        ) {
+        if let Err(err) = run_mesh_peer(MeshPeerConfig {
+            network,
+            bind_addr,
+            data_dir,
+            seed_peers,
+            min_quorum_peers,
+            epoch_interval: Duration::from_millis(epoch_ms.max(100)),
+            rules: None,
+        }) {
             eprintln!("xcr-node peer exited with error: {err}");
             process::exit(1);
         }

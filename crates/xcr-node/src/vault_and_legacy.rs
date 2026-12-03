@@ -10,7 +10,10 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::time::Duration;
 
-use xcr_consensus::{BitcoinGenesisProof, MAINNET_GENESIS_UNIX, ProtocolRules};
+use xcr_consensus::{
+    BitcoinCheckpoint, BitcoinGenesisChainProof, MAINNET_BTC_GENESIS_CHECKPOINT,
+    MAINNET_GENESIS_UNIX, ProtocolRules, VerifiableGenesisBeacon,
+};
 use xcr_crypto::{STEALTH_KEM_CT_BYTES, domain_hash, sha256};
 use xcr_net::{
     FinalizedLegacyEntryWire, HeartbeatPingWire, LegacyCancelClaimWire, LegacyOwnerStatusWire,
@@ -1554,20 +1557,13 @@ pub fn advance_legacy_policies_at_epoch(
 const BTC_MAINNET_MAGIC: [u8; 4] = [0xf9, 0xbe, 0xb4, 0xd9];
 
 /// Public Bitcoin DNS seeds (`:8333`) queried directly by any laptop/desktop node after
-/// `2027-01-01T00:00:00Z` to fetch the 160-byte `parent < MAINNET_GENESIS_UNIX <= child` header
-/// proof with zero Credits servers and zero Python scripts.
+/// `2027-01-01T00:00:00Z` for the headers that follow the pinned checkpoint, with zero Credits
+/// servers and zero Python scripts. None of them is trusted: whatever a peer returns has to pass
+/// `VerifiableGenesisBeacon::from_mainnet_bitcoin_chain`.
 pub const BITCOIN_DNS_SEEDS: &[&str] = &[
     "seed.bitcoin.sipa.be:8333",
     "dnsseed.bluematt.me:8333",
     "seed.bitcoinstats.com:8333",
-];
-
-/// Recent pre-2027 Bitcoin Mainnet checkpoint header hash (Block `840,000` halving anchor, internal
-/// little-endian SHA-256d order: `0000000000000000000320283a032748cef8227873ff4872689bf23f1cda83a5`)
-/// used as the starting locator for `getheaders` (`2,000` headers = `160 KB` per round).
-const BTC_CHECKPOINT_840000_INTERNAL: [u8; 32] = [
-    0xa5, 0x83, 0xda, 0x1c, 0x3f, 0xf2, 0x9b, 0x68, 0x72, 0x48, 0xff, 0x73, 0x78, 0x22, 0xf8, 0xce,
-    0x48, 0x27, 0x03, 0x3a, 0x28, 0x20, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 ];
 
 fn write_btc_msg(stream: &mut TcpStream, command: &[u8], payload: &[u8]) -> io::Result<()> {
@@ -1613,35 +1609,23 @@ fn read_btc_msg(stream: &mut TcpStream) -> io::Result<([u8; 12], Vec<u8>)> {
     Ok((cmd, payload))
 }
 
-fn read_btc_varint(bytes: &[u8], pos: &mut usize) -> Option<usize> {
-    let b = *bytes.get(*pos)?;
-    *pos += 1;
-    match b {
-        0..=0xfc => Some(b as usize),
-        0xfd => {
-            let v = u16::from_le_bytes(bytes.get(*pos..*pos + 2)?.try_into().ok()?);
-            *pos += 2;
-            Some(v as usize)
-        }
-        0xfe => {
-            let v = u32::from_le_bytes(bytes.get(*pos..*pos + 4)?.try_into().ok()?);
-            *pos += 4;
-            Some(v as usize)
-        }
-        0xff => None,
-    }
-}
-
-/// Attempts to fetch and cryptographically verify the 160-byte `BitcoinGenesisProof` directly from
-/// random public Bitcoin `:8333` peers. Safe to run in a background thread; returns `None` cleanly
-/// if offline or before the first post-`2027-01-01T00:00:00Z` Bitcoin block is mined.
-pub fn try_fetch_mainnet_bitcoin_genesis_proof(min_zero_bits: u32) -> Option<BitcoinGenesisProof> {
+/// Asks public Bitcoin `:8333` peers for the headers that follow the release's pinned checkpoint
+/// and returns the Mainnet genesis proof, already verified and in its shortest form, once the
+/// first block of 2027 is six blocks deep. Safe to run in a background thread; returns `None`
+/// cleanly if offline, if this release has no pinned checkpoint, or while the proof does not
+/// exist yet.
+///
+/// Which peer answers first does not matter. A peer on a stale branch cannot supply six blocks
+/// on top of its block, and a peer that does not know the checkpoint answers from somewhere
+/// else on the chain; both fail verification and the next peer is asked.
+pub fn try_fetch_mainnet_bitcoin_genesis_chain() -> Option<BitcoinGenesisChainProof> {
+    let checkpoint = MAINNET_BTC_GENESIS_CHECKPOINT?;
     for &seed_host in BITCOIN_DNS_SEEDS {
         let Ok(addrs) = seed_host.to_socket_addrs() else {
             continue;
         };
         for peer_addr in addrs.take(3) {
-            if let Some(proof) = fetch_from_single_btc_peer(peer_addr, min_zero_bits) {
+            if let Some(proof) = fetch_from_single_btc_peer(peer_addr, &checkpoint) {
                 return Some(proof);
             }
         }
@@ -1651,8 +1635,8 @@ pub fn try_fetch_mainnet_bitcoin_genesis_proof(min_zero_bits: u32) -> Option<Bit
 
 fn fetch_from_single_btc_peer(
     peer_addr: std::net::SocketAddr,
-    min_zero_bits: u32,
-) -> Option<BitcoinGenesisProof> {
+    checkpoint: &BitcoinCheckpoint,
+) -> Option<BitcoinGenesisChainProof> {
     let mut stream = TcpStream::connect_timeout(&peer_addr, Duration::from_secs(3)).ok()?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(4)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(4)));
@@ -1686,58 +1670,35 @@ fn fetch_from_single_btc_peer(
         return None;
     }
 
-    let mut locator = BTC_CHECKPOINT_840000_INTERNAL;
-    let mut prev_header: Option<[u8; 80]> = None;
+    // One `getheaders` from the checkpoint returns up to 2,000 headers, more than a proof may
+    // hold, so a single round is enough.
+    let mut gh = Vec::with_capacity(69);
+    gh.extend_from_slice(&70016u32.to_le_bytes());
+    gh.push(1); // 1 hash locator
+    gh.extend_from_slice(&xcr_consensus::bitcoin_sha256d(&checkpoint.header));
+    gh.extend_from_slice(&[0u8; 32]); // hash_stop = 0
+    write_btc_msg(&mut stream, b"getheaders", &gh).ok()?;
 
-    // Walk forward in 2,000-header batches (`~140,000` blocks from 840,000 to Jan 2027 = ~70 rounds).
-    for _round in 0..120 {
-        let mut gh = Vec::with_capacity(69);
-        gh.extend_from_slice(&70016u32.to_le_bytes());
-        gh.push(1); // 1 hash locator
-        gh.extend_from_slice(&locator);
-        gh.extend_from_slice(&[0u8; 32]); // hash_stop = 0
-        write_btc_msg(&mut stream, b"getheaders", &gh).ok()?;
-
-        let headers_payload = loop {
-            let (cmd, payload) = read_btc_msg(&mut stream).ok()?;
-            if &cmd[..7] == b"headers" {
-                break payload;
-            } else if &cmd[..4] == b"ping" && payload.len() == 8 {
-                let _ = write_btc_msg(&mut stream, b"pong", &payload);
-            }
-        };
-
-        let mut pos = 0usize;
-        let count = read_btc_varint(&headers_payload, &mut pos)?;
-        if count == 0 {
-            return None;
-        }
-        for _ in 0..count {
-            let hdr_slice = headers_payload.get(pos..pos + 80)?;
-            pos += 80;
-            let _tx_count = read_btc_varint(&headers_payload, &mut pos)?;
-            let mut hdr = [0u8; 80];
-            hdr.copy_from_slice(hdr_slice);
-            let ts = u32::from_le_bytes([hdr[68], hdr[69], hdr[70], hdr[71]]) as u64;
-            if ts >= MAINNET_GENESIS_UNIX
-                && let Some(parent_header) = prev_header
-            {
-                let candidate = BitcoinGenesisProof {
-                    parent_header,
-                    child_header: hdr,
-                };
-                if candidate
-                    .verify_at(MAINNET_GENESIS_UNIX, min_zero_bits)
-                    .is_ok()
-                {
-                    return Some(candidate);
-                }
-            }
-            locator = xcr_consensus::bitcoin_sha256d(&hdr);
-            prev_header = Some(hdr);
+    let mut headers_payload = None;
+    for _ in 0..16 {
+        let (cmd, payload) = read_btc_msg(&mut stream).ok()?;
+        if &cmd[..7] == b"headers" {
+            headers_payload = Some(payload);
+            break;
+        } else if &cmd[..4] == b"ping" && payload.len() == 8 {
+            let _ = write_btc_msg(&mut stream, b"pong", &payload);
         }
     }
-    None
+    let candidate = crate::genesis_unlock::genesis_chain_candidate_from_headers_reply(
+        &headers_payload?,
+        MAINNET_GENESIS_UNIX,
+    )?;
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let (_, crossing) =
+        VerifiableGenesisBeacon::from_mainnet_bitcoin_chain(now_unix, &candidate).ok()?;
+    Some(candidate.canonical(&crossing))
 }
 
 #[cfg(test)]

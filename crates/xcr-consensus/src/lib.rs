@@ -30,6 +30,7 @@
 //! **3-Round Uncertified Pipelined BFT DAG (~450 ms)**, and **Phase-2 Over-Collateralized
 //! Reserve Vaults (`GlobalBasketOracle` + Integer `PidRateController`)**.
 
+pub mod btc_genesis;
 pub mod consensus_clock;
 pub mod governance;
 pub mod lifecycle;
@@ -43,6 +44,18 @@ pub use vote_batch::{
     batch_vote_message,
 };
 
+pub use btc_genesis::{
+    BITCOIN_HEADER_BYTES, BITCOIN_MAINNET_HEADER_RULES, BITCOIN_MAINNET_POW_LIMIT_BITS,
+    BITCOIN_MAX_FUTURE_BLOCK_TIME_SECS, BITCOIN_RETARGET_INTERVAL, BITCOIN_TARGET_TIMESPAN_SECS,
+    BitcoinCheckpoint, BitcoinGenesisChainProof, BitcoinHeaderRules,
+    GENESIS_CHECKPOINT_MIN_LEAD_SECS, GENESIS_CROSSING_CONFIRMATIONS, GenesisCrossing,
+    MAINNET_BTC_GENESIS_CHECKPOINT, MAINNET_BTC_GENESIS_CROSSING, MAINNET_BTC_HEADER_MIN_ZERO_BITS,
+    MAINNET_CHECKPOINT_MAX_LEAD_SECS, MAINNET_CHECKPOINT_MIN_LEAD_SECS, MAX_GENESIS_CHAIN_HEADERS,
+    MIN_GENESIS_CHAIN_HEADERS, bitcoin_block_hash_from_hex, bitcoin_header_bits,
+    bitcoin_header_time, bitcoin_next_work_required, bitcoin_sha256d, compact_from_bitcoin_target,
+    expand_bitcoin_compact_target, mine_bitcoin_header_for_test, verify_bitcoin_header_pow,
+    verify_mainnet_genesis_chain,
+};
 pub use consensus_clock::{
     ConsensusClock, DEFAULT_SEED_VDF_ITERATIONS, MAX_CLOCK_STEP_PER_EPOCH_SECS,
     ValidatorTimeSample, VdfSeedProof, prove_ungrindable_epoch_seed, verify_ungrindable_epoch_seed,
@@ -53,12 +66,10 @@ pub use governance::{
     effective_governance_weight,
 };
 pub use lifecycle::{
-    BOOTSTRAP_INTRODUCER_HINTS_MAINNET, BOOTSTRAP_INTRODUCER_HINTS_TESTNET,
-    BitcoinGenesisChainProof, BitcoinGenesisProof, EpochLifecycleEngine, EpochTransitionReport,
-    GenesisStandbyStatus, MAINNET_BTC_HEADER_MIN_ZERO_BITS, MAINNET_GENESIS_ISO8601,
-    MAINNET_GENESIS_UNIX, MAINNET_SEED_NODES, MAX_GENESIS_CHAIN_HEADERS, NetworkProfile,
-    PRACTICE_NETWORK_RUN, SEED_NODE_REGIONS, TESTNET_SEED_NODES, VerifiableGenesisBeacon,
-    bitcoin_sha256d, expand_bitcoin_compact_target, verify_bitcoin_header_pow,
+    BOOTSTRAP_INTRODUCER_HINTS_MAINNET, BOOTSTRAP_INTRODUCER_HINTS_TESTNET, EpochLifecycleEngine,
+    EpochTransitionReport, GenesisStandbyStatus, MAINNET_GENESIS_ISO8601, MAINNET_GENESIS_UNIX,
+    MAINNET_SEED_NODES, NetworkProfile, PRACTICE_NETWORK_RUN, SEED_NODE_REGIONS,
+    TESTNET_SEED_NODES, VerifiableGenesisBeacon,
 };
 pub use reserve_vault::{
     BasketObservation, BasketWeights, EndogenousThermodynamicIndex, GlobalBasketOracle,

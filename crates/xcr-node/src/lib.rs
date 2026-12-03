@@ -30,6 +30,7 @@
 pub mod cancellable_sends;
 pub mod contracts;
 pub mod exchange_and_polls;
+mod genesis_unlock;
 pub mod guardian_and_family;
 pub mod mesh_node;
 pub mod offline_allowance;
@@ -48,9 +49,8 @@ pub use mesh_node::{
     GpuZkBatchProver, MeshPeerConfig, NETWORK_FILE, PEERS_FILE, check_data_folder_network,
     current_ponc_miner_threads, gpu_zk_device_name, is_gpu_zk_boost_enabled,
     local_gpu_zk_evals_per_sec, local_ponc_epoch_weight, local_ponc_hashrate_hps,
-    register_gpu_zk_prover, run_mesh_peer, run_mesh_peer_with_beacon,
-    run_mesh_peer_with_reward_pubkey, set_aside_refused_data_folder, set_gpu_zk_boost_enabled,
-    set_ponc_miner_threads,
+    register_gpu_zk_prover, run_mesh_peer, run_mesh_peer_with_reward_pubkey,
+    set_aside_refused_data_folder, set_gpu_zk_boost_enabled, set_ponc_miner_threads,
 };
 pub use xcr_consensus::{NetworkProfile, ProtocolRules, RuleSchedule};
 

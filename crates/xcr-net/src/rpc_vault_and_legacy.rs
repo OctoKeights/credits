@@ -2,7 +2,7 @@
 
 //! Wire format for **On-Chain Safety Vaults (`VaultState` + WOTS+ Guardian Cancel)**,
 //! **Protocol-Native Multi-Recipient Heartbeat Legacy Splits (`LegacySplitPolicy`)**,
-//! **160-Byte Trustless Bitcoin Header Genesis Proof**, and **Stateless Anti-Amplification
+//! **Checkpointed Bitcoin Header-Chain Genesis Proof**, and **Stateless Anti-Amplification
 //! Retry Cookies** (`NodeRpcRequest` tags `175`, `180..=190`; `NodeRpcResponse` tags `105`, `110..=112`).
 
 use xcr_crypto::{HYBRID_SIGNATURE_WITH_KEY_BYTES, PublicKey, SignatureScheme};
@@ -11,6 +11,7 @@ use xcr_types::{
     LegacyAllocation, LegacySplitPolicy, MAX_LEGACY_RECIPIENTS,
 };
 
+use crate::p2p::{btc_header_chain_encoded_len, decode_btc_header_chain, encode_btc_header_chain};
 use crate::rpc::{NodeRpcRequest, NodeRpcResponse};
 
 // Request tags:
@@ -300,7 +301,9 @@ pub(crate) fn request_size_hint(req: &NodeRpcRequest) -> usize {
         NodeRpcRequest::HeartbeatPing(p) => 130 + p.sig.len(),
         NodeRpcRequest::CancelLegacyClaim(c) => 131 + c.sig.len(),
         NodeRpcRequest::GetLegacyStatus { .. } => 38,
-        NodeRpcRequest::UnlockGenesisWithHeaders { .. } => 161,
+        NodeRpcRequest::UnlockGenesisWithHeaders { headers } => {
+            1 + btc_header_chain_encoded_len(headers)
+        }
         _ => 0,
     }
 }
@@ -428,13 +431,9 @@ pub(crate) fn encode_request(req: &NodeRpcRequest, out: &mut Vec<u8>) {
             }
             out.extend_from_slice(&finalized_start_index.to_le_bytes());
         }
-        NodeRpcRequest::UnlockGenesisWithHeaders {
-            parent_header,
-            child_header,
-        } => {
+        NodeRpcRequest::UnlockGenesisWithHeaders { headers } => {
             out.push(TAG_UNLOCK_GENESIS_WITH_HEADERS);
-            out.extend_from_slice(parent_header);
-            out.extend_from_slice(child_header);
+            encode_btc_header_chain(headers, out);
         }
         _ => unreachable!("non-vault/legacy request routed to rpc_vault_and_legacy"),
     }
@@ -631,16 +630,9 @@ pub(crate) fn decode_request(tag: u8, bytes: &[u8]) -> Option<NodeRpcRequest> {
                 finalized_start_index,
             }
         }
-        TAG_UNLOCK_GENESIS_WITH_HEADERS => {
-            let parent_header: [u8; 80] = bytes.get(pos..pos + 80)?.try_into().ok()?;
-            pos += 80;
-            let child_header: [u8; 80] = bytes.get(pos..pos + 80)?.try_into().ok()?;
-            pos += 80;
-            NodeRpcRequest::UnlockGenesisWithHeaders {
-                parent_header,
-                child_header,
-            }
-        }
+        TAG_UNLOCK_GENESIS_WITH_HEADERS => NodeRpcRequest::UnlockGenesisWithHeaders {
+            headers: decode_btc_header_chain(bytes, &mut pos)?,
+        },
         _ => return None,
     };
     (pos == bytes.len()).then_some(req)
@@ -960,8 +952,7 @@ mod tests {
                 finalized_start_index: 5,
             },
             NodeRpcRequest::UnlockGenesisWithHeaders {
-                parent_header: [0xaa; 80],
-                child_header: [0xbb; 80],
+                headers: (0..9u8).map(|i| [0xa0 | i; 80]).collect(),
             },
         ];
 
@@ -1014,5 +1005,48 @@ mod tests {
             let raw = resp.encode();
             assert_eq!(NodeRpcResponse::decode(&raw), Some(resp));
         }
+    }
+
+    #[test]
+    fn unlock_genesis_with_headers_is_bounded_and_refuses_the_old_header_pair() {
+        use xcr_consensus::{MAX_GENESIS_CHAIN_HEADERS, MIN_GENESIS_CHAIN_HEADERS};
+        let request = |n: usize| NodeRpcRequest::UnlockGenesisWithHeaders {
+            headers: (0..n).map(|i| [i as u8; 80]).collect(),
+        };
+        for n in [MIN_GENESIS_CHAIN_HEADERS, MAX_GENESIS_CHAIN_HEADERS] {
+            let raw = request(n).encode();
+            assert_eq!(raw.len(), 1 + 2 + n * 80);
+            assert_eq!(NodeRpcRequest::decode(&raw), Some(request(n)));
+            // The loopback admin wrapper every caller uses carries the largest proof.
+            let wrapped = NodeRpcRequest::WithAdminToken {
+                token: [7; 32],
+                inner: Box::new(request(n)),
+            };
+            assert_eq!(NodeRpcRequest::decode(&wrapped.encode()), Some(wrapped));
+        }
+
+        let mut raw = Vec::new();
+        for n in [
+            0,
+            2,
+            MIN_GENESIS_CHAIN_HEADERS - 1,
+            MAX_GENESIS_CHAIN_HEADERS + 1,
+        ] {
+            raw.clear();
+            encode_request(&request(n), &mut raw);
+            assert!(NodeRpcRequest::decode(&raw).is_none(), "{n} headers");
+        }
+        let good = request(8).encode();
+        assert!(NodeRpcRequest::decode(&good[..good.len() - 80]).is_none());
+        let mut trailing = good.clone();
+        trailing.extend_from_slice(&[0u8; 80]);
+        assert!(NodeRpcRequest::decode(&trailing).is_none());
+
+        // The retired request: tag 190 followed by exactly two headers and no count.
+        let mut legacy = vec![TAG_UNLOCK_GENESIS_WITH_HEADERS];
+        legacy.extend_from_slice(&[0xaa; 80]);
+        legacy.extend_from_slice(&[0xbb; 80]);
+        assert_eq!(legacy.len(), 161);
+        assert!(NodeRpcRequest::decode(&legacy).is_none());
     }
 }

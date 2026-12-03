@@ -259,8 +259,9 @@ pub use ownership::{
     prove_pocket_ownership, read_ownership_proof, verify_ownership,
 };
 pub use paychan::{
-    PICO_PER_BIT, PayChanVoucher, SubBitPayChanVoucher, paychan_open_signing_digest,
-    paychan_subbit_tick_digest, paychan_tick_digest, sign_paychan_open,
+    ChannelCloseError, ChannelCloseProof, PICO_PER_BIT, PayChanVoucher, SubBitPayChanVoucher,
+    paychan_open_signing_digest, paychan_subbit_tick_digest, paychan_tick_digest,
+    sign_paychan_open,
 };
 pub use payment_plans::{
     CONVERTING_LIMITS_NOTE, ConvertingQuote, ask_cost, ask_fill_for_budget, bid_fill, bid_proceeds,

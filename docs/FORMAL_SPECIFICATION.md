@@ -196,3 +196,25 @@ where $U$ is `max_units_per_day` and $F$ is `max_fee_bits_per_day`, and never mo
 - **What the band does not do.** It does not know $p$. If the market leaves the band ($p$ well above $S$, or well below $B$), every unit the caps allow can be traded at the stale edge, by a thief or by anyone who fills the key's own honest orders. The caps are then the only limit; the owner must move the band or revoke the key. A thief can also tie up the owner's money in orders that never fill (up to $U$ units a day on the sell side, $U \cdot B$ bits a day on the buy side) until the owner cancels them, and spend $F$ a day in fees.
 
 **For the node.** A network that enforces bands must refuse first-form binds of role 2, and orders from keys bound that way, or the limits can be sidestepped by the owner's signature on an older, unlimited bind for the same key that was never sent.
+
+### 8.3 Closing a payment channel with a sub-bit voucher (`xcr_contracts::paychan`)
+
+A payer streams value over a channel by signing a growing running total. There are two kinds of voucher, each with its own digest:
+
+$$\text{tick} = \text{domain\_hash}(\texttt{"XCR.PAYCHAN.TICK.V1"}, [\text{channel}, \text{LE}_{64}(\text{bits})]) \qquad \text{subtick} = \text{domain\_hash}(\texttt{"XCR.PAYCHAN.SUBBIT\_TICK.V1"}, [\text{channel}, \text{LE}_{128}(\text{pico})])$$
+
+The domains differ and so do the lengths of the amount part (8 and 16 bytes), and `domain_hash` frames both (§2.1), so the two digests differ for every channel and every pair of amounts. A signature over a sub-bit total of 5,000,000 pico-XCR (5 bits) can therefore never be presented as a whole-bit voucher for 5,000,000 bits (5 XCR), nor the reverse. Both digests are pinned.
+
+**What a close checks today** (`xcr-node/src/contracts.rs`, `handle_close_pay_channel`): the request carries a channel id, a whole-bit total and a signature. The node refuses a total above what the channel ever held (`deposit + settled_amount`); requires the channel's expiry to have passed for a total of zero (and then checks no signature); otherwise checks the signature of the payer key stored on the channel over the whole-bit digest, and that the total is above what is already settled (or equal to it once expired). It pays the payee the difference, and closes the channel and refunds the payer when the channel has expired, is used up, or pays its own payer. Anyone may send the request. **A sub-bit voucher cannot close a channel today**: the handler only builds the whole-bit digest.
+
+**The rule for either kind** is `ChannelCloseProof::{WholeBit, SubBit}` with one function, `settle_amount_bits(channel_id, payer_pubkey, deposit, already_settled, expired)`, which returns the channel's new settled total in bits:
+
+1. The voucher names this channel, or it is refused.
+2. $C = \text{deposit} + \text{already\_settled}$ is everything the channel ever held (refused if it does not fit 64 bits).
+3. A whole-bit voucher for more than $C$ is refused, as today. A sub-bit voucher is worth $\min(\lfloor \text{pico} / 10^6 \rfloor, C)$ bits: the fraction of a bit is never paid and stays with the payer, and a total above $C$ pays the payee everything the channel held and no more.
+4. The signature is the stored payer key's, over the digest of the voucher's own kind.
+5. A voucher worth zero bits is refused before expiry. A voucher worth less than `already_settled` is always refused; one equal to it is refused before expiry and, after it, closes the channel without paying more.
+
+The handler pays the payee the result minus `already_settled`, and decides closing and refund as it does today. For whole-bit vouchers the rule gives the handler's present answers in every case (tested against the handler's conditions), with one exception that only makes it stricter: a signed voucher for zero on a channel that has already paid is stale. A close with no voucher at all, after expiry, stays the handler's own case.
+
+Both kinds state the same running total. A payer who signs both must count them as one total, and a payee may close with whichever voucher is worth more.

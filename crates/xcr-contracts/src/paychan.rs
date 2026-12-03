@@ -216,6 +216,11 @@ impl SubBitPayChanVoucher {
         {
             return false;
         }
+        self.verify_signature(payer_pubkey)
+    }
+
+    /// Verifies the payer's signature against `payer_pubkey`.
+    pub fn verify_signature(&self, payer_pubkey: &PublicKey) -> bool {
         let Some(sig) = Signature::from_bytes(&self.signature) else {
             return false;
         };
@@ -245,6 +250,132 @@ impl SubBitPayChanVoucher {
             cumulative_pico_xcr,
             signature,
         })
+    }
+}
+
+/// The voucher a channel is closed with: either kind the payer may have signed.
+///
+/// Both kinds state one running total of what the payer owes over the channel's whole life. A
+/// whole-bit voucher states it in bits, a sub-bit voucher in pico-XCR
+/// ([`PICO_PER_BIT`] to the bit). A payer who signs both kinds must count them as one total.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChannelCloseProof {
+    WholeBit(PayChanVoucher),
+    SubBit(SubBitPayChanVoucher),
+}
+
+/// Why a channel close is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChannelCloseError {
+    /// The voucher was signed for another channel.
+    WrongChannel,
+    /// What the channel still holds plus what it has paid does not fit in 64 bits.
+    CapacityOverflow,
+    /// A whole-bit voucher for more than the channel ever held.
+    ExceedsDeposit,
+    /// The signature is not the payer's over this voucher.
+    BadSignature,
+    /// The voucher is worth no whole bit, and the channel has not expired.
+    ZeroBeforeExpiry,
+    /// The voucher is worth no more than the channel has already paid.
+    Stale,
+}
+
+impl core::fmt::Display for ChannelCloseError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::WrongChannel => "voucher is for another PayChan",
+            Self::CapacityOverflow => "PayChan capacity overflow",
+            Self::ExceedsDeposit => "cumulative voucher exceeds channel deposit",
+            Self::BadSignature => "invalid PayChan voucher signature",
+            Self::ZeroBeforeExpiry => "0-value channel close requires expiry_unix reached",
+            Self::Stale => "stale PayChan voucher does not advance settled amount",
+        })
+    }
+}
+
+impl ChannelCloseProof {
+    /// The channel the voucher names.
+    pub const fn channel_id(&self) -> &Hash32 {
+        match self {
+            Self::WholeBit(v) => &v.channel_id,
+            Self::SubBit(v) => &v.channel_id,
+        }
+    }
+
+    /// Reads either voucher code: `xcrchan1_...` or `xcrchanp1_...`.
+    pub fn from_uri(uri: &str) -> Option<Self> {
+        let t = uri.trim();
+        if t.starts_with(SubBitPayChanVoucher::PREFIX) {
+            SubBitPayChanVoucher::from_uri(t).map(Self::SubBit)
+        } else {
+            PayChanVoucher::from_uri(t).map(Self::WholeBit)
+        }
+    }
+
+    pub fn to_uri(&self) -> String {
+        match self {
+            Self::WholeBit(v) => v.to_uri(),
+            Self::SubBit(v) => v.to_uri(),
+        }
+    }
+
+    /// The channel's new settled total, in whole bits, if it is closed with this voucher.
+    ///
+    /// - `channel_id` and `payer_pubkey` are the channel's own, as the ledger stores them. The
+    ///   voucher must name that channel and carry that key's signature over its own kind of
+    ///   digest: a signature over a whole-bit total never verifies as a sub-bit one, nor the
+    ///   reverse.
+    /// - `deposit` is what the channel still holds and `already_settled` what it has paid the
+    ///   payee so far; their sum is everything the channel ever held.
+    /// - `expired` is whether the seal that runs the close is dated at or after the channel's
+    ///   expiry.
+    ///
+    /// A whole-bit voucher for more than the channel ever held is refused, as it is today. A
+    /// sub-bit voucher is first rounded down to whole bits (`cumulative_pico_xcr / 1_000_000`;
+    /// the fraction stays with the payer) and then, if it is above what the channel ever held,
+    /// counted as exactly that: the payee is paid everything and no more.
+    ///
+    /// The result is never below `already_settled` and never above `deposit + already_settled`.
+    /// Before expiry it must be above `already_settled`; after expiry it may equal it, which
+    /// closes the channel and pays the payee nothing more. The handler pays the payee
+    /// `result - already_settled`.
+    pub fn settle_amount_bits(
+        &self,
+        channel_id: &Hash32,
+        payer_pubkey: &PublicKey,
+        deposit: Amount,
+        already_settled: Amount,
+        expired: bool,
+    ) -> Result<Amount, ChannelCloseError> {
+        if self.channel_id() != channel_id {
+            return Err(ChannelCloseError::WrongChannel);
+        }
+        let capacity = deposit
+            .checked_add(already_settled)
+            .ok_or(ChannelCloseError::CapacityOverflow)?;
+        let (claimed, signature_ok) = match self {
+            Self::WholeBit(v) => {
+                if v.cumulative_amount > capacity {
+                    return Err(ChannelCloseError::ExceedsDeposit);
+                }
+                (v.cumulative_amount, v.verify_signature(payer_pubkey))
+            }
+            Self::SubBit(v) => (
+                v.settleable_l1_amount(capacity),
+                v.verify_signature(payer_pubkey),
+            ),
+        };
+        if !signature_ok {
+            return Err(ChannelCloseError::BadSignature);
+        }
+        if claimed.is_zero() && !expired {
+            return Err(ChannelCloseError::ZeroBeforeExpiry);
+        }
+        if claimed < already_settled || (!expired && claimed == already_settled) {
+            return Err(ChannelCloseError::Stale);
+        }
+        Ok(claimed)
     }
 }
 
@@ -301,5 +432,300 @@ mod tests {
         // 5 * 0.35 bits = 1.75 bits -> L1 settles 1 whole bit cleanly:
         let final_sv = SubBitPayChanVoucher::sign_subbit_tick(&payer_seed, channel_id, prev_pico);
         assert_eq!(final_sv.settleable_l1_amount(deposit), Amount::from_bits(1));
+    }
+
+    const SEED: [u8; 32] = [0x91; 32];
+
+    fn channel() -> (Hash32, PublicKey) {
+        let (_, pk, id, _) = sign_paychan_open(
+            &SEED,
+            &Address::from_bytes([0x22; 32]),
+            Amount::from_bits(1_000),
+            Amount::from_bits(500),
+            1_900_000_000,
+            [7u8; 16],
+        );
+        (id, pk)
+    }
+
+    fn whole(id: Hash32, bits: u64) -> ChannelCloseProof {
+        ChannelCloseProof::WholeBit(PayChanVoucher::sign_tick(
+            &SEED,
+            id,
+            Amount::from_bits(bits),
+        ))
+    }
+
+    fn sub(id: Hash32, pico: u128) -> ChannelCloseProof {
+        ChannelCloseProof::SubBit(SubBitPayChanVoucher::sign_subbit_tick(&SEED, id, pico))
+    }
+
+    fn bits(n: u64) -> Amount {
+        Amount::from_bits(n)
+    }
+
+    #[test]
+    fn close_accepts_either_voucher_kind() {
+        let (id, pk) = channel();
+        let dep = bits(1_000);
+        let none = Amount::ZERO;
+        assert_eq!(
+            whole(id, 400).settle_amount_bits(&id, &pk, dep, none, false),
+            Ok(bits(400))
+        );
+        assert_eq!(
+            whole(id, 1_000).settle_amount_bits(&id, &pk, dep, none, false),
+            Ok(bits(1_000))
+        );
+        // 400.999999 bits settle as 400: the fraction is never paid.
+        assert_eq!(
+            sub(id, 400_999_999).settle_amount_bits(&id, &pk, dep, none, false),
+            Ok(bits(400))
+        );
+        assert_eq!(
+            sub(id, 401_000_000).settle_amount_bits(&id, &pk, dep, none, false),
+            Ok(bits(401))
+        );
+        // Either code parses to its own kind.
+        for proof in [whole(id, 400), sub(id, 400_999_999)] {
+            assert_eq!(ChannelCloseProof::from_uri(&proof.to_uri()), Some(proof));
+        }
+        assert!(ChannelCloseProof::from_uri("xcrchan2_00").is_none());
+        assert!(ChannelCloseProof::from_uri("xcrchanp1_").is_none());
+    }
+
+    #[test]
+    fn sub_bit_close_is_clamped_to_what_the_channel_ever_held() {
+        let (id, pk) = channel();
+        // Exactly the deposit, one pico over, far over, and the largest value there is.
+        for pico in [
+            1_000_000_000u128,
+            1_000_000_001,
+            5_000_000_000,
+            u128::from(u64::MAX) * PICO_PER_BIT + 1,
+            u128::MAX,
+        ] {
+            assert_eq!(
+                sub(id, pico).settle_amount_bits(&id, &pk, bits(1_000), Amount::ZERO, false),
+                Ok(bits(1_000)),
+                "{pico}"
+            );
+        }
+        // After a part-settlement of 300 the channel holds 700; the limit is still 1_000.
+        assert_eq!(
+            sub(id, u128::MAX).settle_amount_bits(&id, &pk, bits(700), bits(300), false),
+            Ok(bits(1_000))
+        );
+        // A whole-bit voucher over the limit is refused, as today.
+        assert_eq!(
+            whole(id, 1_001).settle_amount_bits(&id, &pk, bits(1_000), Amount::ZERO, false),
+            Err(ChannelCloseError::ExceedsDeposit)
+        );
+        assert_eq!(
+            whole(id, 1_001).settle_amount_bits(&id, &pk, bits(700), bits(300), true),
+            Err(ChannelCloseError::ExceedsDeposit)
+        );
+        // Sums that do not fit are refused, not wrapped.
+        assert_eq!(
+            sub(id, 5).settle_amount_bits(&id, &pk, bits(u64::MAX), bits(1), true),
+            Err(ChannelCloseError::CapacityOverflow)
+        );
+        assert_eq!(
+            whole(id, 5).settle_amount_bits(&id, &pk, bits(u64::MAX), bits(1), true),
+            Err(ChannelCloseError::CapacityOverflow)
+        );
+        assert_eq!(
+            sub(id, u128::MAX).settle_amount_bits(&id, &pk, bits(u64::MAX), Amount::ZERO, false),
+            Ok(bits(u64::MAX))
+        );
+    }
+
+    #[test]
+    fn close_never_goes_back_and_needs_expiry_to_pay_nothing() {
+        let (id, pk) = channel();
+        let (dep, settled) = (bits(700), bits(300));
+        for (proof, label) in [
+            (whole(id, 299), "whole below"),
+            (sub(id, 299_999_999), "sub below"),
+        ] {
+            for expired in [false, true] {
+                assert_eq!(
+                    proof.settle_amount_bits(&id, &pk, dep, settled, expired),
+                    Err(ChannelCloseError::Stale),
+                    "{label}"
+                );
+            }
+        }
+        // Dust on a channel that has already paid: refused before and after expiry.
+        assert_eq!(
+            sub(id, 1).settle_amount_bits(&id, &pk, dep, settled, false),
+            Err(ChannelCloseError::ZeroBeforeExpiry)
+        );
+        assert_eq!(
+            sub(id, 1).settle_amount_bits(&id, &pk, dep, settled, true),
+            Err(ChannelCloseError::Stale)
+        );
+        // Equal to what is already paid: nothing to do before expiry, closes after it.
+        for proof in [whole(id, 300), sub(id, 300_000_000), sub(id, 300_999_999)] {
+            assert_eq!(
+                proof.settle_amount_bits(&id, &pk, dep, settled, false),
+                Err(ChannelCloseError::Stale)
+            );
+            assert_eq!(
+                proof.settle_amount_bits(&id, &pk, dep, settled, true),
+                Ok(bits(300))
+            );
+        }
+        // One bit more is always progress.
+        assert_eq!(
+            sub(id, 301_000_000).settle_amount_bits(&id, &pk, dep, settled, false),
+            Ok(bits(301))
+        );
+        // A voucher worth no whole bit closes nothing before expiry, even on a fresh channel,
+        // and closes it for nothing after.
+        for proof in [whole(id, 0), sub(id, 0), sub(id, 999_999)] {
+            assert_eq!(
+                proof.settle_amount_bits(&id, &pk, bits(1_000), Amount::ZERO, false),
+                Err(ChannelCloseError::ZeroBeforeExpiry)
+            );
+            assert_eq!(
+                proof.settle_amount_bits(&id, &pk, bits(1_000), Amount::ZERO, true),
+                Ok(Amount::ZERO)
+            );
+        }
+        assert!(
+            ChannelCloseError::Stale
+                .to_string()
+                .contains("does not advance")
+        );
+    }
+
+    #[test]
+    fn close_refuses_vouchers_of_the_wrong_channel_key_or_kind() {
+        let (id, pk) = channel();
+        let dep = bits(u64::MAX);
+        let none = Amount::ZERO;
+        let other_id = Hash32::from_bytes([0x77; 32]);
+        let other_pk = crate::keys::pocket_keypair(&[0x92; 32]).public_key();
+        for proof in [whole(id, 5), sub(id, 5_000_000)] {
+            assert_eq!(
+                proof.settle_amount_bits(&other_id, &pk, dep, none, false),
+                Err(ChannelCloseError::WrongChannel)
+            );
+            assert_eq!(
+                proof.settle_amount_bits(&id, &other_pk, dep, none, false),
+                Err(ChannelCloseError::BadSignature)
+            );
+        }
+        // A voucher signed for another channel, relabelled with this channel's id.
+        let ChannelCloseProof::SubBit(mut moved) = sub(other_id, 5_000_000) else {
+            unreachable!()
+        };
+        moved.channel_id = id;
+        assert_eq!(
+            ChannelCloseProof::SubBit(moved).settle_amount_bits(&id, &pk, dep, none, false),
+            Err(ChannelCloseError::BadSignature)
+        );
+        // Signed by someone who is not the payer.
+        let forged = SubBitPayChanVoucher::sign_subbit_tick(&[0x92; 32], id, 5_000_000);
+        assert_eq!(
+            ChannelCloseProof::SubBit(forged).settle_amount_bits(&id, &pk, dep, none, false),
+            Err(ChannelCloseError::BadSignature)
+        );
+
+        // The payer signed 5 bits as a sub-bit total (5_000_000 pico). Presented as a whole-bit
+        // voucher the same number would be 5 XCR, a million times more. It must not verify.
+        let sv = SubBitPayChanVoucher::sign_subbit_tick(&SEED, id, 5_000_000);
+        let as_whole = ChannelCloseProof::WholeBit(PayChanVoucher {
+            channel_id: id,
+            cumulative_amount: bits(5_000_000),
+            signature_65: sv.signature.clone(),
+        });
+        assert_eq!(
+            as_whole.settle_amount_bits(&id, &pk, dep, none, false),
+            Err(ChannelCloseError::BadSignature)
+        );
+        // And a whole-bit signature is not a sub-bit one for the same number.
+        let wv = PayChanVoucher::sign_tick(&SEED, id, bits(5_000_000));
+        let as_sub = ChannelCloseProof::SubBit(SubBitPayChanVoucher {
+            channel_id: id,
+            cumulative_pico_xcr: 5_000_000,
+            signature: wv.signature_65.clone(),
+        });
+        assert_eq!(
+            as_sub.settle_amount_bits(&id, &pk, dep, none, false),
+            Err(ChannelCloseError::BadSignature)
+        );
+        // The two digests differ for every equal number, including the ones that fit both.
+        for n in [0u64, 1, 5_000_000, u64::MAX] {
+            assert_ne!(
+                paychan_tick_digest(&id, bits(n)),
+                paychan_subbit_tick_digest(&id, u128::from(n))
+            );
+        }
+        // A raised amount under an honest signature.
+        let ChannelCloseProof::SubBit(mut raised) = sub(id, 5_000_000) else {
+            unreachable!()
+        };
+        raised.cumulative_pico_xcr = 6_000_000;
+        assert_eq!(
+            ChannelCloseProof::SubBit(raised).settle_amount_bits(&id, &pk, dep, none, false),
+            Err(ChannelCloseError::BadSignature)
+        );
+        // An empty or garbage signature.
+        for signature in [Vec::new(), vec![0u8; 65], vec![0xff; 7_000]] {
+            let v = SubBitPayChanVoucher {
+                channel_id: id,
+                cumulative_pico_xcr: 5_000_000,
+                signature,
+            };
+            assert_eq!(
+                ChannelCloseProof::SubBit(v).settle_amount_bits(&id, &pk, dep, none, false),
+                Err(ChannelCloseError::BadSignature)
+            );
+        }
+    }
+
+    #[test]
+    fn whole_bit_rule_matches_what_the_close_handler_does_today() {
+        // The handler's own conditions, written out, against the rule for a spread of states.
+        let (id, pk) = channel();
+        for deposit in [0u64, 1, 700, 1_000] {
+            for settled in [0u64, 1, 300] {
+                for cumulative in [0u64, 1, 299, 300, 301, 1_000, 1_001, 1_300, 1_301] {
+                    for expired in [false, true] {
+                        let capacity = deposit + settled;
+                        let today = if cumulative > capacity {
+                            Err(ChannelCloseError::ExceedsDeposit)
+                        } else if cumulative == 0 {
+                            if expired {
+                                Ok(settled.max(cumulative))
+                            } else {
+                                Err(ChannelCloseError::ZeroBeforeExpiry)
+                            }
+                        } else if cumulative < settled || (!expired && cumulative == settled) {
+                            Err(ChannelCloseError::Stale)
+                        } else {
+                            Ok(cumulative)
+                        };
+                        let rule = whole(id, cumulative).settle_amount_bits(
+                            &id,
+                            &pk,
+                            bits(deposit),
+                            bits(settled),
+                            expired,
+                        );
+                        // The one difference: today a close with no voucher after expiry
+                        // leaves the settled total where it is; a signed zero voucher on a
+                        // channel that has already paid is stale.
+                        if cumulative == 0 && expired && settled > 0 {
+                            assert_eq!(rule, Err(ChannelCloseError::Stale));
+                        } else {
+                            assert_eq!(rule, today.map(bits), "{deposit} {settled} {cumulative}");
+                        }
+                    }
+                }
+            }
+        }
     }
 }

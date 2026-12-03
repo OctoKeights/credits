@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! `xcr-cli` commands for proof of reserves, payment receipts with travel-rule details, and
 //! private refunds. They read their own options, so `main` only hands them the arguments.
 //!

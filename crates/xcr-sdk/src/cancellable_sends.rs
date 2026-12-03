@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Cancellable sends.**
 //!
 //! A sender may put a short cancel window (10 minutes to 24 hours on public networks) on a

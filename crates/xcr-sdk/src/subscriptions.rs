@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Pull-Free Recurring Subscriptions & Scoped Allowances** (`XCRSUBS1` AEAD-Encrypted Store).
 //!
 //! Solves recurring SaaS, creator, and utility billing without credit-card pull-authority or

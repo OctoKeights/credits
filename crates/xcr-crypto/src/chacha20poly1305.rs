@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! ChaCha20-Poly1305 authenticated encryption (RFC 8439), in safe Rust.
 //!
 //! Used by the P2P session cipher. With 256-bit keys it keeps 128-bit security against a

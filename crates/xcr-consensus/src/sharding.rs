@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Stage-2 **Horizontal Address-Prefix Quorum Sharding (`ShardedFastPathCluster`)**.
 //!
 //! Because single-owner `FastTransfer` payments only mutate the sender's `Spending Pocket`

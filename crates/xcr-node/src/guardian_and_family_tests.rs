@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Tests of `guardian_and_family`: guardian key registration and Family Pockets on one node and
 //! on a peer that applies the same requests relayed by gossip.
 

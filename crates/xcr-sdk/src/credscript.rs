@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **`CredScript` — Bounded Deterministic Smart Vault Predicates (`MAST` / Pay-to-Script-Hash)**.
 //!
 //! A script's result is known before it is sent, and it settles in one round trip:

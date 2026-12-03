@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Information-Theoretic **`K-of-N` Shamir Secret Sharing** (`GF(256)`) for Sovereign Guardian Backup.
 //!
 //! Splits any 32-byte master seed into `N` (`2..=16`) checksummed Guardian Shares such that:

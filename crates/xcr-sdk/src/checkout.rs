@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **What a shop or a friend hands a wallet**: covered-fee requests, pay buttons and
 //! local-currency invoices, plus the small plain-HTTP client wallets use to fetch and post them.
 //!

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Post-quantum signed **Multi-Platform Node Release Manifest (`XCR_NODE_RELEASE_V1`)**,
 //! **`32 KiB` Binary Merkle Chunker** for BitTorrent-style P2P swarm distribution across
 //! `100,000+` nodes, and **Deterministic Canary Rollout Wave Scheduling**.

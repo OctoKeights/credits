@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! The quantum-safe pool across a real P2P mesh of separate OS processes: transactions
 //! submitted to one peer are gossiped to the others, every peer refuses a double spend, all
 //! peers agree on the state root, and a peer that joins later catches up on the pool (and on

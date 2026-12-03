@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Checksummed **24-Word Paper Backup & Recovery Codec** (`256-bit` Seed + `8-bit` SHA-256 Checksum).
 //!
 //! Encodes any 32-byte `XCRSEED1` wallet master seed bijectively into **24 human-readable lowercase

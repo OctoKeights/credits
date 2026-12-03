@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Elliptic-Curve **Homomorphic Pedersen Commitments**, **64-Bit Borromean/AOS Zero-Knowledge
 //! Range Proofs**, and **Confidential Transfer Balance Conservation Proofs** over Curve25519.
 //!

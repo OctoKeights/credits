@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Cancellable sends** held by the ledger (`xcr_sdk::cancellable_sends`).
 //!
 //! A pending send has left the sender's Pocket and is not yet the recipient's: it is counted

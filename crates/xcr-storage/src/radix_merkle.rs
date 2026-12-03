@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Canonical 256-Bit **Compressed Binary Radix Merkle Tree** (`RadixMerkleSet`).
 //!
 //! Replaces component-wise `u64::wrapping_add` multiset hashing (`AdHash`, which is vulnerable to

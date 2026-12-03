@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Wallet safety, shared by Credits Desktop and Credits Mobile: look-alike address protection,
 //! and envelopes with alerts. (The duress PIN is in [`crate::duress_pin`].)
 //!

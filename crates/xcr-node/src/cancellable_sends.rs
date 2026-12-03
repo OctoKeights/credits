@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Cancellable sends** on the node (`xcr_sdk::cancellable_sends` has the wallet side).
 //!
 //! A sender may put a cancel window on a payment. The node:

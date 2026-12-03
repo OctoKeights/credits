@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Tokens** (`xcrtoken1_`): fixed-supply tokens anyone can issue.
 //!
 //! Enables event tickets, loyalty points, compute vouchers, and community co-op shares directly

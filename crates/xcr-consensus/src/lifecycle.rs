@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Stage-5 **Verifiable Fair-Launch Genesis Ceremony (`VerifiableGenesisBeacon`)** and
 //! **Autonomous Multi-Epoch Lifecycle Coordinator (`EpochLifecycleEngine`)**.
 //!

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Sovereign Dormant Account Cold-Archival & `<1 KB` Stateless Revival** (`archival`).
 //!
 //! Keeps validator hot RAM flat on consumer laptops over decades without ever confiscating,

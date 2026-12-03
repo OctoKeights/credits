@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Salted Memory-Hard **Passphrase Keystore (`XCRENC03` / legacy `XCRENC01`)** & **Zeroize-on-Drop Master Seed**.
 //!
 //! Protects local wallet files at rest against disk theft, malware, and cloud-folder sync leaks:

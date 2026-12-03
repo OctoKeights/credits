@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! End to end on a real daemon process: shield into the quantum-safe pool, send privately,
 //! refuse a double spend, unshield, audit with viewing keys, restart (WAL replay) and keep
 //! spending.

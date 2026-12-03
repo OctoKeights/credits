@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! End-to-end STARK tests: honest proofs verify; false statements, tampered proofs and
 //! mismatched statements are refused.
 

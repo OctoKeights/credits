@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Post-Lattice Pure-Hash Stateless Signature Escape Hatch (`ForsStateless`) & Decoupled Key Rotation**
 //! (`docs/LONG_TERM_SUSTAINABILITY.md` #4).
 //!

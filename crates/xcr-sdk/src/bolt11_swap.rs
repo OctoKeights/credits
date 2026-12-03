@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Client-Side Lightning `BOLT-11` (`lnbc...`) & Bitcoin `P2WSH` ↔ `XCR` Atomic Swap Toolkit**.
 //!
 //! Operates **100% at the wallet/client edge** (`0` validator RAM growth, `0` external block

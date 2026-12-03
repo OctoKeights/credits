@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **On-chain `@name.xcr` handles.**
 //!
 //! Resolves human-readable `@alice.xcr` handles directly from Merkle-authenticated Layer-1 state

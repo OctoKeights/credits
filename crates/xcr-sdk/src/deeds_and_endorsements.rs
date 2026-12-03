@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Deeds and endorsements.**
 //!
 //! 1. **`Deed`:** a unique, one-of-a-kind bearer item (an event seat, a warranty, a licence, a

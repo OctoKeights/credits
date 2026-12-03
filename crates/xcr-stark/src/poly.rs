@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Polynomials over power-of-two domains: number-theoretic transforms, coset evaluation and
 //! interpolation. Twiddles are base-field roots of unity; the transforms are linear over `Fp`,
 //! so they work unchanged on extension-field vectors.

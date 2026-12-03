@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! End-to-end shielded pool: wallets send encrypted notes, spend them with a STARK, and audit
 //! with viewing keys.
 

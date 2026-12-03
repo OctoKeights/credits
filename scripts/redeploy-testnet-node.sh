@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# SPDX-License-Identifier: Apache-2.0
+
 # Updates a public testnet validator and restarts it the way it runs now.
 #
 # Run on the server, as the user that owns the node:

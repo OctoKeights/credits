@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! The deposit filter from a wallet: an account's own opt-in limits on what it accepts, to
 //! refuse dust. It sets a minimum deposit and, optionally, a list of senders it always accepts
 //! (or the only senders it accepts). Nobody else can set, change or lift it.

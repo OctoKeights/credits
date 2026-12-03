@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Strict recipient parsing for wallet sends.
 //!
 //! `xcr_cli::resolve_recipient_destination` never rejects anything. When it can't recognise a

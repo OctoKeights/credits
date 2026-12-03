@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **On-Chain Safety Vaults** (`VaultState` + WOTS+ Guardian emergency cancel) and
 //! **Protocol-Native Multi-Recipient Heartbeat Legacy Splits** (`LegacySplitPolicy` with
 //! stealth-blinded destinations and fixed-size `512`-byte quantum-encrypted personal notes).

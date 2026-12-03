@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! The RPO permutation as STARK constraints, and a first statement built from it: knowledge of a
 //! secret RPO hash chain (stage 3; the pool's Merkle-path circuit in stage 4 extends this).
 //!

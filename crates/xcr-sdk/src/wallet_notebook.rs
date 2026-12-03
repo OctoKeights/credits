@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Wallet notebook** (`XCRNOTE1`): contacts, the addresses this wallet has paid, envelopes,
 //! spending and alert settings. It stays on the device, sealed with a key from the wallet's seed,
 //! so nothing in it can be read without unlocking the wallet.

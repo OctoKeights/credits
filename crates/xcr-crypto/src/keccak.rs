@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **FIPS 202 SHA-3 and SHAKE** (Keccak-f[1600] sponge) in pure safe Rust.
 //!
 //! Provides the fixed-output hashes `SHA3-224`, `SHA3-256`, `SHA3-384`, `SHA3-512` and the

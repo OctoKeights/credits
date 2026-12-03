@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Long codes in short pieces.**
 //!
 //! Quantum-safe signatures are about 5.4 KB, so a signed payment is far too long for one QR code

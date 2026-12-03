@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Wire format of the offline allowance messages (`docs/OFFLINE.md`).
 //!
 //! Request tags 130-133, response tag 80. A node without them refuses the bytes as a malformed

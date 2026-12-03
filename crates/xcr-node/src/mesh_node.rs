@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **True Distributed Multi-Peer P2P Node Engine (`xcr-node peer`)**.
 //!
 //! Each `MeshPeerConfig` instance holds **only its own persistent node identity** (`node_identity.bin`)

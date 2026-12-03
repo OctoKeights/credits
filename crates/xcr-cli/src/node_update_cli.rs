@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! CLI helpers for post-quantum `XCR_NODE_RELEASE_V1` signing, P2P Merkle-swarm chunk seeding,
 //! and live `GetNodeUpdateStatus` inspection (`node-release-sign`, `node-release-seed`,
 //! `node-update-status`).

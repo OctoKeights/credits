@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! End-to-end Credits 4.0 integration suite across real multi-process P2P mesh peers:
 //! 1. Zero-server 160-byte Bitcoin header Genesis PoW proof & pre-2027 Mainnet standby enforcement.
 //! 2. On-chain Safety Vault deposits, queued withdrawals, and zero-fee WOTS+ Guardian emergency cancel.

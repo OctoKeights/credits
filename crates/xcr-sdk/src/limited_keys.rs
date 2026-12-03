@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Limited keys (`xcrlimitkey1_`) and covered fees.**
 //!
 //! 1. **Limited keys:** give an app, a script or an agent its own signing key (`session_pubkey`)

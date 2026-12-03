@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Cryptographically Signed **Desktop Auto-Update Manifest (`XCR_UPDATE_V1`)**.
 //!
 //! Protects self-custody desktop users against server, CDN, or repository compromise:

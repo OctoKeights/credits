@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Zero-Dependency **ISO/IEC 18004 QR Code Encoder** (`Versions 1..=40`, Byte Mode, ECC Level `L`).
 //!
 //! Renders standards-compliant scannable QR codes (up to `2,953` bytes, enough for a full

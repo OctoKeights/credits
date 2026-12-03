@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Multi-Process End-to-End Integration Test:
 //! Spawns a real OS child daemon process (`xcr-node daemon`), executes `xcr-cli` UDP
 //! operations (including a 672-byte 64-bit Logarithmic Bulletproof `FastTransfer`), shuts down

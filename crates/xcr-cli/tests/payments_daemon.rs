@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! The apps' payment features end to end on a real daemon process: limited keys, covered fees,
 //! pre-signed transfers on payment lanes and local-currency invoices. Each test drives the same
 //! `xcr_cli::payments` code Credits Desktop and Credits Mobile call.

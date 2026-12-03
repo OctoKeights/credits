@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Twisted Edwards Curve25519 (`-x^2 + y^2 = 1 + d*x^2*y^2 mod 2^255-19`) group operations
 //! and prime-order `Scalar` arithmetic modulo `l = 2^252 + 27742317777372353535851937790883648493`.
 //!

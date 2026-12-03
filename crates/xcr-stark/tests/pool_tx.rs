@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Pool transactions: deposit, transfer and withdrawal round-trip through their encoding,
 //! verify, and are bound to every public field.
 

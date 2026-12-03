@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Phase-2 **Over-Collateralized Reserve Vaults** & **Decentralized Global Cost-of-Living
 //! Basket Integer PID Controller** (`Option C` Phased Monetary Evolution).
 //!

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **FIPS 203 ML-KEM** (Module-Lattice-Based Key-Encapsulation Mechanism), from scratch in safe
 //! Rust with no dependencies (`docs/QUANTUM_READINESS.md` item 8).
 //!

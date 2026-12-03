@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Deeds and endorsements from a wallet seed, shared by the command line, Credits Desktop and
 //! Credits Mobile.
 //!

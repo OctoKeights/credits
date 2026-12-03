@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! The proof object and its byte encoding.
 
 use xcr_types::Hash32;

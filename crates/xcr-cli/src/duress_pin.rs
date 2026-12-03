@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Duress PIN, file side, shared by Credits Desktop and Credits Mobile (`xcr_sdk::duress`).
 //!
 //! [`unlock_and_pair`] opens a wallet file and turns an older one-slot file into the two-slot

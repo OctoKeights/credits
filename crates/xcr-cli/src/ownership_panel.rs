@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! The deeds, endorsements and deposit filter panels' commands, shared by Credits Desktop and
 //! Credits Mobile. Each app keeps an [`OwnershipSnapshot`] in its UI state, runs commands on its
 //! worker thread with [`run`], and applies the returned [`OwnershipUpdate`].

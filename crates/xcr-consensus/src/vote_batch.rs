@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Adaptive batched validator votes and quorum certificates** (`docs/QUANTUM_READINESS.md` D6,
 //! §6.3, §3.3).
 //!

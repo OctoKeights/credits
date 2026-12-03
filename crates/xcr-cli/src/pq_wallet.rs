@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Quantum-safe shielded pool wallet** (`docs/QUANTUM_READINESS.md` item 14, stage 5): shield,
 //! send privately, unshield, and audit with viewing keys.
 //!

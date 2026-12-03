@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! FRI folding shared by prover and verifier.
 //!
 //! A layer of size `S` folded by arity `F` is grouped into `S / F` cosets: coset (leaf) `j`

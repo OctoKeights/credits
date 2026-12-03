@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Ledger state for guardian key registrations and Family Pockets (WAL tags 32-34).
 //!
 //! - [`StoredGuardianKey`] (tag 32): an account's registered vault guardian key. Part of the

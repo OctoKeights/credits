@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Binary Client <-> Daemon RPC Codec over `UdpQuicEndpoint` (`XQ01` + `XCR1` framing).
 
 use std::io;

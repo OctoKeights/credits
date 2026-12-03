@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Look-alike address protection**: is this a recipient the wallet knows, a new one, or one
 //! made to look like one it knows?
 //!

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Pre-signed transfers, restricted keys and pay buttons.**
 //!
 //! 1. **`PresignedTransfer` (`xcrpresigned1_`):** signed offline (for example by QR on an

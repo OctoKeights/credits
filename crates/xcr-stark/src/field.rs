@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! The Goldilocks prime field `p = 2^64 - 2^32 + 1` and its cubic extension `Fp[x] / (x^3 - 7)`.
 //!
 //! The base field holds the execution trace. Verifier challenges (constraint mixing, the

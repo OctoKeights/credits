@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Free daily transfers.**
 //!
 //! Every funded `Spending Pocket` (holding at least `1.000000 XCR`, with nothing locked up) gets

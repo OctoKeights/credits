@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Held payments, drops and burn receipts.**
 //!
 //! 1. **`HeldPayment`:** holds `XCR` on-chain for a `recipient_address` that may not be

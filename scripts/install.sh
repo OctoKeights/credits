@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# SPDX-License-Identifier: Apache-2.0
+
 # Credits (∀ / XCR) — Zero-Dependency SHA-256 Verified Binary Installer (Linux & macOS)
 # Usage: curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.sh | sh
 set -eu

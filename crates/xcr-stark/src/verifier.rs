@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! The STARK verifier.
 
 use crate::field::{FieldElement, Fp, Fp3, batch_inverse};

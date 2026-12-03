@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Cross-chain atomic swaps and P2P fiat escrow: the wallet-side logic every app shares.
 //!
 //! The desktop and mobile apps only draw these; everything that touches keys, files or the

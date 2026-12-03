@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Two-slot wallet file (`XCRENC02`)** behind the duress PIN.
 //!
 //! Every wallet file the apps save holds two sealed slots. One holds the wallet. The other holds

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! End to end against a real node daemon (a child OS process): the wallet quotes from the
 //! live order book with `xcr_sdk`, signs exactly those limits, and the node settles them.
 //!

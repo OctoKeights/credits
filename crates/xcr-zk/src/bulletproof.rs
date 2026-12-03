@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Logarithmic Inner-Product Bulletproofs (`BulletproofRange64`)** over Curve25519
 //! (Bünz, Bootle, Boneh, Poelstra, Wuille, Maxwell — IEEE S&P 2018).
 //!

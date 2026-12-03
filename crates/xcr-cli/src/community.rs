@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Group pledges, polls, burn receipts and held payments for wallets that keep the seed in
 //! memory: Credits Desktop and Credits Mobile.
 //!

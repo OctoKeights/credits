@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 # Credits (∀ / XCR) — Zero-Dependency SHA-256 Verified Binary Installer (Windows x86_64)
 # Usage: irm https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.ps1 | iex
 $ErrorActionPreference = "Stop"

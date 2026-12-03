@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **FIPS 204 ML-DSA** (Module-Lattice-Based Digital Signature Algorithm) in pure safe Rust.
 //!
 //! Implements key generation, signing and verification for all three standard parameter

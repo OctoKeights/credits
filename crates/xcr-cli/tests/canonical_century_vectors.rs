@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Canonical Century Re-Implementation Vectors (`docs/FORMAL_SPECIFICATION.md` §7).
 //!
 //! Pins deterministic byte-for-byte golden test vectors across every foundational consensus,

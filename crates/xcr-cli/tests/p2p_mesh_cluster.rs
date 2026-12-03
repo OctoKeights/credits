@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Stage-1 **True 4-Process Distributed P2P Mesh & Late-Joiner Catch-Up Integration Test**.
 //!
 //! Spawns **4 completely independent OS processes** (`Peer 1`, `Peer 2`, `Peer 3`, and late-joining

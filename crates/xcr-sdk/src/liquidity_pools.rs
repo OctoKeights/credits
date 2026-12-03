@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Liquidity pools and best-price swaps.**
 //!
 //! Constant-product (`x * y = k`) pools give `XCR <-> token` liquidity at any hour, with a `0.30%`

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Guardian keys: registering a fresh one** (`docs/QUANTUM_READINESS.md` item 12).
 //!
 //! A vault guardian key is a hash-based WOTS+/Merkle key with 1,024 one-time signatures. Each

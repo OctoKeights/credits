@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Cancellable sends end to end on a real daemon process (a local devnet, whose cancel windows
 //! may be a few seconds long): a cancel inside the window, a cancel refused after it and the
 //! send settling to the recipient, cancels racing settlement across the deadline, and a daemon

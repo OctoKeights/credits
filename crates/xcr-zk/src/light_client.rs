@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Stage-2 **Authenticated Merkle State Tree** & **Succinct Epoch Light-Client Proofs**
 //! (`< 1 KB` per account inclusion proof, `164 B` per epoch header -> `< 10 MB` mobile sync).
 //!

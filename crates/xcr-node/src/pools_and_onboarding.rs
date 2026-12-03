@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Pool, price and onboarding contracts:
 //! 1. **Liquidity pools** (`x * y = k`) and **best-price swaps** across pools and the order book
 //! 2. **Reference prices** (trimmed median of reports) and **local-currency invoices**

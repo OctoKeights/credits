@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Pre-Authorized "Up-To-Max" Digital Checks** (`xcrcheck1_`).
 //!
 //! Solves hotel check-ins, EV charging, gas pumps, and B2B invoice pre-authorizations without

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Earn-only mining for wallets that don't run a node** (Credits Mobile).
 //!
 //! A phone can't vote on payments, so it mines earn-only work

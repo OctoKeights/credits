@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Live Cross-Ocean Adversarial Attack Audit (`attack-audit`) and Multi-Core
 //! Zero-Spawn Server-Ceiling Throughput Benchmark (`bench`) for `xcr-cli`.
 

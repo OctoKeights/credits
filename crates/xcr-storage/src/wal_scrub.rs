@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Self-Healing `GF(256)` RAID-6 (`P + Q`) WAL Bit-Rot Parity Scrub** (`wal_scrub`,
 //! `docs/LONG_TERM_SUSTAINABILITY.md` #22).
 //!

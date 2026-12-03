@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Crash-safe on-disk [`OneTimeLeafStore`] for hash-based WOTS+/Merkle guardian keys.
 //!
 //! A [`SignatureScheme::WotsPlusMerkle`](xcr_crypto::SignatureScheme::WotsPlusMerkle) key holds

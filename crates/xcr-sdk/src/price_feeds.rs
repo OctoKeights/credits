@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Reference prices and local-currency invoices.**
 //!
 //! Reference prices (`USD/XCR`, `BTC/USD`, `EUR/XCR`, `CPI-BASKET`) are the trimmed median of

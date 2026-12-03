@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Wallet-side logic for limited keys, covered fees, pre-signed transfers, pay buttons and
 //! local-currency invoices, shared by Credits Desktop and Credits Mobile.
 //!

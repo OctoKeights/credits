@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Standardized **`xcr:` Payment Request URIs** & **`xcr://claim#` Bearer Cash Voucher URIs**.
 //!
 //! Enables instant interoperable QR code scanning and deep-linking across mobile/browser wallets,

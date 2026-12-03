@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Wallet-side logic for Family Pockets, shared by Credits Desktop and Credits Mobile
 //! (`xcr_sdk::family_pockets` explains the design).
 //!

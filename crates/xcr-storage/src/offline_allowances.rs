@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Offline allowances in the ledger (`docs/OFFLINE.md`): money an account locked so that only
 //! payments its owner signed offline can spend it, and the payments handed in against it.
 //!

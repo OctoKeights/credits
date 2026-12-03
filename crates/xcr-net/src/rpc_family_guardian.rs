@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Wire format of the Family Pockets and guardian key messages (`NodeRpcRequest` tags 120-123,
 //! `NodeRpcResponse` tags 75-76). Kept apart from `rpc.rs` so the codec for these features is
 //! in one place; `rpc.rs` only dispatches here.

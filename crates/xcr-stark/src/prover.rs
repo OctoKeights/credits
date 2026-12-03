@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! The STARK prover.
 
 use xcr_crypto::domain_hash;

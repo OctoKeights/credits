@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Hybrid Schnorr25519 + ML-DSA-65 account signatures** (`docs/QUANTUM_READINESS.md` D2, D4, §6.1).
 //!
 //! - **Both halves required (D2):** a [`crate::Signature::Hybrid`] is valid only if the

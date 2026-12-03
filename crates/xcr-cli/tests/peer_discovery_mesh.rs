@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Finding peers without depending on any one server, against real node processes.**
 //!
 //! Three nodes start, two of them knowing only the first. They find each other through the

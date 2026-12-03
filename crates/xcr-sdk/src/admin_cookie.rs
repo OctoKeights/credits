@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Per-node 256-bit loopback operator authentication cookie (`<data_dir>/admin.cookie`).
 //!
 //! Protects local daemon lifecycle and genesis/release-seeding RPCs (`ShutdownDaemon`,

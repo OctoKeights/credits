@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! k-of-n hybrid multisig accounts (`docs/QUANTUM_READINESS.md` item 10, replacing FROST).
 
 use xcr_crypto::{

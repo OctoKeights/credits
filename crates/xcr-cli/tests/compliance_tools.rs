@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! `prove-address` and `tax-export` work from a wallet file alone, with no node.
 
 use std::path::PathBuf;

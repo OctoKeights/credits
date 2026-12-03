@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! The apps' "Together" features end to end on a real daemon process: group pledges (paid out
 //! and refunded), advisory polls, burn receipts anyone can check, and held payments (claimed by
 //! an address that wasn't registered, and taken back after expiry). Money moves in every one.

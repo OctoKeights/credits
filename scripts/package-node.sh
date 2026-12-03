@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# SPDX-License-Identifier: Apache-2.0
+
 # Packages a built xcr-node as the node-only download that validators install:
 #   xcr-node-linux-<arch>.tar.gz          xcr-node, LICENSE
 #   xcr-node-linux-<arch>.tar.gz.sha256   "<sha256>  xcr-node-linux-<arch>.tar.gz"

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Checks `xcr-crypto`'s from-scratch ML-DSA (FIPS 204) against the official NIST ACVP test
 //! vectors (`tests/vectors/fips204/`, see its README for provenance), for all three parameter
 //! sets:

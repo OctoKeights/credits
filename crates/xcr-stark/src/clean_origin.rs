@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Post-Quantum STARK Clean-Origin Proof (`CleanOriginProof`)** — 100% hash/STARK zero-knowledge
 //! Privacy Pool Proof of Innocence over Goldilocks + RPO-256 + SHA-256 FRI (zero elliptic curves).
 //!

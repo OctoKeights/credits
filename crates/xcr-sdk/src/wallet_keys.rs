@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! How a wallet's keys are derived from its 32-byte master seed. This is the only place the
 //! derivation tags appear; every wallet, signer and contract calls these functions.
 

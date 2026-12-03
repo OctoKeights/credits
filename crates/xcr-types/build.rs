@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Compile-time artifact version resolver (`<major>.<minor>.<build>.<short_sha>`, e.g. `0.4.113.fe2b71f`).
 //!
 //! Reads the sequential `BUILD_NUMBER` from the workspace root and resolves the 7-character

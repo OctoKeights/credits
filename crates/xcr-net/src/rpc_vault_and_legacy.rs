@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Wire format for **On-Chain Safety Vaults (`VaultState` + WOTS+ Guardian Cancel)**,
 //! **Protocol-Native Multi-Recipient Heartbeat Legacy Splits (`LegacySplitPolicy`)**,
 //! **160-Byte Trustless Bitcoin Header Genesis Proof**, and **Stateless Anti-Amplification

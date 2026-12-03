@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Streaming Unidirectional Micropayment Channels** (`PayChan` / `xcrchan1_`).
 //!
 //! Enables `20,000+` off-chain micro-payments per second (`~45 µs` verification, `0` fees per tick,

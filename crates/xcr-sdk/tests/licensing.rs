@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Verifies workspace licensing invariants for `Apache-2.0` + `TRADEMARK.md`.
 //!
 //! Every `cargo test` checks from the live Cargo dependency graph and root policy files that:

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Finding and replacing keys made by earlier builds, whose seeds came from the clock
 //! (`docs/QUANTUM_READINESS.md` §3.4). Everything here works offline.
 

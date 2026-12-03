@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! The on-device Safety Vault ledger (`vault_state.txt`), shared by Credits Desktop and
 //! Credits Mobile so both read and write exactly the same file.
 //!

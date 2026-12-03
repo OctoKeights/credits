@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Quantum-safe pool messages round-trip, respect their bounds, and fit through gossip.
 
 use xcr_net::p2p::{MAX_GOSSIPED_CONTRACT_RPC_BYTES, P2pMessage};

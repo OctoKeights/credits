@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Language-Neutral `GF(256)` Reed–Solomon `RS(44, 36)` Century Backup Codec** (`century_backup`).
 //!
 //! Designed for **50- to 1,000-year physical seed survival** on stamped steel, titanium, ceramic,

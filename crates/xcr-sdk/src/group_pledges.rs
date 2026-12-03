@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Group pledges: all-or-nothing funding (`PledgeVault`)**.
 //!
 //! People pool money towards a goal. It pays out only if the goal is reached, and otherwise every

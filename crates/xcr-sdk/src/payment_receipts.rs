@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Payment receipts that travel wallet to shop, never on chain.**
 //!
 //! A [`PaymentReceipt`] says what a payment was for and can carry, all optional:

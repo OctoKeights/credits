@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Zero-Foundation Supermajority Compute Ratification (`UpgradeGovernanceEngine`)**.
 //!
 //! Enables Credits (`XCR`) to evolve over decades (e.g., adding next-generation post-quantum

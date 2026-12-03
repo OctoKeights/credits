@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Transport-Agnostic Multi-Locator Descriptors, Off-World Locality Bridges & Partition Mode**
 //! (`docs/LONG_TERM_SUSTAINABILITY.md` #7 & #26).
 //!

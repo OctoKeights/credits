@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Planning converting payments in the wallet, before anything is signed.**
 //!
 //! You pay with token A; the recipient gets exact XCR, or at least an amount of token B.

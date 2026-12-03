@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Deeds, endorsements and the deposit filter on a real daemon process, through the same
 //! wallet functions Credits Desktop and Credits Mobile call. Restarts the daemon to check the
 //! state survives a replay of its log.

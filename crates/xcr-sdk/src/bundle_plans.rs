@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Planning bundles in the wallet, before anything is signed.**
 //!
 //! A bundle is up to 16 steps (XCR payments, token sends, buys and sells) that all happen or

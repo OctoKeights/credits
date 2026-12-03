@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Wallet-side logic for payment receipts, travel-rule details, private refunds and proof of
 //! reserves, shared by Credits Desktop, Credits Mobile, `xcr-cli` and `xcr-gateway`.
 //!

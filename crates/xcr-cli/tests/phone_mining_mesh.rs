@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Phone mining against real node processes.**
 //!
 //! Two independent node processes run the practice network with fast epochs. A "phone" (a

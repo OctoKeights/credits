@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Telling seeds made by this version of Credits apart from guessable ones made by earlier builds.
 //!
 //! Builds before 2026-11-29 derived wallet seeds, node identities and the release-signing key from

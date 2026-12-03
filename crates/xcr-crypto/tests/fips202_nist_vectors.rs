@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Checks `xcr-crypto`'s from-scratch SHA-3 and SHAKE against **every** official NIST CAVP
 //! byte-oriented FIPS 202 test vector (`tests/vectors/fips202/`, see its README for provenance):
 //! ShortMsg, LongMsg, VariableOut, and the Monte Carlo tests from the NIST SHA3VS and

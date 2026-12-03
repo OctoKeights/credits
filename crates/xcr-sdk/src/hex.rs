@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Fast lookup-table hexadecimal encoding and decoding with zero per-byte heap allocations.
 
 const HEX_LOWER: [u8; 16] = *b"0123456789abcdef";

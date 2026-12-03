@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Offline allowances** (`docs/OFFLINE.md`): money an account locks while online so that only
 //! payments its owner signs offline can spend it.
 //!

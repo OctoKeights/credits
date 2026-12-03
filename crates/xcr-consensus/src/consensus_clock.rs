@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **In-Protocol BFT Median-Time-Past (`ConsensusClock`) & Anti-Grinding Sequential Delay Seed (`VdfSeedProof`)**
 //! (`docs/LONG_TERM_SUSTAINABILITY.md` #10 & #18).
 //!

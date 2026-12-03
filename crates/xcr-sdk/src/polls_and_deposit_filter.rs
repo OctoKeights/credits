@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Polls and deposit filters.**
 //!
 //! 1. **Polls (advisory, practice network only):** coin holders can open a poll (`poll-create`),

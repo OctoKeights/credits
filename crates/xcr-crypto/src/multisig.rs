@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **k-of-n hybrid multisig accounts** (`docs/QUANTUM_READINESS.md` item 10, §6.6), replacing FROST.
 //!
 //! FROST produced one Schnorr signature from a split elliptic-curve key, which a quantum computer

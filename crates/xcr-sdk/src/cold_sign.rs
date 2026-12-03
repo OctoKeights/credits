@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Air-Gapped Offline QR Cold Signing** (`xcrunsigned1_` & `xcrsigned1_`).
 //!
 //! Turns any offline phone, Raspberry Pi, or spare laptop (with Wi-Fi/Bluetooth permanently off)

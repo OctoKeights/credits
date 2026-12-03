@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Payment lanes and bundles.**
 //!
 //! 1. **Payment lanes (`lane_id: u32, lane_seq: u64`):** Allows 50+ store POS registers

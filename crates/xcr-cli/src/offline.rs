@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Wallet-side logic for **paying with no internet** and **sending with poor internet**, shared
 //! by Credits Desktop and Credits Mobile (`docs/OFFLINE.md`).
 //!

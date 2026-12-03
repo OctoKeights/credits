@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! One wallet file, one recovery phrase: different keys on each network, so a payment signed on
 //! the practice network can't be replayed on mainnet. The recovery words, Shamir backups and the
 //! release key stay the master seed's, the same whichever network a command runs for.

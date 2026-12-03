@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Algebraic intermediate representation: the statement a STARK proves.
 
 use crate::field::{FieldElement, Fp};

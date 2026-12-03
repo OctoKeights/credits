@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **HTLC Conditional Escrows & Peer-to-Peer Atomic Swap Order Intents** (`xcroffer1_`).
 //!
 //! Enables trustless cross-chain atomic swaps (`XCR <-> BTC / Lightning / USDC`) and conditional

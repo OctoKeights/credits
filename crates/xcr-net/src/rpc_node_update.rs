@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Wire format for **P2P Swarm Node Release Seeding & Self-Update Telemetry**
 //! (`NodeRpcRequest` tags `191..=192`; `NodeRpcResponse` tag `113`).
 

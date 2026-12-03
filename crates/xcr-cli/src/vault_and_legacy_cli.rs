@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Shared wallet-side logic for **On-Chain Safety Vaults (`VaultState` + WOTS+ Guardian Cancel)**,
 //! **Protocol-Native Multi-Recipient Heartbeat Legacy Splits (`LegacySplitPolicy`)**, and
 //! **Trustless 160-Byte Bitcoin Header Genesis Proofs**, shared across `xcr-cli`, `xcr-desktop`,

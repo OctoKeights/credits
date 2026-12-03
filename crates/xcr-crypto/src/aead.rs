@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Noise-XX-Inspired Mutual X25519 + ML-KEM-768 Hybrid Handshake** & **Replay-Protected AEAD Session
 //! Cipher**. The handshake mixes a fresh ML-KEM-768 (FIPS 203) shared secret into the session
 //! keys alongside four X25519 results, so recorded traffic stays confidential unless both are

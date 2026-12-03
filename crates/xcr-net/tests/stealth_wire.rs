@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Round-trips every hybrid stealth message (`docs/QUANTUM_READINESS.md` item 9) through its wire
 //! encoding with real ML-KEM ciphertexts and hybrid claim signatures, and checks that wrong-size
 //! ciphertexts are refused.

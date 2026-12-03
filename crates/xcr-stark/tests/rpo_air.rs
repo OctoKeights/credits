@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! STARK proofs of RPO hash chains: the permutation circuit matches the reference hash, honest
 //! proofs verify, and the secrets don't appear in the proof.
 

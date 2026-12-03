@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Fiat-Shamir transcript over SHA-256: the prover's messages are absorbed in order, and every
 //! verifier challenge is derived from everything absorbed before it.
 

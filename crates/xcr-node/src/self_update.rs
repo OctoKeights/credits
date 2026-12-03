@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **P2P Merkle-Swarm Node Self-Updater (`NodeSwarmUpdater`)** with **`1% -> 10% -> 100%` Canary
 //! Health Waves**, **Pre-Flight `--self-check` Verification**, **Boot-Health Watchdog Rollback**,
 //! and **Testnet `PRACTICE_NETWORK_RUN` Auto-Migration**.

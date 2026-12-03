@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Running independent work on every core, with scoped threads from the standard library.
 //!
 //! The prover was single-threaded (`docs/CODE_EFFICIENCY_AND_QUALITY.md` §4.6). Every helper

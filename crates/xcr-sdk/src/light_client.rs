@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Stage-2 **`MobileLightClient`** (`< 200 bytes` RAM state, `< 10 MB` for 50,000+ epochs).
 //!
 //! Tracks quorum-certified `EpochStateHeader` transitions from `Genesis (0 XCR)` and verifies

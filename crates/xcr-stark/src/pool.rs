@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Quantum-safe shielded pool: keys, notes, the note tree and viewing keys**
 //! (`docs/QUANTUM_READINESS.md` §6.7, stage 4). The spend proof itself is in [`crate::pool_air`].
 //!

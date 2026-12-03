@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! End-to-end multi-process integration suite for:
 //! 1. **Phase B (`85%` Compute-Weight Signalling):** Real PoNC mining across mesh peers carrying
 //!    `signal_bits`, locking in at `>= 8,500 bps` (`85.00%`), reporting live status via

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Private proof of reserves.** A shop or exchange that holds XCR for its customers shows it
 //! holds at least what it owes them, without showing any customer's balance or who they are.
 //!

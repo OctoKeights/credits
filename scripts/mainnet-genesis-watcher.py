@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+
 """
 Autonomous Fair-Launch Mainnet Genesis Proof Watcher (`2027-01-01T00:00:00Z`).
 

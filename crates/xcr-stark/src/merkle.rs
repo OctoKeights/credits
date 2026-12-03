@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! SHA-256 Merkle commitments to rows of evaluations.
 //!
 //! Hash-based, so a quantum computer only gains Grover/BHT speedups: about 128-bit preimage and

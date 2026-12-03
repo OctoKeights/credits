@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Cancellable sends** for every wallet: `xcr-cli`, Credits Desktop and Credits Mobile.
 //!
 //! A cancellable send leaves the sender at once but only becomes the recipient's once its

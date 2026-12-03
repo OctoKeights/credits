@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Human-Readable **`@handle` Payment Resolution** (`.well-known/xcr-pay.json` + Local Address Book).
 //!
 //! Allows users and merchants to pay memorable identifiers like `cashier@127.0.0.1:8080`,

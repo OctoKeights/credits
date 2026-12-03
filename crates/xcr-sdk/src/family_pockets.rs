@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Family Pockets**: a child's or teen's wallet spends on its own key, within a cap and an end
 //! date set by a parent, and asks the parent to approve anything larger.
 //!

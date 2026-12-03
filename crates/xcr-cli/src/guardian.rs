@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Wallet-side logic for the vault guardian key, shared by Credits Desktop and Credits Mobile
 //! (`docs/QUANTUM_READINESS.md` item 12).
 //!

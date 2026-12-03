@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Paying with no internet and sending with poor internet, end to end on a real daemon process.
 //! Each test drives the same `xcr_cli::offline` code Credits Desktop and Credits Mobile call;
 //! "offline" phones are given a node address where nothing answers.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **100% Serverless Cold Peer Discovery & NAT Traversal (`Stage 1` Open-Internet Bootstrap)**.
 //!
 //! Eliminates all reliance on Credits-operated seed servers, DNS records, or central relays:

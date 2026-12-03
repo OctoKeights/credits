@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Order book, converting payments and fees paid in tokens.**
 //!
 //! 1. **Order book (`LimitOrder`):** Makers post `Ask` (sell `asset_id` for `XCR`) or

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Exchange, identity and poll contracts: the order book, converting payments and fees paid in
 //! tokens, `@name.xcr` handles, payment lanes and bundles, deeds and endorsements, advisory polls
 //! (practice network only) and deposit filters.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **A wallet's own list of nodes.**
 //!
 //! A wallet that doesn't run a node (Credits Mobile, the command line, Credits Desktop while it

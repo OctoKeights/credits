@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Node rules for guardian key registrations and Family Pockets (RPC tags 120-123).
 //!
 //! - `RegisterGuardianKey`: an account registers a fresh vault guardian key, signed by its

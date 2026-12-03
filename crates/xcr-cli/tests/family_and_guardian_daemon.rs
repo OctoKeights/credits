@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Family Pockets and guardian key rotation end to end on a real daemon process. Each test
 //! drives the same `xcr_cli::family` and `xcr_cli::guardian` code Credits Desktop and Credits
 //! Mobile call, with one data folder per device.

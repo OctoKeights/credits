@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Offline allowances: paying in person with no internet.**
 //!
 //! While online, a payer sets aside an **offline allowance**: a small amount locked on-chain

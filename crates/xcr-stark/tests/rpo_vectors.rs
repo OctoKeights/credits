@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Checks our RPO against the published sources in `tests/vectors/rpo/`, stored byte for byte:
 //! miden-crypto's Rust implementation (constants, MDS, sponge rules, 19 test vectors) and its
 //! independent Python reference (its own copy of the constants, MDS row and expected digests).

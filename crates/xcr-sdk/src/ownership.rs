@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! Proof that a wallet controls an address (`xcrown1_…`), for exchanges that must check a
 //! self-hosted wallet before sending to it (the travel rule; see `docs/FINANCIAL_REGULATION.md`).
 //!

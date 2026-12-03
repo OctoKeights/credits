@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Kademlia 256-Bit XOR Routing Table**, **STUN-Style External NAT Topology Detector**,
 //! and **UDP Hole-Punching Rendezvous Coordinator** (`Stage 1` Open-Internet P2P Layer).
 

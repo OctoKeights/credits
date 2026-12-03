@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! `xcr-cli send-cancellable`, `cancel-send` and `pending-sends`.
 
 use xcr_cli::cancellable::{

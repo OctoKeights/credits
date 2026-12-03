@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Rescue-Prime Optimized (RPO)** over Goldilocks: the algebraic hash the shielded pool uses
 //! for note commitments, nullifiers and its Merkle tree (`docs/QUANTUM_READINESS.md` §6.7, stage 3).
 //!

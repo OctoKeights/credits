@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Quantum-Binding `RPO-256` STARK Proof-of-Reserves (`PqReservesReport`)**
 //! (`docs/LONG_TERM_SUSTAINABILITY.md` #8).
 //!

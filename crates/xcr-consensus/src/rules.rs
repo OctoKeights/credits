@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 //! **Protocol rules by epoch (`RuleSchedule`)**.
 //!
 //! Every consensus check that a future upgrade might change asks for the rules in force at an

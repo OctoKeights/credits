@@ -2716,6 +2716,12 @@ fn decode_book_orders(bytes: &[u8], pos: &mut usize) -> Option<Vec<StoredOrder>>
         *pos += 8;
         let closed = bytes[*pos] != 0;
         *pos += 1;
+        if !closed && remaining_units > 0 && price_bits_per_unit == 0 {
+            return None;
+        }
+        if !closed && !is_sell_asset && remaining_units.checked_mul(price_bits_per_unit).is_none() {
+            return None;
+        }
         out.push(StoredOrder {
             order_id,
             seq_priority,
@@ -3202,9 +3208,17 @@ impl PersistentLedger {
             tmp.write_all(&WAL_MAGIC)?;
             let mut seq = 1u64;
 
+            let minted_total = circulating_supply
+                .checked_add(total_burned)
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "synced circulating_supply + total_burned overflows Amount",
+                    )
+                })?;
             let epoch_rec = WalRecord::RecordEpochSettlement {
                 epoch: latest_epoch,
-                minted_emission: circulating_supply.saturating_add(total_burned),
+                minted_emission: minted_total,
                 worker_fees: Amount::ZERO,
                 burned_fees: total_burned,
                 payouts: Vec::new(),
@@ -3292,6 +3306,15 @@ impl PersistentLedger {
         *self = Self::open(wal_path)?;
         debug_assert_eq!(self.latest_epoch, latest_epoch);
         debug_assert_eq!(self.circulating_supply, circulating_supply);
+        Ok(())
+    }
+
+    /// Atomically replaces this ledger's WAL with a pre-verified staging WAL (`staged_path`) and
+    /// reloads in-memory state from it.
+    pub fn adopt_staged_wal(&mut self, staged_path: &Path) -> io::Result<()> {
+        fs::rename(staged_path, &self.wal_path)?;
+        let wal_path = self.wal_path.clone();
+        *self = Self::open(wal_path)?;
         Ok(())
     }
 

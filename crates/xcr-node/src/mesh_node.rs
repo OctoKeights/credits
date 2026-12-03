@@ -162,9 +162,7 @@ pub fn is_gpu_zk_boost_enabled() -> bool {
 
 /// Returns the detected GPU device name (`OpenCL` on Linux servers or `wgpu` on Desktop), if any.
 pub fn gpu_zk_device_name() -> Option<String> {
-    prover_slot()
-        .lock()
-        .unwrap()
+    lock_or_recover(prover_slot())
         .as_ref()
         .map(|p| p.device_name().to_owned())
 }
@@ -1599,6 +1597,7 @@ struct NodeState {
     active_epoch: EpochId,
     active_epoch_seed: Hash32,
     actual_bind: SocketAddr,
+    admin_token: xcr_sdk::ZeroizingSeed,
     awaiting_initial_sync: bool,
     beacon_file: PathBuf,
     bg_gpu_zk_pool: BackgroundGpuZkPool,
@@ -1807,6 +1806,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
         cfg.data_dir.join("bound_port.txt"),
         actual_bind.port().to_string(),
     );
+    let raw_admin_token = xcr_sdk::load_or_create_admin_token(&cfg.data_dir)?;
+    xcr_sdk::register_local_admin_token(actual_bind.port(), raw_admin_token);
+    let admin_token = xcr_sdk::ZeroizingSeed::new(raw_admin_token);
 
     let dht = KademliaRoutingTable::new(local_address);
     let nat_detector = NatDetector::new(actual_bind);
@@ -1905,18 +1907,19 @@ pub fn run_mesh_peer_with_reward_pubkey(
         None
     };
 
-    let lan_beacon = if cfg.network != NetworkProfile::LocalDevnet {
-        LanRendezvousBeacon::bind_multicast(
-            cfg.network.chain_id(),
-            cfg.network.run(),
-            local_address,
-            identity.static_pub(),
-            actual_bind.port(),
-        )
-        .ok()
-    } else {
-        None
-    };
+    let lan_beacon =
+        if cfg.network != NetworkProfile::LocalDevnet && !cfg.bind_addr.ip().is_loopback() {
+            LanRendezvousBeacon::bind_multicast(
+                cfg.network.chain_id(),
+                cfg.network.run(),
+                local_address,
+                identity.static_pub(),
+                actual_bind.port(),
+            )
+            .ok()
+        } else {
+            None
+        };
 
     let mut share_dag = new_share_dag(&rules, active_epoch, active_epoch_seed);
     // Maps validator `author` -> `(validator_pubkey, miner_reward_pocket_pubkey)`.
@@ -1926,7 +1929,8 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let mut endurance_pool = SecurityEndurancePool::new();
     let mut unsettled_fee_bits: i64 = 0;
     let mut cumulative_ponc_work: u128 = u128::from(ledger.latest_epoch.0);
-    let mut last_seal_shares: Vec<(ComputeShare, PublicKey, PublicKey)> = Vec::new();
+    let mut last_seal_shares: Vec<(ComputeShare, PublicKey, PublicKey)> =
+        load_last_seal_shares(&cfg.data_dir);
     let boot_instant = Instant::now();
     let mut epoch_started_at = boot_instant;
     let mut has_mined_current_epoch = false;
@@ -2113,6 +2117,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         active_epoch,
         active_epoch_seed,
         actual_bind,
+        admin_token,
         awaiting_initial_sync,
         beacon_file,
         bg_gpu_zk_pool,
@@ -2837,16 +2842,6 @@ impl NodeState {
                     &mut self.has_mined_current_epoch,
                 )?;
                 self.on_post_epoch_sealed(sealing_epoch);
-                broadcast_encrypted(
-                    &mut self.endpoint,
-                    &mut self.sessions,
-                    None,
-                    &P2pMessage::CertifiedEpochSeal {
-                        epoch: sealing_epoch,
-                        shares: sealed_shares.clone(),
-                        certificate: None,
-                    },
-                );
                 broadcast_encrypted(
                     &mut self.endpoint,
                     &mut self.sessions,
@@ -3739,6 +3734,12 @@ impl NodeState {
                     .failed_sync_peers
                     .get(&src)
                     .is_some_and(|t| t.elapsed() < Duration::from_secs(120))
+                && share_pow_and_author_plausible(
+                    &self.rules,
+                    &share,
+                    &author_pubkey,
+                    &reward_pubkey,
+                )
             {
                 self.wan_sync.begin(src);
                 let _ = send_encrypted(
@@ -3823,16 +3824,6 @@ impl NodeState {
                         &mut self.endpoint,
                         &mut self.sessions,
                         None,
-                        &P2pMessage::CertifiedEpochSeal {
-                            epoch: sealing_epoch,
-                            shares: sealed_shares.clone(),
-                            certificate: None,
-                        },
-                    );
-                    broadcast_encrypted(
-                        &mut self.endpoint,
-                        &mut self.sessions,
-                        None,
                         &P2pMessage::EpochSeal {
                             epoch: sealing_epoch,
                             settled_fees,
@@ -3861,7 +3852,22 @@ impl NodeState {
             // Never allow a wire `EpochSeal` to mint unbacked fees exceeding locally tracked fees!
             let safe_fees =
                 settled_fees.min(Amount::from_bits(self.unsettled_fee_bits.max(0) as u64));
-            if epoch > self.active_epoch && self.wan_sync.peer.is_none() {
+            let distinct_authors = shares
+                .iter()
+                .map(|(s, _, _)| s.author)
+                .collect::<BTreeSet<_>>()
+                .len();
+            if epoch > self.active_epoch
+                && self.wan_sync.peer.is_none()
+                && !self
+                    .failed_sync_peers
+                    .get(&src)
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(120))
+                && distinct_authors >= self.cfg.min_quorum_peers
+                && shares.iter().all(|(sh, vpk, rpk)| {
+                    sh.epoch == epoch && share_pow_and_author_plausible(&self.rules, sh, vpk, rpk)
+                })
+            {
                 self.wan_sync.begin(src);
                 let _ = send_encrypted(
                     &mut self.endpoint,
@@ -3873,12 +3879,10 @@ impl NodeState {
                     },
                 );
             } else if epoch == self.active_epoch
-                && shares
-                    .iter()
-                    .map(|(s, _, _)| s.author)
-                    .collect::<BTreeSet<_>>()
-                    .len()
-                    >= self.cfg.min_quorum_peers
+                && (epoch == EpochId(0)
+                    || self.committee.is_none()
+                    || self.epoch_started_at.elapsed() >= self.cfg.epoch_interval / 2)
+                && distinct_authors >= self.cfg.min_quorum_peers
                 && apply_epoch_seal(
                     self.cfg.network,
                     &self.rules,
@@ -3951,10 +3955,10 @@ impl NodeState {
         if self.standby_locked {
             return Ok(Flow::Continue);
         }
+        let Some(ref cert) = certificate else {
+            return Ok(Flow::Continue);
+        };
         if let Some(comm) = committee_for_epoch(&self.committee, &self.committee_history, epoch) {
-            let Some(ref cert) = certificate else {
-                return Ok(Flow::Continue);
-            };
             let seal_id = Self::certified_epoch_seal_id(epoch, &shares);
             if !cert.verify(
                 self.cfg.network.chain_id(),
@@ -3965,8 +3969,23 @@ impl NodeState {
                 return Ok(Flow::Continue);
             }
         }
+        let distinct_authors = shares
+            .iter()
+            .map(|(s, _, _)| s.author)
+            .collect::<BTreeSet<_>>()
+            .len();
         let local_fees = Amount::from_bits(self.unsettled_fee_bits.max(0) as u64);
-        if epoch > self.active_epoch && self.wan_sync.peer.is_none() {
+        if epoch > self.active_epoch
+            && self.wan_sync.peer.is_none()
+            && !self
+                .failed_sync_peers
+                .get(&src)
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(120))
+            && distinct_authors >= self.cfg.min_quorum_peers
+            && shares.iter().all(|(sh, vpk, rpk)| {
+                sh.epoch == epoch && share_pow_and_author_plausible(&self.rules, sh, vpk, rpk)
+            })
+        {
             self.wan_sync.begin(src);
             let _ = send_encrypted(
                 &mut self.endpoint,
@@ -4426,68 +4445,115 @@ impl NodeState {
                 }
                 let peer_is_ahead = finished.active_epoch > self.active_epoch
                     || (finished.active_epoch == self.active_epoch
-                        && (finished.finalized_txs.len() > self.ledger.finalized_txs.len()
+                        && (self.ledger.circulating_supply.is_zero()
                             || (self.committee.is_none()
-                                && !finished.committee_members.is_empty())
-                            || self.ledger.circulating_supply.is_zero()));
-                let work_ok = match &finished.epoch_proof {
-                    Some((_root, peer_work, seal_shares)) => {
-                        let shares_valid = seal_shares.iter().all(|(sh, vpk, _)| {
-                            let min_z = self.rules.rules_at(sh.epoch).min_cpu_zero_bits;
-                            let digest_ok = match &sh.work {
-                                xcr_ponc::WorkProof::CpuVm { digest, .. }
-                                | xcr_ponc::WorkProof::EarnOnlyCpu { digest, .. } => {
-                                    digest.leading_zeros() >= min_z
-                                        && sh.verified_weight
-                                            == xcr_ponc::canonical_cpu_share_weight(digest, min_z)
-                                }
-                                xcr_ponc::WorkProof::RecursiveZkState {
-                                    verified_tx_count,
-                                    proof_digest,
-                                    ..
-                                } => {
-                                    proof_digest.leading_zeros() >= xcr_ponc::MIN_ZK_ZERO_BITS
-                                        && sh.verified_weight
-                                            == xcr_ponc::canonical_zk_share_weight(
-                                                proof_digest,
-                                                *verified_tx_count,
-                                                xcr_ponc::MIN_ZK_ZERO_BITS,
-                                            )
-                                }
-                                xcr_ponc::WorkProof::EdgeRelay { .. } => true,
-                            };
-                            vpk.to_address() == sh.author && sh.verified_weight > 0 && digest_ok
-                        });
-                        shares_valid
-                            && (*peer_work > self.cumulative_ponc_work
-                                || (*peer_work == self.cumulative_ponc_work && peer_is_ahead)
-                                || self.ledger.circulating_supply.is_zero())
-                    }
-                    None => peer_is_ahead,
+                                && !finished.committee_members.is_empty())));
+                let Some((expected_root, peer_work, seal_shares)) = finished.epoch_proof else {
+                    self.failed_sync_peers.insert(src, Instant::now());
+                    return Ok(Flow::Continue);
                 };
+                let root_plausible = expected_root != Hash32::ZERO
+                    || (finished.active_epoch == EpochId(0) && finished.pockets.is_empty());
+                let seal_quorum_ok = if finished.active_epoch > EpochId(0) {
+                    !seal_shares.is_empty()
+                        && seal_shares
+                            .iter()
+                            .all(|(sh, _, _)| sh.epoch.0 + 1 == finished.active_epoch.0)
+                        && seal_shares
+                            .iter()
+                            .map(|(s, _, _)| s.author)
+                            .collect::<BTreeSet<_>>()
+                            .len()
+                            >= self.cfg.min_quorum_peers
+                } else {
+                    true
+                };
+                let shares_valid = seal_shares.iter().all(|(sh, vpk, rpk)| {
+                    share_pow_and_author_plausible(&self.rules, sh, vpk, rpk)
+                });
+                let seal_work_sum: u128 = seal_shares
+                    .iter()
+                    .map(|(s, _, _)| u128::from(s.verified_weight.max(1)))
+                    .sum();
+                let max_plausible_work = u128::from(finished.active_epoch.0.max(1))
+                    .saturating_mul(seal_work_sum.max(1).saturating_mul(64));
+                let capped_peer_work = peer_work.min(max_plausible_work);
+                let work_ok = root_plausible
+                    && seal_quorum_ok
+                    && shares_valid
+                    && (capped_peer_work > self.cumulative_ponc_work
+                        || (capped_peer_work == self.cumulative_ponc_work && peer_is_ahead)
+                        || self.ledger.circulating_supply.is_zero());
+                if !work_ok && peer_is_ahead {
+                    self.failed_sync_peers.insert(src, Instant::now());
+                    return Ok(Flow::Continue);
+                }
                 if peer_is_ahead
                     && work_ok
                     && (finished.active_epoch > EpochId(0)
                         || !finished.circulating_supply.is_zero())
                 {
-                    self.ledger.import_synced_state(
-                        finished.settled_epoch,
-                        finished.circulating_supply,
-                        finished.total_burned,
-                        finished.pockets,
-                        finished.stealth_utxos,
-                        finished.spent_nullifiers,
-                        finished.finalized_txs,
-                    )?;
-                    // Record the peer's hybrid key bundles that match imported accounts
-                    // (D4), so their bundle-less spends verify here too.
-                    for (address, bundle) in finished.key_bundles {
-                        if self.ledger.key_bundle_fits(&address, &bundle) {
-                            self.ledger
-                                .append_nosync(WalRecord::PublishKeyBundle { address, bundle })?;
+                    // Stage the peer's snapshot into a temporary WAL and verify its Merkle state
+                    // root BEFORE modifying `self.ledger` (`credit.wal`).
+                    let stage_wal = self.cfg.data_dir.join("credit.sync_stage.wal");
+                    let _ = fs::remove_file(&stage_wal);
+                    let stage_result = (|| -> io::Result<PersistentLedger> {
+                        let mut staged = PersistentLedger::open(&stage_wal)?;
+                        for (&addr, bundle) in &self.ledger.key_bundles {
+                            staged.key_bundles.insert(addr, bundle.clone());
                         }
+                        staged.import_synced_state(
+                            finished.settled_epoch,
+                            finished.circulating_supply,
+                            finished.total_burned,
+                            finished.pockets,
+                            finished.stealth_utxos,
+                            finished.spent_nullifiers,
+                            finished.finalized_txs,
+                        )?;
+                        for (address, bundle) in finished.key_bundles {
+                            if staged.key_bundle_fits(&address, &bundle) {
+                                staged.append_nosync(WalRecord::PublishKeyBundle {
+                                    address,
+                                    bundle,
+                                })?;
+                            }
+                        }
+                        import_synced_contracts(&mut staged, contract_records)?;
+                        let deltas = tally_deltas(&staged.miner_balances, &finished.miner_balances);
+                        if !deltas.is_empty() {
+                            staged.append_nosync(WalRecord::RecordEpochSettlement {
+                                epoch: staged.latest_epoch,
+                                minted_emission: Amount::ZERO,
+                                worker_fees: Amount::ZERO,
+                                burned_fees: Amount::ZERO,
+                                payouts: deltas,
+                            })?;
+                        }
+                        staged.flush_wal()?;
+                        Ok(staged)
+                    })();
+                    let staged = match stage_result {
+                        Ok(s) => s,
+                        Err(e) => {
+                            eprintln!("[sync] quarantining {src}: invalid synced state ({e})");
+                            let _ = fs::remove_file(&stage_wal);
+                            self.failed_sync_peers.insert(src, Instant::now());
+                            return Ok(Flow::Continue);
+                        }
+                    };
+                    let staged_root = staged.state_merkle_root();
+                    drop(staged);
+                    if expected_root != Hash32::ZERO && staged_root != expected_root {
+                        eprintln!(
+                            "[sync] quarantining {src}: EpochProof state_root mismatch (expected {}, staged {})",
+                            expected_root, staged_root
+                        );
+                        let _ = fs::remove_file(&stage_wal);
+                        self.failed_sync_peers.insert(src, Instant::now());
+                        return Ok(Flow::Continue);
                     }
-                    import_synced_contracts(&mut self.ledger, contract_records)?;
+                    self.ledger.adopt_staged_wal(&stage_wal)?;
                     // Repopulate stealth announcements for any finalized Legacy Splits so recipients
                     // on catching-up nodes can scan and claim their stealth UTXOs too!
                     for st in self.ledger.finalized_legacies() {
@@ -4511,36 +4577,9 @@ impl NodeState {
                             }
                         }
                     }
-                    // Validators' lifetime reward tallies: a settlement record that mints
-                    // and burns nothing, so it changes only `miner_balances`. Only the
-                    // difference is recorded, so syncing again never counts a tally twice.
-                    let tally_deltas =
-                        tally_deltas(&self.ledger.miner_balances, &finished.miner_balances);
-                    if !tally_deltas.is_empty() {
-                        self.ledger
-                            .append_nosync(WalRecord::RecordEpochSettlement {
-                                epoch: self.ledger.latest_epoch,
-                                minted_emission: Amount::ZERO,
-                                worker_fees: Amount::ZERO,
-                                burned_fees: Amount::ZERO,
-                                payouts: tally_deltas,
-                            })?;
-                    }
-                    if let Some((expected_root, peer_work, seal_shares)) = finished.epoch_proof {
-                        if expected_root != Hash32::ZERO
-                            && self.ledger.state_merkle_root() != expected_root
-                        {
-                            eprintln!(
-                                "[sync] quarantining {src}: EpochProof state_root mismatch (expected {}, local {})",
-                                expected_root,
-                                self.ledger.state_merkle_root()
-                            );
-                            self.failed_sync_peers.insert(src, Instant::now());
-                        }
-                        self.cumulative_ponc_work = peer_work;
-                        self.last_seal_shares = seal_shares;
-                    }
-                    self.ledger.flush_wal()?;
+                    save_last_seal_shares(&self.cfg.data_dir, finished.settled_epoch, &seal_shares);
+                    self.cumulative_ponc_work = capped_peer_work;
+                    self.last_seal_shares = seal_shares;
                     // Committee members' validator bundles, attached once the committee is set.
                     for bundle in &finished.validator_bundles {
                         let addr = PublicKey {
@@ -5047,7 +5086,12 @@ impl NodeState {
         );
         if expected_id == op_id
             && epoch_unix.abs_diff(now_unix) <= 120
-            && NodeRpcRequest::decode(&encoded_rpc).is_some()
+            && let Some(decoded_req) = NodeRpcRequest::decode(&encoded_rpc)
+            && is_votable_contract_mutation(&decoded_req)
+            && matches!(
+                self.execute_unified_contract_rpc(&decoded_req, true, epoch_unix),
+                Ok((NodeRpcResponse::ContractReceipt { accepted: true, .. }, _))
+            )
         {
             self.vote_queue.push(QueuedVote {
                 reply_to: Some(src),
@@ -5124,11 +5168,16 @@ impl NodeState {
                 );
                 return Ok(Flow::Continue);
             };
-            let (cookie_verified, req) = match outer_req {
+            let (admin_verified, cookie_verified, req) = match outer_req {
+                NodeRpcRequest::WithAdminToken { token, inner } => (
+                    xcr_crypto::ct_eq_slice(&token, self.admin_token.as_bytes()),
+                    false,
+                    *inner,
+                ),
                 NodeRpcRequest::WithCookie { cookie, inner } => {
-                    (self.endpoint.verify_cookie(src, &cookie), *inner)
+                    (false, self.endpoint.verify_cookie(src, &cookie), *inner)
                 }
-                other => (false, other),
+                other => (false, false, other),
             };
             // Stateless anti-amplification guard: non-loopback UDP requests that can produce large
             // multi-packet replies must echo a valid 8-byte HMAC cookie (`RetryWithCookie`).
@@ -5193,15 +5242,17 @@ impl NodeState {
                     let resp = build_light_account_proof(&self.ledger, &address);
                     let _ = send_rpc_reply(&mut self.endpoint, src, &resp);
                 }
-                req @ NodeRpcRequest::ShutdownDaemon => return self.rpc_shutdown_daemon(src, req),
+                req @ NodeRpcRequest::ShutdownDaemon => {
+                    return self.rpc_shutdown_daemon(src, admin_verified, req);
+                }
                 req @ NodeRpcRequest::UnlockMainnetGenesis { .. } => {
-                    return self.rpc_unlock_mainnet_genesis(src, req);
+                    return self.rpc_unlock_mainnet_genesis(src, admin_verified, req);
                 }
                 req @ NodeRpcRequest::UnlockGenesisWithHeaders { .. } => {
-                    return self.rpc_unlock_genesis_with_headers(src, req);
+                    return self.rpc_unlock_genesis_with_headers(src, admin_verified, req);
                 }
                 NodeRpcRequest::SeedNodeReleaseChunk(wire) => {
-                    if !src.ip().is_loopback() {
+                    if !src.ip().is_loopback() || !admin_verified {
                         let _ = send_rpc_reply(
                             &mut self.endpoint,
                             src,
@@ -5210,7 +5261,9 @@ impl NodeState {
                                 contract_id: Hash32::ZERO,
                                 amount: Amount::ZERO,
                                 new_state_root: self.ledger.state_merkle_root(),
-                                message: "SeedNodeReleaseChunk RPC is loopback-only".to_owned(),
+                                message:
+                                    "SeedNodeReleaseChunk requires loopback and valid admin.cookie"
+                                        .to_owned(),
                             },
                         );
                         return Ok(Flow::Continue);
@@ -5390,11 +5443,13 @@ impl NodeState {
                 req @ NodeRpcRequest::ClaimStealthUtxo { .. } => {
                     return self.rpc_claim_stealth_utxo(src, req);
                 }
-                NodeRpcRequest::WithCookie { .. } => {
+                NodeRpcRequest::WithCookie { .. } | NodeRpcRequest::WithAdminToken { .. } => {
                     let _ = send_rpc_reply(
                         &mut self.endpoint,
                         src,
-                        &NodeRpcResponse::Error("nested WithCookie is not allowed".to_owned()),
+                        &NodeRpcResponse::Error(
+                            "nested WithCookie or WithAdminToken is not allowed".to_owned(),
+                        ),
                     );
                 }
             }
@@ -5826,16 +5881,23 @@ impl NodeState {
         Ok(Flow::Continue)
     }
 
-    fn rpc_shutdown_daemon(&mut self, src: SocketAddr, req: NodeRpcRequest) -> io::Result<Flow> {
+    fn rpc_shutdown_daemon(
+        &mut self,
+        src: SocketAddr,
+        admin_verified: bool,
+        req: NodeRpcRequest,
+    ) -> io::Result<Flow> {
         let NodeRpcRequest::ShutdownDaemon = req else {
             unreachable!("dispatched by message type")
         };
         {
-            if !src.ip().is_loopback() {
+            if !src.ip().is_loopback() || !admin_verified {
                 let _ = send_rpc_reply(
                     &mut self.endpoint,
                     src,
-                    &NodeRpcResponse::Error("shutdown RPC is restricted to loopback".to_owned()),
+                    &NodeRpcResponse::Error(
+                        "shutdown RPC requires loopback and valid admin.cookie".to_owned(),
+                    ),
                 );
                 return Ok(Flow::Continue);
             }
@@ -5856,6 +5918,7 @@ impl NodeState {
     fn rpc_unlock_mainnet_genesis(
         &mut self,
         src: SocketAddr,
+        admin_verified: bool,
         req: NodeRpcRequest,
     ) -> io::Result<Flow> {
         let NodeRpcRequest::UnlockMainnetGenesis {
@@ -5866,13 +5929,28 @@ impl NodeState {
             unreachable!("dispatched by message type")
         };
         {
-            if !src.ip().is_loopback() {
+            if !src.ip().is_loopback() || !admin_verified {
                 let _ = send_rpc_reply(
                     &mut self.endpoint,
                     src,
                     &NodeRpcResponse::Error(
-                        "UnlockMainnetGenesis RPC is restricted to loopback".to_owned(),
+                        "UnlockMainnetGenesis requires loopback and valid admin.cookie".to_owned(),
                     ),
+                );
+                return Ok(Flow::Continue);
+            }
+            if self.rules.rules_at(EpochId(0)).min_btc_genesis_zero_bits > 0 {
+                let _ = send_rpc_reply(
+                    &mut self.endpoint,
+                    src,
+                    &NodeRpcResponse::GenesisUnlocked {
+                        unlocked: false,
+                        active_epoch: self.active_epoch,
+                        epoch0_seed: self.active_epoch_seed,
+                        message:
+                            "Mainnet requires self-verifying 160B Bitcoin headers (unlock-genesis-headers)"
+                                .to_owned(),
+                    },
                 );
                 return Ok(Flow::Continue);
             }
@@ -5959,6 +6037,7 @@ impl NodeState {
     fn rpc_unlock_genesis_with_headers(
         &mut self,
         src: SocketAddr,
+        admin_verified: bool,
         req: NodeRpcRequest,
     ) -> io::Result<Flow> {
         let NodeRpcRequest::UnlockGenesisWithHeaders {
@@ -5968,6 +6047,16 @@ impl NodeState {
         else {
             unreachable!("dispatched by message type")
         };
+        if !src.ip().is_loopback() || !admin_verified {
+            let _ = send_rpc_reply(
+                &mut self.endpoint,
+                src,
+                &NodeRpcResponse::Error(
+                    "UnlockGenesisWithHeaders requires loopback and valid admin.cookie".to_owned(),
+                ),
+            );
+            return Ok(Flow::Continue);
+        }
         let proof = BitcoinGenesisProof {
             parent_header,
             child_header,
@@ -6621,6 +6710,125 @@ fn new_share_dag(rules: &RuleSchedule, epoch: EpochId, seed: Hash32) -> EpochSha
         .with_work_gates(r.earn_only_cpu_enabled, r.recursive_zk_fold_enabled)
 }
 
+const LAST_SEAL_SHARES_FILE: &str = "last_seal_shares.bin";
+
+fn save_last_seal_shares(
+    data_dir: &Path,
+    epoch: EpochId,
+    shares: &[(ComputeShare, PublicKey, PublicKey)],
+) {
+    if shares.is_empty() {
+        return;
+    }
+    let msg = P2pMessage::EpochSeal {
+        epoch,
+        settled_fees: Amount::ZERO,
+        shares: shares.iter().take(MAX_EPOCH_SEAL_SHARES).cloned().collect(),
+    };
+    let tmp = data_dir.join("last_seal_shares.bin.tmp");
+    if fs::write(&tmp, msg.encode()).is_ok() {
+        let _ = fs::rename(&tmp, data_dir.join(LAST_SEAL_SHARES_FILE));
+    }
+}
+
+fn load_last_seal_shares(data_dir: &Path) -> Vec<(ComputeShare, PublicKey, PublicKey)> {
+    let Ok(bytes) = fs::read(data_dir.join(LAST_SEAL_SHARES_FILE)) else {
+        return Vec::new();
+    };
+    match P2pMessage::decode(&bytes) {
+        Some(P2pMessage::EpochSeal { shares, .. }) => shares,
+        _ => Vec::new(),
+    }
+}
+
+fn share_pow_and_author_plausible(
+    rules: &RuleSchedule,
+    sh: &ComputeShare,
+    vpk: &PublicKey,
+    rpk: &PublicKey,
+) -> bool {
+    if vpk.to_address() != sh.author
+        || sh.verified_weight == 0
+        || !sh.has_canonical_id()
+        || !share_reward_key_allowed(rules.rules_at(sh.epoch), sh, vpk, rpk)
+    {
+        return false;
+    }
+    let min_z = rules.rules_at(sh.epoch).min_cpu_zero_bits;
+    match &sh.work {
+        WorkProof::CpuVm { digest, .. } | WorkProof::EarnOnlyCpu { digest, .. } => {
+            digest.leading_zeros() >= min_z
+                && sh.verified_weight == canonical_cpu_share_weight(digest, min_z)
+        }
+        WorkProof::RecursiveZkState {
+            verified_tx_count,
+            proof_digest,
+            ..
+        } => {
+            proof_digest.leading_zeros() >= MIN_ZK_ZERO_BITS
+                && sh.verified_weight
+                    == xcr_ponc::canonical_zk_share_weight(
+                        proof_digest,
+                        *verified_tx_count,
+                        MIN_ZK_ZERO_BITS,
+                    )
+        }
+        WorkProof::EdgeRelay { .. } => false,
+    }
+}
+
+fn is_votable_contract_mutation(req: &NodeRpcRequest) -> bool {
+    !matches!(
+        req,
+        NodeRpcRequest::GetStatus
+            | NodeRpcRequest::GetNetworkTelemetry
+            | NodeRpcRequest::GetPeers { .. }
+            | NodeRpcRequest::GetMiningJob
+            | NodeRpcRequest::SubmitEarnOnlyShare { .. }
+            | NodeRpcRequest::RegisterPocket { .. }
+            | NodeRpcRequest::GetPocket { .. }
+            | NodeRpcRequest::SubmitBulletproofFastPay { .. }
+            | NodeRpcRequest::GetLightAccountProof { .. }
+            | NodeRpcRequest::ShutdownDaemon
+            | NodeRpcRequest::UnlockMainnetGenesis { .. }
+            | NodeRpcRequest::UnlockGenesisWithHeaders { .. }
+            | NodeRpcRequest::SeedNodeReleaseChunk(_)
+            | NodeRpcRequest::GetNodeUpdateStatus
+            | NodeRpcRequest::AnnounceStealthOutput { .. }
+            | NodeRpcRequest::AnnounceStealthOutputV2 { .. }
+            | NodeRpcRequest::GetStealthOutputs
+            | NodeRpcRequest::GetStealthOutputsV2
+            | NodeRpcRequest::GetStealthOutputsAfter { .. }
+            | NodeRpcRequest::PublishStealthAddress { .. }
+            | NodeRpcRequest::LookupStealthAddress { .. }
+            | NodeRpcRequest::ClaimStealthUtxo { .. }
+            | NodeRpcRequest::InspectQuery { .. }
+            | NodeRpcRequest::GetHtlcs
+            | NodeRpcRequest::GetHtlcById { .. }
+            | NodeRpcRequest::GetPayChannels
+            | NodeRpcRequest::GetSwapOffers
+            | NodeRpcRequest::GetTokenBalances { .. }
+            | NodeRpcRequest::GetSupplyAndContractsSummary
+            | NodeRpcRequest::GetOrderBook { .. }
+            | NodeRpcRequest::ResolveHandle { .. }
+            | NodeRpcRequest::GetDeedsAndEndorsements { .. }
+            | NodeRpcRequest::LookupDeedOrEndorsement { .. }
+            | NodeRpcRequest::GetDepositFilter { .. }
+            | NodeRpcRequest::GetPollSummary
+            | NodeRpcRequest::GetPqPoolNotes { .. }
+            | NodeRpcRequest::CheckPqNullifiers { .. }
+            | NodeRpcRequest::GetPoolsAndPrices
+            | NodeRpcRequest::GetLimitedKeyStates { .. }
+            | NodeRpcRequest::GetOfflineAllowances { .. }
+            | NodeRpcRequest::ListOfflineAllowances { .. }
+            | NodeRpcRequest::GetGuardianKey { .. }
+            | NodeRpcRequest::GetFamilyPocket { .. }
+            | NodeRpcRequest::GetCancellableSends { .. }
+            | NodeRpcRequest::WithCookie { .. }
+            | NodeRpcRequest::WithAdminToken { .. }
+    ) && !crate::vault_and_legacy::is_vault_or_legacy_read_rpc(req)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_epoch_seal(
     network: NetworkProfile,
@@ -6757,6 +6965,9 @@ fn apply_epoch_seal(
         .sum();
     *cumulative_ponc_work = cumulative_ponc_work.saturating_add(epoch_work_sum.max(1));
     *last_seal_shares = sealed_shares.to_vec();
+    if let Some(dir) = data_dir {
+        save_last_seal_shares(dir, sealing_epoch, sealed_shares);
+    }
 
     let next_epoch = EpochId(sealing_epoch.0 + 1);
     crate::vault_and_legacy::advance_legacy_policies_at_epoch(

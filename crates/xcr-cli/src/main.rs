@@ -127,6 +127,7 @@ struct CliOpts {
     target_arg: String,
     protocol_version_arg: u16,
     required_by_epoch_arg: Option<u64>,
+    admin_cookie_path: Option<PathBuf>,
     now_unix: u64,
 }
 
@@ -258,6 +259,7 @@ fn main() {
     let mut target_arg = String::new();
     let mut protocol_version_arg: u16 = 0;
     let mut required_by_epoch_arg: Option<u64> = None;
+    let mut admin_cookie_path: Option<PathBuf> = None;
 
     let mut i = 1usize;
     while i < args.len() {
@@ -646,6 +648,10 @@ fn main() {
                 required_by_epoch_arg = args[i + 1].parse().ok();
                 i += 2;
             }
+            "--admin-cookie" if i + 1 < args.len() => {
+                admin_cookie_path = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
             other => {
                 eprintln!("unknown option: {other}");
                 print_usage();
@@ -761,8 +767,10 @@ fn main() {
         target_arg: target_arg.clone(),
         protocol_version_arg,
         required_by_epoch_arg,
+        admin_cookie_path: admin_cookie_path.clone(),
         now_unix,
     };
+    xcr_sdk::set_explicit_admin_cookie_path(admin_cookie_path);
     // On Mainnet, refuse spending/signing with pre-rotation clock-seeded wallets (`!is_current_seed`),
     // while still permitting inspection, backup, and `move-wallet` migration.
     if xcr_cli::cli_network() == xcr_consensus::NetworkProfile::Mainnet
@@ -2152,6 +2160,7 @@ fn cmd_light_verify(opts: &CliOpts) {
 
 /// `xcr-cli shutdown`.
 fn cmd_shutdown(opts: &CliOpts) {
+    xcr_sdk::set_explicit_admin_cookie_path(opts.admin_cookie_path.clone());
     let CliOpts { node_addr, .. } = opts.clone();
     match cli_shutdown_daemon(node_addr) {
         Ok(NodeRpcResponse::AckShutdown) => {
@@ -4193,6 +4202,7 @@ fn cmd_raw_lane_hex(opts: &CliOpts) {
 
 /// `xcr-cli unlock-genesis`.
 fn cmd_unlock_genesis(opts: &CliOpts) {
+    xcr_sdk::set_explicit_admin_cookie_path(opts.admin_cookie_path.clone());
     let CliOpts {
         node_addr,
         memo,
@@ -5228,6 +5238,7 @@ fn cmd_legacy_scan(opts: &CliOpts) {
 }
 
 fn cmd_unlock_genesis_headers(opts: &CliOpts) {
+    xcr_sdk::set_explicit_admin_cookie_path(opts.admin_cookie_path.clone());
     match xcr_cli::vault_and_legacy_cli::unlock_genesis_with_headers_hex(
         &opts.parent_header_hex,
         &opts.child_header_hex,
@@ -5323,6 +5334,7 @@ fn cmd_node_release_sign(opts: &CliOpts) {
 }
 
 fn cmd_node_release_seed(opts: &CliOpts) {
+    xcr_sdk::set_explicit_admin_cookie_path(opts.admin_cookie_path.clone());
     let CliOpts {
         node_addr,
         node_list,

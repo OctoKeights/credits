@@ -951,13 +951,25 @@ pub fn cli_verify_light_balance(
     ))
 }
 
+/// Wraps an operator RPC request in `NodeRpcRequest::WithAdminToken` using the node's
+/// `<data_dir>/admin.cookie` secret.
+pub fn wrap_admin_rpc(node_addr: SocketAddr, inner: NodeRpcRequest) -> io::Result<NodeRpcRequest> {
+    let token = xcr_sdk::resolve_admin_token_for_node(node_addr).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "missing admin.cookie for local node (set --admin-cookie <path> or XCR_ADMIN_COOKIE)",
+        )
+    })?;
+    Ok(NodeRpcRequest::WithAdminToken {
+        token,
+        inner: Box::new(inner),
+    })
+}
+
 /// Sends a graceful `ShutdownDaemon` RPC command to `node_addr`.
 pub fn cli_shutdown_daemon(node_addr: SocketAddr) -> io::Result<NodeRpcResponse> {
-    rpc_call(
-        node_addr,
-        &NodeRpcRequest::ShutdownDaemon,
-        DEFAULT_RPC_TIMEOUT,
-    )
+    let req = wrap_admin_rpc(node_addr, NodeRpcRequest::ShutdownDaemon)?;
+    rpc_call(node_addr, &req, DEFAULT_RPC_TIMEOUT)
 }
 
 /// Publishes the wallet's stealth address to `node_addr`'s directory and returns its short code
@@ -4394,14 +4406,14 @@ pub fn cli_unlock_mainnet_genesis(
     } else {
         public_headline.trim().to_owned()
     };
-    rpc_call(
+    let req = wrap_admin_rpc(
         node_addr,
-        &NodeRpcRequest::UnlockMainnetGenesis {
+        NodeRpcRequest::UnlockMainnetGenesis {
             btc_block_hash_hex: clean_hex,
             public_headline: headline,
         },
-        DEFAULT_RPC_TIMEOUT,
-    )
+    )?;
+    rpc_call(node_addr, &req, DEFAULT_RPC_TIMEOUT)
 }
 
 /// Casts a poll vote with a `PollOnly` restricted key, which can never withdraw.

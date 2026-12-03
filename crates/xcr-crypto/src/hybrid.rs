@@ -65,7 +65,7 @@ impl HybridKeyBundle {
     /// curve point.
     pub fn from_parts(schnorr_pk: [u8; HYBRID_SCHNORR_PK_BYTES], ml_dsa_pk: &[u8]) -> Option<Self> {
         if ml_dsa_pk.len() != HYBRID_ML_DSA_PK_BYTES
-            || EdwardsPoint::from_bytes(&schnorr_pk).is_none()
+            || !EdwardsPoint::from_bytes(&schnorr_pk).is_some_and(|p| p.is_prime_order())
         {
             return None;
         }

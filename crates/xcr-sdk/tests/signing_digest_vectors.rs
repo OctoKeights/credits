@@ -580,6 +580,39 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
                 ],
             ),
         ),
+        (
+            "lanes_and_bundles::parallel_lane_pay_v2_digest",
+            xcr_sdk::lanes_and_bundles::parallel_lane_pay_v2_digest(
+                &addr(1),
+                &addr(2),
+                3,
+                4,
+                Amount::from_bits(1035),
+                Amount::from_bits(1042),
+                1700000091,
+            ),
+        ),
+        (
+            "lanes_and_bundles::parallel_lane_pay_v2_digest(not_before=0)",
+            xcr_sdk::lanes_and_bundles::parallel_lane_pay_v2_digest(
+                &addr(1),
+                &addr(2),
+                3,
+                4,
+                Amount::from_bits(1035),
+                Amount::from_bits(1042),
+                0,
+            ),
+        ),
+        (
+            "lanes_and_bundles::lane_advance_digest",
+            xcr_sdk::lanes_and_bundles::lane_advance_digest(
+                &addr(1),
+                2,
+                3,
+                Amount::from_bits(1028),
+            ),
+        ),
     ]
 }
 

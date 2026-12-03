@@ -137,3 +137,34 @@ Verified automatically in [`crates/xcr-cli/tests/canonical_century_vectors.rs`](
 | `Q8.8` score & weight | `digest_difficulty_q8(ponc_out)`, `weight_at_q8(ponc_out, 0)` | `q8 = 151`, `weight = 71` |
 | `RadixMerkleSet` root | `{ [0x00; 32], [0x80; 32] }` | `d06e898a332569ff4416214bde8f1185243363e97a07b855c00923fbd32d5d0e` |
 | `RS(44, 36)` tag + parity | `encode_century_bytes(S)[32..44]` (`4B tag + 8B parity`) | `afe0f6a9aea4e39597159a18` |
+
+---
+
+## 8. Contract rules added before genesis
+
+The rules in this section are written and tested in `xcr-contracts` (and, for wallet helpers, `xcr-sdk`), and their digests are pinned in `crates/xcr-sdk/tests/vectors/signing_digests.txt`. **No node handler calls them yet**, so no network accepts these operations today. Each is a pure function of plain inputs: a handler passes it what the ledger holds and the time or epoch of the seal that runs the operation (`CONSENSUS_PONC.md` §4.2.1), never a node's own clock.
+
+### 8.1 Lane payments with an earliest time, and subscriptions (`xcr_contracts::lanes_and_bundles`)
+
+A lane payment today (`XCR.LANE.PAY.V1`) is valid as soon as its lane reaches its sequence number. The second form adds a time before which no node accepts it:
+
+$$\text{id}_{\text{V2}} = \text{domain\_hash}(\texttt{"XCR.LANE.PAY.V2"}, [\text{sender}, \text{recipient}, \text{LE}_{32}(\text{lane}), \text{LE}_{64}(\text{seq}), \text{LE}_{64}(\text{amount}), \text{LE}_{64}(\text{fee}), \text{LE}_{64}(\text{not\_before})])$$
+
+- `check_lane_pay_not_before(not_before_unix, seal_time_unix)` accepts the payment iff $\text{seal\_time} \ge \text{not\_before}$, where `seal_time_unix` is the time carried by the seal that runs the payment.
+- $\text{not\_before} = 0$ is allowed and means "at once". It is still a different digest from the V1 payment with the same fields (different domain, one more part), so a signature for one form never verifies for the other.
+- Both forms share one sequence counter per `(sender, lane)`. Everything else about a V2 payment is as for V1: lanes `1..=10000`, amount above zero, the fee at least the network minimum, the sender's signature over the id.
+- The text form is `xcrpresigned2_<200 hex>`: the 92 bytes of `xcrpresigned1_` followed by $\text{LE}_{64}(\text{not\_before})$. A signed code appends `:<pubkey66>:<signature>` as before.
+
+**Subscriptions.** `xcr_sdk::presign_subscription_schedule` signs $N \le 120$ V2 payments to one recipient on one lane used for nothing else, with sequence numbers $s, s+1, \dots, s+N-1$ and earliest times $t, t+\Delta, \dots, t+(N-1)\Delta$. The recipient holds the signed codes and sends each when its time has come. Because a lane takes its payments strictly in order and each waits for its time, the recipient can never take a payment early, out of order, twice, or more than $N$ of them. A payment the recipient did not send when it fell due does not expire: it can be sent later, followed at once by every later payment whose time has also come. A payer who wants an end date signs fewer payments.
+
+**Cancelling, under the rules a node enforces today.** A lane's next sequence number changes in exactly one place: the lane payment handler stores `expected_seq + 1` after a payment (`xcr-node/src/exchange_and_polls.rs`, `handle_parallel_lane_pay`; applied by `WalRecord::UpsertLaneOrBundle` in `xcr-storage/src/ledger_apply.rs`). There is no operation that closes a lane or moves it forward by more than one. So today:
+
+- The payer can void the *next* scheduled payment by making any other payment at its sequence number (for example 1 bit to themselves, plus the fee). That payment's number is then used and the signed one is refused for ever.
+- But the lane then expects the following number, which is exactly the number of the following scheduled payment. That one stays valid. **To cancel a schedule with $k$ payments left the payer must make $k$ payments, one for each remaining number, each with its own fee.** One transaction cannot do it.
+- Emptying the Pocket only delays the payments: they are refused while the balance is short and accepted again once it is not.
+
+**What is missing, and the rule for it.** A handler for one new operation, *move a lane forward*:
+
+$$\text{id}_{\text{advance}} = \text{domain\_hash}(\texttt{"XCR.LANE.ADVANCE.V1"}, [\text{sender}, \text{LE}_{32}(\text{lane}), \text{LE}_{64}(\text{new\_seq}), \text{LE}_{64}(\text{fee})])$$
+
+`check_lane_advance(lane_id, current_seq, new_seq)` accepts iff the lane is in `1..=10000` and $\text{current\_seq} < \text{new\_seq} \le 2^{62}$; the handler then stores `new_seq` as the lane's next number and charges the fee. Every payment signed on that lane below `new_seq` can then never be made, because a lane's number only goes up. A wallet cancels a subscription by moving the lane to one past the schedule's last number (`SubscriptionSchedule::cancel_seq`): one signature, one fee, whatever the number of payments left. The bound $2^{62}$ keeps `expected_seq + 1` in the payment handler from ever reaching $2^{64}$. A cancel and a due payment that reach the same seal run in the seal's order: whichever is listed first wins, on every node alike.

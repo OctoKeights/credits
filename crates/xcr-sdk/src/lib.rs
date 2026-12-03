@@ -204,8 +204,11 @@ pub use keystore::{
     is_one_slot_wallet_bytes, open_wallet_bytes,
 };
 pub use lanes_and_bundles::{
-    BundleOp, SignedBundle, bundle_digest, decode_bundle_ops, encode_bundle_ops,
-    parallel_lane_pay_digest, sign_bundle, sign_parallel_lane_pay, verify_bundle_or_lane_sig,
+    BundleOp, LaneAdvanceError, LanePayTimeError, MAX_LANE_ADVANCE_SEQ, MAX_LANE_ID, SignedBundle,
+    bundle_digest, check_lane_advance, check_lane_pay_not_before, decode_bundle_ops,
+    encode_bundle_ops, lane_advance_digest, next_lane_seq, parallel_lane_pay_digest,
+    parallel_lane_pay_v2_digest, sign_bundle, sign_lane_advance, sign_parallel_lane_pay,
+    sign_parallel_lane_pay_v2, verify_bundle_or_lane_sig,
 };
 pub use legacy_and_vault::{
     DEFAULT_LEGACY_GRACE_EPOCHS, DEFAULT_LEGACY_INACTIVITY_EPOCHS,
@@ -272,10 +275,12 @@ pub use polls_and_deposit_filter::{
     verify_gov_or_shield_sig,
 };
 pub use presigned_and_restricted_keys::{
-    KEY_ROLE_POLL_ONLY, KEY_ROLE_REVOKE, KEY_ROLE_TRADE_ONLY, PresignedTransfer,
-    format_pay_button_json, restricted_key_bind_digest, restricted_key_signing_digest,
-    restricted_key_use_digest, sign_restricted_key_bind, sign_restricted_key_bind_with_fee,
-    sign_restricted_key_use, sign_restricted_key_use_with_fee, verify_restricted_key_sig,
+    KEY_ROLE_POLL_ONLY, KEY_ROLE_REVOKE, KEY_ROLE_TRADE_ONLY, MAX_SCHEDULE_PAYMENTS,
+    PresignedTransfer, PresignedTransferV2, SignedPresignedTransfer, SignedPresignedTransferV2,
+    SubscriptionSchedule, SubscriptionTerms, format_pay_button_json, presign_subscription_schedule,
+    restricted_key_bind_digest, restricted_key_signing_digest, restricted_key_use_digest,
+    sign_restricted_key_bind, sign_restricted_key_bind_with_fee, sign_restricted_key_use,
+    sign_restricted_key_use_with_fee, verify_restricted_key_sig, verify_subscription_schedule,
 };
 pub use price_feeds::{
     compute_trimmed_median_micros, fiat_cents_to_xcr, is_valid_feed_id, local_currency_pay_digest,

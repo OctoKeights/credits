@@ -13,7 +13,9 @@ force today and parts are not active yet:
 - **Not active yet:** branch protection on `main` and `release/*` (signed commits, green CI,
   two approvals, code-owner review). Until it is switched on, the maintainer commits directly to
   `main`. §10 lists the exact GitHub settings that switch it on.
-- **Being built:** reproducible builds checked by several builders (§7), the Phase 2 release
+- **In force since December 2026:** reproducible builds checked by several builders (§7,
+  [REPRODUCIBLE_BUILDS.md](REPRODUCIBLE_BUILDS.md)).
+- **Being built:** the Phase 2 release
   rule (§8, [UPGRADES.md](UPGRADES.md) §11), and the safeguards that keep any upgrade away from
   the money (§8, [UPGRADES.md](UPGRADES.md) §12).
 
@@ -230,9 +232,13 @@ independent audit before Mainnet carries significant value ([SECURITY.md](SECURI
 separate machines rebuild the tagged source and publish the SHA-256 of each binary. Keyholders
 sign only when all published hashes match. This was adopted in December 2026, following
 Bitcoin's practice ([UPGRADES.md](UPGRADES.md) §11, *Why not do it Bitcoin's way*), and is
-being built: today CI builds the
-binaries and records a build-provenance attestation, which shows where a binary was built but not
-that anyone else gets the same bytes. Reproducible builds are a condition of Phase 2
+built: releases are built in a locked environment (`contrib/repro/`) that gives the same bytes
+on any machine, CI builds every binary twice on separate machines and fails on any difference,
+builders sign their `SHA256SUMS` with SSH keys listed in `contrib/repro/builders/allowed_signers`,
+and `scripts/publish-node-release.sh` and `publish-desktop-release.ps1` sign nothing until at
+least three listed builders agree with the release's files. Windows executables are compared
+before their Authenticode signature. [REPRODUCIBLE_BUILDS.md](REPRODUCIBLE_BUILDS.md) has the
+details and the steps for builders and users. Reproducible builds are a condition of Phase 2
 ([UPGRADES.md](UPGRADES.md) §11).
 
 ---

@@ -288,7 +288,8 @@ Debian live stick, network off).
 
 1. **Sign only after `scripts/publish-node-release.sh` reports that at least 3 independent
    builders reproduced the same bytes** for this release, and the hashes it shows match the
-   ones the coordinator sent.
+   ones the coordinator sent. The script stops by itself when they don't
+   ([REPRODUCIBLE_BUILDS.md](REPRODUCIBLE_BUILDS.md) §6); never sign a manifest it didn't get to.
 2. Copy the manifest file the coordinator sent onto the offline machine, and run:
    ```bash
    ./xcr-cli release-cosign --wallet /mnt/key/release-N.wallet --policy <xcrmsig1_…> \

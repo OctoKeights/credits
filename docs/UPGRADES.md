@@ -602,7 +602,9 @@ Until the real policy is pinned, the key in the code is an all-zero placeholder,
 signature matches: no update installs, and the release workflow refuses to publish a Mainnet
 release (`official_release_authority_is_pinned`). For each release, three keyholders each sign
 on their own offline machine (`release-cosign`), after the reproducible-build hashes agree
-([GOVERNANCE.md](GOVERNANCE.md) §7). The ceremony has not been held yet.
+([GOVERNANCE.md](GOVERNANCE.md) §7): the publishing scripts refuse to start signing until at
+least three independent builders' signed hashes match the release's files
+([REPRODUCIBLE_BUILDS.md](REPRODUCIBLE_BUILDS.md)). The ceremony has not been held yet.
 
 ### Phase 2: the network decides
 
@@ -655,7 +657,7 @@ Credits keeps what works there and avoids what doesn't:
 - **No single key.** The release authority is 3 of 5 keys held apart (above), never one key like
   the alert key, and in Phase 2 no key at all.
 - **Many builders.** Releases are built reproducibly and checked by several builders before
-  anyone signs ([GOVERNANCE.md](GOVERNANCE.md) §7). This is adopted and being built.
+  anyone signs ([GOVERNANCE.md](GOVERNANCE.md) §7, [REPRODUCIBLE_BUILDS.md](REPRODUCIBLE_BUILDS.md)).
 - **Automatic updates for nodes.** Credits nodes update themselves, so that ordinary people who
   connect a computer and leave it running are not left on old software. That is only safe
   because no single stolen key or account can publish a release.

@@ -105,7 +105,7 @@ Each item lists the rule, why it matters to Credits, and the response. Status is
 - **Why it matters.** If one key signs desktop and mobile releases, that key is the obvious place to apply pressure for a backdoor.
 - **Response.**
   - Sign releases with a k-of-n hybrid multisig. Every desktop and node updater already refuses a release without a signature under one pinned quantum-safe key, and that key may be a `k`-of-`n` policy requiring up to six signatures (`xcr-release/src/release_authority.rs`, `xcr-cli release-policy`). The key is not yet pinned, and whether it will be a single signer or a policy is still to be decided. *(Built in code; pinning is an operator step, see [RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md))*
-  - Make builds reproducible, so anyone can check that a binary matches the source, and publish release hashes in a public, append-only log. *(Planned)*
+  - Make builds reproducible, so anyone can check that a binary matches the source: done in December 2026 ([REPRODUCIBLE_BUILDS.md](REPRODUCIBLE_BUILDS.md)); independent builders' signed hashes are kept on the `build-attestations` branch, and keyholders sign only reproduced releases. Publishing release hashes in a public, append-only transparency log. *(Planned)*
 
   Together these turn "trust the developer" into "check it yourself", which protects both users and developers.
 

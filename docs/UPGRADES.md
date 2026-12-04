@@ -297,7 +297,16 @@ in item 3.
      entry for this OS and CPU, and writes exactly those checked bytes over the executable
      (`verified_staged_binary`). Manifests carry no expiry date: a node that is cut off from
      newer manifests stays on its build, and the `required_by_epoch` of a needed upgrade, not a
-     manifest's age, is what stops an outdated node.
+     manifest's age, is what stops an outdated node. **No signed expiry, decided December
+     2026:** an expiry could strand a node that was offline longer than it, because the
+     manifest of the upgrade it needs to follow a `required_by_epoch` would have expired, and
+     after the handover (§11) there are no keys left to sign a fresh one. A replayed manifest
+     can only offer a build the node already has or has passed, which it refuses.
+   - **Mainnet needs a pinned `k`-of-`n` policy.** A Mainnet node trusts only the release
+     authority compiled into its build, and only once that is a pinned `k`-of-`n` policy (§11).
+     Until then its updater is off and refuses every release, with no fallback to an unsigned
+     hash, and an `XCR_RELEASE_AUTHORITY` setting is an error on Mainnet. Test networks may use
+     a single key, or a key named in `XCR_RELEASE_AUTHORITY`.
    - **Rollout waves.** Each node derives a slot from its address and the build number. Nodes
      in the first 1% install at once; the next 9% install after a quarter of the rollout window
      that the manifest sets; the remaining 90% are spread over the rest of it. A node outside
@@ -547,7 +556,9 @@ the network as a whole, in step with the economic phases in
 
 The Phase 1 keys are made once, in a short session on a computer that has never been online, so
 that no private key ever touches a networked machine. Decided December 2026: the policy is 3 of
-5 hybrid keys (classical and post-quantum).
+5 hybrid keys (classical and post-quantum). [KEY_CEREMONY.md](KEY_CEREMONY.md) is the
+step-by-step script and checklist for the session, and the list of what it must produce is in
+[RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) §1, *Turning it on*.
 
 1. **Prepare.** Boot a spare computer from a freshly written Linux USB stick, with networking
    off, and copy in an `xcr-cli` binary whose hash matches the release.
@@ -555,7 +566,10 @@ that no private key ever touches a networked machine. Decided December 2026: the
    encrypted release wallet saved to its own USB stick, and back that wallet up as Shamir shares
    (`xcr-cli split-backup`, item 2 above). Write down the public key it prints.
 3. **Make the policy.** Run `xcr-cli release-policy --threshold 3 --members <the five public
-   keys>`. Only its public commitment leaves the room.
+   keys> --pubkey <the classical release key>`. The classical key comes from a sixth release
+   wallet made in the same session; it adds the classical signature to each release but is not
+   a member, so it can't sign one alone. Only public keys and the policy's commitment leave the
+   room.
 4. **Store the keys apart.** Each USB stick goes to a different place, and some to people the
    founder trusts. No one place or person holds three.
 5. **Wipe the computer.** Then pin the public policy in `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX`

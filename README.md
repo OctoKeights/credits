@@ -189,6 +189,7 @@ Run it as the user that owns the node; run it as root only to have it install th
 | [Upgrades](docs/UPGRADES.md) | How the rules change after launch: 85% compute signalling, P2P Merkle-swarm self-updates, emergency fixes, immutable rules, and the three workspace layers |
 | [Key rotation plan](docs/KEY_ROTATION_PLAN.md) | The reserved key-rotation rule and what the node must change before it can be switched on. Key rotation is not yet available. |
 | [Release and operations](docs/RELEASE_AND_OPERATIONS.md) | Seven-repository release DAG, update tiers, CI invariants, `admin.cookie` IPC, and rapid-response security runbook |
+| [Key ceremony](docs/KEY_CEREMONY.md) | Step-by-step script and checklist for making the 3-of-5 release keys offline, and pinning them afterwards |
 | [Governance and release process](docs/GOVERNANCE.md) | Improvement proposals, pull request review, release branches and candidates, reproducible builds, signing, and the private security-fix route |
 | [Testing](docs/TESTING.md) | How the project proves the code does what the documents say: claims ledger, wiring, network, attack and long-horizon tests |
 | [Supply management](docs/SUPPLY_MANAGEMENT.md) | The supply line: why fee burns never take supply below a year of fees, its proofs and 1,000-year simulations, and the designs compared before it was chosen |

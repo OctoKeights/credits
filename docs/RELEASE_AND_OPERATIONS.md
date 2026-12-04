@@ -65,7 +65,7 @@ Desktop binaries are built by CI and published as a GitHub Release. No signing k
 
 1. Add one to `BUILD_NUMBER`, commit, and push the tag `desktop-<major>.<minor>.<BUILD_NUMBER>` (for example `desktop-0.5.204`).
 2. The release workflow checks that the tag matches `Cargo.toml` and `BUILD_NUMBER`, that the build number is higher than that of the newest published release, and that the app pins the real release authority. It builds the tag with `--locked` for Windows and Linux (x86-64), signs the Windows executable with the project's Authenticode certificate (see *Windows code signing* below), records a build-provenance attestation for each binary, and stages a **draft** release with the binaries, `SHA256SUMS.txt` and the installers. A draft is not offered to anyone.
-3. On the machine that holds the offline release keys, run `scripts/publish-desktop-release.ps1 -ReleaseTag desktop-X.Y.N`. The script downloads the draft's files, checks them against `SHA256SUMS.txt` and against their attestations, signs `desktop-update.manifest` (`XCR_UPDATE_V1`), verifies it with `xcr-cli release-verify`, attaches it and publishes the release. It then commits the manifest to the `desktop-binaries` branch, which installed apps also read.
+3. The holder of the classical release key runs `scripts/publish-desktop-release.ps1 -ReleaseTag desktop-X.Y.N -Policy <xcrmsig1_...>`. The script downloads the draft's files, checks them against `SHA256SUMS.txt` and against their attestations, adds the classical signatures to `desktop-update.manifest` (`XCR_UPDATE_V1`) and stops. Three keyholders co-sign it on their own offline machines (`xcr-cli release-cosign`), someone runs `xcr-cli release-combine`, and `scripts/publish-desktop-release.ps1 -ReleaseTag desktop-X.Y.N -Signed <manifest>` verifies it with `xcr-cli release-verify`, attaches it and publishes the release. It then commits the manifest to the `desktop-binaries` branch, which installed apps also read: the branch keeps working for every app already installed.
 
 **What each check proves.** The installers `install-desktop.sh` and `install-desktop.ps1` pin the release authority and the SHA-256 of `xcr-release-verify` from an `xcr-core` release, as the node scripts do. They install a build only if `xcr-release-verify --desktop-update --mainnet` accepts it: the release's `desktop-update.manifest` carries valid classical and `k`-of-`n` quantum-safe signatures under the pinned keys, is for the tag asked for, and signs the download's SHA-256. Credits Desktop is one build for every network, so it always takes the Mainnet rule, and there is no fallback to `SHA256SUMS.txt`: an installer that pins no `k`-of-`n` authority and no verifier installs nothing. They also check the build-provenance attestation where the GitHub CLI is signed in (`XCR_REQUIRE_ATTESTATION=1` for `install-desktop.sh`, or `-RequireAttestation` for `install-desktop.ps1`, makes that check mandatory), which shows that the release workflow of `xcr-org/xcr-desktop` built the file. An installed app accepts an update only if its manifest is signed under the release keys compiled into the app, and only when those keys are a pinned `k`-of-`n` policy; until then it checks and installs nothing (`update_release_authority` in `updater.rs`).
 
@@ -101,12 +101,43 @@ Each release has an archive manifest, `credits-archives.manifest` (`XCR_ARCHIVES
 - **How people get the scripts.** Every instruction (README, `docs/GETTING_STARTED.md`, the websites) takes a script from a release tag, never from `main`, and downloads it to a file that the user can read before running it, instead of piping it into a shell. The script then pins what it trusts: the release keys and the verifier's SHA-256.
 - **Tests.** `crates/xcr-release` tests the manifest (tampering, wrong authority, wrong target, channel or tag, `k`-of-`n`) and the verifier program, and checks that the three scripts pin exactly `OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX` and `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX` (and, once the key is pinned, a verifier). CI runs `scripts/test-install-scripts.sh` and the redeploy steps in `ci.yml` against a release made in the job, as shipped and as a copy with a test authority pinned.
 
-**Turning it on** (with the release key, see §5):
+**Turning it on.** The release authority is made once, at the key ceremony. [KEY_CEREMONY.md](KEY_CEREMONY.md) is the step-by-step script and checklist; [UPGRADES.md](UPGRADES.md) §11 (*Making the Phase 1 keys*) is the rule. Until then every file below pins the all-zero placeholder, and every updater and installer refuses Mainnet releases.
 
-1. Create the `release-channels` branch once (an orphan branch with a README is enough): `git switch --orphan release-channels && echo "Signed channel manifests (XCR_ARCHIVES_V1)" > README.md && git add README.md && git commit -m "release channels" && git push origin release-channels`. Protect it like `main`.
-2. Pin the key in `crates/xcr-release/src/release_authority.rs` and, in the same commit, `RELEASE_CLASSICAL_KEY` / `RELEASE_AUTHORITY_KEY` in `scripts/install.sh` and `scripts/redeploy-testnet-node.sh` and `$ReleaseClassicalKey` / `$ReleaseAuthorityKey` in `scripts/install.ps1` (the test above fails until they agree).
-3. Push a release tag. From its assets take the SHA-256 of `xcr-release-verify-linux-x86_64`, `xcr-release-verify-linux-aarch64` and `xcr-release-verify-windows-x86_64.exe`, and set `VERIFIER_TAG` (that tag) and the `VERIFIER_SHA256…` values in the three scripts. Until this commit the scripts refuse to install (key pinned, no verifier), and the test above fails, so do steps 2 and 3 close together, or do step 3 first with a release made before the key was pinned: the verifier takes the keys from the script, so a verifier from any release since this feature works.
-4. Run `scripts/publish-node-release.sh <tag>` for that release, and for every release after it.
+*What the key ceremony must produce:*
+
+| What | Number and algorithm | Where it goes |
+|---|---|---|
+| Signer keys | 5 release wallets (`xcr-cli release-keygen`), one per keyholder. Each holds a `HybridSchnorr25519MlDsa65` key (Curve25519 Schnorr plus ML-DSA-65). Its public key is 66 hex characters starting `04` | Each wallet is passphrase-encrypted (`xcr-cli encrypt-wallet`) on its own labelled USB stick, kept by its keyholder in a different place. No person or place holds three |
+| Release policy | 3 of the 5 signer keys (`HybridMultisig`, `xcr-cli release-policy --threshold 3`). Its key is 66 hex characters starting `05`: the commitment to the policy. A policy may need at most `MAX_RELEASE_POLICY_THRESHOLD` = 6 signatures | The key goes into `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX`. Every keyholder gets the `xcrmsig1_` policy text, which they need to co-sign |
+| Classical key | 1 more release wallet. Its Curve25519 Schnorr key (64 hex characters) makes the classical signature on every release. It is not a member of the policy, so it can't sign a release alone | The key goes into `OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX`. The wallet goes on its own stick to the release coordinator, who uses it with `publish-node-release.sh --wallet` and `publish-desktop-release.ps1 -ClassicalWallet` |
+| Succession shares | Each of the 6 wallets split 2 of 3 with `xcr-cli split-backup --threshold 2 --shares 3` (Shamir shares of the wallet's seed, as `xcrshare1_` URIs) | Copied by hand onto share cards and tested with `combine-backup` before the session ends. They are kept offline by three people the keyholder trusts, and each share holder holds shares of one keyholder only |
+| Public record | The 6 public keys, the policy text, the policy key, the classical key, and their SHA-256 | A separate "public" USB stick. Nothing secret is ever copied to it |
+
+*Where the keys are pinned.* `scripts/pin-release-authority.sh keys <classical key> <policy key> --desktop <xcr-desktop checkout>` writes all of them, and a test fails until they agree:
+
+- `crates/xcr-release/src/release_authority.rs`: `OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX` and `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX`. The node and the CLI read them from here, and so does Credits Desktop, through the `core-X.Y.Z` tag it pins.
+- `scripts/install.sh` and `scripts/redeploy-testnet-node.sh`: `RELEASE_CLASSICAL_KEY` and `RELEASE_AUTHORITY_KEY`.
+- `scripts/install.ps1`: `$ReleaseClassicalKey` and `$ReleaseAuthorityKey`.
+- In `xcr-desktop`, `scripts/install-desktop.sh`: `RELEASE_CLASSICAL_KEY` and `RELEASE_AUTHORITY_KEY`.
+- In `xcr-desktop`, `scripts/install-desktop.ps1`: `$ReleaseClassicalKey` and `$ReleaseAuthorityKey`.
+
+*Where the verifier's hashes are pinned.* `scripts/pin-release-authority.sh verifier <tag> --desktop <xcr-desktop checkout>` downloads `xcr-release-verify` from that release, checks each file's build-provenance attestation, and writes:
+
+- `scripts/install.sh`: `VERIFIER_TAG` and `VERIFIER_SHA256` (Linux x86-64).
+- `scripts/redeploy-testnet-node.sh`: `VERIFIER_TAG`, `VERIFIER_SHA256_X86_64` and `VERIFIER_SHA256_AARCH64`.
+- `scripts/install.ps1`: `$VerifierTag` and `$VerifierSha256` (Windows).
+- In `xcr-desktop`, `install-desktop.sh`: `VERIFIER_TAG` and `VERIFIER_SHA256`.
+- In `xcr-desktop`, `install-desktop.ps1`: `$VerifierTag` and `$VerifierSha256`.
+
+*The order.* The verifier takes its keys from the script that runs it. So any release made since `--desktop-update` and `--mainnet` were added (xcr-core `cadd131`) will do, including the testnet release whose `xcr-cli` the ceremony uses.
+
+1. Before the ceremony, push a testnet release tag of `xcr-core` (`vX.Y.Z-testnet`). Its archive gives the ceremony its `xcr-cli`, and its assets give the verifier.
+2. Hold the ceremony ([KEY_CEREMONY.md](KEY_CEREMONY.md)).
+3. On a normal computer, run `scripts/pin-release-authority.sh keys …` and then `scripts/pin-release-authority.sh verifier <the tag from step 1> …`. Then run the tests, commits and pushes listed in [KEY_CEREMONY.md](KEY_CEREMONY.md), *After the ceremony*.
+4. Create the `release-channels` branch once (an orphan branch with a README is enough), and protect it like `main`:
+   `git switch --orphan release-channels && echo "Signed channel manifests (XCR_ARCHIVES_V1)" > README.md && git add README.md && git commit -m "release channels" && git push origin release-channels`
+5. Tag `core-X.Y.Z` and a `v` release. Run `scripts/publish-node-release.sh <tag> --policy <xcrmsig1_...> --wallet <classical wallet>` for that release, and for every release after it.
+6. Move `xcr-desktop` to the new `core-X.Y.Z` and publish it with `publish-desktop-release.ps1 -Policy`.
 
 ---
 
@@ -281,10 +312,9 @@ A wrong height or period start time cannot make nodes accept a wrong block: at w
 
 ### Steps that remain before Mainnet can launch
 
-- [ ] **Release authority key (`crates/xcr-release/src/release_authority.rs`).** Use a `k`-of-`n` policy held by separate people, not a single key ([UPGRADES.md](UPGRADES.md) §11). Every updater, in the desktop app and in the node, refuses a release without a valid signature under the pinned quantum-safe release key, so the key must be pinned before any signed release can ship. `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX` is a placeholder today, and the test `official_release_authority_is_pinned` fails until it is replaced.
-  1. Hold the key ceremony in [UPGRADES.md](UPGRADES.md) §11 (*Making the Phase 1 keys*): 3 of 5 keys, made offline. For a single signer, run `xcr-cli release-keygen --wallet <offline release wallet>`. For a `k`-of-`n` policy, have each signer run it on their own offline wallet, then run `xcr-cli release-policy --threshold <k> --members <key,key,...>` (at most 6 signatures per release).
-  2. Pin the printed key in `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX`. The desktop app, the node and the CLI all read it from this one place. The install scripts carry a copy, pinned in the same commit, and pin the verifier program (§1, *Signed release archives*).
-  3. For a `k`-of-`n` policy, sign each release with `release-sign --policy` (or `node-release-sign`), have `k` members run `release-cosign`, then run `release-combine`.
+- [ ] **Release authority key (`crates/xcr-release/src/release_authority.rs`).** A 3-of-5 policy held by separate people, made at the key ceremony ([KEY_CEREMONY.md](KEY_CEREMONY.md); the rule is in [UPGRADES.md](UPGRADES.md) §11, *Making the Phase 1 keys*). Mainnet never takes a single key: on Mainnet the node updater, the install scripts and Credits Desktop accept a release only under a pinned `k`-of-`n` policy, so it must be pinned before any release can ship. `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX` is a placeholder today, and the test `official_release_authority_is_pinned` fails until a policy key replaces it.
+  1. Hold the ceremony and pin what it produced, as described in §1, *Turning it on*.
+  2. Sign each release with `release-sign --policy`, `release-archives-sign --policy` or `node-release-sign`, have 3 keyholders run `release-cosign`, then run `release-combine`.
 - [ ] **Genesis time and Bitcoin checkpoint (`crates/xcr-consensus`).** Set the genesis time and pin `MAINNET_BTC_GENESIS_CHECKPOINT` in the launch release (see the two sections above). Until the checkpoint is pinned no build can unlock Mainnet.
 - [ ] **Introducer nodes (`crates/xcr-consensus/src/lifecycle.rs`).** Run `scripts/redeploy-testnet-node.sh` on each introducer listed in `TESTNET_SEED_NODES` and `MAINNET_SEED_NODES` (five addresses today; port `9501` for the practice network, `9500` for Mainnet standby) and let them run under multi-region traffic before launch.
 - [ ] **Windows code signing.** Set up Azure Artifact Signing as described under *Windows code signing* (§1) in both `xcr-core` and `xcr-desktop`. A Mainnet tag of `xcr-core` refuses to publish unsigned Windows binaries. macOS (Developer ID, notarised), iOS and Android signing follow when those apps ship.

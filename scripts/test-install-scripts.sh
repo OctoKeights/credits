@@ -218,4 +218,24 @@ pass "pinned: a Mainnet release signed by 2 of 3 members of the release policy i
 run "$WORK/install-policy.sh" "$MREL" XCR_CHANNEL=mainnet || { cat "$WORK/out.txt"; fail "Mainnet channel install"; }
 pass "pinned: the mainnet channel installs it too"
 
+# 4. scripts/pin-release-authority.sh writes the policy key into a copy of every file that pins it.
+PIN="$WORK/pin"
+mkdir -p "$PIN/crates/xcr-release/src" "$PIN/scripts"
+cp "$ROOT/crates/xcr-release/src/release_authority.rs" "$PIN/crates/xcr-release/src/"
+cp "$ROOT/scripts/pin-release-authority.sh" "$ROOT/scripts/install.sh" "$ROOT/scripts/install.ps1" \
+    "$ROOT/scripts/redeploy-testnet-node.sh" "$PIN/scripts/"
+if bash "$PIN/scripts/pin-release-authority.sh" keys "$CLASSICAL" "$(cat "$WORK/member1.wallet.authority")" >/dev/null 2>&1; then
+    fail "pin-release-authority.sh pinned a single key"
+fi
+bash "$PIN/scripts/pin-release-authority.sh" keys "$CLASSICAL" "$POLICY_KEY" >/dev/null ||
+    fail "pin-release-authority.sh keys"
+for f in scripts/install.sh scripts/redeploy-testnet-node.sh; do
+    grep -qx "RELEASE_AUTHORITY_KEY=\"$POLICY_KEY\"" "$PIN/$f" || fail "$f: policy key not pinned"
+    grep -qx "RELEASE_CLASSICAL_KEY=\"$CLASSICAL\"" "$PIN/$f" || fail "$f: classical key not pinned"
+done
+grep -qx "\$ReleaseAuthorityKey = \"$POLICY_KEY\"" "$PIN/scripts/install.ps1" || fail "install.ps1: policy key not pinned"
+grep -A1 "^pub const OFFICIAL_RELEASE_AUTHORITY_KEY_HEX" "$PIN/crates/xcr-release/src/release_authority.rs" |
+    grep -q "\"$POLICY_KEY\"" || fail "release_authority.rs: policy key not pinned"
+pass "pin-release-authority.sh pins a policy key everywhere, and refuses a single key"
+
 echo "All install.sh checks passed."

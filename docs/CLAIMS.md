@@ -353,6 +353,56 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 - test: crates/xcr-wallet/tests/frozen_seed_derivation.rs::derivation_domain_strings_are_frozen
 - note: Sam's decision (December 2026): derivation is frozen; a new key type gets a new versioned domain string. The seven other chains are frozen in `xcr-ui` (`crates/xcr-multichain/tests/frozen_seed_derivation.rs`, run by that repository's CI).
 
+# Upgrades
+
+## CLAIM-UPG-01: Before installing any release, a node checks it against the money rules and refuses one that changes them, whoever signed it and however compute signalled
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/UPGRADES.md | "| Upgrades that can't touch the money (§12)" | "being built"
+- note: Sam's decision (4 December 2026), UPGRADES.md §12.
+
+## CLAIM-UPG-02: A release runs in a shadow beside the running node on its own live ledger and is refused on any difference before its new rules activate
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/UPGRADES.md | "| Upgrades that can't touch the money (§12)" | "being built"
+- note: Sam's decision (4 December 2026), UPGRADES.md §12.
+
+## CLAIM-UPG-03: Holders consent privately, with zero-knowledge proofs over coins held before the snapshot, and can refuse a rule change but never start one
+
+- status: planned
+- launch: not required
+- proof: unit
+- doc: docs/UPGRADES.md | "| Upgrades that can't touch the money (§12)" | "being built"
+- note: Sam's decision (4 December 2026), UPGRADES.md §12.
+
+## CLAIM-UPG-04: A node goes back to its previous release by itself if seals or confirmations get clearly slower after a switch
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/UPGRADES.md | "| Upgrades that can't touch the money (§12)" | "being built"
+- note: Sam's decision (4 December 2026), UPGRADES.md §12.
+
+## CLAIM-UPG-05: No release installs, and no fixed-epoch fix activates, without a notice period and a public countdown
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/UPGRADES.md | "| Upgrades that can't touch the money (§12)" | "being built"
+- note: Sam's decision (4 December 2026), UPGRADES.md §12.
+
+## CLAIM-UPG-06: Issuance never exceeds the emission schedule: a ledger record that mints more, or mints twice for one epoch, stops the node
+
+- status: planned
+- launch: required
+- proof: unit
+- doc: docs/UPGRADES.md | "| Upgrades that can't touch the money (§12)" | "being built"
+- note: Sam's decision (4 December 2026), UPGRADES.md §12.
+
 # Long-horizon safeguards
 
 One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md) §2.

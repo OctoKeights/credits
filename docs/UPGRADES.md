@@ -29,6 +29,12 @@ rules can never change, and what node operators and upgrade authors need to do.
   **polls**, which record opinion and change no rule.
 - Software that is too old says so and refuses what it doesn't understand. It never quietly
   drops or misreads newer data.
+- **Upgrades can't touch the money** (§12). The running node checks every release against the
+  money rules and refuses one that changes them, whoever signed it and however the vote went;
+  runs it in a shadow on live traffic before switching; returns to the previous release by
+  itself if the network gets slower; and installs nothing without a public notice period. Coin
+  holders can refuse a rule change privately, but never start one. These safeguards are being
+  built.
 
 ---
 
@@ -211,12 +217,17 @@ These are constitutional. Neither a signalled deployment nor an emergency fix ma
    Phase 2 starts and from then on accepts only releases backed by 85% of compute, and the fact
    that the keys can never return (§11). Node updaters enforce it; the thresholds that start it
    are still to be made measurable (§11 item 4).
+6. **The pool turnstile.** The shielded pool never pays out more than went into it.
+7. **The safeguards of §12.** The check of every release against the money rules, the shadow
+   run, automatic rollback and the notice period. No release may remove or weaken them.
 
 **How this is enforced, honestly.** No protocol can stop people from running different software.
 What this section means is: no Credits release will ever define a deployment that changes these
 rules, the rule schedule has no place for one, and a chain that changes them is not Credits.
 Holders and nodes running Credits software keep the original rules. The software already refuses
-polls about them (`check_poll_parameter` in `xcr-contracts`).
+polls about them (`check_poll_parameter` in `xcr-contracts`). Beyond that, every running node
+checks each new release against the money rules before installing it and refuses one that
+changes them, whoever signed it and however compute signalled (§12, being built).
 
 ---
 
@@ -290,6 +301,9 @@ in item 3.
      process before it is staged. The check verifies an ML-DSA-65 and Schnorr signature, runs a
      CPU PoNC share and verifies a 64-bit Bulletproof. The binary is installed only if its
      self-check reports the build number that its signed manifest names.
+   - **Money-rule check and shadow run** (§12, being built). The node then checks the binary
+     against the money rules (`--constitution-report`) and runs it for a day beside itself on
+     its own live ledger (`--shadow-replay`). A release that fails either is never installed.
    - **Never older, checked again when installed.** A node takes a release only for a build
      number higher than the one compiled into the running binary, so a replayed older manifest
      is refused, before and after a restart. When the update is applied, the node reads the
@@ -308,14 +322,16 @@ in item 3.
      hash, and an `XCR_RELEASE_AUTHORITY` setting is an error on Mainnet. Test networks may use
      a single key, or a key named in `XCR_RELEASE_AUTHORITY`.
    - **Rollout waves.** Each node derives a slot from its address and the build number. Nodes
-     in the first 1% install at once; the next 9% install after a quarter of the rollout window
-     that the manifest sets; the remaining 90% are spread over the rest of it. A node outside
+     in the first 1% install as soon as the release has passed its shadow run (§12); the next 9%
+     install after a quarter of the rollout window that the manifest sets; the remaining 90% are
+     spread over the rest of it. A node outside
      the first 1% installs only after at least one epoch has sealed since it first saw the
      release.
    - **Rollback.** The previous binary is kept as `xcr-node.prev`. If the new build fails to
      start twice before it reaches its normal running loop, the next start restores
      `xcr-node.prev` and sets the failed binary aside (`update_boot_guard.txt` in the data
-     directory keeps the count).
+     directory keeps the count). It also goes back by itself if seals or confirmations get
+     clearly slower in the day after the switch (§12 item 4, being built).
    - **Modes** (`--auto-update=<mode>` or `XCR_AUTO_UPDATE`):
      - `canary` (default): the waves above.
      - `locked-in`: as `canary`, but a release with a newer protocol version installs only once
@@ -479,6 +495,7 @@ This table is the authority on what works now.
 | Peer-to-peer node updater (`AnnounceNodeRelease`, P2P tag 31; `RequestReleaseChunk`, tag 32; `ReleaseChunkData`, tag 33; `SeedNodeReleaseChunk`, request tag 191) | **Built and tested** (`crates/xcr-node/src/self_update.rs` and `self_update/`; end-to-end test `crates/xcr-cli/tests/p2p_self_update_swarm.rs`), with rollout waves, `--self-check` and rollback to `.prev`. It installs nothing under the official authority until the release key is pinned. |
 | Who may publish releases (§11): `k`-of-`n` policy, signed replacement policies checked from the pinned authority, and the one-way handover to 85% compute signals | **Built and enforced** by the node updater (`crates/xcr-node/src/self_update/handover.rs`). The handover cannot start yet: two of its three thresholds can't be measured from seals (§11 item 4). Credits Desktop follows its pinned authority only. |
 | Forward-version safety: framed catch-up sync items, and a write-ahead log that refuses records it doesn't know | **Built and tested.** |
+| Upgrades that can't touch the money (§12): the money-rule check before install, the shadow run, two-sided consent, automatic rollback and the notice period | **Being built** (Sam's decision, 4 December 2026). Until each part is built, the release keys and compute signalling protect alone. |
 
 ---
 
@@ -649,3 +666,169 @@ A third phase would add rules without solving a new problem. Before launch, the 
 network already acts as the trial stage. After Phase 2 the network governs both its rules (§3)
 and its software (above) by compute, which is the end state. Later changes to specific
 parameters go through signalled upgrades, not new phases.
+
+---
+
+## 12. Upgrades that can't touch the money
+
+**Decided by Sam, 4 December 2026.** In most networks whoever controls upgrades controls the
+money: a release that the vote or the keyholders accept can rewrite supply, fees or balances,
+and the nodes run it. Credits closes that gap with five safeguards. Each one is enforced by the
+node that is **already running**, against the release that wants to replace it, so a bad release
+cannot switch the safeguards off before they have judged it. Together they mean that a release
+can neither change the money rules nor cripple the network: it is refused before it installs,
+or it rolls itself back after.
+
+**Status.** Safeguards 1, 2, 4 and 5 are being built in the node updater
+(`crates/xcr-node/src/self_update/`). Safeguard 3 is being built: the private holder proof and
+its counting rule come first, and the holder side starts to count once the shielded pool is open
+on Mainnet (see item 3). Until each is built, the release keys (§11) and signalling (§3) protect
+alone. The claims ledger tracks each one ([CLAIMS.md](CLAIMS.md), `CLAIM-UPG-01` to
+`CLAIM-UPG-06`).
+
+### 1. The money rules can't be changed by any vote
+
+The **money rules** are these, and they are constitutional (§5):
+
+- **The emission schedule:** exactly the amount of [WHITEPAPER.md](WHITEPAPER.md) §5.3 for every
+  epoch, for ever.
+- **Issuance only at seals:** new coins appear only in a seal's settlement, never more than that
+  epoch's emission, and once per epoch. Fees and payments only move or burn coins.
+- **No premine:** nothing exists before Epoch 0.
+- **Balances:** no coin moves without its owner's signature or proof; no freeze, blacklist,
+  seizure or clawback (§5 item 3).
+- **The pool turnstile:** the shielded pool never pays out more than went into it.
+- **History:** a rule that applied to an epoch keeps applying to it (§8).
+
+**What every node checks before it installs a release.** After the release's self-check
+(§7) the node runs the downloaded binary once more, in a separate process, with
+`--constitution-report` and a random challenge, and compares the answer with its own. It
+refuses the release, whoever signed it and however compute signalled, if:
+
+- the release computes a different emission for any of 4,096 epochs: every halving boundary over
+  the first thousand years and epochs drawn from the challenge;
+- an epoch settlement drawn from the challenge, at an epoch the release does not change, pays
+  out anything different, or any settlement at all pays out more than the epoch's emission,
+  fees and pool drip, or pays anyone who did no work;
+- the release no longer refuses ledger records that break the money rules: a settlement that
+  mints more than the schedule or mints twice for one epoch, money created outside a seal, a
+  pool payment above what the pool holds. The challenge builds these records; a release must
+  refuse every one;
+- any entry of the running node's rule tables, on any network, is missing or changed. New
+  entries may only be added after the existing ones (§8);
+- a new fixed-epoch entry activates less than 1,440 epochs (one day) after the node first saw
+  the release (item 5).
+
+Every node also guards the money while it runs: a ledger record that would mint more than the
+schedule allows, or mint twice for one epoch, stops the node with an error instead of being
+applied, the same way a record that would create money in the shielded pool already does. This
+check is in the rules layer (`xcr-state`), which every release carries, and item 1 makes sure no
+release drops it.
+
+**Honest limits.** A node cannot prove what arbitrary code will do in the future. The check
+catches a release that changes the money rules in what it computes today, by mistake or on
+purpose, and the shadow run (item 2) catches one that behaves differently on real traffic. A
+release written to hide a change until later is caught by review and reproducible builds
+([GOVERNANCE.md](GOVERNANCE.md) §7), and the release keys (§11) or 85% of compute must still
+back it. The safeguards make sure that no vote and no signature can **legitimately** change the
+money rules: any release that tries is refused by the nodes already running.
+
+### 2. Shadow run before switching
+
+A release that passes item 1 does not install yet. The node starts it in a **shadow run**: the
+new binary runs beside the old one, in its own low-priority process with
+`--shadow-replay`, and replays this node's own write-ahead log read-only from the start, then
+follows it as live payments and seals arrive. It is never in charge: it opens no socket, signs
+nothing and writes nothing but its reports.
+
+Before every seal it reports the ledger's state root and its money totals: supply in
+circulation, everything burned, the shielded pool, and everything held in accounts and
+contracts. The running node compares each report with what it held itself at the same record.
+Until a release's new rules activate it may change nothing that nodes compute (§8), so every
+report must match exactly.
+
+- **Passed:** 1,440 seals in a row agree (one day of live traffic). The release then installs in
+  its rollout wave (§7). A release whose manifest sets a required-by epoch shadows for half the
+  time left before that epoch, at least 60 seals and at most 1,440.
+- **Rejected:** a report that differs, a record the release cannot read, a crash, or ten
+  minutes without a report. The node never installs that build, writes the reason to
+  `releases/build-<N>/rejected.txt` and logs `[upgrade] SHADOW RUN REJECTED`.
+
+The shadow run holds a second copy of the ledger in memory while it runs. It checks how the new
+code reads, applies and adds up the ledger on real traffic; how the new code behaves as a
+validator is covered by the rollout waves (§7) and rollback (item 4).
+
+### 3. Two-sided consent
+
+A signalled rule change (§3) and, from Phase 2, a release (§11) need both sides of the network:
+
+- **Compute:** 85% of verified compute signals for it, as §3 and §11 describe.
+- **Holders:** coin holders signal too, **privately**. A holder signal is a zero-knowledge proof
+  (`xcr-stark`, `holder_signal`) that the signer owns a shielded-pool note that existed at the
+  **snapshot**, 43,200 epochs (30 days) before the signalling window opens. It reveals the
+  note's value, which is its weight, the proposal, yes or no, and a signal nullifier, and
+  nothing else: not the note, its owner or its position. A note signals once per proposal
+  (its nullifier repeats), and the nullifier is unlinkable to the note's later spends.
+  Coins bought or borrowed after the snapshot, or lent for one transaction, have no weight, so
+  flash loans and vote buying after the fact don't work, and because no one can see who
+  signalled, large holders can't be pressured into signalling one way.
+
+Holders can **refuse** a change but never start one: only a release that compute backs reaches
+them. A deployment fails if, over its window, holder weight signalling **no** is more than the
+weight signalling **yes** and at least 10% (1,000 basis points) of the value the pool held at the
+snapshot. Silence is consent, so low turnout can't block an upgrade, and the notice period (item
+5) gives everyone time to object. Holder signals travel as sealed operations, so every node
+counts the same ones.
+
+While the shielded pool is closed on Mainnet ([ZK_COMPLIANCE.md](ZK_COMPLIANCE.md) §3) there
+are no notes to signal with, so the holder side cannot refuse anything and compute decides
+alone. The first deployment, the one that opens the pool, is therefore decided by compute.
+
+### 4. Automatic rollback
+
+For a day after a node switches to a new release, it watches its own health against the day
+before the switch:
+
+- **Seal rate:** the median time between seals over the last 60 seals.
+- **Confirmation speed:** the median time this node's payments took to reach a quorum.
+
+If seals come more than 1.5 times slower and at least 30 seconds slower than before, if
+confirmations take more than twice as long and at least half a second longer, or if no seal
+arrives for ten minutes, the node goes back to its previous release (`xcr-node.prev`) by itself,
+records the build in `releases/rolled_back.txt` so it never installs it again on its own, and
+logs `[upgrade] ROLLED BACK`. The watch ends after 1,440 seals or when the first rule the
+previous release doesn't know activates, whichever comes first.
+
+Going back is always safe in that window: until the new rules activate, the shadow run (item 2)
+proved both releases compute the same ledger. A slowdown that is not the release's fault also
+rolls nodes back, which costs nothing but a retry with the next release.
+
+### 5. A notice period with a public countdown
+
+Nothing changes without warning:
+
+- **Releases:** no node installs a release earlier than a day after it first sees it, because
+  the shadow run takes that long. `xcr-cli node-update-status` shows where each release stands:
+  the check, the shadow run with the number of seals agreed, the epoch from which it may
+  install, and whether it was rejected or rolled back.
+- **Rule changes:** a signalled change takes at least 60 days from the start of signalling
+  (§3), shown in the same status.
+- **Fixed-epoch fixes (§4):** a node refuses a release whose new fixed entry activates less than
+  1,440 epochs after it first saw that release. A node that was offline past that point is
+  updated by its operator (§7 item 3).
+
+### Values chosen
+
+The specification above sets these; they were chosen with the design and can change only by a
+release that keeps them at least as strict:
+
+| Value | Setting |
+| :--- | :--- |
+| Emission epochs checked | 4,096 (every halving boundary for 1,000 years, the rest drawn at random) |
+| Shadow run | 1,440 agreeing seals; with a required-by epoch, half the time left, from 60 to 1,440 |
+| Shadow silence that rejects | 10 minutes |
+| Holder snapshot | 43,200 epochs before the signalling window opens |
+| Holder refusal | no > yes, and no at least 10% of the pool's value at the snapshot |
+| Rollback watch | 1,440 seals, or until the first new rule activates |
+| Rollback triggers | seals 1.5 times slower and +30 s; confirmations 2 times slower and +0.5 s; no seal for 10 minutes |
+| Minimum notice for a fixed-epoch fix | 1,440 epochs after the node first sees the release |

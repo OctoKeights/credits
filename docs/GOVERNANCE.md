@@ -13,8 +13,9 @@ force today and parts are not active yet:
 - **Not active yet:** branch protection on `main` and `release/*` (signed commits, green CI,
   two approvals, code-owner review). Until it is switched on, the maintainer commits directly to
   `main`. §10 lists the exact GitHub settings that switch it on.
-- **Being built:** reproducible builds checked by several builders (§7) and the Phase 2 release
-  rule (§8, [UPGRADES.md](UPGRADES.md) §11).
+- **Being built:** reproducible builds checked by several builders (§7), the Phase 2 release
+  rule (§8, [UPGRADES.md](UPGRADES.md) §11), and the safeguards that keep any upgrade away from
+  the money (§8, [UPGRADES.md](UPGRADES.md) §12).
 
 This document says who decides what, how a change travels from an idea to a running network,
 and which branches and tags carry it. [CONTRIBUTING.md](../CONTRIBUTING.md) is the short version
@@ -104,7 +105,9 @@ its approvers, and a release needs signatures from `k` different keyholders.
    new deployment ([UPGRADES.md](UPGRADES.md) §3).
 
 A proposal may never change what [UPGRADES.md](UPGRADES.md) §5 says can never change: the
-emission schedule, the 0% premine, and the absence of any freeze or clawback.
+emission schedule, the 0% premine, the absence of any freeze or clawback, the pool turnstile,
+and the safeguards that check every release against these money rules (§12 there). A release
+that tried would be refused by the nodes already running.
 
 ---
 
@@ -250,6 +253,22 @@ by a grace period of 30 days ([UPGRADES.md](UPGRADES.md) §11). Nodes enforce th
 thresholds, only the number of compute nodes can be measured from seals; the number of autonomous
 systems and the liquidity can't, so the handover cannot start until those two are replaced by
 measurable ones.
+
+**In both phases: upgrades that can't touch the money** (decided by Sam, 4 December 2026;
+[UPGRADES.md](UPGRADES.md) §12, being built). Signatures and signalling decide which release is
+offered, never what it may do to the money. Every running node:
+
+1. checks each release against the money rules (emission, issuance only at seals, no premine,
+   balances, the pool turnstile, unchanged history) and refuses one that breaks them, whoever
+   signed it and however the vote went;
+2. runs it in a shadow beside itself on its own live ledger for a day, and refuses it on any
+   difference before its new rules activate;
+3. in Phase 2, and for every signalled rule change, needs holders' consent as well as 85% of
+   compute: holders signal privately with zero-knowledge proofs over coins they already held 30
+   days before signalling opened, and can refuse a change but never start one;
+4. goes back to its previous release by itself if seals or confirmations get clearly slower
+   after the switch;
+5. installs and activates nothing without a public notice period and countdown.
 
 **Replacing a signer.** The current policy's members sign a replacement policy
 (`xcr-cli release-policy --replaces`), and every node checks the chain of replacements from the

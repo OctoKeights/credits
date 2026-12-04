@@ -868,6 +868,17 @@ fn vectors_for(chain: ChainDomain) -> Vec<(&'static str, Hash32)> {
             ),
         ),
         (
+            "key_rotation::escape_root_register_digest_for(escape_signed_only)",
+            xcr_sdk::key_rotation::escape_root_register_digest_for(
+                &chain,
+                &addr(1),
+                &pk(2),
+                &h32(3),
+                Amount::from_bits(1028),
+                true,
+            ),
+        ),
+        (
             "metered_checks::MeteredCheck::compute_id",
             xcr_sdk::metered_checks::MeteredCheck::compute_id(
                 &chain,

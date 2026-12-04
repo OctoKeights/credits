@@ -38,7 +38,7 @@
 //! fee that stays in the pool (`k_after >= k_before`). A best-price swap compares the pool with
 //! the order book and trades on whichever gives more.
 
-use xcr_crypto::{PublicKey, Signature, chain_domain_hash};
+use xcr_crypto::{PublicKey, chain_domain_hash};
 use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 /// Exact integer floor `sqrt(n)` over `u128` (`#![forbid(unsafe_code)]`, zero floating point).
@@ -182,9 +182,31 @@ pub fn sign_best_price_swap(
     Ok((trader, kp.public_key(), tx_id, sig65))
 }
 
+/// Checks an account's own signature `sig65` over `digest`: `pubkey` may act for `actor` and
+/// signed it.
+///
+/// Stateless: valid if the account has not rotated its key. A node checks through the
+/// ledger with [`verify_pool_sig_in`] (`docs/KEY_ROTATION_PLAN.md` §4, problem 1).
 pub fn verify_pool_sig(pubkey: &PublicKey, actor: &Address, digest: &Hash32, sig65: &[u8]) -> bool {
-    pubkey.to_address() == *actor
-        && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
+    verify_pool_sig_in(
+        &crate::key_rotation::NotRotated,
+        pubkey,
+        actor,
+        digest,
+        sig65,
+    )
+}
+
+/// [`verify_pool_sig`] as the ledger `keys` says: `pubkey` must be the key that may act for
+/// `actor` now ([`crate::key_rotation::authorised_spend_key`]).
+pub fn verify_pool_sig_in(
+    keys: &dyn crate::key_rotation::AccountKeys,
+    pubkey: &PublicKey,
+    actor: &Address,
+    digest: &Hash32,
+    sig65: &[u8],
+) -> bool {
+    crate::key_rotation::verify_account_sig_in(keys, actor, pubkey, digest, sig65)
 }
 
 // ============================================================================

@@ -134,6 +134,57 @@ pub struct ProtocolRules {
     /// anchor, so its notes stay spendable (`MultiEraNoteForest`,
     /// `docs/LONG_TERM_SUSTAINABILITY.md` #17). Without it, a full tree stops the pool.
     pub pool_note_eras: bool,
+    /// Whether an account may change its key in place, and the limits on a change
+    /// (`docs/KEY_ROTATION_PLAN.md`, `docs/FORMAL_SPECIFICATION.md` §8.5). Every network
+    /// launches with [`KeyRotationRules::OFF`]; it switches on only through a signalled upgrade
+    /// that adds a rule entry with [`KeyRotationRules::DEPLOYMENT`] (`docs/UPGRADES.md` §3).
+    pub key_rotation: KeyRotationRules,
+}
+
+/// In-place key changes (`docs/KEY_ROTATION_PLAN.md`).
+///
+/// While [`Self::enabled`] is off, nodes refuse every key change and escape-key registration,
+/// no key record exists, and every check of "may this key act for this address" is exactly
+/// "this key hashes to this address".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyRotationRules {
+    /// Key changes and escape-key registrations are accepted.
+    pub enabled: bool,
+    /// Only key changes signed by the account's escape key are accepted: a change signed by the
+    /// outgoing key is refused. For the day hybrid signatures can be forged, when a forger's
+    /// routine key change would otherwise beat the owner's (`docs/KEY_ROTATION_PLAN.md` §4,
+    /// problem 7). An account can opt into the same rule for itself when it registers its
+    /// escape key.
+    pub escape_signed_only: bool,
+    /// How many epochs before the epoch a key-change certificate names it may already run.
+    pub max_future_epochs: u64,
+    /// How many epochs after the epoch a certificate names it may still run.
+    pub max_age_epochs: u64,
+}
+
+impl KeyRotationRules {
+    /// No key changes: every network's rules until a signalled upgrade switches them on.
+    pub const OFF: Self = Self {
+        enabled: false,
+        escape_signed_only: false,
+        max_future_epochs: 0,
+        max_age_epochs: 0,
+    };
+    /// What the key-rotation deployment switches on: key changes signed by the outgoing key or
+    /// the escape key, a certificate running from one hour (60 epochs) before the epoch it
+    /// names to one day (1,440 epochs) after it.
+    pub const DEPLOYMENT: Self = Self {
+        enabled: true,
+        escape_signed_only: false,
+        max_future_epochs: 60,
+        max_age_epochs: 1_440,
+    };
+    /// [`Self::DEPLOYMENT`] with only escape-signed key changes: what a later deployment
+    /// switches on if hybrid signatures are found forgeable.
+    pub const ESCAPE_SIGNED_ONLY: Self = Self {
+        escape_signed_only: true,
+        ..Self::DEPLOYMENT
+    };
 }
 
 /// The heirs' claim window Mainnet launches with: two years of one-minute epochs, the same
@@ -336,6 +387,7 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     stateless_guardian_keys: false,
     heir_claim_window_epochs: 0,
     pool_note_eras: false,
+    key_rotation: KeyRotationRules::OFF,
 };
 
 /// The supply floor Mainnet launches with and the practice network takes at
@@ -874,6 +926,9 @@ mod tests {
                 heir_claim_window_epochs: 1_051_200,
                 // Added before genesis (`docs/LONG_TERM_SUSTAINABILITY.md` #17).
                 pool_note_eras: true,
+                // Built before genesis and dormant: on only through a signalled upgrade
+                // (`docs/KEY_ROTATION_PLAN.md`).
+                key_rotation: KeyRotationRules::OFF,
             }
         );
         for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {
@@ -1053,6 +1108,45 @@ mod tests {
         failed.record_epoch_share_signals(EpochId(2), &[(800, 1 << 2), (200, 0)]);
         assert!(failed.upcoming(EpochId(3)).is_empty());
         assert_eq!(failed.rules_at(EpochId(100)).version, 1);
+    }
+
+    /// Key rotation is built but dormant: every entry of every network's table has it off, and
+    /// it switches on only through a signalled deployment that reaches 85% of compute.
+    #[test]
+    fn key_rotation_is_off_everywhere_until_a_signalled_deployment_activates_it() {
+        for net in ALL {
+            let s = RuleSchedule::for_network(net);
+            for entry in s.entries() {
+                assert_eq!(entry.rules.key_rotation, KeyRotationRules::OFF, "{net:?}");
+            }
+        }
+        let mut s = RuleSchedule::for_network(NetworkProfile::LocalDevnet)
+            .with_local_test_signalled_activation(7, EpochId(10), 4, 2, |r| {
+                r.key_rotation = KeyRotationRules::DEPLOYMENT;
+            })
+            .unwrap();
+        for ep in 10..=13 {
+            s.record_epoch_share_signals(EpochId(ep), &[(900, 1 << 7), (100, 0)]);
+        }
+        assert!(!s.rules_at(EpochId(15)).key_rotation.enabled);
+        assert!(s.rules_at(EpochId(16)).key_rotation.enabled);
+        assert!(!s.rules_at(EpochId(16)).key_rotation.escape_signed_only);
+        let mut failed = RuleSchedule::for_network(NetworkProfile::LocalDevnet)
+            .with_local_test_signalled_activation(7, EpochId(10), 4, 2, |r| {
+                r.key_rotation = KeyRotationRules::DEPLOYMENT;
+            })
+            .unwrap();
+        for ep in 10..=13 {
+            failed.record_epoch_share_signals(EpochId(ep), &[(800, 1 << 7), (200, 0)]);
+        }
+        assert!(!failed.rules_at(EpochId(1_000)).key_rotation.enabled);
+        assert_eq!(
+            KeyRotationRules::ESCAPE_SIGNED_ONLY,
+            KeyRotationRules {
+                escape_signed_only: true,
+                ..KeyRotationRules::DEPLOYMENT
+            }
+        );
     }
 
     #[test]

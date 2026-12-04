@@ -38,7 +38,7 @@
 //! signed reports, so a few outliers can't move them. No separate token is needed. Each feed stores
 //! only a compact 32-byte median slot per feed (`0` historical ledger bloat).
 
-use xcr_crypto::{PublicKey, Signature, chain_domain_hash};
+use xcr_crypto::{PublicKey, chain_domain_hash};
 use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 /// Validates canonical feed tickers (`"USD/XCR"`, `"EUR/XCR"`, `"BTC/USD"`, `"CPI-BASKET"`).
@@ -176,14 +176,36 @@ pub fn sign_local_currency_payment(
     Ok((payer, kp.public_key(), tx_id, sig65))
 }
 
+/// Checks an account's own signature `sig65` over `digest`: `pubkey` may act for `actor` and
+/// signed it.
+///
+/// Stateless: valid if the account has not rotated its key. A node checks through the
+/// ledger with [`verify_price_sig_in`] (`docs/KEY_ROTATION_PLAN.md` §4, problem 1).
 pub fn verify_price_sig(
     pubkey: &PublicKey,
     actor: &Address,
     digest: &Hash32,
     sig65: &[u8],
 ) -> bool {
-    pubkey.to_address() == *actor
-        && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
+    verify_price_sig_in(
+        &crate::key_rotation::NotRotated,
+        pubkey,
+        actor,
+        digest,
+        sig65,
+    )
+}
+
+/// [`verify_price_sig`] as the ledger `keys` says: `pubkey` must be the key that may act for
+/// `actor` now ([`crate::key_rotation::authorised_spend_key`]).
+pub fn verify_price_sig_in(
+    keys: &dyn crate::key_rotation::AccountKeys,
+    pubkey: &PublicKey,
+    actor: &Address,
+    digest: &Hash32,
+    sig65: &[u8],
+) -> bool {
+    crate::key_rotation::verify_account_sig_in(keys, actor, pubkey, digest, sig65)
 }
 
 #[cfg(test)]

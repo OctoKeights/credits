@@ -324,6 +324,9 @@ pub fn sign_trade_key_bind(
 /// Checks the owner's signature on a banded bind: `owner_pubkey` is the owner's key, `tx_id` is
 /// the bind's id for exactly these fields, the signature covers the id and the fee, and the
 /// band is one an owner may bind.
+///
+/// Stateless: valid if the owner has not rotated its key. A node checks through the ledger
+/// with [`verify_trade_key_bind_in`].
 #[allow(clippy::too_many_arguments)]
 pub fn verify_trade_key_bind(
     chain: &ChainDomain,
@@ -336,8 +339,37 @@ pub fn verify_trade_key_bind(
     tx_id: &Hash32,
     sig: &[u8],
 ) -> Result<(), TradeKeyBindError> {
+    verify_trade_key_bind_in(
+        &crate::key_rotation::NotRotated,
+        chain,
+        owner,
+        owner_pubkey,
+        proxy_pubkey,
+        band,
+        fee,
+        salt,
+        tx_id,
+        sig,
+    )
+}
+
+/// [`verify_trade_key_bind`] as the ledger `keys` says: `owner_pubkey` must be the key that may
+/// act for `owner` now, and the key to bind may be neither that key nor the address's first key.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_trade_key_bind_in(
+    keys: &dyn crate::key_rotation::AccountKeys,
+    chain: &ChainDomain,
+    owner: &Address,
+    owner_pubkey: &PublicKey,
+    proxy_pubkey: &PublicKey,
+    band: &TradeKeyBand,
+    fee: Amount,
+    salt: &[u8; 16],
+    tx_id: &Hash32,
+    sig: &[u8],
+) -> Result<(), TradeKeyBindError> {
     band.validate().map_err(TradeKeyBindError::Band)?;
-    if owner_pubkey.to_address() != *owner
+    if !crate::key_rotation::may_act(keys, owner, owner_pubkey)
         || trade_key_bind_digest(chain, owner, proxy_pubkey, band, salt) != *tx_id
         || !verify_restricted_key_sig(
             owner_pubkey,
@@ -347,7 +379,9 @@ pub fn verify_trade_key_bind(
     {
         return Err(TradeKeyBindError::BadSignature);
     }
-    if proxy_pubkey.to_address() == *owner {
+    if proxy_pubkey.to_address() == *owner
+        || crate::key_rotation::may_act(keys, owner, proxy_pubkey)
+    {
         return Err(TradeKeyBindError::OwnKey);
     }
     Ok(())

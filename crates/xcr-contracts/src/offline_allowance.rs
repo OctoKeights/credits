@@ -187,16 +187,35 @@ pub fn sign_allowance_open(
 }
 
 /// Whether `sig` is the owner's signature on these terms.
+///
+///
+/// Stateless: valid if the account has not rotated its key (`docs/KEY_ROTATION_PLAN.md` §4,
+/// problem 1). A node checks through the ledger with the `_in` form.
 pub fn verify_allowance_open(
     chain: &ChainDomain,
     terms: &OfflineAllowanceTerms,
     sig: &[u8],
 ) -> bool {
-    verify_owner_sig(terms, &terms.id(chain), sig)
+    verify_allowance_open_in(&crate::key_rotation::NotRotated, chain, terms, sig)
 }
 
-fn verify_owner_sig(terms: &OfflineAllowanceTerms, digest: &Hash32, sig: &[u8]) -> bool {
-    terms.owner_pubkey.to_address() == terms.owner
+/// The same check as the ledger `keys` says: the key must be the one that may act for the account now.
+pub fn verify_allowance_open_in(
+    keys: &dyn crate::key_rotation::AccountKeys,
+    chain: &ChainDomain,
+    terms: &OfflineAllowanceTerms,
+    sig: &[u8],
+) -> bool {
+    verify_owner_sig(keys, terms, &terms.id(chain), sig)
+}
+
+fn verify_owner_sig(
+    keys: &dyn crate::key_rotation::AccountKeys,
+    terms: &OfflineAllowanceTerms,
+    digest: &Hash32,
+    sig: &[u8],
+) -> bool {
+    crate::key_rotation::may_act(keys, &terms.owner, &terms.owner_pubkey)
         && Signature::from_bytes(sig)
             .is_some_and(|s| terms.owner_pubkey.verify(digest.as_bytes(), &s))
 }
@@ -250,8 +269,20 @@ impl OfflinePayment {
     }
 
     /// Whether the owner signed this payment.
+    ///
+    /// Stateless: valid if the account has not rotated its key (`docs/KEY_ROTATION_PLAN.md` §4,
+    /// problem 1). A node checks through the ledger with the `_in` form.
     pub fn verify_signature(&self, chain: &ChainDomain) -> bool {
-        verify_owner_sig(&self.terms, &self.payment_id(chain), &self.sig)
+        self.verify_signature_in(&crate::key_rotation::NotRotated, chain)
+    }
+
+    /// The same check as the ledger `keys` says: the key must be the one that may act for the account now.
+    pub fn verify_signature_in(
+        &self,
+        keys: &dyn crate::key_rotation::AccountKeys,
+        chain: &ChainDomain,
+    ) -> bool {
+        verify_owner_sig(keys, &self.terms, &self.payment_id(chain), &self.sig)
     }
 
     /// Two different payments from one allowance conflict when they share a counter or their

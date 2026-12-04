@@ -146,11 +146,22 @@ impl LimitOrder {
         })
     }
 
+    /// Stateless: valid if the account has not rotated its key (`docs/KEY_ROTATION_PLAN.md` §4,
+    /// problem 1). A node checks through the ledger with the `_in` form.
     pub fn verify(&self, chain: &ChainDomain) -> bool {
+        self.verify_in(&crate::key_rotation::NotRotated, chain)
+    }
+
+    /// The same check as the ledger `keys` says: the key must be the one that may act for the account now.
+    pub fn verify_in(
+        &self,
+        keys: &dyn crate::key_rotation::AccountKeys,
+        chain: &ChainDomain,
+    ) -> bool {
         if self.asset_units == 0
             || self.price_bits_per_unit == 0
             || Self::checked_quote_bits(self.asset_units, self.price_bits_per_unit).is_none()
-            || self.maker_pubkey.to_address() != self.maker
+            || !crate::key_rotation::may_act(keys, &self.maker, &self.maker_pubkey)
         {
             return false;
         }

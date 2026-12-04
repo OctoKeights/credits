@@ -161,8 +161,24 @@ impl LimitedKeyGrant {
     }
 
     /// Verifies owner authorization over `session_id`.
+    ///
+    ///
+    ///
+    /// Stateless: valid if the account has not rotated its key (`docs/KEY_ROTATION_PLAN.md` §4,
+    /// problem 1). A node checks through the ledger with the `_in` form.
     pub fn verify_grant(&self, chain: &ChainDomain) -> bool {
-        if self.max_spend.is_zero() || self.owner_pubkey.to_address() != self.owner {
+        self.verify_grant_in(&crate::key_rotation::NotRotated, chain)
+    }
+
+    /// The same check as the ledger `keys` says: the key must be the one that may act for the account now.
+    pub fn verify_grant_in(
+        &self,
+        keys: &dyn crate::key_rotation::AccountKeys,
+        chain: &ChainDomain,
+    ) -> bool {
+        if self.max_spend.is_zero()
+            || !crate::key_rotation::may_act(keys, &self.owner, &self.owner_pubkey)
+        {
             return false;
         }
         let expected = Self::compute_id(
@@ -215,7 +231,18 @@ impl LimitedKeyGrant {
         out
     }
 
+    /// Stateless: valid if the account has not rotated its key (`docs/KEY_ROTATION_PLAN.md` §4,
+    /// problem 1). A node checks through the ledger with the `_in` form.
     pub fn from_bytes(chain: &ChainDomain, raw: &[u8]) -> Option<Self> {
+        Self::from_bytes_in(&crate::key_rotation::NotRotated, chain, raw)
+    }
+
+    /// [`Self::from_bytes`], checking the owner's key as the ledger `keys` says.
+    pub fn from_bytes_in(
+        keys: &dyn crate::key_rotation::AccountKeys,
+        chain: &ChainDomain,
+        raw: &[u8],
+    ) -> Option<Self> {
         if raw.len() < 32 + 32 + 33 + 33 + 8 + 1 + 8 + 16 + 2 + 65 + 1 {
             return None;
         }
@@ -281,7 +308,7 @@ impl LimitedKeyGrant {
             owner_sig65,
             session_secret,
         };
-        g.verify_grant(chain).then_some(g)
+        g.verify_grant_in(keys, chain).then_some(g)
     }
 
     pub fn to_uri(&self) -> String {
@@ -427,13 +454,33 @@ pub fn sign_limited_key_adjust(
 }
 
 /// Checks a change's signature: it must come from the key's owner.
+///
+/// Stateless: valid if the account has not rotated its key (`docs/KEY_ROTATION_PLAN.md` §4,
+/// problem 1). A node checks through the ledger with the `_in` form.
 pub fn verify_limited_key_adjust_sig(
     grant: &LimitedKeyGrant,
     owner_pubkey: &PublicKey,
     tx_id: &Hash32,
     sig: &[u8],
 ) -> bool {
-    owner_pubkey.to_address() == grant.owner
+    verify_limited_key_adjust_sig_in(
+        &crate::key_rotation::NotRotated,
+        grant,
+        owner_pubkey,
+        tx_id,
+        sig,
+    )
+}
+
+/// The same check as the ledger `keys` says: the key must be the one that may act for the account now.
+pub fn verify_limited_key_adjust_sig_in(
+    keys: &dyn crate::key_rotation::AccountKeys,
+    grant: &LimitedKeyGrant,
+    owner_pubkey: &PublicKey,
+    tx_id: &Hash32,
+    sig: &[u8],
+) -> bool {
+    crate::key_rotation::may_act(keys, &grant.owner, owner_pubkey)
         && Signature::from_bytes(sig).is_some_and(|s| owner_pubkey.verify(tx_id.as_bytes(), &s))
 }
 

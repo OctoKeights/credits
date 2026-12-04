@@ -41,7 +41,7 @@
 //!    actions (`TransferXcr`, `TransferAsset`, `BuyToken`, `SellToken`) into one all-or-nothing
 //!    WAL frame guarded by caller-signed `max_xcr_debit` and `min_asset_out` assertions.
 
-use xcr_crypto::{PublicKey, Signature, chain_domain_hash};
+use xcr_crypto::{PublicKey, chain_domain_hash};
 use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 #[allow(clippy::too_many_arguments)]
@@ -502,14 +502,36 @@ pub fn sign_bundle(
     Ok((sender, kp.public_key(), ops_bytes, batch_id, sig65))
 }
 
+/// Checks an account's own signature `sig65` over `digest`: `pubkey` may act for `sender` and
+/// signed it.
+///
+/// Stateless: valid if the account has not rotated its key. A node checks through the
+/// ledger with [`verify_bundle_or_lane_sig_in`] (`docs/KEY_ROTATION_PLAN.md` §4, problem 1).
 pub fn verify_bundle_or_lane_sig(
     pubkey: &PublicKey,
     sender: &Address,
     digest: &Hash32,
     sig65: &[u8],
 ) -> bool {
-    pubkey.to_address() == *sender
-        && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
+    verify_bundle_or_lane_sig_in(
+        &crate::key_rotation::NotRotated,
+        pubkey,
+        sender,
+        digest,
+        sig65,
+    )
+}
+
+/// [`verify_bundle_or_lane_sig`] as the ledger `keys` says: `pubkey` must be the key that may act for
+/// `sender` now ([`crate::key_rotation::authorised_spend_key`]).
+pub fn verify_bundle_or_lane_sig_in(
+    keys: &dyn crate::key_rotation::AccountKeys,
+    pubkey: &PublicKey,
+    sender: &Address,
+    digest: &Hash32,
+    sig65: &[u8],
+) -> bool {
+    crate::key_rotation::verify_account_sig_in(keys, sender, pubkey, digest, sig65)
 }
 
 #[cfg(test)]

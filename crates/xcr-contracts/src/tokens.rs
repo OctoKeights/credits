@@ -121,11 +121,22 @@ impl TokenIssue {
         })
     }
 
+    /// Stateless: valid if the account has not rotated its key (`docs/KEY_ROTATION_PLAN.md` §4,
+    /// problem 1). A node checks through the ledger with the `_in` form.
     pub fn verify(&self, chain: &ChainDomain) -> bool {
+        self.verify_in(&crate::key_rotation::NotRotated, chain)
+    }
+
+    /// The same check as the ledger `keys` says: the key must be the one that may act for the account now.
+    pub fn verify_in(
+        &self,
+        keys: &dyn crate::key_rotation::AccountKeys,
+        chain: &ChainDomain,
+    ) -> bool {
         if !Self::is_valid_ticker(&self.ticker)
             || self.total_supply == 0
             || self.decimals > 9
-            || self.issuer_pubkey.to_address() != self.issuer
+            || !crate::key_rotation::may_act(keys, &self.issuer, &self.issuer_pubkey)
         {
             return false;
         }

@@ -195,7 +195,19 @@ pub fn sign_copilot_register(
 
 impl SignedCopilotRegistration {
     /// Whether the id is the digest of these fields and the signature is the owner's over it.
+    ///
+    /// Stateless: valid if the account has not rotated its key (`docs/KEY_ROTATION_PLAN.md` §4,
+    /// problem 1). A node checks through the ledger with the `_in` form.
     pub fn verify(&self, chain: &ChainDomain) -> bool {
+        self.verify_in(&crate::key_rotation::NotRotated, chain)
+    }
+
+    /// The same check as the ledger `keys` says: the key must be the one that may act for the account now.
+    pub fn verify_in(
+        &self,
+        keys: &dyn crate::key_rotation::AccountKeys,
+        chain: &ChainDomain,
+    ) -> bool {
         self.tx_id
             == copilot_register_digest(
                 chain,
@@ -205,7 +217,8 @@ impl SignedCopilotRegistration {
                 self.fee,
                 &self.salt,
             )
-            && crate::keys::verify_pocket_sig(
+            && crate::keys::verify_pocket_sig_in(
+                keys,
                 &self.owner_pubkey,
                 &self.owner,
                 &self.tx_id,

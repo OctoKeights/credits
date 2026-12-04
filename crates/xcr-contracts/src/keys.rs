@@ -35,7 +35,7 @@
 //! The account key every contract authorization is signed with: how it derives from a wallet
 //! seed, how it signs, and how anyone checks the signature.
 
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
+use xcr_crypto::{Keypair, PublicKey, SignatureScheme, domain_hash};
 use xcr_types::{Address, Hash32};
 
 /// Domain tag for the public pocket (spending and signing) key.
@@ -75,12 +75,32 @@ pub fn sign_self_contained(kp: &mut Keypair, message: &[u8]) -> Vec<u8> {
 
 /// Checks a [`sign_self_contained`] signature `sig65` over `digest`: `pubkey` must hash to
 /// `owner` and verify the signature.
+///
+/// Stateless: valid if the account has not rotated its key. A node checks through the
+/// ledger with [`verify_pocket_sig_in`] (`docs/KEY_ROTATION_PLAN.md` §4, problem 1).
 pub fn verify_pocket_sig(
     pubkey: &PublicKey,
     owner: &Address,
     digest: &Hash32,
     sig65: &[u8],
 ) -> bool {
-    pubkey.to_address() == *owner
-        && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
+    verify_pocket_sig_in(
+        &crate::key_rotation::NotRotated,
+        pubkey,
+        owner,
+        digest,
+        sig65,
+    )
+}
+
+/// [`verify_pocket_sig`] as the ledger `keys` says: `pubkey` must be the key that may act for
+/// `owner` now ([`crate::key_rotation::authorised_spend_key`]).
+pub fn verify_pocket_sig_in(
+    keys: &dyn crate::key_rotation::AccountKeys,
+    pubkey: &PublicKey,
+    owner: &Address,
+    digest: &Hash32,
+    sig65: &[u8],
+) -> bool {
+    crate::key_rotation::verify_account_sig_in(keys, owner, pubkey, digest, sig65)
 }

@@ -93,9 +93,9 @@ pub use reserve_vault::{
 };
 pub use rules::{
     Activation, COMMITTEE_DECODE_BOUND, CancelWindowRules, HEIR_CLAIM_WINDOW_EPOCHS,
-    HandleExpiryRules, LegacyWindowRules, PRACTICE_SUPPLY_FLOOR_EPOCH, ProtocolRules, RuleEntry,
-    RuleSchedule, SIGNAL_VERSION_SHIFT, SUPPLY_FLOOR_BPS, SignalledDeploymentStatus,
-    signalled_protocol_version,
+    HandleExpiryRules, KeyRotationRules, LegacyWindowRules, PRACTICE_SUPPLY_FLOOR_EPOCH,
+    ProtocolRules, RuleEntry, RuleSchedule, SIGNAL_VERSION_SHIFT, SUPPLY_FLOOR_BPS,
+    SignalledDeploymentStatus, signalled_protocol_version,
 };
 pub use sharding::{
     ShardConfig, ShardSettlementRoot, ShardedFastPathCluster, WaveExecutionSummary,

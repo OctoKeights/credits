@@ -41,7 +41,7 @@
 //!    `(endorser, subject, schema, claim_commitment, expiry_unix, revoked)` storing **zero PII**
 //!    on-chain while allowing instant cryptographic verification and `1-RTT` revocation.
 
-use xcr_crypto::{PublicKey, Signature, chain_domain_hash, domain_hash};
+use xcr_crypto::{PublicKey, chain_domain_hash, domain_hash};
 use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 #[allow(clippy::too_many_arguments)]
@@ -221,14 +221,36 @@ pub fn sign_endorsement_revoke(
     (endorser, kp.public_key(), rev_id, sig65)
 }
 
+/// Checks an account's own signature `sig65` over `digest`: `pubkey` may act for `actor` and
+/// signed it.
+///
+/// Stateless: valid if the account has not rotated its key. A node checks through the
+/// ledger with [`verify_deed_or_endorsement_sig_in`] (`docs/KEY_ROTATION_PLAN.md` §4, problem 1).
 pub fn verify_deed_or_endorsement_sig(
     pubkey: &PublicKey,
     actor: &Address,
     digest: &Hash32,
     sig65: &[u8],
 ) -> bool {
-    pubkey.to_address() == *actor
-        && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
+    verify_deed_or_endorsement_sig_in(
+        &crate::key_rotation::NotRotated,
+        pubkey,
+        actor,
+        digest,
+        sig65,
+    )
+}
+
+/// [`verify_deed_or_endorsement_sig`] as the ledger `keys` says: `pubkey` must be the key that may act for
+/// `actor` now ([`crate::key_rotation::authorised_spend_key`]).
+pub fn verify_deed_or_endorsement_sig_in(
+    keys: &dyn crate::key_rotation::AccountKeys,
+    pubkey: &PublicKey,
+    actor: &Address,
+    digest: &Hash32,
+    sig65: &[u8],
+) -> bool {
+    crate::key_rotation::verify_account_sig_in(keys, actor, pubkey, digest, sig65)
 }
 
 /// The fixed content hash of a deed made from a text description (a seat, a serial number,

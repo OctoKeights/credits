@@ -255,14 +255,34 @@ pub fn sign_guardian_registration(
 
 /// Checks a registration's signature: it must come from the account's own hybrid key. A
 /// guardian (WOTS+) key, a Schnorr-only key or a multisig policy can never register one.
+///
+/// Stateless: valid if the account has not rotated its key (`docs/KEY_ROTATION_PLAN.md` §4,
+/// problem 1). A node checks through the ledger with the `_in` form.
 pub fn verify_guardian_registration_sig(
     owner: &Address,
     owner_pubkey: &PublicKey,
     tx_id: &Hash32,
     sig: &[u8],
 ) -> bool {
+    verify_guardian_registration_sig_in(
+        &crate::key_rotation::NotRotated,
+        owner,
+        owner_pubkey,
+        tx_id,
+        sig,
+    )
+}
+
+/// The same check as the ledger `keys` says: the key must be the one that may act for the account now.
+pub fn verify_guardian_registration_sig_in(
+    keys: &dyn crate::key_rotation::AccountKeys,
+    owner: &Address,
+    owner_pubkey: &PublicKey,
+    tx_id: &Hash32,
+    sig: &[u8],
+) -> bool {
     owner_pubkey.scheme == crate::keys::ACCOUNT_SCHEME
-        && owner_pubkey.to_address() == *owner
+        && crate::key_rotation::may_act(keys, owner, owner_pubkey)
         && Signature::from_bytes(sig).is_some_and(|s| owner_pubkey.verify(tx_id.as_bytes(), &s))
 }
 

@@ -129,8 +129,23 @@ impl DigitalCheck {
     }
 
     /// Verifies drawer identity and the drawer's signature over `check_id`.
+    ///
+    ///
+    /// Stateless: valid if the account has not rotated its key (`docs/KEY_ROTATION_PLAN.md` §4,
+    /// problem 1). A node checks through the ledger with the `_in` form.
     pub fn verify(&self, chain: &ChainDomain) -> bool {
-        if self.max_amount.is_zero() || self.drawer_pubkey.to_address() != self.drawer {
+        self.verify_in(&crate::key_rotation::NotRotated, chain)
+    }
+
+    /// The same check as the ledger `keys` says: the key must be the one that may act for the account now.
+    pub fn verify_in(
+        &self,
+        keys: &dyn crate::key_rotation::AccountKeys,
+        chain: &ChainDomain,
+    ) -> bool {
+        if self.max_amount.is_zero()
+            || !crate::key_rotation::may_act(keys, &self.drawer, &self.drawer_pubkey)
+        {
             return false;
         }
         let expected_id = Self::compute_id(
@@ -165,7 +180,18 @@ impl DigitalCheck {
         raw
     }
 
+    /// Stateless: valid if the account has not rotated its key (`docs/KEY_ROTATION_PLAN.md` §4,
+    /// problem 1). A node checks through the ledger with the `_in` form.
     pub fn from_bytes(chain: &ChainDomain, raw: &[u8]) -> Option<Self> {
+        Self::from_bytes_in(&crate::key_rotation::NotRotated, chain, raw)
+    }
+
+    /// [`Self::from_bytes`], checking the drawer's key as the ledger `keys` says.
+    pub fn from_bytes_in(
+        keys: &dyn crate::key_rotation::AccountKeys,
+        chain: &ChainDomain,
+        raw: &[u8],
+    ) -> Option<Self> {
         if raw.len() <= Self::BODY_LEN || raw.len() > Self::MAX_RAW_LEN {
             return None;
         }
@@ -192,7 +218,7 @@ impl DigitalCheck {
             salt,
             drawer_sig65,
         };
-        chk.verify(chain).then_some(chk)
+        chk.verify_in(keys, chain).then_some(chk)
     }
 
     pub fn to_uri(&self) -> String {

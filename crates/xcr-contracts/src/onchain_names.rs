@@ -40,7 +40,7 @@
 //! - Anti-squatting fee is **100% protocol-routed** (`85%` PoNC miners + `15%` permanent burn; `0%` company cut).
 //! - Maps `@name.xcr` -> `(owner_pocket, owner_pubkey, stealth_meta_uri)` with `1-RTT` key rotation/transfer.
 
-use xcr_crypto::{PublicKey, Signature, chain_domain_hash};
+use xcr_crypto::{PublicKey, chain_domain_hash};
 use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 /// Normalizes `@alice.xcr`, `@alice`, or `alice.xcr` into canonical lowercase `alice`.
@@ -165,14 +165,36 @@ pub fn sign_handle_transfer(
     Ok((name, owner, kp.public_key(), tx_id, sig65))
 }
 
+/// Checks an account's own signature `sig65` over `digest`: `pubkey` may act for `owner` and
+/// signed it.
+///
+/// Stateless: valid if the account has not rotated its key. A node checks through the
+/// ledger with [`verify_handle_sig_in`] (`docs/KEY_ROTATION_PLAN.md` §4, problem 1).
 pub fn verify_handle_sig(
     pubkey: &PublicKey,
     owner: &Address,
     digest: &Hash32,
     sig65: &[u8],
 ) -> bool {
-    pubkey.to_address() == *owner
-        && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
+    verify_handle_sig_in(
+        &crate::key_rotation::NotRotated,
+        pubkey,
+        owner,
+        digest,
+        sig65,
+    )
+}
+
+/// [`verify_handle_sig`] as the ledger `keys` says: `pubkey` must be the key that may act for
+/// `owner` now ([`crate::key_rotation::authorised_spend_key`]).
+pub fn verify_handle_sig_in(
+    keys: &dyn crate::key_rotation::AccountKeys,
+    pubkey: &PublicKey,
+    owner: &Address,
+    digest: &Hash32,
+    sig65: &[u8],
+) -> bool {
+    crate::key_rotation::verify_account_sig_in(keys, owner, pubkey, digest, sig65)
 }
 
 /// Epochs without signed activity (`5 years` = `2,628,000` 1-minute epochs) after which the

@@ -249,13 +249,26 @@ impl AtomicSwapOffer {
     }
 
     /// Verifies maker key ownership, canonical `offer_id`, and the maker's signature.
+    ///
+    ///
+    /// Stateless: valid if the account has not rotated its key (`docs/KEY_ROTATION_PLAN.md` §4,
+    /// problem 1). A node checks through the ledger with the `_in` form.
     pub fn verify(&self, chain: &ChainDomain) -> bool {
+        self.verify_in(&crate::key_rotation::NotRotated, chain)
+    }
+
+    /// The same check as the ledger `keys` says: the key must be the one that may act for the account now.
+    pub fn verify_in(
+        &self,
+        keys: &dyn crate::key_rotation::AccountKeys,
+        chain: &ChainDomain,
+    ) -> bool {
         if self.xcr_amount.is_zero()
             || self.counter_asset.is_empty()
             || self.counter_asset.len() > 24
             || self.counter_amount.is_empty()
             || self.counter_amount.len() > 32
-            || self.maker_pubkey.to_address() != self.maker_address
+            || !crate::key_rotation::may_act(keys, &self.maker_address, &self.maker_pubkey)
         {
             return false;
         }
@@ -297,7 +310,18 @@ impl AtomicSwapOffer {
         out
     }
 
+    /// Stateless: valid if the account has not rotated its key (`docs/KEY_ROTATION_PLAN.md` §4,
+    /// problem 1). A node checks through the ledger with the `_in` form.
     pub fn from_bytes(chain: &ChainDomain, raw: &[u8]) -> Option<Self> {
+        Self::from_bytes_in(&crate::key_rotation::NotRotated, chain, raw)
+    }
+
+    /// [`Self::from_bytes`], checking the maker's key as the ledger `keys` says.
+    pub fn from_bytes_in(
+        keys: &dyn crate::key_rotation::AccountKeys,
+        chain: &ChainDomain,
+        raw: &[u8],
+    ) -> Option<Self> {
         if raw.len() < 32 + 32 + 1 + 32 + 8 + 2 + 32 + 16 + 65 {
             return None;
         }
@@ -348,7 +372,7 @@ impl AtomicSwapOffer {
             expiry_unix,
             signature_65,
         };
-        offer.verify(chain).then_some(offer)
+        offer.verify_in(keys, chain).then_some(offer)
     }
 
     pub fn to_uri(&self) -> String {

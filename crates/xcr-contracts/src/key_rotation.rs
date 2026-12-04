@@ -71,6 +71,90 @@ pub struct KeyRecord {
     pub active_pubkey: PublicKey,
     /// The root of the account's hash-only escape key, if it registered one.
     pub escape_root: Option<Hash32>,
+    /// The owner chose, when registering the escape key, to accept only key changes signed by
+    /// it: a change signed by the outgoing key is refused for this account
+    /// ([`KeyRotationError::OutgoingKeyNotAccepted`]).
+    pub escape_signed_only: bool,
+}
+
+/// Domain tag of [`key_record_commitment`].
+pub const KEY_RECORD_COMMITMENT_TAG: &str = "XCR.ACCOUNT.KEY_RECORD.V1";
+
+/// What an account's Pocket commits to in its reserved slot (`PocketState::aux_commitment`):
+/// the hash of its key record, so the state root commits to who may act for the account. An
+/// account with no record keeps the slot at zero, as every Pocket had before rotation existed.
+pub fn key_record_commitment(account: &Address, record: Option<&KeyRecord>) -> Hash32 {
+    let Some(r) = record else {
+        return Hash32::ZERO;
+    };
+    let (has_escape, escape) = match r.escape_root {
+        Some(root) => (1u8, root),
+        None => (0u8, Hash32::ZERO),
+    };
+    domain_hash(
+        KEY_RECORD_COMMITMENT_TAG,
+        &[
+            account.as_bytes(),
+            &r.generation.to_le_bytes(),
+            &[r.active_pubkey.scheme as u8],
+            r.active_pubkey.merkle_root.as_bytes(),
+            &[has_escape],
+            escape.as_bytes(),
+            &[u8::from(r.escape_signed_only)],
+        ],
+    )
+}
+
+/// Where a check learns an account's key record. A node passes its ledger; a wallet or merchant
+/// without one passes [`NotRotated`].
+pub trait AccountKeys {
+    /// The key record of `account`, `None` if it has never rotated nor registered an escape
+    /// key.
+    fn key_record(&self, account: &Address) -> Option<KeyRecord>;
+}
+
+/// No ledger at hand: every account is taken never to have rotated. A check made through it
+/// means "valid if the account has not rotated its key" (`docs/KEY_ROTATION_PLAN.md` §4,
+/// problem 1): after a rotation it refuses what the new key signs and accepts what the old key
+/// signs, which the chain refuses.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NotRotated;
+
+impl AccountKeys for NotRotated {
+    fn key_record(&self, _account: &Address) -> Option<KeyRecord> {
+        None
+    }
+}
+
+/// One fixed key record, for a verifier that was handed an account's record with a proof
+/// (`xcr_sdk::light_client`).
+impl AccountKeys for (Address, Option<KeyRecord>) {
+    fn key_record(&self, account: &Address) -> Option<KeyRecord> {
+        (self.0 == *account).then_some(self.1).flatten()
+    }
+}
+
+/// [`authorised_spend_key`] with the record `keys` holds for `account`.
+pub fn may_act(keys: &dyn AccountKeys, account: &Address, presented_pubkey: &PublicKey) -> bool {
+    authorised_spend_key(account, keys.key_record(account).as_ref(), presented_pubkey)
+}
+
+/// [`verify_account_sig`] with the record `keys` holds for `account`. Every node-side check of
+/// an account's own signature goes through this or [`may_act`].
+pub fn verify_account_sig_in(
+    keys: &dyn AccountKeys,
+    account: &Address,
+    pubkey: &PublicKey,
+    digest: &Hash32,
+    sig: &[u8],
+) -> bool {
+    verify_account_sig(
+        account,
+        keys.key_record(account).as_ref(),
+        pubkey,
+        digest,
+        sig,
+    )
 }
 
 /// The one test of "may this key act for this account". Every handler that today compares
@@ -115,6 +199,9 @@ pub struct RotationLimits<'a> {
     pub max_age_epochs: u64,
     /// The signature schemes an incoming key may have.
     pub allowed_new_schemes: &'a [SignatureScheme],
+    /// The network accepts only key changes signed by an escape key
+    /// (`xcr_consensus::KeyRotationRules::escape_signed_only`).
+    pub escape_signed_only: bool,
 }
 
 /// Why a rotation is refused.
@@ -153,6 +240,9 @@ pub enum KeyRotationError {
     WrongEscapeKey,
     /// The escape key did not sign the certificate.
     BadEscapeSignature,
+    /// The certificate is signed by the outgoing key, and the network or the account accepts
+    /// only key changes signed by the escape key.
+    OutgoingKeyNotAccepted,
 }
 
 impl core::fmt::Display for KeyRotationError {
@@ -196,6 +286,9 @@ impl core::fmt::Display for KeyRotationError {
                 f.write_str("that is not the escape key this account registered")
             }
             Self::BadEscapeSignature => f.write_str("the escape key did not sign the key change"),
+            Self::OutgoingKeyNotAccepted => f.write_str(
+                "only key changes signed by the escape key are accepted for this account",
+            ),
         }
     }
 }
@@ -215,7 +308,10 @@ impl core::fmt::Display for KeyRotationError {
 ///    The rotation takes effect in the seal that runs it; the epoch in the certificate only
 ///    bounds when that may be.
 /// 6. The incoming key signed the certificate's digest.
-/// 7. The outgoing key signed it, or the escape key whose root the account registered did.
+/// 7. The outgoing key signed it, or the escape key whose root the account registered did. A
+///    certificate signed by the outgoing key is refused while the network
+///    ([`RotationLimits::escape_signed_only`]) or the account ([`KeyRecord::escape_signed_only`])
+///    accepts only escape-signed changes.
 ///
 /// The digest (`KeyRotationCert::signing_digest`) commits to the account, the generation, both
 /// keys and the epoch, so no signature can be moved to another account, generation or key.
@@ -278,7 +374,11 @@ pub fn check_key_rotation(
         return Err(KeyRotationError::NoProofOfPossession);
     }
     let escape_root = current_key_record.and_then(|r| r.escape_root);
+    let escape_signed_only = current_key_record.is_some_and(|r| r.escape_signed_only);
     match &cert.auth {
+        RotationAuth::OutgoingSpendKey(_) if limits.escape_signed_only || escape_signed_only => {
+            return Err(KeyRotationError::OutgoingKeyNotAccepted);
+        }
         RotationAuth::OutgoingSpendKey(sig) => {
             if !cert.previous_pubkey.verify(digest.as_bytes(), sig) {
                 return Err(KeyRotationError::BadOutgoingSignature);
@@ -303,6 +403,7 @@ pub fn check_key_rotation(
         generation: expected,
         active_pubkey: cert.new_pubkey,
         escape_root,
+        escape_signed_only,
     })
 }
 
@@ -404,8 +505,26 @@ pub fn escape_root_register_digest(
     escape_root: &Hash32,
     fee: Amount,
 ) -> Hash32 {
+    escape_root_register_digest_for(chain, account, active_pubkey, escape_root, fee, false)
+}
+
+/// [`escape_root_register_digest`], or with `escape_signed_only` the digest of a registration
+/// that also opts the account into accepting only key changes signed by the escape key. The two
+/// use different domains, so neither signature can be read as the other.
+pub fn escape_root_register_digest_for(
+    chain: &ChainDomain,
+    account: &Address,
+    active_pubkey: &PublicKey,
+    escape_root: &Hash32,
+    fee: Amount,
+    escape_signed_only: bool,
+) -> Hash32 {
     chain_domain_hash(
-        "XCR.ACCOUNT.ESCAPE_ROOT_REGISTER.V2",
+        if escape_signed_only {
+            "XCR.ACCOUNT.ESCAPE_ROOT_REGISTER_ESCAPE_ONLY.V1"
+        } else {
+            "XCR.ACCOUNT.ESCAPE_ROOT_REGISTER.V2"
+        },
         chain,
         &[
             account.as_bytes(),
@@ -418,17 +537,26 @@ pub fn escape_root_register_digest(
 }
 
 /// Signs registering `escape` as the escape key of the wallet's own account, which must not
-/// have rotated yet: `(account, pubkey, tx_id, signature)`.
+/// have rotated yet: `(account, pubkey, tx_id, signature)`. With `escape_signed_only` the
+/// account accepts only key changes signed by the escape key from then on.
 pub fn sign_escape_root_register(
     chain: &ChainDomain,
     master_seed: &[u8; 32],
     escape: &ForsStatelessPublicKey,
     fee: Amount,
+    escape_signed_only: bool,
 ) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let account = kp.address();
     let pubkey = kp.public_key();
-    let tx_id = escape_root_register_digest(chain, &account, &pubkey, &escape.root, fee);
+    let tx_id = escape_root_register_digest_for(
+        chain,
+        &account,
+        &pubkey,
+        &escape.root,
+        fee,
+        escape_signed_only,
+    );
     let sig = crate::keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     (account, pubkey, tx_id, sig)
 }
@@ -459,6 +587,7 @@ impl core::fmt::Display for EscapeRootError {
 /// The root is set once and never replaced. The reason: the escape key exists for the day the
 /// account's ordinary signatures can be forged. If the ordinary key could replace the root, a
 /// forger would replace it first.
+#[allow(clippy::too_many_arguments)]
 pub fn check_escape_root_registration(
     chain: &ChainDomain,
     account: &Address,
@@ -466,6 +595,7 @@ pub fn check_escape_root_registration(
     presented_pubkey: &PublicKey,
     escape_root: &Hash32,
     fee: Amount,
+    escape_signed_only: bool,
     sig: &[u8],
 ) -> Result<KeyRecord, EscapeRootError> {
     if !authorised_spend_key(account, current_key_record, presented_pubkey) {
@@ -474,7 +604,14 @@ pub fn check_escape_root_registration(
     if current_key_record.is_some_and(|r| r.escape_root.is_some()) {
         return Err(EscapeRootError::AlreadyRegistered);
     }
-    let digest = escape_root_register_digest(chain, account, presented_pubkey, escape_root, fee);
+    let digest = escape_root_register_digest_for(
+        chain,
+        account,
+        presented_pubkey,
+        escape_root,
+        fee,
+        escape_signed_only,
+    );
     if !Signature::from_bytes(sig).is_some_and(|s| presented_pubkey.verify(digest.as_bytes(), &s)) {
         return Err(EscapeRootError::BadSignature);
     }
@@ -482,6 +619,7 @@ pub fn check_escape_root_registration(
         generation: current_key_record.map_or(0, |r| r.generation),
         active_pubkey: *presented_pubkey,
         escape_root: Some(*escape_root),
+        escape_signed_only,
     })
 }
 
@@ -500,6 +638,7 @@ mod tests {
         max_future_epochs: 2,
         max_age_epochs: 100,
         allowed_new_schemes: &[ACCOUNT_SCHEME],
+        escape_signed_only: false,
     };
 
     fn pk(seed: &[u8; 32]) -> PublicKey {
@@ -515,6 +654,7 @@ mod tests {
             generation,
             active_pubkey: pk(seed),
             escape_root: None,
+            escape_signed_only: false,
         }
     }
 
@@ -848,21 +988,30 @@ mod tests {
         // Registration by the active key creates a generation-0 record.
         let fee = Amount::from_bits(500);
         let (acct, key, tx_id, sig) =
-            sign_escape_root_register(&crate::TEST_CHAIN, &S0, &escape.public_key(), fee);
+            sign_escape_root_register(&crate::TEST_CHAIN, &S0, &escape.public_key(), fee, false);
         assert_eq!(acct, a);
         assert_eq!(
             tx_id,
             escape_root_register_digest(&crate::TEST_CHAIN, &a, &key, &root, fee)
         );
-        let r0 =
-            check_escape_root_registration(&crate::TEST_CHAIN, &a, None, &key, &root, fee, &sig)
-                .unwrap();
+        let r0 = check_escape_root_registration(
+            &crate::TEST_CHAIN,
+            &a,
+            None,
+            &key,
+            &root,
+            fee,
+            false,
+            &sig,
+        )
+        .unwrap();
         assert_eq!(
             r0,
             KeyRecord {
                 generation: 0,
                 active_pubkey: pk(&S0),
-                escape_root: Some(root)
+                escape_root: Some(root),
+                escape_signed_only: false,
             }
         );
 
@@ -952,10 +1101,18 @@ mod tests {
         let root = escape.public_key().root;
         let fee = Amount::from_bits(500);
         let (_, key, _, sig) =
-            sign_escape_root_register(&crate::TEST_CHAIN, &S0, &escape.public_key(), fee);
-        let r0 =
-            check_escape_root_registration(&crate::TEST_CHAIN, &a, None, &key, &root, fee, &sig)
-                .unwrap();
+            sign_escape_root_register(&crate::TEST_CHAIN, &S0, &escape.public_key(), fee, false);
+        let r0 = check_escape_root_registration(
+            &crate::TEST_CHAIN,
+            &a,
+            None,
+            &key,
+            &root,
+            fee,
+            false,
+            &sig,
+        )
+        .unwrap();
         // A second registration, by the same key, is refused: even its own root again.
         let thief_root = escape_keypair(&THIEF).public_key().root;
         let mut kp = pocket_keypair(&S0);
@@ -971,7 +1128,8 @@ mod tests {
                 &key,
                 &thief_root,
                 fee,
-                &again
+                false,
+                &again,
             ),
             Err(EscapeRootError::AlreadyRegistered)
         );
@@ -983,7 +1141,8 @@ mod tests {
                 &key,
                 &root,
                 fee,
-                &sig
+                false,
+                &sig,
             ),
             Err(EscapeRootError::AlreadyRegistered)
         );
@@ -993,6 +1152,7 @@ mod tests {
             &THIEF,
             &escape_keypair(&THIEF).public_key(),
             fee,
+            false,
         );
         assert_eq!(
             check_escape_root_registration(
@@ -1002,7 +1162,8 @@ mod tests {
                 &thief_key,
                 &thief_root,
                 fee,
-                &thief_sig
+                false,
+                &thief_sig,
             ),
             Err(EscapeRootError::NotTheActiveKey)
         );
@@ -1016,7 +1177,8 @@ mod tests {
                 &key,
                 &root,
                 fee,
-                &sig
+                false,
+                &sig,
             ),
             Err(EscapeRootError::NotTheActiveKey)
         );
@@ -1033,12 +1195,14 @@ mod tests {
                 &pk(&S1),
                 &root,
                 fee,
-                &new_sig
+                false,
+                &new_sig,
             ),
             Ok(KeyRecord {
                 generation: 1,
                 active_pubkey: pk(&S1),
-                escape_root: Some(root)
+                escape_root: Some(root),
+                escape_signed_only: false,
             })
         );
         // The signature covers the root and the fee.
@@ -1050,7 +1214,8 @@ mod tests {
                 &key,
                 &thief_root,
                 fee,
-                &sig
+                false,
+                &sig,
             ),
             Err(EscapeRootError::BadSignature)
         );
@@ -1062,12 +1227,22 @@ mod tests {
                 &key,
                 &root,
                 Amount::from_bits(501),
-                &sig
+                false,
+                &sig,
             ),
             Err(EscapeRootError::BadSignature)
         );
         assert_eq!(
-            check_escape_root_registration(&crate::TEST_CHAIN, &a, None, &key, &root, fee, &[]),
+            check_escape_root_registration(
+                &crate::TEST_CHAIN,
+                &a,
+                None,
+                &key,
+                &root,
+                fee,
+                false,
+                &[]
+            ),
             Err(EscapeRootError::BadSignature)
         );
         // The registration digest is not a rotation digest.
@@ -1114,5 +1289,196 @@ mod tests {
             assert!(by_cert || !by_rule);
         }
         assert!(rotate(None, &good, 1_000).is_ok());
+    }
+
+    /// A ledger holding one account's record, for the `_in` twins.
+    struct OneRecord(Address, KeyRecord);
+
+    impl AccountKeys for OneRecord {
+        fn key_record(&self, account: &Address) -> Option<KeyRecord> {
+            (self.0 == *account).then_some(self.1)
+        }
+    }
+
+    #[test]
+    fn the_record_commitment_is_zero_without_a_record_and_binds_every_field() {
+        let a = account();
+        assert_eq!(key_record_commitment(&a, None), Hash32::ZERO);
+        let r = rec(1, &S1);
+        let c = key_record_commitment(&a, Some(&r));
+        assert_ne!(c, Hash32::ZERO);
+        let variants = [
+            KeyRecord { generation: 2, ..r },
+            KeyRecord {
+                active_pubkey: pk(&S2),
+                ..r
+            },
+            KeyRecord {
+                escape_root: Some(Hash32::ZERO),
+                ..r
+            },
+            KeyRecord {
+                escape_signed_only: true,
+                ..r
+            },
+        ];
+        for v in variants {
+            assert_ne!(key_record_commitment(&a, Some(&v)), c, "{v:?}");
+        }
+        assert_ne!(key_record_commitment(&pk(&S2).to_address(), Some(&r)), c);
+    }
+
+    #[test]
+    fn ledger_aware_twins_follow_the_record_and_stateless_forms_do_not() {
+        let a = account();
+        let digest = Hash32::from_bytes([7; 32]);
+        let sign = |seed: &[u8; 32]| {
+            crate::keys::sign_self_contained(&mut pocket_keypair(seed), digest.as_bytes())
+        };
+        let (old_sig, new_sig) = (sign(&S0), sign(&S1));
+        let rotated = OneRecord(a, rec(1, &S1));
+        // Before any rotation the twin and the stateless form agree.
+        assert!(crate::keys::verify_pocket_sig(
+            &pk(&S0),
+            &a,
+            &digest,
+            &old_sig
+        ));
+        assert!(crate::keys::verify_pocket_sig_in(
+            &NotRotated,
+            &pk(&S0),
+            &a,
+            &digest,
+            &old_sig
+        ));
+        // After it, only the ledger-aware twin follows: the first key is refused and the new
+        // key accepted for the same address.
+        assert!(!crate::keys::verify_pocket_sig_in(
+            &rotated,
+            &pk(&S0),
+            &a,
+            &digest,
+            &old_sig
+        ));
+        assert!(crate::keys::verify_pocket_sig_in(
+            &rotated,
+            &pk(&S1),
+            &a,
+            &digest,
+            &new_sig
+        ));
+        assert!(!crate::keys::verify_pocket_sig(
+            &pk(&S1),
+            &a,
+            &digest,
+            &new_sig
+        ));
+        assert!(!crate::onchain_names::verify_handle_sig_in(
+            &rotated,
+            &pk(&S0),
+            &a,
+            &digest,
+            &old_sig
+        ));
+        assert!(crate::onchain_names::verify_handle_sig_in(
+            &rotated,
+            &pk(&S1),
+            &a,
+            &digest,
+            &new_sig
+        ));
+        assert!(!crate::legacy_and_vault::verify_owner_or_guardian_sig_in(
+            &rotated,
+            &a,
+            &pk(&S0),
+            false,
+            None,
+            &digest,
+            &old_sig
+        ));
+        assert!(crate::legacy_and_vault::verify_owner_or_guardian_sig_in(
+            &rotated,
+            &a,
+            &pk(&S1),
+            false,
+            None,
+            &digest,
+            &new_sig
+        ));
+        assert!(may_act(&(a, Some(rec(1, &S1))), &a, &pk(&S1)));
+        assert!(may_act(&(a, None), &a, &pk(&S0)));
+    }
+
+    #[test]
+    fn escape_signed_only_refuses_the_outgoing_key_form() {
+        let a = account();
+        let escape = escape_keypair(&S0);
+        let root = escape.public_key().root;
+        let r0 = KeyRecord {
+            generation: 0,
+            active_pubkey: pk(&S0),
+            escape_root: Some(root),
+            escape_signed_only: false,
+        };
+        let routine = sign_key_rotation(&crate::TEST_CHAIN, &a, 1, &S0, &S1, E).unwrap();
+        let by_escape =
+            sign_key_rotation_with_escape(&crate::TEST_CHAIN, &a, 1, &pk(&S0), &escape, &S1, E)
+                .unwrap();
+        // The network flag.
+        let strict = RotationLimits {
+            escape_signed_only: true,
+            ..LIMITS
+        };
+        assert_eq!(
+            check_key_rotation(&crate::TEST_CHAIN, &a, Some(&r0), &routine, E, &strict),
+            Err(KeyRotationError::OutgoingKeyNotAccepted)
+        );
+        assert!(
+            check_key_rotation(&crate::TEST_CHAIN, &a, Some(&r0), &by_escape, E, &strict).is_ok()
+        );
+        // The account's own choice, made when it registered the escape key, and kept by the
+        // rotation.
+        let (_, key, _, sig) = sign_escape_root_register(
+            &crate::TEST_CHAIN,
+            &S0,
+            &escape.public_key(),
+            Amount::from_bits(10),
+            true,
+        );
+        let opted = check_escape_root_registration(
+            &crate::TEST_CHAIN,
+            &a,
+            None,
+            &key,
+            &root,
+            Amount::from_bits(10),
+            true,
+            &sig,
+        )
+        .unwrap();
+        assert!(opted.escape_signed_only);
+        // The opt-in signature is not a plain registration's, and the other way round.
+        assert_eq!(
+            check_escape_root_registration(
+                &crate::TEST_CHAIN,
+                &a,
+                None,
+                &key,
+                &root,
+                Amount::from_bits(10),
+                false,
+                &sig,
+            ),
+            Err(EscapeRootError::BadSignature)
+        );
+        assert_eq!(
+            check_key_rotation(&crate::TEST_CHAIN, &a, Some(&opted), &routine, E, &LIMITS),
+            Err(KeyRotationError::OutgoingKeyNotAccepted)
+        );
+        let after =
+            check_key_rotation(&crate::TEST_CHAIN, &a, Some(&opted), &by_escape, E, &LIMITS)
+                .unwrap();
+        assert!(after.escape_signed_only);
+        assert_eq!(after.escape_root, Some(root));
     }
 }

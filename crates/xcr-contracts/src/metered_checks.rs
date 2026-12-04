@@ -294,11 +294,26 @@ impl MeteredCheck {
 
     /// Checks the cheque by itself: a ceiling above zero, the drawer's key, the id and the
     /// drawer's signature over the id.
+    ///
+    ///
+    ///
+    ///
+    /// Stateless: valid if the account has not rotated its key (`docs/KEY_ROTATION_PLAN.md` §4,
+    /// problem 1). A node checks through the ledger with the `_in` form.
     pub fn verify(&self, chain: &ChainDomain) -> Result<(), MeteredCheckError> {
+        self.verify_in(&crate::key_rotation::NotRotated, chain)
+    }
+
+    /// The same check as the ledger `keys` says: the key must be the one that may act for the account now.
+    pub fn verify_in(
+        &self,
+        keys: &dyn crate::key_rotation::AccountKeys,
+        chain: &ChainDomain,
+    ) -> Result<(), MeteredCheckError> {
         if self.max_amount.is_zero() {
             return Err(MeteredCheckError::ZeroCeiling);
         }
-        if self.drawer_pubkey.to_address() != self.drawer {
+        if !crate::key_rotation::may_act(keys, &self.drawer, &self.drawer_pubkey) {
             return Err(MeteredCheckError::DrawerKeyMismatch);
         }
         let expected_id = Self::compute_id(
@@ -371,8 +386,22 @@ impl MeteredCheck {
     }
 
     /// Reads and verifies a cheque.
+    ///
+    ///
+    ///
+    /// Stateless: valid if the account has not rotated its key (`docs/KEY_ROTATION_PLAN.md` §4,
+    /// problem 1). A node checks through the ledger with the `_in` form.
     pub fn from_bytes(chain: &ChainDomain, raw: &[u8]) -> Option<Self> {
-        Self::decode_unverified(raw).filter(|chk| chk.verify(chain).is_ok())
+        Self::from_bytes_in(&crate::key_rotation::NotRotated, chain, raw)
+    }
+
+    /// [`Self::from_bytes`], checking the drawer's key as the ledger `keys` says.
+    pub fn from_bytes_in(
+        keys: &dyn crate::key_rotation::AccountKeys,
+        chain: &ChainDomain,
+        raw: &[u8],
+    ) -> Option<Self> {
+        Self::decode_unverified(raw).filter(|chk| chk.verify_in(keys, chain).is_ok())
     }
 
     pub fn to_uri(&self) -> String {
@@ -544,7 +573,26 @@ pub struct MeteredCash<'a> {
 ///
 /// It does not look at the ledger. The caller still has to check that the cheque was not
 /// cashed or cancelled before, and that the drawer's Pocket holds the amount and the fee.
+///
+///
+/// Stateless: valid if the account has not rotated its key (`docs/KEY_ROTATION_PLAN.md` §4,
+/// problem 1). A node checks through the ledger with the `_in` form.
 pub fn check_metered_cash(
+    chain: &ChainDomain,
+    cash: &MeteredCash<'_>,
+    seal_time_unix: u64,
+) -> Result<Amount, MeteredCheckError> {
+    check_metered_cash_in(
+        &crate::key_rotation::NotRotated,
+        chain,
+        cash,
+        seal_time_unix,
+    )
+}
+
+/// The same check as the ledger `keys` says: the key must be the one that may act for the account now.
+pub fn check_metered_cash_in(
+    keys: &dyn crate::key_rotation::AccountKeys,
     chain: &ChainDomain,
     cash: &MeteredCash<'_>,
     seal_time_unix: u64,
@@ -556,13 +604,13 @@ pub fn check_metered_cash(
         payee_pubkey,
         payee_sig,
     } = *cash;
-    check.verify(chain)?;
+    check.verify_in(keys, chain)?;
     if seal_time_unix > check.expiry_unix {
         return Err(MeteredCheckError::Expired {
             expiry_unix: check.expiry_unix,
         });
     }
-    if payee_pubkey.to_address() != check.payee {
+    if !crate::key_rotation::may_act(keys, &check.payee, payee_pubkey) {
         return Err(MeteredCheckError::NotThePayee);
     }
     // The cheap limits come before the two remaining signature checks.
@@ -594,14 +642,34 @@ pub fn check_metered_cash(
 
 /// Decides a cancel: the cheque is genuine and the cancel is signed by its drawer. A cancel is
 /// allowed at any time, including after expiry.
+///
+/// Stateless: valid if the account has not rotated its key (`docs/KEY_ROTATION_PLAN.md` §4,
+/// problem 1). A node checks through the ledger with the `_in` form.
 pub fn check_metered_cancel(
     chain: &ChainDomain,
     check: &MeteredCheck,
     drawer_pubkey: &PublicKey,
     drawer_sig: &[u8],
 ) -> Result<(), MeteredCheckError> {
-    check.verify(chain)?;
-    if drawer_pubkey.to_address() != check.drawer {
+    check_metered_cancel_in(
+        &crate::key_rotation::NotRotated,
+        chain,
+        check,
+        drawer_pubkey,
+        drawer_sig,
+    )
+}
+
+/// The same check as the ledger `keys` says: the key must be the one that may act for the account now.
+pub fn check_metered_cancel_in(
+    keys: &dyn crate::key_rotation::AccountKeys,
+    chain: &ChainDomain,
+    check: &MeteredCheck,
+    drawer_pubkey: &PublicKey,
+    drawer_sig: &[u8],
+) -> Result<(), MeteredCheckError> {
+    check.verify_in(keys, chain)?;
+    if !crate::key_rotation::may_act(keys, &check.drawer, drawer_pubkey) {
         return Err(MeteredCheckError::NotTheDrawer);
     }
     let digest = metered_cancel_digest(chain, &check.check_id);

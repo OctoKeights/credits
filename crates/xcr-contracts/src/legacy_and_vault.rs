@@ -405,7 +405,33 @@ pub fn sign_guardian_cancel<S: OneTimeLeafStore>(
 
 /// Verifies either an account self-contained hybrid signature OR a WOTS+ Guardian signature
 /// matching `active_guardian_root`.
+///
+/// Stateless: the owner branch is valid if the account has not rotated its key. A node checks
+/// through the ledger with [`verify_owner_or_guardian_sig_in`].
 pub fn verify_owner_or_guardian_sig(
+    owner: &Address,
+    actor_pubkey: &PublicKey,
+    is_guardian_wots: bool,
+    active_guardian_root: Option<Hash32>,
+    digest: &Hash32,
+    sig_bytes: &[u8],
+) -> bool {
+    verify_owner_or_guardian_sig_in(
+        &crate::key_rotation::NotRotated,
+        owner,
+        actor_pubkey,
+        is_guardian_wots,
+        active_guardian_root,
+        digest,
+        sig_bytes,
+    )
+}
+
+/// [`verify_owner_or_guardian_sig`] as the ledger `keys` says: the owner branch takes the key
+/// that may act for `owner` now ([`crate::key_rotation::may_act`]). The guardian branch is a
+/// separate key that rotation does not touch.
+pub fn verify_owner_or_guardian_sig_in(
+    keys: &dyn crate::key_rotation::AccountKeys,
     owner: &Address,
     actor_pubkey: &PublicKey,
     is_guardian_wots: bool,
@@ -425,7 +451,8 @@ pub fn verify_owner_or_guardian_sig(
             && actor_pubkey.merkle_root == expected_root
             && actor_pubkey.verify(digest.as_bytes(), &sig)
     } else {
-        &actor_pubkey.to_address() == owner && actor_pubkey.verify(digest.as_bytes(), &sig)
+        crate::key_rotation::may_act(keys, owner, actor_pubkey)
+            && actor_pubkey.verify(digest.as_bytes(), &sig)
     }
 }
 

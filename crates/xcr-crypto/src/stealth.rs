@@ -688,9 +688,9 @@ pub fn open_legacy_stealth_memo_v1(key: &[u8; 32], sealed: &[u8]) -> Option<Stri
     String::from_utf8(pt).ok()
 }
 
-/// Transitional decoder kept only for a caller that has not moved yet (the wallet's Silent SOS
-/// scan): [`open_stealth_memo`], then [`open_legacy_stealth_memo_v1`] under the same key. New
-/// code calls those two explicitly.
+/// Transitional decoder: [`open_stealth_memo`], then [`open_legacy_stealth_memo_v1`] under the
+/// same key. Nothing in this workspace calls it; it stays only until the gateway's stealth scan
+/// moves to those two. New code calls them explicitly, and with the output's `memo_key` only.
 #[doc(hidden)]
 pub fn decrypt_stealth_memo(key: &[u8; 32], sealed: &[u8]) -> Option<String> {
     open_stealth_memo(key, sealed).or_else(|| open_legacy_stealth_memo_v1(key, sealed))

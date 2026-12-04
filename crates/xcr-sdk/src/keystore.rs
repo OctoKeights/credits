@@ -531,9 +531,10 @@ pub fn seal_legacy_xcrenc03(
     Ok(out)
 }
 
-/// Transitional name for [`seal_legacy_xcrenc03`], still called by a test in
-/// `xcr-wallet/src/duress_pin.rs` that builds an old file. It writes the legacy format: do not
-/// use it to save a wallet. To be deleted once that test calls [`seal_legacy_xcrenc03`].
+/// Transitional name for [`seal_legacy_xcrenc03`]. Nothing in this workspace calls it; it stays
+/// only until the gateway (`live_wallet`) and the mobile app's tests, which still call it, move
+/// to [`crate::duress::seal_paired_wallet`] and [`seal_legacy_xcrenc03`]. It writes the legacy
+/// format: do not use it to save a wallet.
 #[doc(hidden)]
 #[inline]
 pub fn encrypt_wallet_seed(

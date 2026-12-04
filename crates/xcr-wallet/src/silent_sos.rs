@@ -78,7 +78,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fs, io};
 
 use crate::node_rpc::rpc_call;
-use xcr_crypto::{StealthMetaAddress, StealthOutput, decrypt_stealth_memo, os_random_32};
+use xcr_crypto::{
+    StealthMetaAddress, StealthOutput, open_legacy_stealth_memo_v1, open_stealth_memo, os_random_32,
+};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, VaultCancelWire};
 use xcr_sdk::silent_sos::{
     AlertState, GuardianBook, GuardianPack, SosAlert, SosGuardian, SosKit, SosMessage, SosReason,
@@ -1033,10 +1035,18 @@ fn unclaimed_notes(seed: &[u8; 32], node: SocketAddr) -> io::Result<Vec<String>>
         .into_iter()
         .zip(&outputs)
         .filter_map(|(opened, (.., sealed, _))| {
-            let (kdf, memo_key) = opened?;
-            decrypt_stealth_memo(&memo_key, sealed).or_else(|| decrypt_stealth_memo(&kdf, sealed))
+            let (_kdf, memo_key) = opened?;
+            open_sos_memo(&memo_key, sealed)
         })
         .collect())
+}
+
+/// Opens a note's memo with the output's `memo_key` only: a ChaCha20-Poly1305 memo, or one
+/// sealed by a wallet from before that switch under the same key. Never under `kdf`: the
+/// recipient publishes it when claiming, so a memo keyed by it proves nothing about who wrote
+/// it and is readable by anyone once claimed.
+fn open_sos_memo(memo_key: &[u8; 32], sealed: &[u8]) -> Option<String> {
+    open_stealth_memo(memo_key, sealed).or_else(|| open_legacy_stealth_memo_v1(memo_key, sealed))
 }
 
 /// Submits `ward`'s signed cancellation of `withdrawal_id`. `Ok(true)` if the network took it.
@@ -1806,5 +1816,41 @@ mod tests {
         );
         let paid = describe_alert("Sam", &alert(SosReason::Transfer, 0, AlertState::Noted));
         assert!(paid.contains("reach them another way"), "{paid}");
+    }
+
+    /// A note's memo is read with the output's `memo_key` alone: a memo sealed under `kdf` (the
+    /// witness the recipient publishes when claiming) is not taken as an alert, in the current
+    /// format or the retired one; the retired format under `memo_key` still opens.
+    #[test]
+    fn sos_memos_open_under_the_memo_key_only_never_the_claim_witness() {
+        let kp = xcr_crypto::StealthKeypair::from_seed(&[0x51; 32]);
+        let (out, kdf, memo_key) =
+            xcr_crypto::derive_stealth_output_with_memo_key(&kp.meta_address(), &[0x0f; 32])
+                .unwrap();
+        let (scan_kdf, scan_memo_key) = kp.scan_and_open_with_memo_key(&out).unwrap();
+        assert_eq!((scan_kdf, scan_memo_key), (kdf, memo_key));
+
+        let alert = "SOS test alert";
+        let sealed = xcr_crypto::seal_stealth_memo(&memo_key, alert);
+        assert_eq!(
+            open_sos_memo(&scan_memo_key, &sealed).as_deref(),
+            Some(alert)
+        );
+        let under_kdf = xcr_crypto::seal_stealth_memo(&kdf, alert);
+        assert_eq!(open_sos_memo(&scan_memo_key, &under_kdf), None);
+
+        // The retired SHA-256 keystream format (`XCR.STEALTH.MEMO_ENC.V1`), as old wallets sealed it.
+        let legacy = |key: &[u8; 32]| {
+            let ks0 = xcr_crypto::domain_hash("XCR.STEALTH.MEMO_ENC.V1", &[key, &[0u8]]).0;
+            let mut ct: Vec<u8> = alert.bytes().zip(ks0).map(|(b, k)| b ^ k).collect();
+            let mac = xcr_crypto::domain_hash("XCR.STEALTH.MEMO_MAC.V1", &[key, &ct]).0;
+            ct.extend_from_slice(&mac[..16]);
+            ct
+        };
+        assert_eq!(
+            open_sos_memo(&scan_memo_key, &legacy(&memo_key)).as_deref(),
+            Some(alert)
+        );
+        assert_eq!(open_sos_memo(&scan_memo_key, &legacy(&kdf)), None);
     }
 }

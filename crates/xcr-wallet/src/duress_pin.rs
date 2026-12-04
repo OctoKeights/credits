@@ -147,7 +147,8 @@ mod tests {
         let path = dir.join("wallet.dat");
         let main = xcr_sdk::new_master_seed();
         let one_slot =
-            xcr_sdk::encrypt_wallet_seed(&main, "hunter22", xcr_crypto::os_random_16(), 1).unwrap();
+            xcr_sdk::seal_legacy_xcrenc03(&main, "hunter22", xcr_crypto::os_random_16(), 1)
+                .unwrap();
         fs::write(&path, one_slot).unwrap();
 
         // Unlocking turns the file into the two-slot form.

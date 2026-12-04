@@ -11,7 +11,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::node_rpc::rpc_call;
-use xcr_crypto::{Keypair, StealthKeypair, StealthOutput, decrypt_stealth_memo};
+use xcr_crypto::{
+    Keypair, StealthKeypair, StealthOutput, open_legacy_stealth_memo_v1, open_stealth_memo,
+};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, StealthOutputRecordV2};
 use xcr_sdk::EncryptedActivityLog;
 use xcr_types::{Address, Amount};
@@ -78,8 +80,11 @@ pub(crate) fn scan_stealth_slice(
             one_time_address: *one_time_address,
         };
         if let Some((kdf, memo_key)) = stealth_kp.scan_and_open_with_memo_key(&candidate) {
-            let dec_memo = decrypt_stealth_memo(&memo_key, enc_memo)
-                .or_else(|| decrypt_stealth_memo(&kdf, enc_memo));
+            // Current senders seal under the memo key. Outputs announced before XCR-07 used the
+            // retired cipher, under the memo key or (oldest) under `kdf`: read-only fallback.
+            let dec_memo = open_stealth_memo(&memo_key, enc_memo)
+                .or_else(|| open_legacy_stealth_memo_v1(&memo_key, enc_memo))
+                .or_else(|| open_legacy_stealth_memo_v1(&kdf, enc_memo));
             hits.push((*one_time_address, *utxo_amt, kdf, dec_memo));
         } else if record_non_mine {
             rejected.push(*one_time_address);

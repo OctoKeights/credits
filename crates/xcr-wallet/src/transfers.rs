@@ -10,8 +10,7 @@ use std::time::Duration;
 
 use crate::node_rpc::rpc_call;
 use xcr_crypto::{
-    Scalar, StealthMetaAddress, derive_stealth_output_with_memo_key, domain_hash,
-    encrypt_stealth_memo,
+    Scalar, StealthMetaAddress, derive_stealth_output_with_memo_key, domain_hash, seal_stealth_memo,
 };
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{EncryptedActivityLog, HandleLookup, LocalHandleBook, resolve_stealth_target};
@@ -221,7 +220,7 @@ pub(crate) fn send_bulletproof_payment_with_memo_inner(
         &[master, &nonce.to_le_bytes(), recipient_tag],
     )
     .0;
-    let (stealth_out, shared_secret, memo_key) =
+    let (stealth_out, _kdf, memo_key) =
         derive_stealth_output_with_memo_key(&target_meta, &eph_seed).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -229,15 +228,10 @@ pub(crate) fn send_bulletproof_payment_with_memo_inner(
             )
         })?;
 
-    let gamma = Scalar::hash_from_parts(
-        "XCR.CLI.BP_GAMMA.V1",
-        &[&shared_secret, &nonce.to_le_bytes()],
-    );
-    let bp_seed = domain_hash(
-        "XCR.CLI.BP_SEED.V1",
-        &[&shared_secret, &nonce.to_le_bytes()],
-    )
-    .0;
+    // Blinding and proof seed come from the per-output memo key, never from `kdf`, which the
+    // recipient publishes when claiming (XCR-07).
+    let gamma = Scalar::hash_from_parts("XCR.CLI.BP_GAMMA.V2", &[&memo_key, &nonce.to_le_bytes()]);
+    let bp_seed = domain_hash("XCR.CLI.BP_SEED.V2", &[&memo_key, &nonce.to_le_bytes()]).0;
     let (v_commit, bp_proof) = BulletproofRange64::prove(final_amount, gamma, 64, &bp_seed)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Bulletproof prove failed"))?;
     let bp_bytes = bp_proof.to_bytes();
@@ -275,7 +269,7 @@ pub(crate) fn send_bulletproof_payment_with_memo_inner(
         if guard {
             crate::co_pilot::remember_paid(master, &shield_to);
         }
-        let encrypted_memo = encrypt_stealth_memo(&memo_key, &final_memo);
+        let encrypted_memo = seal_stealth_memo(&memo_key, &final_memo);
         let _ = rpc_call(
             node_addr,
             &NodeRpcRequest::AnnounceStealthOutputV2 {

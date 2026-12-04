@@ -232,9 +232,9 @@ pub(super) fn pay_private(
         &[seed, &xcr_crypto::os_random_32()],
     )
     .0;
-    let (output, shared) = derive_stealth_output(meta, &eph)
+    let (output, _kdf, memo_key) = derive_stealth_output_with_memo_key(meta, &eph)
         .ok_or("The recipient's private address has an invalid key.")?;
-    let sealed_memo = encrypt_stealth_memo(&shared, note);
+    let sealed_memo = seal_stealth_memo(&memo_key, note);
     let evidence = submit_private(seed, &output, sealed_memo, amount, node)?;
     crate::co_pilot::remember_paid(seed, &shield_to);
     Ok(evidence)

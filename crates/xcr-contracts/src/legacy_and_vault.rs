@@ -7,7 +7,8 @@
 use xcr_crypto::chacha20poly1305::{open_in_place, seal_in_place};
 use xcr_crypto::{
     Keypair, OneTimeLeafStore, PublicKey, Signature, SignatureScheme, StealthKeypair,
-    StealthMetaAddress, StealthOutput, chain_domain_hash, derive_stealth_output, domain_hash,
+    StealthMetaAddress, StealthOutput, chain_domain_hash, derive_stealth_output_with_memo_key,
+    domain_hash,
 };
 use xcr_types::{
     Address, Amount, ChainDomain, EpochId, Hash32, LEGACY_NOTE_PLAIN_BYTES,
@@ -32,22 +33,24 @@ pub const DEFAULT_LEGACY_GRACE_EPOCHS: u64 = 43_200;
 // Fixed-Length Padded Quantum-Safe Personal Note Encryption (`[u8; 540]`)
 // =============================================================================================
 
-fn legacy_note_key(stealth_kdf: &[u8; 32], destination: &Address) -> [u8; 32] {
+fn legacy_note_key(memo_key: &[u8; 32], destination: &Address) -> [u8; 32] {
     domain_hash(
-        "XCR.LEGACY.NOTE_AEAD_KEY.V1",
-        &[stealth_kdf, destination.as_bytes()],
+        "XCR.LEGACY.NOTE_AEAD_KEY.V2",
+        &[memo_key, destination.as_bytes()],
     )
     .0
 }
 
 /// Pads `message` (empty or up to `510` UTF-8 bytes) to **exact `512` bytes** and encrypts it
-/// under ChaCha20-Poly1305 keyed by the recipient's ML-KEM-768 + X25519 `stealth_kdf`.
+/// under ChaCha20-Poly1305 keyed by the allocation output's stealth `memo_key` (from
+/// `derive_stealth_output_with_memo_key`), never by its `kdf`, which claiming the output
+/// publishes.
 ///
 /// Output is always `540` bytes (`12B` nonce + `512B` ciphertext + `16B` Poly1305 tag), so nobody
 /// on-chain can tell whether a message was attached or how long it is, and no recipient can read
 /// another recipient's message.
 pub fn seal_legacy_note_512(
-    stealth_kdf: &[u8; 32],
+    memo_key: &[u8; 32],
     destination: &Address,
     nonce_entropy: &[u8; 32],
     message: &str,
@@ -71,7 +74,7 @@ pub fn seal_legacy_note_512(
     let mut nonce = [0u8; 12];
     nonce.copy_from_slice(&nonce_hash[..12]);
 
-    let key = legacy_note_key(stealth_kdf, destination);
+    let key = legacy_note_key(memo_key, destination);
     let tag = seal_in_place(&key, &nonce, destination.as_bytes(), &mut plain);
 
     let mut out = [0u8; LEGACY_NOTE_SEALED_BYTES];
@@ -81,11 +84,11 @@ pub fn seal_legacy_note_512(
     out
 }
 
-/// Decrypts and authenticates a `540`-byte `sealed_note` using `stealth_kdf`.
+/// Decrypts and authenticates a `540`-byte `sealed_note` using the output's stealth `memo_key`.
 /// Returns `Some("")` if the owner left no message, `Some(text)` if a message was attached, or
-/// `None` if `stealth_kdf` / `tag` does not match.
+/// `None` if `memo_key` / `tag` does not match.
 pub fn open_legacy_note_512(
-    stealth_kdf: &[u8; 32],
+    memo_key: &[u8; 32],
     destination: &Address,
     sealed_note: &[u8; LEGACY_NOTE_SEALED_BYTES],
 ) -> Option<String> {
@@ -96,7 +99,7 @@ pub fn open_legacy_note_512(
         .try_into()
         .ok()?;
 
-    let key = legacy_note_key(stealth_kdf, destination);
+    let key = legacy_note_key(memo_key, destination);
     if !open_in_place(&key, &nonce, destination.as_bytes(), &mut buf, &tag) {
         return None;
     }
@@ -119,8 +122,9 @@ pub fn build_stealth_legacy_allocation(
     if share_bps == 0 || share_bps > 10_000 {
         return None;
     }
-    let (out, kdf) = derive_stealth_output(recipient, entropy)?;
-    let sealed_note = seal_legacy_note_512(&kdf, &out.one_time_address, entropy, personal_note);
+    let (out, _kdf, memo_key) = derive_stealth_output_with_memo_key(recipient, entropy)?;
+    let sealed_note =
+        seal_legacy_note_512(&memo_key, &out.one_time_address, entropy, personal_note);
     Some(LegacyAllocation {
         destination: out.one_time_address,
         share_bps,
@@ -165,9 +169,9 @@ pub fn scan_finalized_legacy_allocation(
         view_tag: alloc.view_tag,
         kem_ciphertext: alloc.kem_ciphertext.clone(),
     };
-    let kdf = stealth_kp.scan_and_open(&candidate)?;
+    let (kdf, memo_key) = stealth_kp.scan_and_open_with_memo_key(&candidate)?;
     let note =
-        open_legacy_note_512(&kdf, &alloc.destination, &alloc.sealed_note).unwrap_or_default();
+        open_legacy_note_512(&memo_key, &alloc.destination, &alloc.sealed_note).unwrap_or_default();
     Some((alloc.destination, alloc.share_bps, kdf, note))
 }
 
@@ -405,5 +409,19 @@ mod tests {
         // Stranger sees nothing at all:
         assert!(scan_finalized_legacy_allocation(&stranger, &a_spouse).is_none());
         assert!(scan_finalized_legacy_allocation(&stranger, &a_charity).is_none());
+    }
+
+    #[test]
+    fn the_claim_witness_does_not_open_the_personal_note() {
+        let heir = StealthKeypair::from_seed(&[0x31; 32]);
+        let a = build_stealth_legacy_allocation(&heir.meta_address(), 10_000, "hi", &[0x93; 32])
+            .unwrap();
+        let (_, _, kdf, msg) = scan_finalized_legacy_allocation(&heir, &a).unwrap();
+        assert_eq!(msg, "hi");
+        // `kdf` is published when the output is claimed; it must not open the note (XCR-07).
+        assert_eq!(
+            open_legacy_note_512(&kdf, &a.destination, &a.sealed_note),
+            None
+        );
     }
 }

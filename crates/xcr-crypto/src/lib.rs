@@ -105,8 +105,9 @@ pub use stealth::{
     MAX_STEALTH_MEMO_BYTES, STEALTH_KEM_CT_BYTES, STEALTH_KEM_EK_BYTES, STEALTH_META_ADDRESS_BYTES,
     STEALTH_URI_MAX_LEN, STEALTH_VIEW_KEY_BYTES, StealthKeypair, StealthMetaAddress, StealthOutput,
     StealthViewKey, decrypt_stealth_memo, derive_stealth_output,
-    derive_stealth_output_with_memo_key, encrypt_stealth_memo, one_time_address_for,
-    parse_stealth_short_code, stealth_address_id, verify_stealth_claim,
+    derive_stealth_output_with_memo_key, one_time_address_for, open_legacy_stealth_memo_v1,
+    open_stealth_memo, parse_stealth_short_code, seal_stealth_memo, stealth_address_id,
+    verify_stealth_claim,
 };
 pub use x25519::{x25519, x25519_basepoint};
 

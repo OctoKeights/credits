@@ -22,8 +22,8 @@
 use std::fmt;
 
 use xcr_crypto::{
-    StealthKeypair, StealthMetaAddress, StealthOutput, derive_stealth_output, domain_hash,
-    encrypt_stealth_memo,
+    StealthKeypair, StealthMetaAddress, StealthOutput, derive_stealth_output,
+    derive_stealth_output_with_memo_key, domain_hash, seal_stealth_memo,
 };
 use xcr_types::{Address, Amount, ChainDomain, Hash32, TransactionKind};
 use xcr_zk::Iso20022Memo;
@@ -446,10 +446,10 @@ impl ReturnAddress {
     /// Makes a one-time return address for the wallet whose private address is `own`.
     pub fn new(own: &StealthMetaAddress, entropy: [u8; 32], note: &str) -> Option<Self> {
         let eph = domain_hash("XCR.REFUND.RETURN_ADDRESS.V1", &[&entropy]).0;
-        let (output, shared) = derive_stealth_output(own, &eph)?;
+        let (output, _kdf, memo_key) = derive_stealth_output_with_memo_key(own, &eph)?;
         Some(Self {
             output,
-            sealed_memo: encrypt_stealth_memo(&shared, note),
+            sealed_memo: seal_stealth_memo(&memo_key, note),
         })
     }
 
@@ -943,7 +943,7 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xcr_crypto::decrypt_stealth_memo;
+    use xcr_crypto::open_stealth_memo;
 
     fn alice() -> TravelRuleParty {
         TravelRuleParty {
@@ -1043,11 +1043,13 @@ mod tests {
         let customer = StealthKeypair::from_seed(&[0x62; 32]);
         let r = receipt(&shop.meta_address(), &customer.meta_address());
         let ra = r.return_address.unwrap();
-        let kdf = customer
-            .scan_and_open(&ra.output)
+        let (kdf, memo_key) = customer
+            .scan_and_open_with_memo_key(&ra.output)
             .expect("customer's own output");
+        // Sealed under the memo key, never under the `kdf` a claim publishes.
+        assert_eq!(open_stealth_memo(&kdf, &ra.sealed_memo), None);
         assert_eq!(
-            decrypt_stealth_memo(&kdf, &ra.sealed_memo).as_deref(),
+            open_stealth_memo(&memo_key, &ra.sealed_memo).as_deref(),
             Some("Refund: POS-17")
         );
         assert!(shop.scan_and_open(&ra.output).is_none());

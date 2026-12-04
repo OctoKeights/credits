@@ -777,7 +777,11 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
   (1,088-byte ciphertext per output) into the output's secret, over the ephemeral key, the
   ciphertext and the spend commitment. The view tag and one-time address both come from that
   combined secret, so even a quantum attacker who breaks X25519 can't test which outputs belong
-  to whom. Memos are encrypted with the same secret.
+  to whom. A second, independent key from the same exchange, the memo key, seals the memo
+  (ChaCha20-Poly1305, up to 64 bytes plus a 16-byte tag) and seeds the amount's Pedersen
+  blinding and Bulletproof. None of these come from the claim witness `kdf`, which the
+  recipient publishes when claiming (XCR-07). Memos sealed by the retired SHA-256 keystream
+  cipher open only through `open_legacy_stealth_memo_v1`, and nothing writes them any more.
 - **Claims:** the recipient signs with the hybrid spend key; the 5,359-byte signature embeds
   its key bundle, so nodes check it against the 32-byte spend commitment. The sender, who knows
   the output secret, still can't claim.

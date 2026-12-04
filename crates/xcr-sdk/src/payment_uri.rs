@@ -8,7 +8,8 @@
 //! - **Bearer Cash Voucher URI:** `xcr://claim#<64-hex-secret>?chips=500&memo=Gift`
 
 use xcr_crypto::{
-    StealthKeypair, StealthMetaAddress, StealthOutput, derive_stealth_output, domain_hash,
+    StealthKeypair, StealthMetaAddress, StealthOutput, derive_stealth_output,
+    derive_stealth_output_with_memo_key, domain_hash,
 };
 use xcr_types::ChainDomain;
 use xcr_types::{Address, Amount};
@@ -191,6 +192,17 @@ impl BearerVoucher {
             .expect("a meta-address derived from a seed has a valid ML-KEM key");
         let spend_pub = kp.meta_address().spend_pub;
         (out, kdf, spend_pub, kp)
+    }
+
+    /// The memo key of this voucher's output: the funding payment's Pedersen blinding, its
+    /// Bulletproof seed and its sealed memo all derive from it, never from the `kdf` that the
+    /// claim publishes (XCR-07).
+    pub fn claim_memo_key(&self) -> [u8; 32] {
+        let kp = StealthKeypair::from_seed(&self.secret);
+        let eph_seed = domain_hash("XCR.VOUCHER.EPH.V1", &[&self.secret]).0;
+        derive_stealth_output_with_memo_key(&kp.meta_address(), &eph_seed)
+            .expect("a meta-address derived from a seed has a valid ML-KEM key")
+            .2
     }
 
     /// Signs the hybrid claim sweeping this voucher into `claimant_pocket`:

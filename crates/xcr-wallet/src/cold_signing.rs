@@ -16,7 +16,7 @@ use std::time::Duration;
 use std::{fs, io};
 
 use crate::node_rpc::rpc_call;
-use xcr_crypto::{PublicKey, SignatureScheme, encrypt_stealth_memo};
+use xcr_crypto::{PublicKey, SignatureScheme, seal_stealth_memo};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
     ColdReplyCollector, ColdReplyProgress, ColdRequestCollector, ColdRequestProgress, ColdReview,
@@ -275,7 +275,7 @@ pub fn cold_prepare(
                 io::Error::new(io::ErrorKind::InvalidInput, "Bulletproof prove failed")
             })?;
     debug_assert_eq!(v_commit.to_bytes(), request.transfer.value_commitment);
-    let encrypted_memo = encrypt_stealth_memo(&output.memo_key, &request.memo);
+    let encrypted_memo = seal_stealth_memo(&output.memo_key, &request.memo);
     Ok(ColdTransferBundle {
         request: ColdSignRequest::Transfer(Box::new(request)),
         account_key,

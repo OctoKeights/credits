@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::node_rpc::PersistentRpcChannel;
 use crate::node_rpc::rpc_call;
-use xcr_crypto::{Scalar, derive_stealth_output, domain_hash, encrypt_stealth_memo};
+use xcr_crypto::{Scalar, derive_stealth_output_with_memo_key, domain_hash, seal_stealth_memo};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
     EncryptedActivityLog, PaymentRequestUri, SubscriptionBook, SubscriptionMandate,
@@ -142,16 +142,18 @@ pub fn cli_send_multi_payout(
                 )
                 .0;
                 // Recipients were parsed (and their ML-KEM keys checked) above.
-                let (stealth_out, shared) = derive_stealth_output(&meta, &eph_seed)
-                    .expect("validated recipient meta-address");
+                let (stealth_out, _kdf, memo_key) =
+                    derive_stealth_output_with_memo_key(&meta, &eph_seed)
+                        .expect("validated recipient meta-address");
+                // From the per-output memo key, never from the published `kdf` (XCR-07).
                 let gamma = Scalar::hash_from_parts(
-                    "XCR.CLI.BP_GAMMA.V1",
-                    &[&shared, &seq_nonce.to_le_bytes()],
+                    "XCR.CLI.BP_GAMMA.V2",
+                    &[&memo_key, &seq_nonce.to_le_bytes()],
                 );
                 let bp_seed =
-                    domain_hash("XCR.CLI.BP_SEED.V1", &[&shared, &seq_nonce.to_le_bytes()]).0;
+                    domain_hash("XCR.CLI.BP_SEED.V2", &[&memo_key, &seq_nonce.to_le_bytes()]).0;
                 let (vc, bp) = BulletproofRange64::prove(amt, gamma, 64, &bp_seed).unwrap();
-                let enc_memo = encrypt_stealth_memo(&shared, &note);
+                let enc_memo = seal_stealth_memo(&memo_key, &note);
                 (
                     dest,
                     amt,

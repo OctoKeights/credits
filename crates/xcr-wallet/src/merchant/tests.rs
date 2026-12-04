@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use xcr_crypto::derive_stealth_output;
 
 #[test]
 fn receipt_book_round_trips_encrypted() {

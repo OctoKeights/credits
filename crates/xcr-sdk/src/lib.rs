@@ -358,7 +358,7 @@ use std::sync::OnceLock;
 
 use xcr_crypto::{
     Keypair, PublicKey, Signature, SignatureScheme, StealthKeypair, StealthMetaAddress,
-    StealthOutput, derive_stealth_output, domain_hash,
+    StealthOutput, derive_stealth_output_with_memo_key, domain_hash,
 };
 use xcr_types::{
     AccountError, Address, Amount, ChainDomain, CredchipStatus, Hash32, PocketState, Transaction,
@@ -530,19 +530,22 @@ impl CreditWallet {
         .0;
         // Recipients come from `StealthMetaAddress::from_uri`/`from_bytes`, which check the
         // ML-KEM key.
-        let (stealth_output, shared_secret) = derive_stealth_output(recipient, &eph_seed)
-            .expect("recipient meta-address has a validated ML-KEM key");
+        let (stealth_output, _kdf, memo_key) =
+            derive_stealth_output_with_memo_key(recipient, &eph_seed)
+                .expect("recipient meta-address has a validated ML-KEM key");
 
-        let blinding = domain_hash("XCR.WALLET.BLIND.V1", &[&shared_secret, &seq.to_le_bytes()]).0;
+        // Every per-output secret comes from the memo key, never from `kdf`, which the recipient
+        // publishes when claiming (XCR-07).
+        let blinding = domain_hash("XCR.WALLET.BLIND.V2", &[&memo_key, &seq.to_le_bytes()]).0;
         let commitment = BlindedCommitment::commit(amount, &blinding);
 
         let innocence_proof = clean_witness.and_then(|(clean_note, path, root, ctx)| {
-            let note_secret = domain_hash("XCR.WALLET.NOTE_SK.V1", &[&shared_secret]).0;
+            let note_secret = domain_hash("XCR.WALLET.NOTE_SK.V2", &[&memo_key]).0;
             ProofOfInnocence::generate(&note_secret, clean_note, path, root, ctx)
         });
 
         let encrypted_receipt = commercial_memo.map(|memo| {
-            let view_key = domain_hash("XCR.WALLET.VIEW_KEY.V1", &[&shared_secret]).0;
+            let view_key = domain_hash("XCR.WALLET.VIEW_KEY.V2", &[&memo_key]).0;
             let mut nonce = [0u8; 16];
             nonce.copy_from_slice(&eph_seed[..16]);
             EncryptedIso20022Receipt::encrypt(&memo, &view_key, nonce)

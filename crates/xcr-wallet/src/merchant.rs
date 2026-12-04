@@ -25,8 +25,8 @@ use std::time::Duration;
 
 use crate::node_rpc::rpc_call;
 use xcr_crypto::{
-    Scalar, StealthMetaAddress, StealthOutput, derive_stealth_output, domain_hash,
-    encrypt_stealth_memo,
+    Scalar, StealthMetaAddress, StealthOutput, derive_stealth_output_with_memo_key, domain_hash,
+    seal_stealth_memo,
 };
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::checkout::{http_request, http_request_limited, json_bool_field, json_string_field};

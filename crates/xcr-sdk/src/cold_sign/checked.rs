@@ -54,8 +54,9 @@ pub fn derive_cold_payment_output(
 ) -> Option<ColdPaymentOutput> {
     let (stealth_output, kdf, memo_key) = derive_stealth_output_with_memo_key(recipient, entropy)?;
     let nonce_le = nonce.to_le_bytes();
-    let gamma = Scalar::hash_from_parts("XCR.COLD.GAMMA.V1", &[&kdf, &nonce_le]);
-    let bulletproof_seed = domain_hash("XCR.COLD.BP.V1", &[&kdf, &nonce_le]).0;
+    // From the memo key, never from `kdf`, which the recipient publishes when claiming (XCR-07).
+    let gamma = Scalar::hash_from_parts("XCR.COLD.GAMMA.V2", &[&memo_key, &nonce_le]);
+    let bulletproof_seed = domain_hash("XCR.COLD.BP.V2", &[&memo_key, &nonce_le]).0;
     let value_commitment = PedersenCommitment::commit(amount, gamma).to_bytes();
     Some(ColdPaymentOutput {
         stealth_output,
@@ -68,7 +69,7 @@ pub fn derive_cold_payment_output(
 }
 
 /// `memo` as the recipient will read it: trimmed, and cut to [`MAX_STEALTH_MEMO_BYTES`] at a
-/// character boundary, exactly as [`xcr_crypto::encrypt_stealth_memo`] seals it.
+/// character boundary, exactly as [`xcr_crypto::seal_stealth_memo`] seals it.
 pub fn cold_memo(memo: &str) -> String {
     let trimmed = memo.trim();
     let mut end = trimmed.len().min(MAX_STEALTH_MEMO_BYTES);

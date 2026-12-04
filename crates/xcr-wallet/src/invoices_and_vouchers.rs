@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use crate::node_rpc::rpc_call;
-use xcr_crypto::{Scalar, domain_hash, encrypt_stealth_memo};
+use xcr_crypto::{Scalar, domain_hash, seal_stealth_memo};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{BearerVoucher, EncryptedActivityLog, PaymentRequestUri};
 use xcr_types::{Address, Amount, Transaction, TransactionKind};
@@ -86,10 +86,15 @@ pub fn cli_create_bearer_voucher(
         Some(memo.trim().to_owned())
     };
     let voucher = BearerVoucher::new(voucher_secret, Some(amount), memo_opt);
-    let (stealth_out, kdf, _, _) = voucher.derive_claim_material();
+    let (stealth_out, _kdf, _, _) = voucher.derive_claim_material();
+    // Not from `kdf`: the claim publishes it (XCR-07).
+    let memo_key = voucher.claim_memo_key();
 
-    let gamma = Scalar::hash_from_parts("XCR.CLI.VOUCHER_GAMMA.V1", &[&kdf, &nonce.to_le_bytes()]);
-    let bp_seed = domain_hash("XCR.CLI.VOUCHER_BP.V1", &[&kdf, &nonce.to_le_bytes()]).0;
+    let gamma = Scalar::hash_from_parts(
+        "XCR.CLI.VOUCHER_GAMMA.V2",
+        &[&memo_key, &nonce.to_le_bytes()],
+    );
+    let bp_seed = domain_hash("XCR.CLI.VOUCHER_BP.V2", &[&memo_key, &nonce.to_le_bytes()]).0;
     let (v_commit, bp_proof) = BulletproofRange64::prove(amount, gamma, 64, &bp_seed)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Bulletproof prove failed"))?;
     let bp_bytes = bp_proof.to_bytes();
@@ -122,7 +127,7 @@ pub fn cli_create_bearer_voucher(
     )?;
     let uri = voucher.to_uri();
     if matches!(resp, NodeRpcResponse::FastPayReceipt { accepted: true, .. }) {
-        let encrypted_memo = encrypt_stealth_memo(&kdf, memo);
+        let encrypted_memo = seal_stealth_memo(&memo_key, memo);
         let _ = rpc_call(
             node_addr,
             &NodeRpcRequest::AnnounceStealthOutputV2 {

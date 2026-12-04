@@ -10,7 +10,7 @@ use std::path::Path;
 use std::{fs, io};
 
 use crate::node_rpc::rpc_call;
-use xcr_crypto::{PublicKey, StealthOutput, decrypt_stealth_memo};
+use xcr_crypto::{PublicKey, StealthOutput, open_legacy_stealth_memo_v1, open_stealth_memo};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, StealthOutputRecordV2};
 use xcr_sdk::{
     ColdClaim, ColdClaimReplyCollector, ColdClaimReplyProgress, ColdClaimRequest, MAX_COLD_CLAIMS,
@@ -150,8 +150,10 @@ fn scan_with_view_key(
                     one_time_address: *one_time_address,
                 };
                 let (kdf, memo_key) = view.scan_and_open_with_memo_key(&candidate)?;
-                let memo = decrypt_stealth_memo(&memo_key, memo)
-                    .or_else(|| decrypt_stealth_memo(&kdf, memo));
+                // Older outputs used the retired cipher: read-only legacy fallback.
+                let memo = open_stealth_memo(&memo_key, memo)
+                    .or_else(|| open_legacy_stealth_memo_v1(&memo_key, memo))
+                    .or_else(|| open_legacy_stealth_memo_v1(&kdf, memo));
                 Some((
                     FoundColdPayment {
                         one_time_address: *one_time_address,

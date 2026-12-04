@@ -583,51 +583,166 @@ pub fn derive_stealth_output(
 /// Maximum UTF-8 byte length of an end-to-end encrypted stealth payment memo (`64` bytes).
 pub const MAX_STEALTH_MEMO_BYTES: usize = 64;
 
-/// Encrypts a short invoice/receipt memo (`<= 64` UTF-8 bytes) using the ephemeral X25519 stealth
-/// shared `kdf` (`[ciphertext (1..=64B) || mac16 (16B)]`). Returns empty `Vec` if `memo` is empty.
-pub fn encrypt_stealth_memo(kdf: &[u8; 32], memo: &str) -> Vec<u8> {
+/// Seals a short invoice/receipt memo (`<= 64` UTF-8 bytes after trimming, cut at a character
+/// boundary) for one stealth output: ChaCha20-Poly1305 under a key derived from that output's
+/// `memo_key` (from [`derive_stealth_output_with_memo_key`]), never from `kdf`, which the
+/// recipient publishes when claiming. The output is the ciphertext followed by a 16-byte tag,
+/// 17..=80 bytes, and empty if `memo` is. Every key seals one memo only, so the nonce is zero.
+pub fn seal_stealth_memo(memo_key: &[u8; 32], memo: &str) -> Vec<u8> {
     let trimmed = memo.trim();
-    if trimmed.is_empty() {
-        return Vec::new();
-    }
     let mut end = trimmed.len().min(MAX_STEALTH_MEMO_BYTES);
     while end > 0 && !trimmed.is_char_boundary(end) {
         end -= 1;
     }
-    let pt = &trimmed.as_bytes()[..end];
-    if pt.is_empty() {
+    if end == 0 {
         return Vec::new();
     }
-    let ks0 = domain_hash("XCR.STEALTH.MEMO_ENC.V1", &[kdf, &[0u8]]).0;
-    let ks1 = domain_hash("XCR.STEALTH.MEMO_ENC.V1", &[kdf, &[1u8]]).0;
-    let mut ct = Vec::with_capacity(pt.len() + 16);
-    for (i, &b) in pt.iter().enumerate() {
-        let k = if i < 32 { ks0[i] } else { ks1[i - 32] };
-        ct.push(b ^ k);
-    }
-    let mac = domain_hash("XCR.STEALTH.MEMO_MAC.V1", &[kdf, &ct]).0;
-    ct.extend_from_slice(&mac[..16]);
-    ct
+    let mut out = Vec::with_capacity(end + 16);
+    out.extend_from_slice(&trimmed.as_bytes()[..end]);
+    let mut key = stealth_memo_aead_key(memo_key);
+    let tag = crate::chacha20poly1305::seal_in_place(&key, &[0u8; 12], STEALTH_MEMO_AAD, &mut out);
+    crate::zeroize_bytes(&mut key);
+    out.extend_from_slice(&tag);
+    out
 }
 
-/// Authenticates and decrypts an end-to-end encrypted stealth payment memo using `kdf`.
-pub fn decrypt_stealth_memo(kdf: &[u8; 32], sealed: &[u8]) -> Option<String> {
+/// Opens a memo sealed by [`seal_stealth_memo`] with the output's `memo_key`. `None` if it is
+/// not one, was changed, or is not UTF-8.
+pub fn open_stealth_memo(memo_key: &[u8; 32], sealed: &[u8]) -> Option<String> {
+    if sealed.len() < 17 || sealed.len() > MAX_STEALTH_MEMO_BYTES + 16 {
+        return None;
+    }
+    let (ct, tag) = sealed.split_at(sealed.len() - 16);
+    let tag: [u8; 16] = tag.try_into().ok()?;
+    let mut pt = ct.to_vec();
+    let mut key = stealth_memo_aead_key(memo_key);
+    let ok =
+        crate::chacha20poly1305::open_in_place(&key, &[0u8; 12], STEALTH_MEMO_AAD, &mut pt, &tag);
+    crate::zeroize_bytes(&mut key);
+    if !ok {
+        return None;
+    }
+    String::from_utf8(pt).ok()
+}
+
+const STEALTH_MEMO_AAD: &[u8] = b"XCR.STEALTH.MEMO.V3";
+
+fn stealth_memo_aead_key(memo_key: &[u8; 32]) -> [u8; 32] {
+    domain_hash("XCR.STEALTH.MEMO_AEAD.V3", &[memo_key]).0
+}
+
+/// LEGACY, read-only: opens a memo written by the retired SHA-256 keystream cipher
+/// (`XCR.STEALTH.MEMO_ENC.V1`), under whichever key the old sender used (`memo_key`, or `kdf`
+/// for the oldest senders). Only for showing memos on receipts made before the switch to
+/// [`seal_stealth_memo`]; nothing writes this format any more.
+pub fn open_legacy_stealth_memo_v1(key: &[u8; 32], sealed: &[u8]) -> Option<String> {
     if sealed.len() < 17 || sealed.len() > MAX_STEALTH_MEMO_BYTES + 16 {
         return None;
     }
     let ct_len = sealed.len() - 16;
     let ct = &sealed[..ct_len];
     let tag = &sealed[ct_len..];
-    let expected_mac = domain_hash("XCR.STEALTH.MEMO_MAC.V1", &[kdf, ct]).0;
+    let expected_mac = domain_hash("XCR.STEALTH.MEMO_MAC.V1", &[key, ct]).0;
     if !ct_eq_slice(tag, &expected_mac[..16]) {
         return None;
     }
-    let ks0 = domain_hash("XCR.STEALTH.MEMO_ENC.V1", &[kdf, &[0u8]]).0;
-    let ks1 = domain_hash("XCR.STEALTH.MEMO_ENC.V1", &[kdf, &[1u8]]).0;
+    let ks0 = domain_hash("XCR.STEALTH.MEMO_ENC.V1", &[key, &[0u8]]).0;
+    let ks1 = domain_hash("XCR.STEALTH.MEMO_ENC.V1", &[key, &[1u8]]).0;
     let mut pt = Vec::with_capacity(ct_len);
     for (i, &b) in ct.iter().enumerate() {
         let k = if i < 32 { ks0[i] } else { ks1[i - 32] };
         pt.push(b ^ k);
     }
     String::from_utf8(pt).ok()
+}
+
+/// Transitional decoder kept only for a caller that has not moved yet (the wallet's Silent SOS
+/// scan): [`open_stealth_memo`], then [`open_legacy_stealth_memo_v1`] under the same key. New
+/// code calls those two explicitly.
+#[doc(hidden)]
+pub fn decrypt_stealth_memo(key: &[u8; 32], sealed: &[u8]) -> Option<String> {
+    open_stealth_memo(key, sealed).or_else(|| open_legacy_stealth_memo_v1(key, sealed))
+}
+
+#[cfg(test)]
+pub(crate) fn seal_legacy_stealth_memo_v1(key: &[u8; 32], memo: &str) -> Vec<u8> {
+    let pt = memo.as_bytes();
+    let ks0 = domain_hash("XCR.STEALTH.MEMO_ENC.V1", &[key, &[0u8]]).0;
+    let ks1 = domain_hash("XCR.STEALTH.MEMO_ENC.V1", &[key, &[1u8]]).0;
+    let mut ct: Vec<u8> = pt
+        .iter()
+        .enumerate()
+        .map(|(i, &b)| b ^ if i < 32 { ks0[i] } else { ks1[i - 32] })
+        .collect();
+    let mac = domain_hash("XCR.STEALTH.MEMO_MAC.V1", &[key, &ct]).0;
+    ct.extend_from_slice(&mac[..16]);
+    ct
+}
+
+#[cfg(test)]
+mod memo_tests {
+    use super::*;
+
+    fn output(seed: u8) -> (StealthKeypair, StealthOutput, [u8; 32], [u8; 32]) {
+        let kp = StealthKeypair::from_seed(&[seed; 32]);
+        let (out, kdf, memo_key) =
+            derive_stealth_output_with_memo_key(&kp.meta_address(), &[seed ^ 0x5a; 32]).unwrap();
+        (kp, out, kdf, memo_key)
+    }
+
+    #[test]
+    fn a_memo_opens_only_under_its_outputs_memo_key() {
+        let (kp, out, kdf, memo_key) = output(3);
+        let sealed = seal_stealth_memo(&memo_key, "  rent for March  ");
+        assert_eq!(sealed.len(), "rent for March".len() + 16);
+        let (scan_kdf, scan_memo_key) = kp.scan_and_open_with_memo_key(&out).unwrap();
+        assert_eq!((scan_kdf, scan_memo_key), (kdf, memo_key));
+        assert_eq!(
+            open_stealth_memo(&scan_memo_key, &sealed).as_deref(),
+            Some("rent for March")
+        );
+        // The claim witness that goes on chain opens nothing.
+        assert_eq!(open_stealth_memo(&kdf, &sealed), None);
+        assert_eq!(open_legacy_stealth_memo_v1(&kdf, &sealed), None);
+        // Another output's key opens nothing; a flipped bit is caught.
+        let (_, _, _, other) = output(4);
+        assert_eq!(open_stealth_memo(&other, &sealed), None);
+        let mut bad = sealed.clone();
+        bad[0] ^= 1;
+        assert_eq!(open_stealth_memo(&memo_key, &bad), None);
+    }
+
+    #[test]
+    fn memo_lengths_and_cut_at_a_character_boundary() {
+        let key = [9u8; 32];
+        assert!(seal_stealth_memo(&key, "   ").is_empty());
+        assert_eq!(seal_stealth_memo(&key, "thanks").len(), 22);
+        let long = "é".repeat(40); // 80 bytes: cut to 64 = 32 characters
+        let sealed = seal_stealth_memo(&key, &long);
+        assert_eq!(sealed.len(), 80);
+        assert_eq!(open_stealth_memo(&key, &sealed), Some("é".repeat(32)));
+        assert_eq!(open_stealth_memo(&key, &sealed[..16]), None);
+    }
+
+    #[test]
+    fn old_memos_open_only_through_the_named_legacy_path() {
+        let key = [7u8; 32];
+        let old = seal_legacy_stealth_memo_v1(&key, "old note");
+        assert_eq!(open_stealth_memo(&key, &old), None);
+        assert_eq!(
+            open_legacy_stealth_memo_v1(&key, &old).as_deref(),
+            Some("old note")
+        );
+        let new = seal_stealth_memo(&key, "old note");
+        assert_ne!(new, old, "a new memo is not the old keystream");
+        assert_eq!(open_legacy_stealth_memo_v1(&key, &new), None);
+        assert_eq!(
+            decrypt_stealth_memo(&key, &old).as_deref(),
+            Some("old note")
+        );
+        assert_eq!(
+            decrypt_stealth_memo(&key, &new).as_deref(),
+            Some("old note")
+        );
+    }
 }

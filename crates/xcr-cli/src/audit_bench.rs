@@ -11,8 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use xcr_crypto::{
-    Keypair, Scalar, SignatureScheme, StealthKeypair, StealthMetaAddress, derive_stealth_output,
-    domain_hash,
+    Keypair, Scalar, SignatureScheme, StealthKeypair, StealthMetaAddress,
+    derive_stealth_output_with_memo_key, domain_hash,
 };
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, PersistentRpcChannel, rpc_call};
 use xcr_types::{Address, Amount, Transaction, TransactionKind};
@@ -62,18 +62,14 @@ fn build_signed_bp_tx_to_meta(
         &[master_seed, &nonce.to_le_bytes(), recipient_tag],
     )
     .0;
-    let (stealth_out, shared_secret) = derive_stealth_output(recipient_meta, &eph_seed)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid stealth recipient"))?;
+    let (stealth_out, _kdf, memo_key) =
+        derive_stealth_output_with_memo_key(recipient_meta, &eph_seed).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "invalid stealth recipient")
+        })?;
 
-    let gamma = Scalar::hash_from_parts(
-        "XCR.CLI.BP_GAMMA.V1",
-        &[&shared_secret, &nonce.to_le_bytes()],
-    );
-    let bp_seed = domain_hash(
-        "XCR.CLI.BP_SEED.V1",
-        &[&shared_secret, &nonce.to_le_bytes()],
-    )
-    .0;
+    // From the per-output memo key, never from the published `kdf` (XCR-07).
+    let gamma = Scalar::hash_from_parts("XCR.CLI.BP_GAMMA.V2", &[&memo_key, &nonce.to_le_bytes()]);
+    let bp_seed = domain_hash("XCR.CLI.BP_SEED.V2", &[&memo_key, &nonce.to_le_bytes()]).0;
     let (v_commit, bp_proof) = BulletproofRange64::prove(amount, gamma, 64, &bp_seed)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Bulletproof prove failed"))?;
     let bp_bytes = bp_proof.to_bytes();

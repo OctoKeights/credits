@@ -10,7 +10,7 @@ use crate::multisig::{
 use crate::text_parts::QR_PART_CHARS;
 use crate::wallet_keys::{pocket_keypair, stealth_keypair, stealth_view_key};
 use xcr_crypto::{
-    MultisigPolicy, StealthMetaAddress, StealthOutput, decrypt_stealth_memo, derive_stealth_output,
+    MultisigPolicy, StealthMetaAddress, StealthOutput, derive_stealth_output, open_stealth_memo,
     verify_stealth_claim,
 };
 use xcr_zk::BulletproofRange64;
@@ -88,9 +88,9 @@ fn a_checked_request_round_trips_and_signs_the_same_digest_as_today() {
         .scan_and_open_with_memo_key(&output.stealth_output)
         .unwrap();
     assert_eq!(kdf, output.kdf);
-    let sealed = xcr_crypto::encrypt_stealth_memo(&output.memo_key, &request.memo);
+    let sealed = xcr_crypto::seal_stealth_memo(&output.memo_key, &request.memo);
     assert_eq!(
-        decrypt_stealth_memo(&memo_key, &sealed).as_deref(),
+        open_stealth_memo(&memo_key, &sealed).as_deref(),
         Some("table 4")
     );
     let (v_commit, proof) = BulletproofRange64::prove(

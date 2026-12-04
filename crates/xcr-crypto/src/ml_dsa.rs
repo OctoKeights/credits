@@ -94,11 +94,35 @@ const fn sub_q(a: i32, b: i32) -> i32 {
     s + ((s >> 31) & Q)
 }
 
-/// `a * b mod q` for `a, b` in `[0, q)`. Division by the constant `q` compiles to a
-/// multiply-and-shift, so it runs in constant time.
+/// `a * b mod q` for `a, b` in `[0, q)`, in constant time on every target.
+///
+/// It never uses `%` or `/`: a compiler turns division by a constant into a multiply-and-shift
+/// only where the target has a fast wide multiply, and elsewhere (many 32-bit and embedded
+/// targets) calls a library division routine whose running time depends on its operands,
+/// which here are secret key and nonce coefficients. See [`reduce_q`].
 #[inline(always)]
 const fn mul_q(a: i32, b: i32) -> i32 {
-    ((a as i64 * b as i64) % Q as i64) as i32
+    reduce_q(a as u64 * b as u64)
+}
+
+/// `x mod q` for any `x < 2^46` (every product of two values in `[0, q)` is below `q^2 < 2^46`),
+/// using only shifts, masks, additions and one branch-free conditional subtraction.
+///
+/// `q = 2^23 - 2^13 + 1`, so `2^23 ≡ 2^13 - 1 (mod q)`, and writing `x = hi·2^23 + lo` gives
+/// `x ≡ hi·(2^13 - 1) + lo`. Three such folds take `x < 2^46` below `2^36 + 2^23`, then below
+/// `2^26 + 2^23`, then below `9·(2^13 - 1) + 2^23 < 2q`; one conditional subtraction of `q`
+/// finishes. The unit tests check this against `%` exhaustively below `2^27`, for every
+/// `a · (q - 1)`, at the edges, and for millions of pseudo-random products.
+#[inline(always)]
+const fn reduce_q(x: u64) -> i32 {
+    const LO: u64 = (1 << 23) - 1;
+    #[inline(always)]
+    const fn fold(x: u64) -> u64 {
+        let hi = x >> 23;
+        (hi << 13) - hi + (x & LO)
+    }
+    let r = fold(fold(fold(x))) as i64 - Q as i64; // in [-q, q)
+    (r + ((r >> 63) & Q as i64)) as i32
 }
 
 /// Canonical `[0, q)` to centered `(-(q-1)/2, (q-1)/2]`, i.e. `r mod± q`.
@@ -509,7 +533,10 @@ impl MlDsaParams {
     /// Algorithm 15 (`CoeffFromHalfByte`), returned as a canonical representative.
     fn coeff_from_half_byte(&self, b: u8) -> Option<i32> {
         match self.eta {
-            2 if b < 15 => Some(canonical(2 - (b % 5) as i32)),
+            // `b mod 5` for the secret nibble `b < 15` by multiply-shift (`floor(205·b / 1024)`
+            // is `floor(b / 5)` for every `b < 1024`), never by a division the target may run
+            // in variable time.
+            2 if b < 15 => Some(canonical(2 - (b as i32 - ((205 * b as i32) >> 10) * 5))),
             4 if b < 9 => Some(canonical(4 - b as i32)),
             _ => None,
         }
@@ -1142,6 +1169,50 @@ mod tests {
     use super::*;
 
     const ALL: [MlDsaParams; 3] = [ML_DSA_44, ML_DSA_65, ML_DSA_87];
+
+    /// `reduce_q` and `mul_q` against the `%` definition: exhaustively for every `x < 2^27`
+    /// (all three folds and the final subtraction take every path there), for `a · (q - 1)`
+    /// with every `a < q`, at the edges, and for millions of pseudo-random products.
+    #[test]
+    fn mul_q_matches_the_remainder_definition() {
+        let q = Q as u64;
+        for x in 0..(1u64 << 27) {
+            assert_eq!(reduce_q(x) as u64, x % q, "reduce_q({x})");
+        }
+        for a in 0..Q {
+            assert_eq!(mul_q(a, Q - 1) as u64, (a as u64 * (q - 1)) % q, "a={a}");
+        }
+        let edges = [0, 1, 2, 8191, 8192, (1 << 22), (1 << 23) - 1, Q - 2, Q - 1];
+        for &a in &edges {
+            for &b in &edges {
+                assert_eq!(mul_q(a, b) as u64, (a as u64 * b as u64) % q, "{a}·{b}");
+            }
+        }
+        assert_eq!(reduce_q((q - 1) * (q - 1)) as u64, ((q - 1) * (q - 1)) % q);
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..8_000_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let a = ((state & 0xffff_ffff) % q) as i32;
+            let b = ((state >> 32) % q) as i32;
+            assert_eq!(mul_q(a, b) as u64, (a as u64 * b as u64) % q, "{a}·{b}");
+        }
+    }
+
+    /// The branch-free `b mod 5` in `coeff_from_half_byte` agrees with `%` on every nibble.
+    #[test]
+    fn half_byte_coefficients_match_the_definition() {
+        for b in 0u8..16 {
+            let want = if b < 15 {
+                Some(canonical(2 - (b % 5) as i32))
+            } else {
+                None
+            };
+            assert_eq!(ML_DSA_44.coeff_from_half_byte(b), want, "eta=2, b={b}");
+            assert_eq!(ML_DSA_87.coeff_from_half_byte(b), want, "eta=2, b={b}");
+        }
+    }
 
     #[test]
     fn ntt_constants_match_fips204() {

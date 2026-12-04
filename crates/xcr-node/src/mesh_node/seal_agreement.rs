@@ -81,8 +81,6 @@ mod known_work;
 mod messages;
 mod own_votes;
 
-#[cfg(test)]
-pub(super) use genesis::genesis_seal_rank;
 use judging::{Verdict, *};
 use known_work::*;
 

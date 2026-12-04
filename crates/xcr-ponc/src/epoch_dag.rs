@@ -9,7 +9,7 @@ use xcr_types::{Address, Amount, EpochId, FeeSplit, Hash32};
 use crate::difficulty::digest_difficulty_q8;
 use crate::share::{
     ComputeShare, DIFFICULTY_Q8_ONE_BIT, MAX_CPU_SHARES_PER_WORKER, MIN_ZK_ZERO_BITS, ShareError,
-    WorkProof, compute_share_id, earn_only_worker, share_worker,
+    WorkProof, compute_share_id, share_worker,
 };
 use crate::vm::{PoncVmConfig, execute_ponc_vm};
 use crate::weights::{
@@ -36,7 +36,6 @@ pub(crate) struct WorkerShareIndex {
     zk_weight: u64,
     relay_weight: u64,
     cpu_indices: Vec<usize>,
-    earn_only_indices: Vec<usize>,
     zk_indices: Vec<usize>,
 }
 
@@ -45,9 +44,6 @@ impl WorkerShareIndex {
     fn recompute_total_weight(&mut self, shares: &[ComputeShare]) {
         let mut cpu_rel = self.relay_weight;
         for &idx in &self.cpu_indices {
-            cpu_rel = cpu_rel.saturating_add(shares[idx].verified_weight);
-        }
-        for &idx in &self.earn_only_indices {
             cpu_rel = cpu_rel.saturating_add(shares[idx].verified_weight);
         }
         let mut zk = 0u64;
@@ -72,7 +68,6 @@ pub struct EpochShareDag {
     /// settlement & committee weight when CPU shares are present (`10_000` = uncapped).
     pub max_zk_share_bps: u16,
     pub vm_config: PoncVmConfig,
-    pub allow_earn_only: bool,
     pub allow_recursive_zk: bool,
     shares: Vec<ComputeShare>,
     /// Maps `share.id -> (share_vec_index, child_ref_count)` for `O(log S)` duplicate/parent checks.
@@ -99,7 +94,6 @@ impl EpochShareDag {
             min_difficulty_q8: min_cpu_zero_bits.saturating_mul(DIFFICULTY_Q8_ONE_BIT),
             max_zk_share_bps: 10_000,
             vm_config,
-            allow_earn_only: true,
             allow_recursive_zk: true,
             shares: Vec::new(),
             id_index: BTreeMap::new(),
@@ -109,13 +103,8 @@ impl EpochShareDag {
         }
     }
 
-    /// Configures whether `EarnOnlyCpu` and `RecursiveZkState` work proofs are accepted in this epoch.
-    pub const fn with_work_gates(
-        mut self,
-        allow_earn_only: bool,
-        allow_recursive_zk: bool,
-    ) -> Self {
-        self.allow_earn_only = allow_earn_only;
+    /// Configures whether `RecursiveZkState` work proofs are accepted in this epoch.
+    pub const fn with_recursive_zk(mut self, allow_recursive_zk: bool) -> Self {
         self.allow_recursive_zk = allow_recursive_zk;
         self
     }
@@ -148,9 +137,8 @@ impl EpochShareDag {
     fn work_nonce_key(share: &ComputeShare) -> Option<(Address, u8, u64)> {
         match &share.work {
             WorkProof::CpuVm { nonce, .. } => Some((share.author, 0, *nonce)),
-            WorkProof::EarnOnlyCpu { nonce, .. } => Some((share.author, 1, *nonce)),
             WorkProof::RecursiveZkState { zk_nonce, .. } => Some((share.author, 2, *zk_nonce)),
-            WorkProof::EdgeRelay { .. } => None,
+            WorkProof::EdgeRelay { .. } | WorkProof::EarnOnlyCpu { .. } => None,
         }
     }
 
@@ -195,15 +183,9 @@ impl EpochShareDag {
         }
         self.validate_parents(&share.parents)?;
         match &share.work {
-            WorkProof::CpuVm { digest, .. } | WorkProof::EarnOnlyCpu { digest, .. } => {
-                if share.work.is_earn_only() {
-                    if !self.allow_earn_only {
-                        return Err(ShareError::EarnOnlyDisabled);
-                    }
-                    if share.reward.is_some() {
-                        return Err(ShareError::UnboundReward);
-                    }
-                }
+            // Mining is for nodes: earn-only work, once mined by phones, is never accepted.
+            WorkProof::EarnOnlyCpu { .. } => return Err(ShareError::EarnOnlyRefused),
+            WorkProof::CpuVm { digest, .. } => {
                 Self::check_share_id(share, digest)?;
                 let diff_q8 = digest_difficulty_q8(digest);
                 if diff_q8 < self.min_difficulty_q8 {
@@ -270,21 +252,9 @@ impl EpochShareDag {
 
     fn validate_work(&self, share: &ComputeShare) -> Result<(), ShareError> {
         match &share.work {
-            WorkProof::CpuVm { nonce, digest } | WorkProof::EarnOnlyCpu { nonce, digest } => {
-                // Earn-only work is computed for the derived worker, so the two kinds never share
-                // a digest and neither can be relabelled as the other. It commits to no reward
-                // address, so it may not name one: it pays only its author.
-                let worker = if share.work.is_earn_only() {
-                    if !self.allow_earn_only {
-                        return Err(ShareError::EarnOnlyDisabled);
-                    }
-                    if share.reward.is_some() {
-                        return Err(ShareError::UnboundReward);
-                    }
-                    earn_only_worker(&share.author)
-                } else {
-                    share_worker(&share.author, share.reward.as_ref())
-                };
+            WorkProof::EarnOnlyCpu { .. } => return Err(ShareError::EarnOnlyRefused),
+            WorkProof::CpuVm { nonce, digest } => {
+                let worker = share_worker(&share.author, share.reward.as_ref());
                 // Reject low-difficulty and invalid-weight spam BEFORE executing the 2 MiB VM:
                 let diff_q8 = digest_difficulty_q8(digest);
                 if diff_q8 < self.min_difficulty_q8 {
@@ -454,7 +424,8 @@ impl EpochShareDag {
         let worker_entry = self.worker_index.entry(author).or_default();
         match &share.work {
             WorkProof::CpuVm { .. } => worker_entry.cpu_indices.push(idx),
-            WorkProof::EarnOnlyCpu { .. } => worker_entry.earn_only_indices.push(idx),
+            // Refused by `validate_work` above.
+            WorkProof::EarnOnlyCpu { .. } => {}
             WorkProof::RecursiveZkState { .. } => worker_entry.zk_indices.push(idx),
             WorkProof::EdgeRelay { .. } => {
                 worker_entry.relay_weight = worker_entry
@@ -470,7 +441,7 @@ impl EpochShareDag {
     }
 
     /// Validates `share` and retains up to `MAX_CPU_SHARES_PER_WORKER` highest-weight `CpuVm`
-    /// (or `EarnOnlyCpu`, tracked separately) shares per `author`, upgrading the weakest active
+    /// shares per `author`, upgrading the weakest active
     /// slot even if child shares reference it (retaining the old ID in `retired_ids`).
     /// Returns `Ok(true)` if the Share-DAG was newly inserted or upgraded with higher compute weight.
     pub fn upsert_best_cpu_share(&mut self, share: ComputeShare) -> Result<bool, ShareError> {
@@ -480,14 +451,9 @@ impl EpochShareDag {
                 actual: share.epoch,
             });
         }
-        let (kind_tag, nonce, earn_only) = match &share.work {
-            WorkProof::CpuVm { nonce, .. } => (0u8, *nonce, false),
-            WorkProof::EarnOnlyCpu { nonce, .. } => {
-                if !self.allow_earn_only {
-                    return Err(ShareError::EarnOnlyDisabled);
-                }
-                (1u8, *nonce, true)
-            }
+        let (kind_tag, nonce) = match &share.work {
+            WorkProof::CpuVm { nonce, .. } => (0u8, *nonce),
+            WorkProof::EarnOnlyCpu { .. } => return Err(ShareError::EarnOnlyRefused),
             WorkProof::RecursiveZkState { .. } => return self.upsert_best_zk_share(share),
             WorkProof::EdgeRelay { .. } => return Err(ShareError::EdgeRelayDisabled),
         };
@@ -499,11 +465,7 @@ impl EpochShareDag {
         }
 
         let replace_idx = if let Some(worker) = self.worker_index.get(&share.author) {
-            let slots = if earn_only {
-                &worker.earn_only_indices
-            } else {
-                &worker.cpu_indices
-            };
+            let slots = &worker.cpu_indices;
             if slots.len() < MAX_CPU_SHARES_PER_WORKER {
                 self.submit_share(share)?;
                 return Ok(true);
@@ -572,18 +534,6 @@ impl EpochShareDag {
         self.validate_work(&share)?;
         self.replace_share_at(idx, share);
         Ok(true)
-    }
-
-    /// True when every share `author` has in this epoch is earn-only work. Such an author is paid
-    /// like any other but is never a committee candidate, never takes part in sealing and never
-    /// counts toward the authors Epoch 0 needs, because it doesn't run a node that can vote.
-    pub fn is_earn_only_author(&self, author: &Address) -> bool {
-        self.worker_index.get(author).is_some_and(|w| {
-            w.relay_weight == 0
-                && !w.earn_only_indices.is_empty()
-                && w.cpu_indices.is_empty()
-                && w.zk_indices.is_empty()
-        })
     }
 
     /// Returns the sum of `verified_weight` currently credited to `author` in this epoch.

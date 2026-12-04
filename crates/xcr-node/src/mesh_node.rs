@@ -85,7 +85,6 @@ mod peer_handlers;
 mod peers;
 mod ponc_miner;
 mod rate_limits;
-mod rpc_mining;
 mod seal_agreement;
 mod seal_apply;
 mod startup;
@@ -253,8 +252,6 @@ enum Flow {
 }
 
 #[cfg(test)]
-mod earn_only_tests;
-#[cfg(test)]
 mod epoch_state_tests;
 #[cfg(test)]
 mod gossip_outbox_tests;
@@ -268,6 +265,8 @@ mod paged_sync_tests;
 mod payment_rejection_tests;
 #[cfg(test)]
 mod reward_binding_tests;
+#[cfg(test)]
+mod share_work_tests;
 #[cfg(test)]
 mod stealth_page_tests;
 #[cfg(test)]

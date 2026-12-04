@@ -62,7 +62,8 @@ mod telemetry_wire_tests {
     }
 }
 
-mod earn_only_mining_wire_tests {
+/// The retired phone-mining messages still decode, so a node can refuse them by name.
+mod retired_mining_wire_tests {
     use super::*;
 
     #[test]

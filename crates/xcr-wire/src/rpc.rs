@@ -614,12 +614,13 @@ pub enum NodeRpcRequest {
     GetPeers {
         limit: u16,
     },
-    /// The current epoch's earn-only mining job, for wallets that mine without running a node,
-    /// such as phones (read-only). Answered with [`NodeRpcResponse::MiningJob`].
+    /// Retired: asked for a mining job for a phone or other wallet without a node. Phones don't
+    /// mine; mining is only for nodes. Kept so tag 160 is never reused: every node answers it
+    /// with [`NodeRpcResponse::Error`].
     GetMiningJob,
-    /// One nonce of earn-only work a wallet found. The node recomputes the share itself, so a
-    /// wallet can't claim more weight than its work gives, and pays rewards only to
-    /// `author_pubkey` (`xcr_ponc::WorkProof::EarnOnlyCpu`). Answered with a `ContractReceipt`.
+    /// Retired: handed in a phone's earn-only work (`xcr_ponc::WorkProof::EarnOnlyCpu`), which no
+    /// network accepts. Kept so tag 161 is never reused: every node answers it with
+    /// [`NodeRpcResponse::Error`].
     SubmitEarnOnlyShare {
         epoch: EpochId,
         nonce: u64,
@@ -1038,8 +1039,8 @@ pub enum NodeRpcResponse {
     Peers {
         peers: Vec<SocketAddr>,
     },
-    /// The work a wallet mines on this epoch (`GetMiningJob`). `mining_open` is false while the
-    /// node isn't accepting shares (before genesis, or while it catches up).
+    /// Retired with `GetMiningJob`: the work a phone was to mine. No node sends it any more. Kept
+    /// so tag 95 is never reused.
     MiningJob {
         epoch: EpochId,
         epoch_seed: Hash32,

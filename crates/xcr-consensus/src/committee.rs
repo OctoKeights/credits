@@ -198,18 +198,16 @@ impl QuorumCommittee {
         Self::elect_by_weighted_lottery(next_epoch, settlement, directory, &seed)
     }
 
-    /// Elects the next epoch's committee directly from an [`EpochShareDag`], excluding
-    /// earn-only authors (`dag.is_earn_only_author`), drawing up to [`MAX_COMMITTEE_MEMBERS`]
-    /// weighted by verified work, and enforcing the `<= 1/3` single-entity BFT weight cap.
+    /// Elects the next epoch's committee directly from an [`EpochShareDag`], drawing up to
+    /// [`MAX_COMMITTEE_MEMBERS`] weighted by verified work, and enforcing the `<= 1/3`
+    /// single-entity BFT weight cap.
     pub fn elect_from_shares(
         next_epoch: EpochId,
         dag: &EpochShareDag,
         directory: &[(Address, PublicKey, u16)],
     ) -> Self {
         let mut settlement = dag.settle_epoch(Amount::ZERO);
-        settlement
-            .payouts
-            .retain(|(addr, _, w)| *w > 0 && !dag.is_earn_only_author(addr));
+        settlement.payouts.retain(|(_, _, w)| *w > 0);
         let mut payout_bytes = Vec::with_capacity(settlement.payouts.len() * 40);
         for (addr, _, weight) in &settlement.payouts {
             payout_bytes.extend_from_slice(addr.as_bytes());

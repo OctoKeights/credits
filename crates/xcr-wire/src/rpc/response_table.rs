@@ -103,6 +103,7 @@ wire_table! {
         now_unix: U64, settle_grace_secs: U64,
         sends: List8(0..=MAX_CANCELLABLE_SENDS_REPLY, (Hash, Addr, Addr, Amt, U64)),
     },
+    // Retired with phone mining: no node sends it. Kept so the tag isn't reused.
     95 => MiningJob {
         epoch: Epoch, epoch_seed: Hash, min_cpu_zero_bits: U32, scratchpad_words: U32, rounds: U32,
         ms_left_in_epoch: U32, mining_open: Flag01,

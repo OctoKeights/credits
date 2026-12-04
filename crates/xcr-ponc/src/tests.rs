@@ -353,134 +353,67 @@ fn cpu_reward_scales_with_computational_work_and_rejects_forged_weight() {
     );
 }
 
-/// Mines the first earn-only share at or after `start` (devnet profile, 3 zero bits).
-fn mine_earn_only(seed: &Hash32, author: Address, start: u64) -> ComputeShare {
-    let cfg = PoncVmConfig::devnet_profile();
-    let mut pad = Vec::new();
-    (start..start + 10_000)
-        .find_map(|n| {
-            ComputeShare::try_earn_only_share_at_nonce(
-                EpochId(0),
-                seed,
-                author,
-                n,
-                0,
-                3,
-                &cfg,
-                &mut pad,
-            )
-        })
-        .expect("a share within 10,000 nonces at 3 zero bits")
-}
-
+/// Genuine earn-only work, as phones once mined it: the VM run for a worker address derived
+/// from the author. Even valid work of this kind is refused, on every path into a Share-DAG.
 #[test]
-fn earn_only_shares_verify_and_earn_the_same_weight_per_hash() {
+fn earn_only_work_is_refused_even_when_genuine() {
     let seed = domain_hash("TEST.SEED", &[b"earn-only"]);
-    let mut dag = EpochShareDag::new(EpochId(0), seed, 3, PoncVmConfig::devnet_profile());
-    let phone = Address::from_bytes([7u8; 32]);
-    let share = mine_earn_only(&seed, phone, 0);
-
-    // The weight is the ordinary CPU weight of its digest: no bonus and no penalty.
-    let WorkProof::EarnOnlyCpu { digest, .. } = share.work else {
-        panic!("earn-only work")
-    };
-    assert_eq!(
-        share.verified_weight,
-        canonical_cpu_share_weight(&digest, 3)
-    );
-    assert_eq!(dag.upsert_best_cpu_share(share.clone()), Ok(true));
-    assert_eq!(dag.worker_weight(&phone), share.verified_weight);
-
-    // It is paid in settlement like any other share.
-    let settlement = dag.settle_epoch(Amount::ZERO);
-    assert_eq!(settlement.payouts.len(), 1);
-    assert_eq!(settlement.payouts[0].0, phone);
-    assert_eq!(settlement.payouts[0].1, settlement.minted_emission);
-}
-
-#[test]
-fn earn_only_and_cpu_work_cannot_be_relabelled() {
-    let seed = domain_hash("TEST.SEED", &[b"relabel"]);
     let cfg = PoncVmConfig::devnet_profile();
-    let phone = Address::from_bytes([8u8; 32]);
-
-    // Earn-only work relabelled as ordinary CPU work (which would put the phone up for
-    // committee election) is refused.
-    let earn = mine_earn_only(&seed, phone, 0);
-    let WorkProof::EarnOnlyCpu { nonce, digest } = earn.work else {
-        panic!("earn-only work")
+    let phone = Address::from_bytes([7u8; 32]);
+    let worker =
+        Address::from_bytes(domain_hash("XCR.PONC.EARN_ONLY_WORKER.V1", &[phone.as_bytes()]).0);
+    let (nonce, digest) = (0u64..10_000)
+        .map(|n| (n, execute_ponc_vm(&seed, &worker, n, 0, &cfg)))
+        .find(|(_, d)| canonical_cpu_share_weight(d, 3) > 0)
+        .expect("a share within 10,000 nonces at 3 zero bits");
+    let earn = ComputeShare {
+        id: compute_share_id(EpochId(0), &phone, &[], &digest, 0),
+        epoch: EpochId(0),
+        author: phone,
+        parents: vec![],
+        work: WorkProof::EarnOnlyCpu { nonce, digest },
+        verified_weight: canonical_cpu_share_weight(&digest, 3),
+        signal_bits: 0,
+        reward: None,
     };
-    let mut relabelled = earn.clone();
-    relabelled.work = WorkProof::CpuVm { nonce, digest };
     let mut dag = EpochShareDag::new(EpochId(0), seed, 3, cfg);
-    assert_eq!(dag.submit_share(relabelled), Err(ShareError::InvalidDigest));
+    assert!(!earn.has_canonical_id());
+    assert_eq!(
+        dag.precheck_share_header(&earn),
+        Err(ShareError::EarnOnlyRefused)
+    );
+    assert_eq!(
+        dag.upsert_best_cpu_share(earn.clone()),
+        Err(ShareError::EarnOnlyRefused)
+    );
+    assert_eq!(
+        dag.submit_share(earn.clone()),
+        Err(ShareError::EarnOnlyRefused)
+    );
 
-    // And ordinary CPU work relabelled as earn-only is refused too.
+    // Ordinary CPU work relabelled as earn-only is refused the same way.
     let cpu = ComputeShare::mine_cpu_share(EpochId(0), &seed, phone, None, vec![], 0, 3, &cfg);
     let WorkProof::CpuVm { nonce, digest } = cpu.work else {
         panic!("cpu work")
     };
     let mut relabelled = cpu.clone();
     relabelled.work = WorkProof::EarnOnlyCpu { nonce, digest };
-    assert_eq!(dag.submit_share(relabelled), Err(ShareError::InvalidDigest));
+    assert_eq!(
+        dag.submit_share(relabelled),
+        Err(ShareError::EarnOnlyRefused)
+    );
 
-    // A forged weight on genuine earn-only work is refused like any other.
-    let mut inflated = earn;
-    inflated.verified_weight += 1;
-    assert!(matches!(
-        dag.submit_share(inflated),
-        Err(ShareError::InvalidWeight { .. })
-    ));
-}
-
-#[test]
-fn only_authors_with_nothing_but_earn_only_work_are_earn_only() {
-    let seed = domain_hash("TEST.SEED", &[b"who-votes"]);
-    let cfg = PoncVmConfig::devnet_profile();
-    let mut dag = EpochShareDag::new(EpochId(0), seed, 3, cfg);
-    let phone = Address::from_bytes([9u8; 32]);
-    let laptop = Address::from_bytes([10u8; 32]);
-    let both = Address::from_bytes([11u8; 32]);
-
-    dag.upsert_best_cpu_share(mine_earn_only(&seed, phone, 0))
-        .unwrap();
-    dag.upsert_best_cpu_share(ComputeShare::mine_cpu_share(
-        EpochId(0),
-        &seed,
-        laptop,
-        None,
-        vec![],
-        0,
-        3,
-        &cfg,
-    ))
-    .unwrap();
-    dag.upsert_best_cpu_share(mine_earn_only(&seed, both, 0))
-        .unwrap();
-    dag.upsert_best_cpu_share(ComputeShare::mine_cpu_share(
-        EpochId(0),
-        &seed,
-        both,
-        None,
-        vec![],
-        0,
-        3,
-        &cfg,
-    ))
-    .unwrap();
-
-    assert!(dag.is_earn_only_author(&phone));
-    assert!(!dag.is_earn_only_author(&laptop));
-    // A node that also does ordinary work can vote, so it stays a candidate.
-    assert!(!dag.is_earn_only_author(&both));
-    assert!(!dag.is_earn_only_author(&Address::from_bytes([12u8; 32])));
+    // Nothing was credited or paid.
+    assert_eq!(dag.worker_weight(&phone), 0);
+    assert!(dag.shares().is_empty());
+    assert!(dag.settle_epoch(Amount::ZERO).payouts.is_empty());
 }
 
 #[test]
 fn low_difficulty_precheck_and_work_gates_reject_spam_without_2mib_vm() {
     let seed = domain_hash("TEST.PRECHECK", &[b"epoch-precheck"]);
     let l3 = PoncVmConfig::laptop_l3_profile();
-    let mut dag = EpochShareDag::new(EpochId(9), seed, 10, l3).with_work_gates(false, false);
+    let mut dag = EpochShareDag::new(EpochId(9), seed, 10, l3).with_recursive_zk(false);
     let spammer = Address::from_bytes([0x77; 32]);
 
     // 500 low-difficulty shares on the 2 MiB VM profile would take ~1s if `execute_ponc_vm`
@@ -517,7 +450,7 @@ fn low_difficulty_precheck_and_work_gates_reject_spam_without_2mib_vm() {
         );
     }
 
-    // Disabled `EarnOnlyCpu` and `RecursiveZkState` work gates reject immediately:
+    // Retired `EarnOnlyCpu` work and a disabled `RecursiveZkState` gate reject immediately:
     let earn = ComputeShare {
         id: Hash32::from_bytes([0x11; 32]),
         epoch: EpochId(9),
@@ -533,13 +466,13 @@ fn low_difficulty_precheck_and_work_gates_reject_spam_without_2mib_vm() {
     };
     assert_eq!(
         dag.precheck_share_header(&earn),
-        Err(ShareError::EarnOnlyDisabled)
+        Err(ShareError::EarnOnlyRefused)
     );
     assert_eq!(
         dag.upsert_best_cpu_share(earn.clone()),
-        Err(ShareError::EarnOnlyDisabled)
+        Err(ShareError::EarnOnlyRefused)
     );
-    assert_eq!(dag.submit_share(earn), Err(ShareError::EarnOnlyDisabled));
+    assert_eq!(dag.submit_share(earn), Err(ShareError::EarnOnlyRefused));
 
     let zk = ComputeShare::new_zk_prover_share(
         EpochId(9),
@@ -562,7 +495,7 @@ fn low_difficulty_precheck_and_work_gates_reject_spam_without_2mib_vm() {
 }
 
 #[test]
-fn earn_only_isolation_referenced_upgrades_and_nonce_dedup() {
+fn referenced_upgrades_and_nonce_dedup() {
     let seed = domain_hash("TEST.UPGRADE", &[b"epoch-upgrade"]);
     let cfg = PoncVmConfig::devnet_profile();
     let mut dag = EpochShareDag::new(EpochId(0), seed, 2, cfg);
@@ -592,20 +525,9 @@ fn earn_only_isolation_referenced_upgrades_and_nonce_dedup() {
     let strong_3 = cpu_shares[cpu_shares.len() - 1].clone();
     assert!(strong_2.verified_weight > weak_1.verified_weight);
 
-    // Insert 2 EarnOnlyCpu shares for `miner_a` first — must NOT block `cpu_indices` slots!
-    let e1 = mine_earn_only(&seed, miner_a, 0);
-    let WorkProof::EarnOnlyCpu { nonce: en1, .. } = e1.work else {
-        unreachable!()
-    };
-    let e2 = mine_earn_only(&seed, miner_a, en1 + 1);
-    assert_eq!(dag.upsert_best_cpu_share(e1.clone()), Ok(true));
-    assert_eq!(dag.upsert_best_cpu_share(e2.clone()), Ok(true));
-    assert!(dag.is_earn_only_author(&miner_a));
-
-    // Now insert 2 CpuVm shares for `miner_a`: both succeed and `is_earn_only_author` flips false!
+    // Insert 2 CpuVm shares for `miner_a`: both fill its slots.
     assert_eq!(dag.upsert_best_cpu_share(weak_0.clone()), Ok(true));
     assert_eq!(dag.upsert_best_cpu_share(weak_1.clone()), Ok(true));
-    assert!(!dag.is_earn_only_author(&miner_a));
 
     // Same `(author, kind_tag, nonce)` with different parents (hence different `share.id`) is rejected:
     let WorkProof::CpuVm {
@@ -615,7 +537,7 @@ fn earn_only_isolation_referenced_upgrades_and_nonce_dedup() {
     else {
         unreachable!()
     };
-    let alt_parents = vec![e1.id];
+    let alt_parents = vec![weak_1.id];
     let dup_nonce_share = ComputeShare {
         id: compute_share_id(EpochId(0), &miner_a, &alt_parents, &dup_digest, 0),
         epoch: EpochId(0),
@@ -657,10 +579,7 @@ fn earn_only_isolation_referenced_upgrades_and_nonce_dedup() {
     assert_eq!(dag.upsert_best_cpu_share(strong_3.clone()), Ok(true));
     assert_eq!(
         dag.worker_weight(&miner_a),
-        e1.verified_weight
-            + e2.verified_weight
-            + strong_2.verified_weight
-            + strong_3.verified_weight
+        strong_2.verified_weight + strong_3.verified_weight
     );
 
     // Late-arriving child referencing retired `weak_0.id` still passes `validate_parents`:

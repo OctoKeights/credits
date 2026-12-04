@@ -224,6 +224,7 @@ wire_table! {
     151 => CancelCancellableSend { send_id: Hash, sender: Addr, sender_pubkey: Pubkey, sig: Sig },
     152 => GetCancellableSends { address: Addr },
     153 => GetContractReceipt { op_id: Hash },
+    // Retired with phone mining: every node refuses 160 and 161. Kept so the tags aren't reused.
     160 => GetMiningJob,
     161 => SubmitEarnOnlyShare {
         epoch: Epoch, nonce: U64, signal_bits: U32, author_pubkey: Pubkey,

@@ -692,7 +692,7 @@ fn bft_dag_deduplicates_round_authors_and_domain_frames_vertex_slices() {
 }
 
 #[test]
-fn elect_from_shares_excludes_earn_only_and_caps_multi_whale_weights_below_one_third() {
+fn elect_from_shares_skips_authors_without_work_and_caps_multi_whale_weights_below_one_third() {
     let seed = domain_hash("TEST.ELECT.SHARES", &[b"epoch-4"]);
     let cfg = xcr_ponc::PoncVmConfig::devnet_profile();
     let mut dag = EpochShareDag::new(EpochId(4), seed, 2, cfg);
@@ -705,7 +705,7 @@ fn elect_from_shares_excludes_earn_only_and_caps_multi_whale_weights_below_one_t
         .map(|kp| (kp.address(), kp.public_key(), 140))
         .collect();
 
-    // Validators 0..4 submit CPU shares; participant 4 submits ONLY earn-only work:
+    // Validators 0..4 submit CPU shares; participant 4 is in the directory but did no work:
     for (i, kp) in kps[..4].iter().enumerate() {
         let sh = xcr_ponc::ComputeShare::mine_cpu_share(
             EpochId(4),
@@ -719,22 +719,6 @@ fn elect_from_shares_excludes_earn_only_and_caps_multi_whale_weights_below_one_t
         );
         dag.upsert_best_cpu_share(sh).unwrap();
     }
-    let mut pad = Vec::new();
-    let earn = (0u64..10_000)
-        .find_map(|n| {
-            xcr_ponc::ComputeShare::try_earn_only_share_at_nonce(
-                EpochId(4),
-                &seed,
-                kps[4].address(),
-                n,
-                0,
-                2,
-                &cfg,
-                &mut pad,
-            )
-        })
-        .unwrap();
-    dag.upsert_best_cpu_share(earn).unwrap();
 
     let comm = QuorumCommittee::elect_from_shares(EpochId(5), &dag, &directory);
     assert_eq!(comm.members().len(), 4);

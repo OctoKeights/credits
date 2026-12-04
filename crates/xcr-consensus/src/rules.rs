@@ -58,8 +58,6 @@ pub struct ProtocolRules {
     /// Whether P2P fiat escrows may use the legacy dev/testnet hardcoded demo mediator key.
     /// Always `false` on Mainnet so no public constant can ever co-sign an escrow.
     pub demo_fiat_mediator_enabled: bool,
-    /// Whether `WorkProof::EarnOnlyCpu` shares are accepted into the Epoch Share-DAG.
-    pub earn_only_cpu_enabled: bool,
     /// Whether 8-round SHA-256 `WorkProof::RecursiveZkState` shares are accepted into the Epoch Share-DAG.
     pub recursive_zk_fold_enabled: bool,
     /// Whether autonomous per-epoch `Q8.8` Share-DAG difficulty scaling & Dead-Man silence decay
@@ -215,7 +213,6 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     reward_bound_shares: true,
     legacy_window: LegacyWindowRules::PUBLIC,
     demo_fiat_mediator_enabled: true,
-    earn_only_cpu_enabled: true,
     recursive_zk_fold_enabled: true,
     dynamic_ponc_difficulty: false,
     max_zk_work_share_bps: 10_000,
@@ -233,7 +230,6 @@ static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
         polls_enabled: false,
         legacy_window: LegacyWindowRules::MAINNET_GENERATIONAL,
         demo_fiat_mediator_enabled: false,
-        earn_only_cpu_enabled: false,
         recursive_zk_fold_enabled: false,
         dynamic_ponc_difficulty: true,
         max_zk_work_share_bps: 3_000,
@@ -657,7 +653,6 @@ mod tests {
                 reward_bound_shares: true,
                 legacy_window: LegacyWindowRules::MAINNET_GENERATIONAL,
                 demo_fiat_mediator_enabled: false,
-                earn_only_cpu_enabled: false,
                 recursive_zk_fold_enabled: false,
                 dynamic_ponc_difficulty: true,
                 max_zk_work_share_bps: 3_000,
@@ -685,7 +680,6 @@ mod tests {
                     cancel_window,
                     legacy_window,
                     demo_fiat_mediator_enabled: true,
-                    earn_only_cpu_enabled: true,
                     recursive_zk_fold_enabled: true,
                     dynamic_ponc_difficulty: false,
                     max_zk_work_share_bps: 10_000,

@@ -6,24 +6,19 @@
 use super::*;
 
 /// `author`'s place in the order in which authors take their turn to seal Epoch 0: address
-/// order among the authors that run a node. Earn-only authors (phones) have no turn.
+/// order among the share authors, each of which runs a node.
 pub(in crate::mesh_node) fn genesis_seal_rank(
     author: &Address,
-    dag: &EpochShareDag,
     share_meta: &BTreeMap<Address, (PublicKey, PublicKey)>,
 ) -> Option<usize> {
-    share_meta
-        .keys()
-        .filter(|a| !dag.is_earn_only_author(a))
-        .position(|a| a == author)
+    share_meta.keys().position(|a| a == author)
 }
 
 impl NodeState {
     /// Whether it is this node's turn to seal Epoch 0: authors take turns in address order, a
     /// few seconds apart, so that one seal is usually made and passed on before a second.
     pub(super) fn genesis_seal_turn(&self) -> bool {
-        let Some(rank) = genesis_seal_rank(&self.local_address, &self.share_dag, &self.share_meta)
-        else {
+        let Some(rank) = genesis_seal_rank(&self.local_address, &self.share_meta) else {
             return false;
         };
         self.epoch_started_at.elapsed()
@@ -34,9 +29,7 @@ impl NodeState {
     /// come. Epoch 0 settles no fees.
     pub(super) fn try_genesis_seal(&mut self) -> io::Result<()> {
         let needed = self.cfg.min_quorum_peers.max(1);
-        if voting_author_count(&self.share_dag, &self.share_meta) < needed
-            || !self.genesis_seal_turn()
-        {
+        if self.share_meta.len() < needed || !self.genesis_seal_turn() {
             return Ok(());
         }
         let shares = select_seal_shares(&self.share_dag, &self.share_meta);

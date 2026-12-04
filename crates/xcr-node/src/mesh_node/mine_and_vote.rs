@@ -31,7 +31,7 @@ impl NodeState {
         let active_rules = self.rules.rules_at(self.active_epoch);
         let base_q8 = derive_epoch_difficulty_q8(active_rules, &self.last_seal_shares);
         let active_min_q8 = if active_rules.dynamic_ponc_difficulty
-            && voting_author_count(&self.share_dag, &self.share_meta) < self.cfg.min_quorum_peers
+            && self.share_meta.len() < self.cfg.min_quorum_peers
         {
             let interval_ms = self.cfg.epoch_interval.as_millis().max(1) as u64;
             let elapsed_ms = self.epoch_started_at.elapsed().as_millis() as u64;

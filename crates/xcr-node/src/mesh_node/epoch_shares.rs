@@ -9,7 +9,7 @@ use super::*;
 pub(super) use xcr_kernel::epoch::share_reward_key_allowed;
 pub(super) use xcr_kernel::epoch::{
     derive_epoch_difficulty_q8, derive_epoch_seed, new_share_dag, new_share_dag_with_history,
-    own_share_reward, share_pow_and_author_plausible, take_peer_share, voting_author_count,
+    own_share_reward, share_pow_and_author_plausible, take_peer_share,
 };
 
 #[cfg(test)]

@@ -40,18 +40,6 @@ pub fn derive_epoch_seed(
     }
 }
 
-/// Share authors that run a node and can vote: everyone except authors with only earn-only
-/// work (phones), who are paid but never coordinate a seal or count toward the bootstrap quorum.
-pub fn voting_author_count(
-    share_dag: &EpochShareDag,
-    share_meta: &BTreeMap<Address, (PublicKey, PublicKey)>,
-) -> usize {
-    share_meta
-        .keys()
-        .filter(|a| !share_dag.is_earn_only_author(a))
-        .count()
-}
-
 /// The reward address this node's own shares commit to under `rules`: its reward key's, once
 /// shares are reward-bound ([`ProtocolRules::reward_bound_shares`]).
 pub fn own_share_reward(rules: &ProtocolRules, reward_pk: &PublicKey) -> Option<Address> {
@@ -121,9 +109,7 @@ pub fn derive_epoch_difficulty_q8(
     let mut cpu_q8s: Vec<u32> = prev_sealed
         .iter()
         .filter_map(|(sh, _, _)| match &sh.work {
-            WorkProof::CpuVm { digest, .. } | WorkProof::EarnOnlyCpu { digest, .. } => {
-                Some(digest_difficulty_q8(digest))
-            }
+            WorkProof::CpuVm { digest, .. } => Some(digest_difficulty_q8(digest)),
             _ => None,
         })
         .collect();
@@ -146,7 +132,7 @@ pub fn new_share_dag_with_history(
     let r = rules.rules_at(epoch);
     let min_q8 = derive_epoch_difficulty_q8(r, prev_sealed);
     EpochShareDag::new(epoch, seed, r.min_cpu_zero_bits, r.ponc_vm)
-        .with_work_gates(r.earn_only_cpu_enabled, r.recursive_zk_fold_enabled)
+        .with_recursive_zk(r.recursive_zk_fold_enabled)
         .with_min_difficulty_q8(min_q8)
         .with_max_zk_share_bps(r.max_zk_work_share_bps)
 }
@@ -181,7 +167,7 @@ pub fn share_pow_and_author_plausible(
         r_sh.min_cpu_zero_bits
     };
     match &sh.work {
-        WorkProof::CpuVm { digest, .. } | WorkProof::EarnOnlyCpu { digest, .. } => {
+        WorkProof::CpuVm { digest, .. } => {
             digest.leading_zeros() >= min_z
                 && sh.verified_weight <= canonical_cpu_share_weight(digest, min_z)
         }
@@ -198,6 +184,6 @@ pub fn share_pow_and_author_plausible(
                         MIN_ZK_ZERO_BITS,
                     )
         }
-        WorkProof::EdgeRelay { .. } => false,
+        WorkProof::EdgeRelay { .. } | WorkProof::EarnOnlyCpu { .. } => false,
     }
 }

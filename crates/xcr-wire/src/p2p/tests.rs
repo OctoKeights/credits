@@ -4,6 +4,8 @@ use super::*;
 use xcr_contracts::wire::{Codec, Hash, Unique32};
 use xcr_crypto::{Keypair, SignatureScheme};
 
+/// Earn-only work is retired and every node refuses it, but it still decodes, so a node can
+/// tell what it refuses.
 #[test]
 fn earn_only_shares_round_trip_in_gossip() {
     let phone = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x51; 32]);

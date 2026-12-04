@@ -6,7 +6,7 @@ use crate::vm::PONC_PAD;
 use xcr_crypto::{Sha256, domain_hash};
 use xcr_types::{Address, EpochId, Hash32};
 
-use crate::vm::{PoncVmConfig, execute_ponc_vm, execute_ponc_vm_core, execute_ponc_vm_with_buf};
+use crate::vm::{PoncVmConfig, execute_ponc_vm, execute_ponc_vm_core};
 use crate::weights::{
     canonical_cpu_share_weight, canonical_cpu_share_weight_at_q8, canonical_zk_share_weight,
     execute_zk_fold_from_context, execute_zk_fold_vm, zk_fold_context_hash,
@@ -29,24 +29,11 @@ pub enum WorkProof {
         relayed_packets: u32,
         receipt_root: Hash32,
     },
-    /// Earn-only CPU work, for devices that can't vote on payments (phones): the same memory-hard
-    /// VM and the same weight per hash as `CpuVm`, but its author is never drawn for a committee.
-    /// The digest is computed for [`earn_only_worker`] of the author, not the author itself, so a
-    /// `CpuVm` share can't be relabelled earn-only or the other way round.
+    /// Retired earn-only CPU work, once mined by phones without a node. Mining is for nodes
+    /// only, so no network accepts it: every Share-DAG refuses it
+    /// ([`ShareError::EarnOnlyRefused`]). The variant stays so its wire tag (5) still decodes
+    /// and is never reused.
     EarnOnlyCpu { nonce: u64, digest: Hash32 },
-}
-
-impl WorkProof {
-    /// True for work whose author earns but is never a committee candidate.
-    pub const fn is_earn_only(&self) -> bool {
-        matches!(self, Self::EarnOnlyCpu { .. })
-    }
-}
-
-/// The worker address earn-only work is computed for: derived from the author, so an earn-only
-/// digest never equals the `CpuVm` digest of the same author and nonce.
-pub fn earn_only_worker(author: &Address) -> Address {
-    Address::from_bytes(domain_hash("XCR.PONC.EARN_ONLY_WORKER.V1", &[author.as_bytes()]).0)
 }
 
 /// The worker address `CpuVm` and `RecursiveZkState` work is computed for.
@@ -85,8 +72,8 @@ pub struct ComputeShare {
     pub signal_bits: u32,
     /// The address this share's rewards are paid to, committed in the work (see [`share_worker`]),
     /// so only the miner chooses it. `None` for a share whose work commits to no reward address:
-    /// validators then pay it only to the author's own key. `EdgeRelay` and earn-only work commit
-    /// to no reward address, so those shares must leave it `None`.
+    /// validators then pay it only to the author's own key. `EdgeRelay` work commits to no reward
+    /// address, so those shares must leave it `None`.
     pub reward: Option<Address>,
 }
 
@@ -223,56 +210,13 @@ impl ComputeShare {
         (share, next_nonce)
     }
 
-    /// Evaluates one `nonce` of earn-only work (see [`WorkProof::EarnOnlyCpu`]) and returns a share
-    /// if it meets `min_zero_bits`. `scratchpad` is reused between calls, so a miner allocates once.
-    #[allow(clippy::too_many_arguments)]
-    pub fn try_earn_only_share_at_nonce(
-        epoch: EpochId,
-        epoch_seed: &Hash32,
-        author: Address,
-        nonce: u64,
-        signal_bits: u32,
-        min_zero_bits: u32,
-        cfg: &PoncVmConfig,
-        scratchpad: &mut Vec<u64>,
-    ) -> Option<Self> {
-        let words = cfg.scratchpad_words.max(64).next_power_of_two();
-        if scratchpad.len() < words {
-            scratchpad.resize(words, 0);
-        }
-        let worker = earn_only_worker(&author);
-        let digest = execute_ponc_vm_with_buf(
-            epoch_seed,
-            &worker,
-            nonce,
-            signal_bits,
-            cfg,
-            &mut scratchpad[..words],
-        );
-        let weight = canonical_cpu_share_weight(&digest, min_zero_bits);
-        if weight == 0 {
-            return None;
-        }
-        let id = compute_share_id(epoch, &author, &[], &digest, signal_bits);
-        Some(Self {
-            id,
-            epoch,
-            author,
-            parents: Vec::new(),
-            work: WorkProof::EarnOnlyCpu { nonce, digest },
-            verified_weight: weight,
-            signal_bits,
-            reward: None,
-        })
-    }
-
     /// Returns `true` iff `self.id` equals the canonical domain-separated hash of its epoch,
     /// author, parents, work digest, and signal bits (rejecting EdgeRelay shares without PoW).
     pub fn has_canonical_id(&self) -> bool {
         let digest = match &self.work {
-            WorkProof::CpuVm { digest, .. } | WorkProof::EarnOnlyCpu { digest, .. } => digest,
+            WorkProof::CpuVm { digest, .. } => digest,
             WorkProof::RecursiveZkState { proof_digest, .. } => proof_digest,
-            WorkProof::EdgeRelay { .. } => return false,
+            WorkProof::EdgeRelay { .. } | WorkProof::EarnOnlyCpu { .. } => return false,
         };
         self.id
             == compute_share_id(
@@ -498,8 +442,8 @@ pub enum ShareError {
     UnboundReward,
     /// Unauthenticated `EdgeRelay` shares cannot claim consensus PoNC weight without verifiable receipts.
     EdgeRelayDisabled,
-    /// `EarnOnlyCpu` shares are disabled by the active network's protocol rules.
-    EarnOnlyDisabled,
+    /// Earn-only work (`WorkProof::EarnOnlyCpu`) is retired: no network accepts it.
+    EarnOnlyRefused,
     /// `RecursiveZkState` shares are disabled by the active network's protocol rules.
     RecursiveZkDisabled,
     InsufficientDifficulty {

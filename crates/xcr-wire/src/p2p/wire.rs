@@ -37,8 +37,8 @@ pub(crate) fn decode_btc_header_chain(bytes: &[u8], pos: &mut usize) -> Option<V
 
 #[inline]
 pub(super) const fn work_encoded_len(share: &ComputeShare) -> usize {
-    // A reward address (work tags 6 and 7) follows the work. `EdgeRelay` and earn-only work
-    // can't carry one.
+    // A reward address (work tags 6 and 7) follows the work. `EdgeRelay` and the retired
+    // earn-only work can't carry one.
     let reward = if share.reward.is_some() { 32 } else { 0 };
     match share.work {
         WorkProof::CpuVm { .. } => 1 + 8 + 32 + reward,

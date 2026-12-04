@@ -4,6 +4,10 @@
 
 use super::*;
 
+/// The answer to the retired wallet-mining requests (`GetMiningJob`, `SubmitEarnOnlyShare`).
+pub(super) const NO_WALLET_MINING: &str =
+    "phones and wallets don't mine: mining is only for nodes (Credits Desktop or xcr-node)";
+
 pub(super) fn send_rpc_reply(
     endpoint: &mut UdpQuicEndpoint,
     peer: SocketAddr,
@@ -131,9 +135,14 @@ impl NodeState {
                     return self.rpc_get_network_telemetry(src, req);
                 }
                 NodeRpcRequest::GetPeers { limit } => return self.rpc_get_peers(src, limit),
-                NodeRpcRequest::GetMiningJob => return self.rpc_get_mining_job(src),
-                req @ NodeRpcRequest::SubmitEarnOnlyShare { .. } => {
-                    return self.rpc_submit_earn_only_share(src, req);
+                // Phones don't mine: only a node's own shares count, so no node hands out work
+                // or takes it from a wallet. The tags stay reserved.
+                NodeRpcRequest::GetMiningJob | NodeRpcRequest::SubmitEarnOnlyShare { .. } => {
+                    let _ = send_rpc_reply(
+                        &mut self.endpoint,
+                        src,
+                        &NodeRpcResponse::Error(NO_WALLET_MINING.to_owned()),
+                    );
                 }
                 req @ NodeRpcRequest::RegisterPocket { .. } => {
                     return self.rpc_register_pocket(src, req);
@@ -333,12 +342,6 @@ impl NodeState {
         Ok(Flow::Continue)
     }
 
-    /// Whether this node is taking shares right now (the same condition its own miner uses).
-    pub(super) fn mining_open(&self) -> bool {
-        !self.standby_locked && !self.awaiting_initial_sync && self.wan_sync.peer.is_none()
-    }
-
-    /// The current epoch's work, for wallets that mine earn-only shares without running a node.
     /// Peers on this network and run (they said `Hello`), most recently heard first: the ones in
     /// session now, then the rest of the routing table.
     pub(super) fn peers_worth_saving(&self) -> Vec<SocketAddr> {

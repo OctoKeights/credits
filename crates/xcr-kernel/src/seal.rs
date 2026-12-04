@@ -112,7 +112,8 @@ pub struct ValidatorView<'a> {
 pub struct VerifiedSeal {
     /// The seal's shares, checked, as a Share-DAG.
     pub dag: EpochShareDag,
-    /// Authors whose work lets them vote, by address, with their keys and vote weight.
+    /// The seal's authors, by address, with their keys and vote weight. Each runs a node, so
+    /// each may vote.
     pub directory: Vec<(Address, PublicKey, u16)>,
     /// The reward key of every author.
     pub reward_pks: BTreeMap<Address, PublicKey>,
@@ -124,7 +125,7 @@ impl VerifiedSeal {
         self.dag.worker_weight(author)
     }
 
-    /// Authors in the seal whose work lets them vote (not earn-only).
+    /// Authors in the seal: each runs a node, so each may vote.
     pub fn voting_author_count(&self) -> usize {
         self.directory.len()
     }
@@ -170,15 +171,20 @@ pub fn verify_seal_shares(
     }
 
     // A seal credits each author with no more shares than a node keeps for it (its best two
-    // per kind of CPU work and its best one state proof), so whoever builds the seal can't
+    // CPU shares and its best one state proof), so whoever builds the seal can't
     // credit an author, least of all itself, with more work than any other node would count.
-    let mut kept: BTreeMap<Address, [usize; 3]> = BTreeMap::new();
+    let mut kept: BTreeMap<Address, [usize; 2]> = BTreeMap::new();
     for (sh, _, _) in sealed_shares {
         let (slot, most) = match &sh.work {
             WorkProof::CpuVm { .. } => (0, MAX_CPU_SHARES_PER_WORKER),
-            WorkProof::EarnOnlyCpu { .. } => (1, MAX_CPU_SHARES_PER_WORKER),
-            WorkProof::RecursiveZkState { .. } => (2, 1),
+            WorkProof::RecursiveZkState { .. } => (1, 1),
             WorkProof::EdgeRelay { .. } => continue,
+            // Mining is for nodes: no network accepts the earn-only work phones once did.
+            WorkProof::EarnOnlyCpu { .. } => {
+                return Err(SealRejected(
+                    "a seal carries earn-only work, which no network accepts",
+                ));
+            }
         };
         let counts = kept.entry(sh.author).or_default();
         counts[slot] += 1;
@@ -228,9 +234,6 @@ pub fn verify_seal_shares(
         }
         remaining = next_pass;
     }
-    // Authors with only earn-only work (phones) are paid but are never committee candidates:
-    // they don't run a node, so they couldn't vote if drawn.
-    directory.retain(|(addr, _, _)| !verified_dag.is_earn_only_author(addr));
     directory.sort_by_key(|(addr, _, _)| *addr);
     Ok(VerifiedSeal {
         dag: verified_dag,

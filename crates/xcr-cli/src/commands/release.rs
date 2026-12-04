@@ -134,14 +134,46 @@ pub(crate) fn cmd_release_archives_sign(opts: &CliOpts) {
     }
 }
 
-/// `xcr-cli release-policy --threshold <k> --members <key,key,...> [--pubkey <64-hex>]`.
+/// `xcr-cli release-policy --threshold <k> --members <key,key,...> [--pubkey <64-hex>]
+/// [--replaces <64-hex>:<66-hex> --memo <reason> --out <file> [--wallet <file>]]`.
 pub(crate) fn cmd_release_policy(opts: &CliOpts) {
     let CliOpts {
         threshold,
         multisig_members_csv,
         pubkey_hex,
+        replaces_authority,
+        memo,
+        out_path,
+        wallet_path,
         ..
     } = opts.clone();
+    if !replaces_authority.trim().is_empty() {
+        match xcr_cli::release_cli::cli_release_policy_rotation(
+            &replaces_authority,
+            threshold,
+            &multisig_members_csv,
+            Some(&pubkey_hex),
+            &memo,
+            &wallet_path,
+        ) {
+            Ok(text) => match out_path {
+                Some(path) => {
+                    std::fs::write(&path, &text).unwrap_or_else(|e| {
+                        fail(&format!("failed writing {}: {e}", path.display()))
+                    });
+                    println!("Replacement release policy saved : {}", path.display());
+                    if !text.contains("authority_sig=") {
+                        println!(
+                            "Members of the current policy now run `release-cosign` and `release-combine` on it."
+                        );
+                    }
+                }
+                None => print!("{text}"),
+            },
+            Err(e) => fail(&format!("release-policy --replaces failed: {e}")),
+        }
+        return;
+    }
     match xcr_cli::release_cli::cli_release_policy(
         threshold,
         &multisig_members_csv,

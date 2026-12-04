@@ -102,6 +102,8 @@ struct CliOpts {
     sub_interval: u64,
     sub_id: u64,
     multisig_policy_uri: String,
+    /// `release-policy --replaces <classical>:<authority>`: the release authority to replace.
+    replaces_authority: String,
     multisig_members_csv: String,
     multisig_signatures_csv: String,
     hashlock_hex: String,
@@ -285,6 +287,7 @@ fn main() {
     let mut bench_txs: usize = 300;
     let mut bench_streams: usize = 24;
     let mut multisig_policy_uri = String::new();
+    let mut replaces_authority = String::new();
     let mut multisig_members_csv = String::new();
     let mut multisig_signatures_csv = String::new();
     let mut hashlock_hex = String::new();
@@ -537,6 +540,10 @@ fn main() {
             }
             "--policy" if i + 1 < args.len() => {
                 multisig_policy_uri = args[i + 1].clone();
+                i += 2;
+            }
+            "--replaces" if i + 1 < args.len() => {
+                replaces_authority = args[i + 1].clone();
                 i += 2;
             }
             "--members" if i + 1 < args.len() => {
@@ -939,6 +946,7 @@ fn main() {
         sub_interval,
         sub_id,
         multisig_policy_uri: multisig_policy_uri.clone(),
+        replaces_authority: replaces_authority.clone(),
         multisig_members_csv: multisig_members_csv.clone(),
         multisig_signatures_csv: multisig_signatures_csv.clone(),
         hashlock_hex: hashlock_hex.clone(),

@@ -43,6 +43,7 @@ use xcr_cli::WalletFile;
 use xcr_cli::node_update_cli::cli_node_release_sign;
 use xcr_cli::release_cli::{
     cli_release_authority, cli_release_combine, cli_release_cosign, cli_release_policy,
+    cli_release_policy_rotation,
 };
 use xcr_cli::{
     ReleaseArtifact, ReleaseDetails, cli_node_release_verify_manifest, cli_release_archives_sign,
@@ -602,4 +603,104 @@ fn a_two_of_three_archive_manifest_needs_two_members() {
     .unwrap();
     fs::write(&manifest, &combined).unwrap();
     assert!(verify().is_ok());
+}
+
+/// A single founder key hands over to a 2-of-3 policy with `release-policy --replaces`, and that
+/// policy hands over to the next with two members' `release-cosign` and `release-combine`. The
+/// chain checks from the founder's key; a replacement co-signed by one member is refused.
+#[test]
+fn release_policies_hand_over_through_the_command_line() {
+    let dir = test_dir("rotation");
+    let founder_wallet = release_wallet(&dir, "founder.wallet");
+    let founder = cli_release_authority(&WalletFile::new(&founder_wallet)).unwrap();
+    let founder_id = format!(
+        "{}:{}",
+        founder.classical_pubkey_hex(),
+        founder.authority_key_hex()
+    );
+    let members: Vec<PathBuf> = (0..4)
+        .map(|i| release_wallet(&dir, &format!("member{i}.wallet")))
+        .collect();
+    let keys: Vec<String> = members
+        .iter()
+        .map(|w| {
+            cli_release_authority(&WalletFile::new(w))
+                .unwrap()
+                .authority_key_hex()
+        })
+        .collect();
+    let classical = cli_release_keygen(&WalletFile::new(&members[0])).unwrap();
+
+    // The founder signs the first replacement with its own wallet, and only with it.
+    let first_members = keys[..3].join(",");
+    assert!(
+        cli_release_policy_rotation(
+            &founder_id,
+            2,
+            &first_members,
+            Some(&classical),
+            "founder hands over",
+            &WalletFile::new(&members[3]),
+        )
+        .is_err()
+    );
+    let first = cli_release_policy_rotation(
+        &founder_id,
+        2,
+        &first_members,
+        Some(&classical),
+        "founder hands over",
+        &WalletFile::new(&founder_wallet),
+    )
+    .unwrap();
+    let mut chain = xcr_sdk::ReleaseAuthorityChain::new(founder);
+    let first = xcr_sdk::ReleasePolicyRotation::from_text(&first).unwrap();
+    assert_eq!(chain.extend(first, 1), Ok(true));
+    let (policy, _) = cli_release_policy(2, &first_members, Some(&classical)).unwrap();
+    let current = format!(
+        "{}:{}",
+        chain.head().classical_pubkey_hex(),
+        chain.head().authority_key_hex()
+    );
+
+    // Member 2 is replaced by member 3: an unsigned draft, which needs two co-signers.
+    let draft = cli_release_policy_rotation(
+        &current,
+        2,
+        &[keys[0].clone(), keys[1].clone(), keys[3].clone()].join(","),
+        Some(&classical),
+        "member 2 retired",
+        &WalletFile::new(&founder_wallet),
+    )
+    .unwrap();
+    assert!(!draft.contains("authority_sig="));
+    let file = dir.join("rotation.txt");
+    fs::write(&file, &draft).unwrap();
+    let (seen, share0) = cli_release_cosign(
+        &WalletFile::new(&members[0]),
+        &policy,
+        &file,
+        Some(&classical),
+    )
+    .unwrap();
+    assert!(seen.contains("member 2 retired"));
+    let (_, share2) = cli_release_cosign(
+        &WalletFile::new(&members[2]),
+        &policy,
+        &file,
+        Some(&classical),
+    )
+    .unwrap();
+    assert!(cli_release_combine(&policy, &share0, &file, Some(&classical)).is_err());
+    let signed = cli_release_combine(
+        &policy,
+        &format!("{share0},{share2}"),
+        &file,
+        Some(&classical),
+    )
+    .unwrap();
+    let second = xcr_sdk::ReleasePolicyRotation::from_text(&signed).unwrap();
+    assert_eq!(chain.extend(second, 2), Ok(true));
+    assert_eq!(chain.rotations().len(), 2);
+    let _ = fs::remove_dir_all(&dir);
 }

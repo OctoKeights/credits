@@ -46,6 +46,14 @@
 //! 3. For each release, the holder of the classical key runs `release-sign --policy` or
 //!    `node-release-sign`, `k` members each run `release-cosign` on that manifest, and anyone
 //!    runs `release-combine` with their replies.
+//!
+//! A policy is replaced the same way (`docs/UPGRADES.md` §11): anyone runs `release-policy`
+//! with the new members and `--replaces <classical>:<authority>` naming the current authority,
+//! which writes an unsigned replacement to `--out`; `k` members of the current policy run
+//! `release-cosign` on that file and anyone runs `release-combine`. A member who has died
+//! takes part through the Shamir shares of their release wallet (`combine-backup`). When the
+//! current authority is a single founder key, `release-policy` signs the replacement with
+//! `--wallet` straight away. Nodes take the signed file through `node-release-seed`.
 
 use std::fs;
 use std::io;
@@ -56,7 +64,7 @@ use xcr_crypto::{MultisigPolicy, PublicKey};
 use xcr_sdk::{
     DesktopUpdateManifest, MAX_RELEASE_POLICY_THRESHOLD, MultisigShare, NodeReleaseManifest,
     OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX, ReleaseArchiveManifest, ReleaseAuthority,
-    derive_hybrid_release_keypair, policy_from_uri, policy_to_uri,
+    ReleasePolicyRotation, derive_hybrid_release_keypair, policy_from_uri, policy_to_uri,
 };
 use xcr_types::Hash32;
 
@@ -164,11 +172,48 @@ pub fn cli_release_policy(
     Ok((policy_to_uri(&policy), authority))
 }
 
-/// A release manifest of either kind, as read from a file.
+/// A replacement for the release authority named by `replaces` (`<64-hex classical>:<66-hex
+/// authority>`): the `k`-of-`n` policy of `members_csv`, with `next_classical_hex` as its
+/// classical key. Returns the replacement's text: unsigned when the current authority is a
+/// policy (its members then run `release-cosign` and `release-combine` on it), and signed with
+/// the release wallet at `wallet_path` when it is a single founder key.
+pub fn cli_release_policy_rotation(
+    replaces: &str,
+    threshold: u8,
+    members_csv: &str,
+    next_classical_hex: Option<&str>,
+    reason: &str,
+    wallet_path: &WalletFile,
+) -> io::Result<String> {
+    let (classical, authority) = replaces.split_once(':').ok_or_else(|| {
+        invalid_input("--replaces must be <64-hex classical key>:<66-hex authority key>")
+    })?;
+    let previous = release_authority_from_args(Some(classical), Some(authority))?;
+    let (policy_uri, next) = cli_release_policy(threshold, members_csv, next_classical_hex)?;
+    let policy = policy_from_uri(&policy_uri).ok_or_else(|| invalid_input("invalid policy"))?;
+    let mut rotation =
+        ReleasePolicyRotation::draft(previous, *next.classical_pubkey(), policy, reason)
+            .ok_or_else(|| {
+                invalid_input(format!(
+                    "a replacement must need {} to {MAX_RELEASE_POLICY_THRESHOLD} signatures and differ from the current authority",
+                    xcr_sdk::release_authority::MIN_RELEASE_POLICY_THRESHOLD
+                ))
+            })?;
+    if !previous.is_threshold() && !rotation.sign_as_single_signer(&load_release_seed(wallet_path)?)
+    {
+        return Err(refused(
+            "the current authority is a single key, and --wallet does not hold it",
+        ));
+    }
+    Ok(rotation.to_text())
+}
+
+/// A release manifest of either kind, or a replacement release policy, as read from a file.
 enum AnyManifest {
     Desktop(Box<DesktopUpdateManifest>),
     Node(Box<NodeReleaseManifest>),
     Archives(Box<ReleaseArchiveManifest>),
+    Rotation(Box<ReleasePolicyRotation>),
 }
 
 impl AnyManifest {
@@ -179,6 +224,9 @@ impl AnyManifest {
         }
         if let Some(m) = ReleaseArchiveManifest::from_manifest_text(&text) {
             return Ok(Self::Archives(Box::new(m)));
+        }
+        if let Some(r) = ReleasePolicyRotation::from_text(&text) {
+            return Ok(Self::Rotation(Box::new(r)));
         }
         NodeReleaseManifest::from_manifest_text(&text)
             .map(|m| Self::Node(Box::new(m)))
@@ -195,6 +243,7 @@ impl AnyManifest {
             Self::Desktop(m) => m.authority_signing_digest(authority),
             Self::Node(m) => m.authority_signing_digest(),
             Self::Archives(m) => m.authority_signing_digest(authority),
+            Self::Rotation(r) => r.signing_digest(),
         }
     }
 
@@ -236,6 +285,15 @@ impl AnyManifest {
                 }
                 out
             }
+            Self::Rotation(r) => format!(
+                "Replacement release policy: {} of {} members, classical key {}\n  replaces {}:{}\n  reason: {}",
+                r.next_policy.threshold(),
+                r.next_policy.members().len(),
+                xcr_sdk::hex::hex_encode(&r.next_classical_pubkey),
+                r.previous.classical_pubkey_hex(),
+                r.previous.authority_key_hex(),
+                r.reason
+            ),
             Self::Node(m) => {
                 let mut out = format!(
                     "Node release {} (build {}, protocol v{})",
@@ -286,6 +344,13 @@ pub fn cli_release_cosign(
 ) -> io::Result<(String, String)> {
     let (policy, authority) = threshold_authority(policy_uri, classical_pubkey_hex)?;
     let manifest = AnyManifest::read(manifest_path)?;
+    if let AnyManifest::Rotation(r) = &manifest
+        && r.previous != authority
+    {
+        return Err(refused(
+            "this replacement does not replace the release policy given with --policy and --pubkey",
+        ));
+    }
     let digest = manifest.signing_digest(&authority);
     let (mut member, _) = derive_hybrid_release_keypair(&load_release_seed(wallet_path)?);
     let (member_index, signature) = policy
@@ -336,6 +401,9 @@ pub fn cli_release_combine(
         AnyManifest::Desktop(m) => m.attach_authority_signature(&authority, &combined),
         AnyManifest::Node(m) => m.attach_authority_signature(&authority, &combined),
         AnyManifest::Archives(m) => m.attach_authority_signature(&authority, &combined),
+        AnyManifest::Rotation(r) => {
+            r.previous == authority && r.attach_authority_signature(&combined)
+        }
     };
     if !attached {
         return Err(refused(
@@ -346,5 +414,6 @@ pub fn cli_release_combine(
         AnyManifest::Desktop(m) => m.to_manifest_text(),
         AnyManifest::Node(m) => m.to_manifest_text(),
         AnyManifest::Archives(m) => m.to_manifest_text(),
+        AnyManifest::Rotation(r) => r.to_text(),
     })
 }

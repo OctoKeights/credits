@@ -629,6 +629,7 @@ pub const SOS_UNCOVERED_REQUESTS: &[(&str, &str)] = &[
     ),
     ("ClosePayChannel", "the payee collecting"),
     ("ClosePayChannelSubBit", "the payee collecting"),
+    ("ReclaimPayChannel", "returns the wallet's own money"),
     ("CancelCancellableSend", "takes back"),
     (
         "LaneAdvance",

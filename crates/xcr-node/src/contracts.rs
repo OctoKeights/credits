@@ -26,6 +26,7 @@ use xcr_contracts::limited_keys::{
 };
 use xcr_contracts::paychan::{
     ChannelCloseProof, PayChanVoucher, SubBitPayChanVoucher, paychan_open_signing_digest,
+    paychan_reclaim_opens_at, verify_paychan_reclaim,
 };
 use xcr_contracts::tokens::{TokenIssue, token_send_digest};
 use xcr_crypto::Signature;
@@ -196,6 +197,10 @@ fn execute_contract_rpc_unchecked(
 
         req @ NodeRpcRequest::ClosePayChannelSubBit { .. } => {
             handle_close_pay_channel_sub_bit(chain, req, ledger, &ctx)
+        }
+
+        req @ NodeRpcRequest::ReclaimPayChannel { .. } => {
+            handle_reclaim_pay_channel(chain, req, ledger, &ctx)
         }
 
         NodeRpcRequest::GetPayChannels => {

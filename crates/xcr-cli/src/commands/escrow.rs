@@ -5,7 +5,7 @@
 use xcr_cli::{
     cli_check_cancel, cli_check_cash, cli_check_issue, cli_generate_htlc_secret, cli_htlc_claim,
     cli_htlc_list, cli_htlc_lock, cli_htlc_refund, cli_list_swap_offers, cli_paychan_close,
-    cli_paychan_list, cli_paychan_open, cli_post_swap_offer,
+    cli_paychan_list, cli_paychan_open, cli_paychan_reclaim, cli_post_swap_offer,
 };
 use xcr_crypto::domain_hash;
 use xcr_net::NodeRpcResponse;
@@ -220,6 +220,29 @@ pub(crate) fn cmd_channel_close(opts: &CliOpts) {
         }
         Ok(other) => println!("Unexpected reply: {other:?}"),
         Err(e) => fail(&format!("channel-close failed: {e}")),
+    };
+}
+
+/// `xcr-cli channel-reclaim`: the payer takes back what an expired channel still holds.
+pub(crate) fn cmd_channel_reclaim(opts: &CliOpts) {
+    let CliOpts {
+        node_addr,
+        wallet_path,
+        contract_id_hex,
+        ..
+    } = opts.clone();
+    match cli_paychan_reclaim(&wallet_path, &contract_id_hex, node_addr) {
+        Ok(NodeRpcResponse::ContractReceipt {
+            accepted,
+            contract_id,
+            message,
+            ..
+        }) => {
+            println!("PayChan Reclaim: {accepted} ({message})");
+            println!("Channel ID     : {contract_id}");
+        }
+        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Err(e) => fail(&format!("channel-reclaim failed: {e}")),
     };
 }
 

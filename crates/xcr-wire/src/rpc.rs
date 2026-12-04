@@ -738,6 +738,12 @@ pub enum NodeRpcRequest {
         cumulative_pico_xcr_le: [u8; 16],
         voucher_sig: Vec<u8>,
     },
+    /// The payer takes back what a channel still holds, signed over
+    /// `paychan_reclaim_digest` (`tag 72`), only `PAYCHAN_RECLAIM_GRACE_SECS` after its expiry.
+    ReclaimPayChannel {
+        channel_id: Hash32,
+        sig65: Vec<u8>,
+    },
     /// The owner registers, replaces or removes (`copilot: None`) the co-pilot of their
     /// cancellable sends (`xcr_sdk::cancel_copilot`, `tag 202`). `tx_id` is the signed id.
     /// Removing or replacing a co-pilot in force takes effect only after the network's longest

@@ -1106,6 +1106,7 @@ fn main() {
             }
         }
         "channel-close" => cmd_channel_close(&opts),
+        "channel-reclaim" => cmd_channel_reclaim(&opts),
         "channel-list" => cmd_channel_list(&opts),
         "check-issue" => cmd_check_issue(&opts),
         "check-cash" => cmd_check_cash(&opts),

@@ -11,6 +11,7 @@ use xcr_net::{HtlcWireRecord, NodeRpcRequest, NodeRpcResponse, PayChanWireRecord
 use xcr_sdk::{
     AtomicSwapOffer, ChannelCloseProof, DigitalCheck, PayChanVoucher, SubBitPayChanVoucher,
     generate_htlc_secret, sign_check_cancel, sign_check_cash, sign_htlc_lock, sign_paychan_open,
+    sign_paychan_reclaim,
 };
 use xcr_types::{Amount, Hash32, MIN_BASE_FEE_BITS};
 
@@ -221,6 +222,28 @@ pub fn cli_paychan_tick_subbit_offline(
         cumulative_pico_xcr,
     )
     .to_uri())
+}
+
+/// The payer takes back what a channel still holds. The network accepts it only
+/// `PAYCHAN_RECLAIM_GRACE_SECS` after the channel's expiry; until then the payee may close it.
+pub fn cli_paychan_reclaim(
+    wallet_path: &WalletFile,
+    channel_id_hex: &str,
+    node_addr: SocketAddr,
+) -> io::Result<NodeRpcResponse> {
+    let seed = load_wallet_seed(wallet_path)?;
+    let channel_id = Hash32::from_bytes(decode_hex32_cli(channel_id_hex).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "channel id must be 64 hex chars",
+        )
+    })?);
+    let sig65 = sign_paychan_reclaim(&crate::cli_chain(), &seed, &channel_id);
+    rpc_call(
+        node_addr,
+        &NodeRpcRequest::ReclaimPayChannel { channel_id, sig65 },
+        DEFAULT_RPC_TIMEOUT,
+    )
 }
 
 /// Closes a channel with the payer's latest voucher of either kind: a whole-bit one

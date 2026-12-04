@@ -9,6 +9,9 @@
 //!    [`PayChanVoucher`]s (`xcrchan1_...`) signed with their `65B` Curve25519 Schnorr key.
 //! 3. **Close (`1-RTT`):** Payee submits ONLY the highest `PayChanVoucher` on-chain; `cumulative`
 //!    credits `payee` and `deposit - cumulative` auto-refunds back to `payer`'s `Pocket`.
+//! 4. **Reclaim:** if the payee never closes, the payer takes the rest back with a signed
+//!    reclaim, only [`PAYCHAN_RECLAIM_GRACE_SECS`] after expiry. A close must always pay the
+//!    payee more than before, so nobody can end a channel early with a zero or stale voucher.
 
 use xcr_crypto::{PublicKey, Signature, chain_domain_hash};
 use xcr_types::{Address, Amount, ChainDomain, Hash32};
@@ -293,8 +296,8 @@ pub enum ChannelCloseError {
     ExceedsDeposit,
     /// The signature is not the payer's over this voucher.
     BadSignature,
-    /// The voucher is worth no whole bit, and the channel has not expired.
-    ZeroBeforeExpiry,
+    /// The voucher is worth no whole bit.
+    Zero,
     /// The voucher is worth no more than the channel has already paid.
     Stale,
 }
@@ -306,10 +309,52 @@ impl core::fmt::Display for ChannelCloseError {
             Self::CapacityOverflow => "PayChan capacity overflow",
             Self::ExceedsDeposit => "cumulative voucher exceeds channel deposit",
             Self::BadSignature => "invalid PayChan voucher signature",
-            Self::ZeroBeforeExpiry => "0-value channel close requires expiry_unix reached",
+            Self::Zero => {
+                "a voucher worth nothing closes nothing; after expiry and the grace period the payer reclaims with a signature"
+            }
             Self::Stale => "stale PayChan voucher does not advance settled amount",
         })
     }
+}
+
+/// How long after a channel's expiry the payee alone may still close it with a voucher. Only
+/// after this may the payer take the rest back ([`paychan_reclaim_digest`]), so a payee who is
+/// briefly offline at expiry still collects what the payer signed.
+pub const PAYCHAN_RECLAIM_GRACE_SECS: u64 = 3 * 86_400;
+
+/// The first seal time at which the payer of a channel expiring at `expiry_unix` may reclaim it.
+pub const fn paychan_reclaim_opens_at(expiry_unix: u64) -> u64 {
+    expiry_unix.saturating_add(PAYCHAN_RECLAIM_GRACE_SECS)
+}
+
+/// What the payer signs to take back what an expired channel still holds.
+pub fn paychan_reclaim_digest(chain: &ChainDomain, channel_id: &Hash32) -> Hash32 {
+    chain_domain_hash("XCR.PAYCHAN.RECLAIM.V1", chain, &[channel_id.as_bytes()])
+}
+
+/// The payer's signed reclaim of `channel_id`.
+pub fn sign_paychan_reclaim(
+    chain: &ChainDomain,
+    payer_seed: &[u8; 32],
+    channel_id: &Hash32,
+) -> Vec<u8> {
+    let mut kp = crate::keys::pocket_keypair(payer_seed);
+    crate::keys::sign_self_contained(
+        &mut kp,
+        paychan_reclaim_digest(chain, channel_id).as_bytes(),
+    )
+}
+
+/// Checks a reclaim against the payer key the channel stores.
+pub fn verify_paychan_reclaim(
+    chain: &ChainDomain,
+    channel_id: &Hash32,
+    payer_pubkey: &PublicKey,
+    sig: &[u8],
+) -> bool {
+    Signature::from_bytes(sig).is_some_and(|s| {
+        payer_pubkey.verify(paychan_reclaim_digest(chain, channel_id).as_bytes(), &s)
+    })
 }
 
 impl ChannelCloseProof {
@@ -346,8 +391,6 @@ impl ChannelCloseProof {
     ///   reverse.
     /// - `deposit` is what the channel still holds and `already_settled` what it has paid the
     ///   payee so far; their sum is everything the channel ever held.
-    /// - `expired` is whether the seal that runs the close is dated at or after the channel's
-    ///   expiry.
     ///
     /// A whole-bit voucher for more than the channel ever held is refused, as it is today. A
     /// sub-bit voucher is first rounded down to whole bits (`cumulative_pico_xcr / 1_000_000`;
@@ -355,8 +398,11 @@ impl ChannelCloseProof {
     /// counted as exactly that: the payee is paid everything and no more.
     ///
     /// The result is never below `already_settled` and never above `deposit + already_settled`.
-    /// Before expiry it must be above `already_settled`; after expiry it may equal it, which
-    /// closes the channel and pays the payee nothing more. The handler pays the payee
+    /// It must be above `already_settled`, before and after expiry: a voucher that pays the payee
+    /// nothing more never closes a channel, so nobody can end a channel early with a stale or
+    /// zero voucher and cut off the payee's newer one. A channel the payee does not close is
+    /// returned to the payer only by the payer's signed reclaim ([`paychan_reclaim_digest`]),
+    /// once [`PAYCHAN_RECLAIM_GRACE_SECS`] have passed after expiry. The handler pays the payee
     /// `result - already_settled`.
     pub fn settle_amount_bits(
         &self,
@@ -365,7 +411,6 @@ impl ChannelCloseProof {
         payer_pubkey: &PublicKey,
         deposit: Amount,
         already_settled: Amount,
-        expired: bool,
     ) -> Result<Amount, ChannelCloseError> {
         if self.channel_id() != channel_id {
             return Err(ChannelCloseError::WrongChannel);
@@ -388,10 +433,10 @@ impl ChannelCloseProof {
         if !signature_ok {
             return Err(ChannelCloseError::BadSignature);
         }
-        if claimed.is_zero() && !expired {
-            return Err(ChannelCloseError::ZeroBeforeExpiry);
+        if claimed.is_zero() {
+            return Err(ChannelCloseError::Zero);
         }
-        if claimed < already_settled || (!expired && claimed == already_settled) {
+        if claimed <= already_settled {
             return Err(ChannelCloseError::Stale);
         }
         Ok(claimed)
@@ -523,20 +568,20 @@ mod tests {
         let dep = bits(1_000);
         let none = Amount::ZERO;
         assert_eq!(
-            whole(id, 400).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none, false),
+            whole(id, 400).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none),
             Ok(bits(400))
         );
         assert_eq!(
-            whole(id, 1_000).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none, false),
+            whole(id, 1_000).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none),
             Ok(bits(1_000))
         );
         // 400.999999 bits settle as 400: the fraction is never paid.
         assert_eq!(
-            sub(id, 400_999_999).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none, false),
+            sub(id, 400_999_999).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none),
             Ok(bits(400))
         );
         assert_eq!(
-            sub(id, 401_000_000).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none, false),
+            sub(id, 401_000_000).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none),
             Ok(bits(401))
         );
         // Either code parses to its own kind.
@@ -564,8 +609,7 @@ mod tests {
                     &id,
                     &pk,
                     bits(1_000),
-                    Amount::ZERO,
-                    false
+                    Amount::ZERO
                 ),
                 Ok(bits(1_000)),
                 "{pico}"
@@ -578,8 +622,7 @@ mod tests {
                 &id,
                 &pk,
                 bits(700),
-                bits(300),
-                false
+                bits(300)
             ),
             Ok(bits(1_000))
         );
@@ -590,43 +633,21 @@ mod tests {
                 &id,
                 &pk,
                 bits(1_000),
-                Amount::ZERO,
-                false
+                Amount::ZERO
             ),
             Err(ChannelCloseError::ExceedsDeposit)
         );
         assert_eq!(
-            whole(id, 1_001).settle_amount_bits(
-                &crate::TEST_CHAIN,
-                &id,
-                &pk,
-                bits(700),
-                bits(300),
-                true
-            ),
+            whole(id, 1_001).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, bits(700), bits(300)),
             Err(ChannelCloseError::ExceedsDeposit)
         );
         // Sums that do not fit are refused, not wrapped.
         assert_eq!(
-            sub(id, 5).settle_amount_bits(
-                &crate::TEST_CHAIN,
-                &id,
-                &pk,
-                bits(u64::MAX),
-                bits(1),
-                true
-            ),
+            sub(id, 5).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, bits(u64::MAX), bits(1)),
             Err(ChannelCloseError::CapacityOverflow)
         );
         assert_eq!(
-            whole(id, 5).settle_amount_bits(
-                &crate::TEST_CHAIN,
-                &id,
-                &pk,
-                bits(u64::MAX),
-                bits(1),
-                true
-            ),
+            whole(id, 5).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, bits(u64::MAX), bits(1)),
             Err(ChannelCloseError::CapacityOverflow)
         );
         assert_eq!(
@@ -635,85 +656,45 @@ mod tests {
                 &id,
                 &pk,
                 bits(u64::MAX),
-                Amount::ZERO,
-                false
+                Amount::ZERO
             ),
             Ok(bits(u64::MAX))
         );
     }
 
     #[test]
-    fn close_never_goes_back_and_needs_expiry_to_pay_nothing() {
+    fn close_never_goes_back_and_never_pays_nothing() {
         let (id, pk) = channel();
         let (dep, settled) = (bits(700), bits(300));
         for (proof, label) in [
             (whole(id, 299), "whole below"),
             (sub(id, 299_999_999), "sub below"),
+            // Equal to what is already paid: a stale voucher closes nothing, expired or not.
+            (whole(id, 300), "whole equal"),
+            (sub(id, 300_000_000), "sub equal"),
+            (sub(id, 300_999_999), "sub equal with dust"),
         ] {
-            for expired in [false, true] {
-                assert_eq!(
-                    proof.settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, settled, expired),
-                    Err(ChannelCloseError::Stale),
-                    "{label}"
-                );
-            }
-        }
-        // Dust on a channel that has already paid: refused before and after expiry.
-        assert_eq!(
-            sub(id, 1).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, settled, false),
-            Err(ChannelCloseError::ZeroBeforeExpiry)
-        );
-        assert_eq!(
-            sub(id, 1).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, settled, true),
-            Err(ChannelCloseError::Stale)
-        );
-        // Equal to what is already paid: nothing to do before expiry, closes after it.
-        for proof in [whole(id, 300), sub(id, 300_000_000), sub(id, 300_999_999)] {
             assert_eq!(
-                proof.settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, settled, false),
-                Err(ChannelCloseError::Stale)
-            );
-            assert_eq!(
-                proof.settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, settled, true),
-                Ok(bits(300))
+                proof.settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, settled),
+                Err(ChannelCloseError::Stale),
+                "{label}"
             );
         }
+        // Dust on a channel that has already paid.
+        assert_eq!(
+            sub(id, 1).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, settled),
+            Err(ChannelCloseError::Zero)
+        );
         // One bit more is always progress.
         assert_eq!(
-            sub(id, 301_000_000).settle_amount_bits(
-                &crate::TEST_CHAIN,
-                &id,
-                &pk,
-                dep,
-                settled,
-                false
-            ),
+            sub(id, 301_000_000).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, settled),
             Ok(bits(301))
         );
-        // A voucher worth no whole bit closes nothing before expiry, even on a fresh channel,
-        // and closes it for nothing after.
+        // A voucher worth no whole bit never closes a channel, even a fresh one.
         for proof in [whole(id, 0), sub(id, 0), sub(id, 999_999)] {
             assert_eq!(
-                proof.settle_amount_bits(
-                    &crate::TEST_CHAIN,
-                    &id,
-                    &pk,
-                    bits(1_000),
-                    Amount::ZERO,
-                    false
-                ),
-                Err(ChannelCloseError::ZeroBeforeExpiry)
-            );
-            assert_eq!(
-                proof.settle_amount_bits(
-                    &crate::TEST_CHAIN,
-                    &id,
-                    &pk,
-                    bits(1_000),
-                    Amount::ZERO,
-                    true
-                ),
-                Ok(Amount::ZERO)
+                proof.settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, bits(1_000), Amount::ZERO),
+                Err(ChannelCloseError::Zero)
             );
         }
         assert!(
@@ -721,6 +702,36 @@ mod tests {
                 .to_string()
                 .contains("does not advance")
         );
+    }
+
+    #[test]
+    fn only_the_payer_reclaims_and_only_after_the_grace_period() {
+        let (id, pk) = channel();
+        let sig = sign_paychan_reclaim(&crate::TEST_CHAIN, &SEED, &id);
+        assert!(verify_paychan_reclaim(&crate::TEST_CHAIN, &id, &pk, &sig));
+        let other = Hash32::from_bytes([0x77; 32]);
+        assert!(!verify_paychan_reclaim(
+            &crate::TEST_CHAIN,
+            &other,
+            &pk,
+            &sig
+        ));
+        let mallory = sign_paychan_reclaim(&crate::TEST_CHAIN, &[0x92; 32], &id);
+        assert!(!verify_paychan_reclaim(
+            &crate::TEST_CHAIN,
+            &id,
+            &pk,
+            &mallory
+        ));
+        assert!(!verify_paychan_reclaim(&crate::TEST_CHAIN, &id, &pk, &[]));
+        let mut chain = crate::TEST_CHAIN;
+        chain.genesis_hash = Hash32::from_bytes([0xee; 32]);
+        assert!(!verify_paychan_reclaim(&chain, &id, &pk, &sig));
+        assert_eq!(
+            paychan_reclaim_opens_at(1_000),
+            1_000 + PAYCHAN_RECLAIM_GRACE_SECS
+        );
+        assert_eq!(paychan_reclaim_opens_at(u64::MAX), u64::MAX);
     }
 
     #[test]
@@ -732,11 +743,11 @@ mod tests {
         let other_pk = crate::keys::pocket_keypair(&[0x92; 32]).public_key();
         for proof in [whole(id, 5), sub(id, 5_000_000)] {
             assert_eq!(
-                proof.settle_amount_bits(&crate::TEST_CHAIN, &other_id, &pk, dep, none, false),
+                proof.settle_amount_bits(&crate::TEST_CHAIN, &other_id, &pk, dep, none),
                 Err(ChannelCloseError::WrongChannel)
             );
             assert_eq!(
-                proof.settle_amount_bits(&crate::TEST_CHAIN, &id, &other_pk, dep, none, false),
+                proof.settle_amount_bits(&crate::TEST_CHAIN, &id, &other_pk, dep, none),
                 Err(ChannelCloseError::BadSignature)
             );
         }
@@ -751,8 +762,7 @@ mod tests {
                 &id,
                 &pk,
                 dep,
-                none,
-                false
+                none
             ),
             Err(ChannelCloseError::BadSignature)
         );
@@ -765,8 +775,7 @@ mod tests {
                 &id,
                 &pk,
                 dep,
-                none,
-                false
+                none
             ),
             Err(ChannelCloseError::BadSignature)
         );
@@ -780,7 +789,7 @@ mod tests {
             signature_65: sv.signature.clone(),
         });
         assert_eq!(
-            as_whole.settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none, false),
+            as_whole.settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none),
             Err(ChannelCloseError::BadSignature)
         );
         // And a whole-bit signature is not a sub-bit one for the same number.
@@ -791,7 +800,7 @@ mod tests {
             signature: wv.signature_65.clone(),
         });
         assert_eq!(
-            as_sub.settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none, false),
+            as_sub.settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none),
             Err(ChannelCloseError::BadSignature)
         );
         // The two digests differ for every equal number, including the ones that fit both.
@@ -812,8 +821,7 @@ mod tests {
                 &id,
                 &pk,
                 dep,
-                none,
-                false
+                none
             ),
             Err(ChannelCloseError::BadSignature)
         );
@@ -830,8 +838,7 @@ mod tests {
                     &id,
                     &pk,
                     dep,
-                    none,
-                    false
+                    none
                 ),
                 Err(ChannelCloseError::BadSignature)
             );
@@ -839,44 +846,30 @@ mod tests {
     }
 
     #[test]
-    fn whole_bit_rule_matches_what_the_close_handler_does_today() {
-        // The handler's own conditions, written out, against the rule for a spread of states.
+    fn whole_bit_rule_written_out() {
+        // The rule's conditions, written out, against the rule for a spread of states.
         let (id, pk) = channel();
         for deposit in [0u64, 1, 700, 1_000] {
             for settled in [0u64, 1, 300] {
                 for cumulative in [0u64, 1, 299, 300, 301, 1_000, 1_001, 1_300, 1_301] {
-                    for expired in [false, true] {
-                        let capacity = deposit + settled;
-                        let today = if cumulative > capacity {
-                            Err(ChannelCloseError::ExceedsDeposit)
-                        } else if cumulative == 0 {
-                            if expired {
-                                Ok(settled.max(cumulative))
-                            } else {
-                                Err(ChannelCloseError::ZeroBeforeExpiry)
-                            }
-                        } else if cumulative < settled || (!expired && cumulative == settled) {
-                            Err(ChannelCloseError::Stale)
-                        } else {
-                            Ok(cumulative)
-                        };
-                        let rule = whole(id, cumulative).settle_amount_bits(
-                            &crate::TEST_CHAIN,
-                            &id,
-                            &pk,
-                            bits(deposit),
-                            bits(settled),
-                            expired,
-                        );
-                        // The one difference: today a close with no voucher after expiry
-                        // leaves the settled total where it is; a signed zero voucher on a
-                        // channel that has already paid is stale.
-                        if cumulative == 0 && expired && settled > 0 {
-                            assert_eq!(rule, Err(ChannelCloseError::Stale));
-                        } else {
-                            assert_eq!(rule, today.map(bits), "{deposit} {settled} {cumulative}");
-                        }
-                    }
+                    let capacity = deposit + settled;
+                    let expected = if cumulative > capacity {
+                        Err(ChannelCloseError::ExceedsDeposit)
+                    } else if cumulative == 0 {
+                        Err(ChannelCloseError::Zero)
+                    } else if cumulative <= settled {
+                        Err(ChannelCloseError::Stale)
+                    } else {
+                        Ok(bits(cumulative))
+                    };
+                    let rule = whole(id, cumulative).settle_amount_bits(
+                        &crate::TEST_CHAIN,
+                        &id,
+                        &pk,
+                        bits(deposit),
+                        bits(settled),
+                    );
+                    assert_eq!(rule, expected, "{deposit} {settled} {cumulative}");
                 }
             }
         }

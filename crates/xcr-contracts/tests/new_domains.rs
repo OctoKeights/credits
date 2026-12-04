@@ -86,6 +86,7 @@ const DOMAINS: &[(&str, &str)] = &[
     ("XCR.ORDER_BOOK.ORDER_ID.V2", "order_book.rs"),
     ("XCR.TOKEN.SEND_FEE_IN_TOKEN.V2", "order_book.rs"),
     ("XCR.PAYCHAN.OPEN_MSG.V2", "paychan.rs"),
+    ("XCR.PAYCHAN.RECLAIM.V1", "paychan.rs"),
     ("XCR.PAYCHAN.SUBBIT_TICK.V2", "paychan.rs"),
     ("XCR.PAYCHAN.TICK.V2", "paychan.rs"),
     (

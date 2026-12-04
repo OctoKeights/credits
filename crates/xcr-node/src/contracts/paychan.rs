@@ -170,62 +170,72 @@ pub(super) fn handle_close_pay_channel(
                 false,
             ));
         }
-        let Some(total_capacity) = ch.deposit.checked_add(ch.settled_amount) else {
-            return Ok((
-                reject(ledger, *channel_id, "PayChan capacity overflow"),
-                false,
-            ));
-        };
-        if *cumulative_amount > total_capacity {
-            return Ok((
-                reject(
-                    ledger,
-                    *channel_id,
-                    "cumulative voucher exceeds channel deposit",
-                ),
-                false,
-            ));
-        }
         let expired = now_unix >= ch.expiry_unix;
-        if cumulative_amount.is_zero() {
-            if !expired {
-                return Ok((
-                    reject(
-                        ledger,
-                        *channel_id,
-                        "0-value channel close requires expiry_unix reached",
-                    ),
-                    false,
-                ));
-            }
-        } else {
-            let v = PayChanVoucher {
-                channel_id: *channel_id,
-                cumulative_amount: *cumulative_amount,
-                signature_65: voucher_sig65.clone(),
-            };
-            if !v.verify_signature(chain, &ch.payer_pubkey) {
-                return Ok((
-                    reject(ledger, *channel_id, "invalid PayChan voucher signature"),
-                    false,
-                ));
-            }
-            if *cumulative_amount < ch.settled_amount
-                || (!expired && *cumulative_amount == ch.settled_amount)
-            {
-                return Ok((
-                    reject(
-                        ledger,
-                        *channel_id,
-                        "stale PayChan voucher does not advance settled amount",
-                    ),
-                    false,
-                ));
-            }
-        }
-        let target_settled = (*cumulative_amount).max(ch.settled_amount);
+        let proof = ChannelCloseProof::WholeBit(PayChanVoucher {
+            channel_id: *channel_id,
+            cumulative_amount: *cumulative_amount,
+            signature_65: voucher_sig65.clone(),
+        });
+        let target_settled = match proof.settle_amount_bits(
+            chain,
+            &ch.channel_id,
+            &ch.payer_pubkey,
+            ch.deposit,
+            ch.settled_amount,
+        ) {
+            Ok(bits) => bits,
+            Err(e) => return Ok((reject(ledger, *channel_id, &e.to_string()), false)),
+        };
         settle_channel(ledger, ch, target_settled, expired, *cumulative_amount)
     }
+}
+
+/// The payer takes back what a channel still holds ([`NodeRpcRequest::ReclaimPayChannel`]):
+/// only with the payer's signature, and only once the grace period after expiry has passed, so
+/// until then the payee's voucher close always wins. The payee keeps everything already
+/// settled.
+pub(super) fn handle_reclaim_pay_channel(
+    chain: &ChainDomain,
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    ctx: &HandlerCtx,
+) -> io::Result<(NodeRpcResponse, bool)> {
+    let NodeRpcRequest::ReclaimPayChannel { channel_id, sig65 } = req else {
+        unreachable!("dispatched by request type")
+    };
+    let Some(ch) = ledger.pay_channels.get(channel_id).cloned() else {
+        return Ok((reject(ledger, *channel_id, "PayChan not found"), false));
+    };
+    if ch.closed {
+        return Ok((
+            NodeRpcResponse::ContractReceipt {
+                accepted: true,
+                contract_id: *channel_id,
+                amount: ch.settled_amount,
+                new_state_root: ledger.state_merkle_root(),
+                message: "PayChan already closed".to_owned(),
+            },
+            false,
+        ));
+    }
+    if !verify_paychan_reclaim(chain, channel_id, &ch.payer_pubkey, sig65) {
+        return Ok((
+            reject(ledger, *channel_id, "only the payer can reclaim a PayChan"),
+            false,
+        ));
+    }
+    if ctx.now_unix < paychan_reclaim_opens_at(ch.expiry_unix) {
+        return Ok((
+            reject(
+                ledger,
+                *channel_id,
+                "the payee may still close this PayChan: reclaim opens after the grace period",
+            ),
+            false,
+        ));
+    }
+    let settled = ch.settled_amount;
+    settle_channel(ledger, ch, settled, true, Amount::ZERO)
 }
 
 /// Closes a channel with the payer's latest sub-bit voucher
@@ -277,7 +287,6 @@ pub(super) fn handle_close_pay_channel_sub_bit(
         &ch.payer_pubkey,
         ch.deposit,
         ch.settled_amount,
-        expired,
     ) {
         Ok(bits) => bits,
         Err(e) => return Ok((reject(ledger, *channel_id, &e.to_string()), false)),

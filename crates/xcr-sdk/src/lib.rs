@@ -284,9 +284,10 @@ pub use ownership::{
     prove_pocket_ownership, read_ownership_proof, verify_ownership,
 };
 pub use paychan::{
-    ChannelCloseError, ChannelCloseProof, PICO_PER_BIT, PayChanVoucher, SubBitPayChanVoucher,
-    paychan_open_signing_digest, paychan_subbit_tick_digest, paychan_tick_digest,
-    sign_paychan_open,
+    ChannelCloseError, ChannelCloseProof, PAYCHAN_RECLAIM_GRACE_SECS, PICO_PER_BIT, PayChanVoucher,
+    SubBitPayChanVoucher, paychan_open_signing_digest, paychan_reclaim_digest,
+    paychan_reclaim_opens_at, paychan_subbit_tick_digest, paychan_tick_digest, sign_paychan_open,
+    sign_paychan_reclaim, verify_paychan_reclaim,
 };
 pub use payment_plans::{
     CONVERTING_LIMITS_NOTE, ConvertingQuote, ask_cost, ask_fill_for_budget, bid_fill, bid_proceeds,

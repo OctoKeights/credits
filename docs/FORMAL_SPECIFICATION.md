@@ -228,19 +228,17 @@ $$\text{tick} = \text{chain\_domain\_hash}(\texttt{"XCR.PAYCHAN.TICK.V2"}, \text
 
 The domains differ and so do the lengths of the amount part (8 and 16 bytes), and `domain_hash` frames both (§2.1), so the two digests differ for every channel and every pair of amounts. A signature over a sub-bit total of 5,000,000 pico-XCR (5 bits) can therefore never be presented as a whole-bit voucher for 5,000,000 bits (5 XCR), nor the reverse. Both digests are pinned.
 
-**What the whole-bit close checks** (`handle_close_pay_channel` in `crates/xcr-node/src/contracts/paychan.rs`): the request carries a channel id, a whole-bit total and a signature. The node refuses a total above what the channel ever held (`deposit + settled_amount`); requires the channel's expiry to have passed for a total of zero (and then checks no signature); otherwise checks the signature of the payer key stored on the channel over the whole-bit digest, and that the total is above what is already settled (or equal to it once expired). It pays the payee the difference, and closes the channel and refunds the payer when the channel has expired, is used up, or pays its own payer. Anyone may send the request. This handler builds only the whole-bit digest, so a sub-bit voucher closes a channel through its own operation, described below.
-
-**The rule for either kind** is `ChannelCloseProof::{WholeBit, SubBit}` with one function, `settle_amount_bits(channel_id, payer_pubkey, deposit, already_settled, expired)`, which returns the channel's new settled total in bits:
+**The rule for either kind** is `ChannelCloseProof::{WholeBit, SubBit}` with one function, `settle_amount_bits(channel_id, payer_pubkey, deposit, already_settled)`, which returns the channel's new settled total in bits. Both closes, `ClosePayChannel` (request tag 20, whole-bit) and `ClosePayChannelSubBit` (tag 201), run it and then pay out alike (`crates/xcr-node/src/contracts/paychan.rs`):
 
 1. The voucher names this channel, or it is refused.
 2. $C = \text{deposit} + \text{already\_settled}$ is everything the channel ever held (refused if it does not fit 64 bits).
-3. A whole-bit voucher for more than $C$ is refused, as in the whole-bit close. A sub-bit voucher is worth $\min(\lfloor \text{pico} / 10^6 \rfloor, C)$ bits: the fraction of a bit is never paid and stays with the payer, and a total above $C$ pays the payee everything the channel held and no more.
-4. The signature is the stored payer key's, over the digest of the voucher's own kind.
-5. A voucher worth zero bits is refused before expiry. A voucher worth less than `already_settled` is always refused; one equal to it is refused before expiry and, after it, closes the channel without paying more.
+3. A whole-bit voucher for more than $C$ is refused. A sub-bit voucher is worth $\min(\lfloor \text{pico} / 10^6 \rfloor, C)$ bits: the fraction of a bit is never paid and stays with the payer, and a total above $C$ pays the payee everything the channel held and no more.
+4. The signature is the stored payer key's, over the digest of the voucher's own kind. There is no close without a signed voucher.
+5. A voucher worth zero bits, or worth no more than `already_settled`, is refused, before expiry and after it. A close always pays the payee more than before.
 
-**In the node.** A node runs this rule for sub-bit vouchers: the contract operation `ClosePayChannelSubBit` (request tag 201) calls `settle_amount_bits` and then pays out exactly as the whole-bit close does. The whole-bit close (`ClosePayChannel`) keeps its own checks.
+The node pays the payee the result minus `already_settled`, and closes the channel and refunds the payer when the channel has expired, is used up, or pays its own payer. Anyone may send a close.
 
-The handler pays the payee the result minus `already_settled`, and decides closing and refund as the whole-bit close does. For whole-bit vouchers the rule gives the whole-bit handler's answers in every case (tested against the handler's conditions), with one exception that only makes it stricter: a signed voucher for zero on a channel that has already paid is stale. A close with no voucher at all, after expiry, stays the handler's own case.
+**Reclaim.** Because no close may pay the payee nothing, nobody can end a channel at its expiry with a zero or stale voucher and cut off the payee's newer one. The payer gets back what a channel still holds only through `ReclaimPayChannel` (request tag 72): the stored payer key's signature over $\text{chain\_domain\_hash}(\texttt{"XCR.PAYCHAN.RECLAIM.V1"}, \text{chain}, [\text{channel}])$, accepted only at a seal time $t \ge \text{expiry} + 259{,}200$ (`PAYCHAN_RECLAIM_GRACE_SECS`, three days). Until then the payee's voucher close wins; after it, whichever comes first. The reclaim pays the payee nothing more and closes the channel.
 
 Both kinds state the same running total. A payer who signs both must count them as one total, and a payee may close with whichever voucher is worth more.
 
@@ -412,3 +410,4 @@ A drop link `xcrdrop1_` carries $(\text{id}, \sigma)$ with a 32-byte secret $\si
 $$\text{id} = \text{chain\_domain\_hash}(\texttt{"XCR.DROP.CREATE.V3"}, \text{chain}, [\text{creator}, \text{LE}_{64}(\text{each}), \text{LE}_{16}(n), r, \text{LE}_{64}(\text{expiry}), \text{LE}_{64}(\text{fee})])$$
 
 signed by the creator; $\text{expiry}$ must be later than the seal's time. `ClaimDrop` (tag 62) pays one share to $c$ only if, with $m = \text{chain\_domain\_hash}(\texttt{"XCR.DROP.CLAIM.V2"}, \text{chain}, [\text{id}, c])$, a key $K$ with $\text{addr}(K) = r$ and $c$'s own key both sign $m$, the seal's time is before $\text{expiry}$, a share is left and $c$ has not claimed this drop. The secret never reaches the network, and a claim copied in transit and given another claimant fails both signatures. `ReclaimDrop` (tag 71) returns $\text{each} \cdot \text{remaining}$ to the creator, once, only at or after $\text{expiry}$ and only with the creator's signature over $\text{chain\_domain\_hash}(\texttt{"XCR.DROP.RECLAIM.V1"}, \text{chain}, [\text{id}, \text{creator}])$.
+

@@ -585,6 +585,10 @@ fn vectors_for(chain: ChainDomain) -> Vec<(&'static str, Hash32)> {
             xcr_sdk::paychan::paychan_subbit_tick_digest(&chain, &h32(1), 100000000000000000002),
         ),
         (
+            "paychan::paychan_reclaim_digest",
+            xcr_sdk::paychan::paychan_reclaim_digest(&chain, &h32(1)),
+        ),
+        (
             "polls_and_deposit_filter::poll_create_digest",
             xcr_sdk::polls_and_deposit_filter::poll_create_digest(
                 &chain,

@@ -52,9 +52,9 @@ jobs:
         include:
           # As an independent builder runs it: contrib/repro/build.sh, as the runner's user.
           - builder: a
-          # Everything that must not matter, changed: the source mounted elsewhere, a different
-          # checkout folder, output, cargo home and target folders, root instead of a normal
-          # user, and two compile jobs instead of all cores.
+          # Everything that must not matter, changed: the source and the results mounted
+          # elsewhere, root instead of a normal user, other time zone and locale settings, and
+          # two compile jobs instead of all cores.
           - builder: b
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -74,7 +74,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/repro"
           docker run --rm \
             -e XCR_SRC=/srv/checkout/xcr-core -e XCR_OUT=/var/tmp/results \
-            -e XCR_BUILD_DIR=/tmp/a/much/longer/path/to/the/source -e XCR_JOBS=2 \
+            -e XCR_JOBS=2 -e TZ=Pacific/Auckland -e LANG=de_DE.UTF-8 -e LC_ALL=de_DE.UTF-8 \
             -v "$PWD:/srv/checkout/xcr-core:ro" -v "$RUNNER_TEMP/repro:/var/tmp/results" \
             "$image" sh /srv/checkout/xcr-core/contrib/repro/build-inside.sh
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/repro"

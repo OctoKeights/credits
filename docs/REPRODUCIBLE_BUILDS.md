@@ -70,7 +70,12 @@ comes from Debian like everything else here.
 
 - It builds a fresh checkout of one commit, so nothing in your working tree (uncommitted changes,
   Git's line-ending conversion, ignored files) reaches the build.
-- It remaps every path (`--remap-path-prefix`) to `/xcr`, `/cargo` and `/target`.
+- The source, Cargo's home, the target folder and the temporary folder are at fixed paths inside
+  the container, wherever you keep the repository and the results, and the compiler remaps them
+  (`--remap-path-prefix`) to `/xcr`, `/cargo` and `/target`. The paths matter beyond what the
+  compiler writes: the MinGW linker orders the Windows import tables by each input file's path,
+  and Rust puts some import libraries in a randomly named temporary folder, so a target folder
+  that sorts before `/tmp` on one machine and after it on another gives different bytes.
 - `SOURCE_DATE_EPOCH` is the commit's time, and the Windows linker writes no timestamp
   (`--no-insert-timestamp`).
 - Cargo builds with `--locked`, no incremental state, and always the same three binaries
@@ -149,9 +154,9 @@ in `SHA256SUMS`. Best of all, build it yourself (§3).
 ## 6. How releases depend on it
 
 1. **Every change.** `.github/workflows/reproducible.yml` builds every release binary twice, on
-   two separate runners, once as a builder would (`build.sh`) and once with the source mounted
-   elsewhere, a different checkout path, root instead of a normal user and two compile jobs
-   instead of all cores. Any byte that differs fails it. It runs when the build inputs change and
+   two separate runners, once as a builder would (`build.sh`) and once with the source and the
+   results mounted elsewhere, root instead of a normal user, other time zone and locale settings,
+   and two compile jobs instead of all cores. Any byte that differs fails it. It runs when the build inputs change and
    every night, because any code change can break reproducibility (a build script that reads the
    clock, for example). It also starts each binary on Windows, Ubuntu 22.04 and Linux ARM64.
 2. **The release tag.** `.github/workflows/release.yml` tests the tag, builds every binary in the

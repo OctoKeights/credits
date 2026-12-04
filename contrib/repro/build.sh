@@ -39,7 +39,8 @@
 #   git clone https://github.com/xcr-org/xcr-core && cd xcr-core
 #   git checkout v0.5.6                       # the release tag to check
 #   contrib/repro/build.sh v0.5.6             # results in ./repro-v0.5.6/dist
-#   contrib/repro/attest.sh repro-v0.5.6/dist/SHA256SUMS --key ~/.ssh/id_ed25519 --name <you>
+#   contrib/repro/attest.sh repro-v0.5.6/dist/SHA256SUMS --tag v0.5.6 \
+#       --key ~/.ssh/id_ed25519 --name <you>
 #
 # Options:
 #   [<tag or commit>]     what to build (default HEAD). The build environment and scripts come
@@ -60,7 +61,7 @@ while [ $# -gt 0 ]; do
         --out) OUT="$2"; shift 2 ;;
         --targets) XCR_TARGETS="$2"; export XCR_TARGETS; shift 2 ;;
         --jobs) XCR_JOBS="$2"; export XCR_JOBS; shift 2 ;;
-        -h|--help) sed -n '36,52p' "$0"; exit 0 ;;
+        -h|--help) sed -n '36,54p' "$0"; exit 0 ;;
         -*) echo "error: unknown option $1" >&2; exit 2 ;;
         *) REF="$1"; shift ;;
     esac
@@ -95,7 +96,6 @@ echo "==> Preparing the build environment ($IMAGE)"
 echo "==> Building $REF"
 "$ENGINE" run --rm --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -e XCR_REF="$REF" -e XCR_TARGETS="${XCR_TARGETS:-}" -e XCR_JOBS="${XCR_JOBS:-}" \
-    -e XCR_BUILD_DIR="${XCR_BUILD_DIR:-}" \
     -v "$ROOT:/xcr:ro" -v "$OUT:/out" \
     "$IMAGE" sh /xcr/contrib/repro/build-inside.sh
 

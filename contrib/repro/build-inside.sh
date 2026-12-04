@@ -42,15 +42,18 @@
 #   XCR_OUT        where results go (default /out); the binaries land in $XCR_OUT/dist
 #   XCR_REF        the tag or commit to build (default: HEAD of $XCR_SRC)
 #   XCR_TARGETS    which of linux-x86_64 linux-aarch64 windows-x86_64 (default: all three)
-#   XCR_BUILD_DIR  where the source is checked out inside the container (default /build/xcr);
-#                  .github/workflows/reproducible.yml changes it to show paths don't matter
 #   XCR_JOBS       cargo's --jobs (default: all cores); the result must not depend on it
 #
 # What makes the output reproducible:
 #   - the source is a fresh checkout of one commit, so nothing in the builder's working tree
 #     (uncommitted changes, line-ending conversion, ignored files) reaches the build;
 #   - the toolchain and every system file come from the pinned image;
-#   - paths are remapped to /xcr, /cargo and /target, so where things live leaves no trace;
+#   - the source, cargo's home, the target folder and the temporary folder are at fixed paths
+#     inside the container (/build/...), whatever the builder mounts where, and the compiler
+#     remaps them to /xcr, /cargo and /target. Fixed paths matter beyond what the compiler writes:
+#     the MinGW linker orders the Windows import tables by the path of each input file, and
+#     rustc's import libraries live in a randomly named temporary folder, so a target folder
+#     that sorts before /tmp on one machine and after it on another reorders them;
 #   - SOURCE_DATE_EPOCH is the commit's time, and the Windows linker writes no timestamp;
 #   - cargo builds with --locked, no incremental state, and one fixed set of packages, so
 #     feature unification is the same every time;
@@ -63,7 +66,8 @@ set -eu
 
 SRC="${XCR_SRC:-/xcr}"
 OUT="${XCR_OUT:-/out}"
-BUILD="${XCR_BUILD_DIR:-/build/xcr}"
+# Fixed paths inside the container; see above.
+BUILD=/build/xcr
 TARGETS="${XCR_TARGETS:-linux-x86_64 linux-aarch64 windows-x86_64}"
 # The newest glibc symbol version a Linux binary may need: Ubuntu 22.04's 2.35, so the binaries
 # run on the systems the install scripts support.
@@ -95,9 +99,8 @@ export SOURCE_DATE_EPOCH
 export XCR_GIT_SHA="$commit"
 say "Building $commit (commit time $SOURCE_DATE_EPOCH) with $(rustc --version)"
 
-export CARGO_HOME="$OUT/.cache/cargo"
-export CARGO_TARGET_DIR="$OUT/.cache/target"
-mkdir -p "$CARGO_HOME" "$CARGO_TARGET_DIR"
+export CARGO_HOME=/build/cargo CARGO_TARGET_DIR=/build/target TMPDIR=/build/tmp
+mkdir -p "$CARGO_HOME" "$CARGO_TARGET_DIR" "$TMPDIR"
 remap="--remap-path-prefix=$BUILD=/xcr --remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=$CARGO_TARGET_DIR=/target"
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="$remap"
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc

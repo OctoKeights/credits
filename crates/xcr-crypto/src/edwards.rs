@@ -1078,6 +1078,23 @@ impl EdwardsPoint {
             t,
         })
     }
+
+    /// Strict decode for zero-knowledge and commitment protocols (XCR-20): accepts only the
+    /// canonical encoding of a point in the prime-order subgroup (`[l]P == O`).
+    ///
+    /// Refuses, in addition to everything [`Self::from_bytes`] refuses (`y >= p`, `x == 0` with
+    /// the sign bit set, `y` off the curve):
+    /// - every non-zero 8-torsion point (orders 2, 4, 8), and
+    /// - every mixed point `P + T` with a non-zero torsion component `T`.
+    ///
+    /// Because a canonical encoding is unique and the prime-order subgroup has no torsion, two
+    /// accepted 32-byte strings that differ always decode to different group elements, so a
+    /// commitment or proof point cannot be re-encoded (malleated) into a fresh byte string that
+    /// still verifies. The identity is accepted: it is the subgroup's neutral element and has
+    /// exactly one canonical encoding.
+    pub fn from_bytes_torsion_free(bytes: &[u8; 32]) -> Option<Self> {
+        Self::from_bytes(bytes).filter(Self::is_torsion_free)
+    }
 }
 
 impl Add for EdwardsPoint {
@@ -1666,6 +1683,34 @@ mod tests {
             assert!(!mixed.is_torsion_free());
             assert!(!mixed.is_prime_order());
         }
+
+        // XCR-20 strict decode: canonical prime-order-subgroup points round-trip; every torsion
+        // point, every mixed `P + T` and every non-canonical encoding is refused.
+        for good in [id, b, h, b + h] {
+            assert_eq!(
+                EdwardsPoint::from_bytes_torsion_free(&good.to_bytes()),
+                Some(good)
+            );
+        }
+        for torsion in [t2, t4, t8] {
+            assert!(EdwardsPoint::from_bytes_torsion_free(&torsion.to_bytes()).is_none());
+            assert!(EdwardsPoint::from_bytes_torsion_free(&(b + torsion).to_bytes()).is_none());
+            assert!(EdwardsPoint::from_bytes_torsion_free(&(h + torsion).to_bytes()).is_none());
+        }
+        // `y = p + 1` is a non-canonical encoding of the identity (`y = 1`):
+        let mut non_canon_id = [0xffu8; 32];
+        non_canon_id[0] = 0xee;
+        non_canon_id[31] = 0x7f;
+        assert!(EdwardsPoint::from_bytes(&non_canon_id).is_none());
+        assert!(EdwardsPoint::from_bytes_torsion_free(&non_canon_id).is_none());
+        // Identity with the sign bit set (`x = 0`, sign 1) is non-canonical:
+        let mut neg_zero_id = id.to_bytes();
+        neg_zero_id[31] |= 0x80;
+        assert!(EdwardsPoint::from_bytes_torsion_free(&neg_zero_id).is_none());
+        // Flipping the sign bit of a valid point gives `-P` (still canonical, still accepted):
+        let mut neg_b = b.to_bytes();
+        neg_b[31] ^= 0x80;
+        assert_eq!(EdwardsPoint::from_bytes_torsion_free(&neg_b), Some(-b));
 
         // Branchless Scalar::neg invariants and mul_ct_msm equivalence:
         assert_eq!(-Scalar::ZERO, Scalar::ZERO);

@@ -447,14 +447,18 @@ pub fn commit_liabilities(
 }
 
 /// Root of the Merkle sum tree over `leaves`: the hash the pockets sign, and the commitment to
-/// the total owed. `None` if a commitment isn't a valid point.
+/// the total owed. `None` if a commitment isn't the canonical encoding of a prime-order-subgroup
+/// point (XCR-20: a torsion pair `C1 + T`, `C2 - T` would otherwise cancel in the sum).
 pub fn liabilities_root(leaves: &[LiabilityLeaf]) -> Option<(Hash32, EdwardsPoint)> {
     if leaves.is_empty() {
         return None;
     }
     let mut level: Vec<(Hash32, EdwardsPoint)> = Vec::with_capacity(leaves.len());
     for l in leaves {
-        level.push((l.hash(), EdwardsPoint::from_bytes(&l.commitment)?));
+        level.push((
+            l.hash(),
+            EdwardsPoint::from_bytes_torsion_free(&l.commitment)?,
+        ));
     }
     while level.len() > 1 {
         let mut next = Vec::with_capacity(level.len().div_ceil(2));
@@ -1074,6 +1078,25 @@ mod tests {
             check_entry(&r, &other.entries[0], "alice@example", xcr(40)),
             Err(ReservesError::EntryForAnotherReport)
         );
+    }
+
+    /// XCR-20: a torsion pair `C1 + T`, `C2 + T` (`2T == O`) keeps the liability sum but
+    /// changes two leaf encodings; the root refuses to build and the report fails to verify.
+    #[test]
+    fn torsion_pair_in_liability_leaves_is_refused() {
+        let (r, _set) = report(0, xcr(50), xcr(20));
+        assert!(r.leaves.len() >= 2);
+        let mut t2_bytes = [0xffu8; 32];
+        t2_bytes[0] = 0xec;
+        t2_bytes[31] = 0x7f;
+        let t2 = EdwardsPoint::from_bytes(&t2_bytes).unwrap();
+        let mut forged = r.clone();
+        for leaf in forged.leaves.iter_mut().take(2) {
+            leaf.commitment = (EdwardsPoint::from_bytes(&leaf.commitment).unwrap() + t2).to_bytes();
+        }
+        assert!(liabilities_root(&r.leaves).is_some());
+        assert!(liabilities_root(&forged.leaves).is_none());
+        assert!(verify_reserves(&crate::TEST_CHAIN, &forged, &mut chain(&r)).is_err());
     }
 
     #[test]

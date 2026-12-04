@@ -331,15 +331,12 @@ impl InnerProductProof {
             let mut r_pts = [EdwardsPoint::identity(); MAX_BP_ROUNDS];
 
             for round in 0..rounds {
-                let Some(l_pt) = EdwardsPoint::from_bytes(&self.l_vec[round]) else {
+                let Some(l_pt) = EdwardsPoint::from_bytes_torsion_free(&self.l_vec[round]) else {
                     return false;
                 };
-                let Some(r_pt) = EdwardsPoint::from_bytes(&self.r_vec[round]) else {
+                let Some(r_pt) = EdwardsPoint::from_bytes_torsion_free(&self.r_vec[round]) else {
                     return false;
                 };
-                if !l_pt.is_torsion_free() || !r_pt.is_torsion_free() {
-                    return false;
-                }
                 let mut u_chal = Scalar::hash_from_parts(
                     "XCR.BP.IPA_ROUND.V1",
                     &[&transcript_seed, &self.l_vec[round], &self.r_vec[round]],
@@ -386,15 +383,12 @@ impl InnerProductProof {
         let mut l_pts = Vec::with_capacity(rounds);
         let mut r_pts = Vec::with_capacity(rounds);
         for round in 0..rounds {
-            let Some(l_pt) = EdwardsPoint::from_bytes(&self.l_vec[round]) else {
+            let Some(l_pt) = EdwardsPoint::from_bytes_torsion_free(&self.l_vec[round]) else {
                 return false;
             };
-            let Some(r_pt) = EdwardsPoint::from_bytes(&self.r_vec[round]) else {
+            let Some(r_pt) = EdwardsPoint::from_bytes_torsion_free(&self.r_vec[round]) else {
                 return false;
             };
-            if !l_pt.is_torsion_free() || !r_pt.is_torsion_free() {
-                return false;
-            }
             let mut u_chal = Scalar::hash_from_parts(
                 "XCR.BP.IPA_ROUND.V1",
                 &[&transcript_seed, &self.l_vec[round], &self.r_vec[round]],
@@ -753,24 +747,19 @@ impl BulletproofRange64 {
         if self.ipa.l_vec.len() != rounds || self.ipa.r_vec.len() != rounds {
             return false;
         }
-        let Some(a_pt) = EdwardsPoint::from_bytes(&self.a_commit) else {
+        let Some(a_pt) = EdwardsPoint::from_bytes_torsion_free(&self.a_commit) else {
             return false;
         };
-        let Some(s_pt) = EdwardsPoint::from_bytes(&self.s_commit) else {
+        let Some(s_pt) = EdwardsPoint::from_bytes_torsion_free(&self.s_commit) else {
             return false;
         };
-        let Some(t1_pt) = EdwardsPoint::from_bytes(&self.t1_commit) else {
+        let Some(t1_pt) = EdwardsPoint::from_bytes_torsion_free(&self.t1_commit) else {
             return false;
         };
-        let Some(t2_pt) = EdwardsPoint::from_bytes(&self.t2_commit) else {
+        let Some(t2_pt) = EdwardsPoint::from_bytes_torsion_free(&self.t2_commit) else {
             return false;
         };
-        if !v_commit.0.is_torsion_free()
-            || !a_pt.is_torsion_free()
-            || !s_pt.is_torsion_free()
-            || !t1_pt.is_torsion_free()
-            || !t2_pt.is_torsion_free()
-        {
+        if !v_commit.0.is_torsion_free() {
             return false;
         }
 
@@ -857,15 +846,12 @@ impl BulletproofRange64 {
         let mut r_pts = [EdwardsPoint::identity(); MAX_BP_ROUNDS];
 
         for round in 0..rounds {
-            let Some(l_pt) = EdwardsPoint::from_bytes(&self.ipa.l_vec[round]) else {
+            let Some(l_pt) = EdwardsPoint::from_bytes_torsion_free(&self.ipa.l_vec[round]) else {
                 return false;
             };
-            let Some(r_pt) = EdwardsPoint::from_bytes(&self.ipa.r_vec[round]) else {
+            let Some(r_pt) = EdwardsPoint::from_bytes_torsion_free(&self.ipa.r_vec[round]) else {
                 return false;
             };
-            if !l_pt.is_torsion_free() || !r_pt.is_torsion_free() {
-                return false;
-            }
             let mut u_chal = Scalar::hash_from_parts(
                 "XCR.BP.IPA_ROUND.V1",
                 &[
@@ -1006,24 +992,19 @@ impl BulletproofRange64 {
         let mut u_scalar = Scalar::ZERO;
 
         for (idx, &(v_commit, proof)) in items.iter().enumerate() {
-            let Some(a_pt) = EdwardsPoint::from_bytes(&proof.a_commit) else {
+            let Some(a_pt) = EdwardsPoint::from_bytes_torsion_free(&proof.a_commit) else {
                 return false;
             };
-            let Some(s_pt) = EdwardsPoint::from_bytes(&proof.s_commit) else {
+            let Some(s_pt) = EdwardsPoint::from_bytes_torsion_free(&proof.s_commit) else {
                 return false;
             };
-            let Some(t1_pt) = EdwardsPoint::from_bytes(&proof.t1_commit) else {
+            let Some(t1_pt) = EdwardsPoint::from_bytes_torsion_free(&proof.t1_commit) else {
                 return false;
             };
-            let Some(t2_pt) = EdwardsPoint::from_bytes(&proof.t2_commit) else {
+            let Some(t2_pt) = EdwardsPoint::from_bytes_torsion_free(&proof.t2_commit) else {
                 return false;
             };
-            if !v_commit.0.is_torsion_free()
-                || !a_pt.is_torsion_free()
-                || !s_pt.is_torsion_free()
-                || !t1_pt.is_torsion_free()
-                || !t2_pt.is_torsion_free()
-            {
+            if !v_commit.0.is_torsion_free() {
                 return false;
             }
 
@@ -1123,15 +1104,14 @@ impl BulletproofRange64 {
             let mut r_pts = [EdwardsPoint::identity(); MAX_BP_ROUNDS];
 
             for round in 0..rounds {
-                let Some(l_pt) = EdwardsPoint::from_bytes(&proof.ipa.l_vec[round]) else {
+                let Some(l_pt) = EdwardsPoint::from_bytes_torsion_free(&proof.ipa.l_vec[round])
+                else {
                     return false;
                 };
-                let Some(r_pt) = EdwardsPoint::from_bytes(&proof.ipa.r_vec[round]) else {
+                let Some(r_pt) = EdwardsPoint::from_bytes_torsion_free(&proof.ipa.r_vec[round])
+                else {
                     return false;
                 };
-                if !l_pt.is_torsion_free() || !r_pt.is_torsion_free() {
-                    return false;
-                }
                 let mut u_chal = Scalar::hash_from_parts(
                     "XCR.BP.IPA_ROUND.V1",
                     &[

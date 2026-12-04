@@ -60,9 +60,19 @@ impl PedersenCommitment {
         self.0.to_bytes()
     }
 
+    /// Decodes a commitment, accepting only the canonical encoding of a point in the
+    /// prime-order subgroup (XCR-20). A torsion component `T` would let `C + T` hash to a
+    /// different leaf/output digest while cancelling under homomorphic sums.
     #[inline]
     pub fn from_bytes(bytes: &[u8; 32]) -> Option<Self> {
-        EdwardsPoint::from_bytes(bytes).map(Self)
+        EdwardsPoint::from_bytes_torsion_free(bytes).map(Self)
+    }
+
+    /// `true` iff the in-memory point lies in the prime-order subgroup. Verifiers call it on
+    /// commitments they did not decode themselves (the field is public).
+    #[inline]
+    pub fn is_torsion_free(&self) -> bool {
+        self.0.is_torsion_free()
     }
 }
 
@@ -222,6 +232,10 @@ impl RangeProof64 {
             return false;
         }
 
+        if !commitment.is_torsion_free() {
+            return false;
+        }
+
         let b_gen = EdwardsPoint::basepoint_b();
         let h_tbl = EdwardsPoint::pedersen_h_table();
         let total_bytes = commitment.to_bytes();
@@ -229,7 +243,7 @@ impl RangeProof64 {
         let mut ci_pts = [EdwardsPoint::identity(); 64];
         let mut r0_pts = [EdwardsPoint::identity(); 64];
         for (i, bp) in self.bits.iter().enumerate() {
-            let Some(ci_pt) = EdwardsPoint::from_bytes(&bp.bit_commitment) else {
+            let Some(ci_pt) = EdwardsPoint::from_bytes_torsion_free(&bp.bit_commitment) else {
                 return false;
             };
             ci_pts[i] = ci_pt;
@@ -369,6 +383,11 @@ impl ConfidentialTransferProof {
         if self.inputs.is_empty() || self.outputs.is_empty() {
             return false;
         }
+        // Inputs are not range-proved here; refuse any carrying a torsion component (XCR-20).
+        // Outputs are checked inside `RangeProof64::verify`.
+        if !self.inputs.iter().all(PedersenCommitment::is_torsion_free) {
+            return false;
+        }
         for (commit, range_proof) in &self.outputs {
             if !range_proof.verify(commit) {
                 return false;
@@ -387,7 +406,7 @@ impl ConfidentialTransferProof {
         let fee_pt = EdwardsPoint::mul_basepoint_ct(&Scalar::from_u64(self.public_fee.bits()));
         let excess_pt = sum_in - sum_out - fee_pt;
 
-        let Some(r_pt) = EdwardsPoint::from_bytes(&self.excess_nonce_point) else {
+        let Some(r_pt) = EdwardsPoint::from_bytes_torsion_free(&self.excess_nonce_point) else {
             return false;
         };
         let e = Scalar::hash_from_parts(
@@ -534,5 +553,70 @@ mod tests {
         // Tamper public fee by 1 bit (`0.000001 XCR`): homomorphic excess equation MUST fail!
         proof.public_fee = Amount::from_bits(fee.bits() - 1);
         assert!(!proof.verify());
+    }
+
+    /// XCR-20: commitments, AOS bit commitments and the excess nonce refuse small-order,
+    /// mixed and non-canonical encodings.
+    #[test]
+    fn torsion_and_non_canonical_points_refused_at_every_decode_site() {
+        use crate::torsion_vectors::{ORDER2, malleated, torsion_points};
+
+        let blind = Scalar::hash_from_parts("TEST.XCR20", &[b"blind"]);
+        let amt = Amount::from_bits(173);
+        let (c, p) = RangeProof64::prove(amt, blind, 8, &[0x20; 32]).unwrap();
+        assert!(p.verify(&c));
+
+        // PedersenCommitment::from_bytes:
+        assert_eq!(PedersenCommitment::from_bytes(&c.to_bytes()), Some(c));
+        for bad in malleated(&c.to_bytes()) {
+            assert!(PedersenCommitment::from_bytes(&bad).is_none());
+        }
+        // A commitment built in memory with a torsion component is refused by the verifier:
+        for t in torsion_points() {
+            assert!(!p.verify(&PedersenCommitment(c.0 + t)));
+        }
+
+        // AOS bit commitments (bit 0 and bit 1; `2 * T2 == O` so bit 1 + T2 keeps the
+        // homomorphic reconstruction `sum 2^i C_i == C` intact):
+        for i in [0usize, 1] {
+            for bad in malleated(&p.bits[i].bit_commitment) {
+                let mut forged = p.clone();
+                forged.bits[i].bit_commitment = bad;
+                assert!(!forged.verify(&c));
+            }
+        }
+
+        // Confidential transfer with two inputs: adding the order-2 point to BOTH inputs leaves
+        // `sum(C_in)` unchanged, so a cofactor-blind verifier would accept a second, distinct
+        // byte encoding of the same transfer.
+        let b1 = Scalar::hash_from_parts("TEST.XCR20", &[b"in1"]);
+        let b2 = Scalar::hash_from_parts("TEST.XCR20", &[b"in2"]);
+        let ct = ConfidentialTransferProof::create(
+            &[(Amount::from_bits(100), b1), (Amount::from_bits(60), b2)],
+            &[(Amount::from_bits(150), 8)],
+            Amount::from_bits(10),
+            &[0x21; 32],
+        )
+        .unwrap();
+        assert!(ct.verify());
+        let t2 = EdwardsPoint::from_bytes(&ORDER2).unwrap();
+        let mut forged = ct.clone();
+        forged.inputs[0] = PedersenCommitment(ct.inputs[0].0 + t2);
+        forged.inputs[1] = PedersenCommitment(ct.inputs[1].0 + t2);
+        assert_eq!(
+            forged.inputs[0].0 + forged.inputs[1].0,
+            ct.inputs[0].0 + ct.inputs[1].0
+        );
+        assert_ne!(forged.inputs[0].to_bytes(), ct.inputs[0].to_bytes());
+        assert!(!forged.verify());
+        // The same forgery cannot be decoded from bytes either:
+        assert!(PedersenCommitment::from_bytes(&forged.inputs[0].to_bytes()).is_none());
+
+        // Excess nonce:
+        for bad in malleated(&ct.excess_nonce_point) {
+            let mut forged = ct.clone();
+            forged.excess_nonce_point = bad;
+            assert!(!forged.verify());
+        }
     }
 }

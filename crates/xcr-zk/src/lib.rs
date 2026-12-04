@@ -47,6 +47,9 @@ pub mod bulletproof;
 pub mod light_client;
 pub mod range_proof;
 
+#[cfg(test)]
+pub(crate) mod torsion_vectors;
+
 pub use bulletproof::{BulletproofRange64, InnerProductProof};
 pub use light_client::{
     AuthenticatedStateTree, EpochStateHeader, StateInclusionProof, StateLeaf, SuccinctEpochProof,

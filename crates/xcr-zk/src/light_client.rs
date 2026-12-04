@@ -434,9 +434,9 @@ impl SuccinctEpochProof {
 
         // Verify Curve25519 homomorphic supply conservation proof:
         let (Some(prev_pt), Some(new_pt), Some(r_pt)) = (
-            EdwardsPoint::from_bytes(&self.prev_supply_commit),
-            EdwardsPoint::from_bytes(&self.new_supply_commit),
-            EdwardsPoint::from_bytes(&self.schnorr_nonce_pt),
+            EdwardsPoint::from_bytes_torsion_free(&self.prev_supply_commit),
+            EdwardsPoint::from_bytes_torsion_free(&self.new_supply_commit),
+            EdwardsPoint::from_bytes_torsion_free(&self.schnorr_nonce_pt),
         ) else {
             return false;
         };
@@ -755,5 +755,66 @@ mod tests {
         )
         .expect("mixed Ed25519 + HybridSchnorr25519MlDsa65 epoch proof");
         assert!(mixed_proof.verify_transition(&prev_seal, prev_supply, &hdr, &mixed_dir, 300));
+    }
+
+    /// XCR-20: the supply commitments and the Schnorr nonce refuse small-order, mixed and
+    /// non-canonical encodings. Adding the order-2 point to BOTH supply commitments leaves the
+    /// excess `new - prev - net` (and so the challenge) unchanged, and the quorum signs only the
+    /// chain seal, so a cofactor-blind verifier accepted a second encoding of the same proof.
+    #[test]
+    fn supply_proof_refuses_torsion_and_non_canonical_points() {
+        use crate::torsion_vectors::{ORDER2, malleated};
+
+        let v1 = Keypair::from_seed(SignatureScheme::Ed25519, [0x51; 32]);
+        let dir = vec![(v1.address(), v1.public_key(), 100u64)];
+        let mut signers = vec![(v1.address(), v1)];
+        let hdr = EpochStateHeader {
+            epoch: EpochId(1),
+            prev_header_hash: Hash32::ZERO,
+            prev_state_root: Hash32::ZERO,
+            new_state_root: Hash32::from_bytes([0x11; 32]),
+            shard_roots_merkle: Hash32::from_bytes([0x22; 32]),
+            circulating_supply: Amount::from_bits(1_000),
+            total_burned: Amount::ZERO,
+            verified_tx_count: 1,
+            next_committee_root: Hash32::from_bytes([0x33; 32]),
+        };
+        let seal = domain_hash("XCR.LIGHT.GENESIS_SEAL.V1", &[]);
+        let proof = SuccinctEpochProof::prove_epoch_transition(
+            &seal,
+            Amount::ZERO,
+            Scalar::hash_from_parts("TEST.XCR20", &[b"b0"]),
+            Amount::from_bits(1_000),
+            Amount::ZERO,
+            Scalar::hash_from_parts("TEST.XCR20", &[b"b1"]),
+            &hdr,
+            &mut signers,
+        )
+        .unwrap();
+        assert!(proof.verify_transition(&seal, Amount::ZERO, &hdr, &dir, 100));
+
+        let t2 = EdwardsPoint::from_bytes(&ORDER2).unwrap();
+        let shift = |b: &[u8; 32]| (EdwardsPoint::from_bytes(b).unwrap() + t2).to_bytes();
+        let mut pair = proof.clone();
+        pair.prev_supply_commit = shift(&proof.prev_supply_commit);
+        pair.new_supply_commit = shift(&proof.new_supply_commit);
+        assert_ne!(pair.to_bytes(), proof.to_bytes());
+        assert!(!pair.verify_transition(&seal, Amount::ZERO, &hdr, &dir, 100));
+
+        for bad in malleated(&proof.prev_supply_commit) {
+            let mut forged = proof.clone();
+            forged.prev_supply_commit = bad;
+            assert!(!forged.verify_transition(&seal, Amount::ZERO, &hdr, &dir, 100));
+        }
+        for bad in malleated(&proof.new_supply_commit) {
+            let mut forged = proof.clone();
+            forged.new_supply_commit = bad;
+            assert!(!forged.verify_transition(&seal, Amount::ZERO, &hdr, &dir, 100));
+        }
+        for bad in malleated(&proof.schnorr_nonce_pt) {
+            let mut forged = proof.clone();
+            forged.schnorr_nonce_pt = bad;
+            assert!(!forged.verify_transition(&seal, Amount::ZERO, &hdr, &dir, 100));
+        }
     }
 }

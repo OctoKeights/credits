@@ -417,6 +417,9 @@ impl Codec<SealReserves> for Reserves {
                 .into_iter()
                 .map(|address| (address, Amt.sample(s)))
                 .collect(),
+            // The list's reference is covered by its own tests (`p2p::tests`); sampling it here
+            // would shift every pinned vector after it.
+            pool: None,
         }
     }
 }

@@ -301,6 +301,7 @@ const KINDS: &[(&str, Build, &[&str])] = &[
     ("SetKeyRecord", key_record, &["tx_id", "escape_root"]),
     ("RecordSealCompute", seal_compute, &[]),
     ("RestoreReleaseHandover", restore_release_handover, &[]),
+    ("SetPqPoolFastState", pool_fast_state, &[]),
 ];
 
 /// Every sample: each kind at each size, each optional part alone, and the extra cases.

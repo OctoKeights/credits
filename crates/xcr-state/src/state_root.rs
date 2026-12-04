@@ -218,6 +218,9 @@ impl LedgerState {
         if !self.pq_pool_frontier.is_empty() {
             tree.insert(pq_frontier_leaf_hash(&self.pq_pool_frontier));
         }
+        if !self.pq_pool_fast.is_empty() {
+            tree.insert(self.pq_pool_fast.leaf_hash());
+        }
         if !self.pq_pool_balance.is_zero() {
             tree.insert(pq_bal_leaf_hash(self.pq_pool_balance));
         }

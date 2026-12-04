@@ -145,6 +145,11 @@ pub enum NodeRpcRequest {
     CheckPqNullifiers {
         nullifiers: Vec<[u8; 32]>,
     },
+    /// Asks where a pool spend stands (`docs/CONSENSUS_PONC.md` §4.3.1). Answered with
+    /// [`NodeRpcResponse::PoolSpendStatus`].
+    GetPoolSpendStatus {
+        tx_id: Hash32,
+    },
     InspectQuery {
         query: String,
     },
@@ -1072,6 +1077,16 @@ pub enum NodeRpcResponse {
     /// For each queried nullifier, whether it is spent.
     PqNullifierStatus {
         spent: Vec<bool>,
+    },
+    /// Where a pool spend stands: `state` is one of the `POOL_SPEND_*` values. For a final or
+    /// settled spend, `epoch` is the epoch its certificate (or the seal that applied it) belongs
+    /// to and `notes` are its encrypted outputs, which the recipient decrypts with its incoming
+    /// viewing key.
+    PoolSpendStatus {
+        tx_id: Hash32,
+        state: u8,
+        epoch: u64,
+        notes: Vec<Vec<u8>>,
     },
     InspectResult {
         kind: u8,

@@ -129,6 +129,13 @@ pub(super) fn restore_release_handover(m: &mut Maker) -> WalRecord {
     }
 }
 
+pub(super) fn pool_fast_state(m: &mut Maker) -> WalRecord {
+    WalRecord::SetPqPoolFastState {
+        anchors: vec![m.hash(), m.hash()],
+        frozen: vec![(m.hash(), EpochId(m.u64()), m.hash())],
+    }
+}
+
 pub(super) fn epoch_settlement(m: &mut Maker) -> WalRecord {
     WalRecord::RecordEpochSettlement {
         epoch: EpochId(m.u64()),

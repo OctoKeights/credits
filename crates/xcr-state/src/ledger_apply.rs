@@ -714,6 +714,16 @@ impl LedgerState {
                 }
             }
             WalRecord::Archive(rec) => self.apply_archive_mem(rec, update_acc),
+            WalRecord::SetPqPoolFastState { anchors, frozen } => {
+                let next = crate::PqPoolFastState { anchors, frozen };
+                if update_acc && self.pq_pool_fast != next {
+                    let old_h =
+                        (!self.pq_pool_fast.is_empty()).then(|| self.pq_pool_fast.leaf_hash());
+                    let new_h = (!next.is_empty()).then(|| next.leaf_hash());
+                    self.state_tree.replace(old_h.as_ref(), new_h);
+                }
+                self.pq_pool_fast = next;
+            }
             WalRecord::RecordSpentNullifiers { nullifiers } => {
                 for nf in nullifiers {
                     self.insert_nullifier_mem(nf, update_acc);

@@ -501,6 +501,9 @@ impl PersistentLedger {
                     out.push(rec);
                 }
             }
+            if !self.pq_pool_fast.is_empty() {
+                out.push(self.pq_pool_fast.to_record());
+            }
             for pool in self.liquidity_pools.values() {
                 if pool.total_lp_shares > 0 || !pool.reserve_xcr.is_zero() || pool.reserve_asset > 0
                 {

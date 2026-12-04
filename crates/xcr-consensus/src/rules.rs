@@ -156,6 +156,11 @@ pub struct ProtocolRules {
     /// (`xcr_state::release_handover`, `docs/UPGRADES.md` §11). The node updater takes the
     /// handover from the ledger, so a node that joins from a snapshot knows it too.
     pub records_release_handover: bool,
+    /// Shielded-pool spends are final when the committee certifies their nullifiers in one
+    /// round trip, and every epoch seal must list every pool spend its committee voted for
+    /// (`docs/CONSENSUS_PONC.md` §4.3.1). Without it a pool spend is a contract operation that
+    /// confirms at the seal.
+    pub fast_pool_spends: bool,
 }
 
 /// In-place key changes (`docs/KEY_ROTATION_PLAN.md`).
@@ -414,6 +419,7 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     key_rotation: KeyRotationRules::OFF,
     shielded_pool_deposits: true,
     records_release_handover: false,
+    fast_pool_spends: false,
 };
 
 /// The supply floor Mainnet launches with and the practice network takes at
@@ -422,11 +428,11 @@ const V1_BASE: ProtocolRules = ProtocolRules {
 pub const SUPPLY_FLOOR_BPS: u16 = 5_000;
 
 /// The epoch from which the practice network runs its rule version 2: its seals take the fee
-/// burn and keep the supply floor, handles can be released and freed (`handle_expiry`), and
+/// burn and keep the supply floor, handles can be released and freed (`handle_expiry`),
 /// stateless hybrid guardian keys are accepted (`stateless_guardian_keys`), a full pool note tree
 /// starts a new era (`pool_note_eras`), seal times move by a floor and a cap (`seal_time_cap`),
-/// and unclaimed estate
-/// shares go to the heirs who claimed theirs (`heir_claim_window_epochs`).
+/// unclaimed estate shares go to the heirs who claimed theirs (`heir_claim_window_epochs`), and
+/// pool spends are confirmed by committee vote (`fast_pool_spends`).
 /// Every practice node must run a release that knows it by then.
 pub const PRACTICE_SUPPLY_FLOOR_EPOCH: EpochId = EpochId(1_000_000);
 
@@ -454,6 +460,7 @@ static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
         // Closed until an external audit of `xcr-stark` signs off; a signalled entry opens them.
         shielded_pool_deposits: false,
         records_release_handover: true,
+        fast_pool_spends: true,
         ..V1_BASE
     },
 }];
@@ -468,8 +475,9 @@ static TESTNET_TABLE: &[RuleEntry] = &[
             epoch: PRACTICE_SUPPLY_FLOOR_EPOCH,
             reason: "practice network: fees burn at the seal, above a supply floor, handles can \
                      be released and freed, stateless guardian keys work, the pool rolls to new \
-                     note-tree eras, seal times move by at most three epochs, and unclaimed \
-                     estate shares go to the heirs who claimed, as on Mainnet",
+                     note-tree eras, seal times move by at most three epochs, unclaimed \
+                     estate shares go to the heirs who claimed, and pool spends are confirmed \
+                     by committee vote, as on Mainnet",
         },
         rules: ProtocolRules {
             version: 2,
@@ -479,6 +487,7 @@ static TESTNET_TABLE: &[RuleEntry] = &[
             heir_claim_window_epochs: HEIR_CLAIM_WINDOW_EPOCHS,
             pool_note_eras: true,
             seal_time_cap: true,
+            fast_pool_spends: true,
             ..V1_BASE
         },
     },
@@ -495,6 +504,7 @@ static DEVNET_TABLE: &[RuleEntry] = &[RuleEntry {
         pool_note_eras: true,
         records_release_handover: true,
         seal_time_cap: true,
+        fast_pool_spends: true,
         ..V1_BASE
     },
 }];
@@ -976,6 +986,8 @@ mod tests {
                 shielded_pool_deposits: false,
                 // Added before genesis by Sam's decision of 2026-12-04 (`docs/UPGRADES.md` §11).
                 records_release_handover: true,
+                // Added before genesis with private payments (`docs/CONSENSUS_PONC.md` §4.3.1).
+                fast_pool_spends: true,
             }
         );
         for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {
@@ -1024,6 +1036,9 @@ mod tests {
                     // exercised before Mainnet opens it.
                     shielded_pool_deposits: true,
                     records_release_handover: net == NetworkProfile::LocalDevnet,
+                    // A development network has private payments from genesis; the practice
+                    // network takes them in its version 2.
+                    fast_pool_spends: net == NetworkProfile::LocalDevnet,
                     ..main
                 }
             );
@@ -1080,6 +1095,32 @@ mod tests {
             .unwrap();
         assert!(!s.rules_at(EpochId(19)).shielded_pool_deposits);
         assert!(s.rules_at(EpochId(20)).shielded_pool_deposits);
+    }
+
+    /// The practice network is live, so private payments reach it as a new entry at a future
+    /// epoch, never by changing the rules it started with.
+    #[test]
+    fn the_practice_network_takes_private_payments_at_a_future_epoch() {
+        let s = RuleSchedule::for_network(NetworkProfile::TestnetBeta);
+        let before = s.rules_at(EpochId(PRACTICE_SUPPLY_FLOOR_EPOCH.0 - 1));
+        assert!(!before.fast_pool_spends);
+        assert_eq!(before.version, 1);
+        let after = s.rules_at(PRACTICE_SUPPLY_FLOOR_EPOCH);
+        assert!(after.fast_pool_spends);
+        assert_eq!(
+            *after,
+            ProtocolRules {
+                version: 2,
+                supply_floor_bps: SUPPLY_FLOOR_BPS,
+                handle_expiry: HandleExpiryRules::FIVE_YEARS,
+                stateless_guardian_keys: true,
+                heir_claim_window_epochs: HEIR_CLAIM_WINDOW_EPOCHS,
+                pool_note_eras: true,
+                seal_time_cap: true,
+                fast_pool_spends: true,
+                ..*before
+            }
+        );
     }
 
     #[test]

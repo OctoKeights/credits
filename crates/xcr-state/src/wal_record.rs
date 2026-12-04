@@ -98,6 +98,13 @@ pub const TAG_OPEN_SEAL: u8 = 54;
 pub const TAG_RELEASE_HANDLE: u8 = 55;
 // `TAG_UPSERT_ESTATE_ESCROW = 56` is in `legacy_splits`.
 // `TAG_SET_KEY_RECORD = 57` is in `key_records`.
+/// WAL record tag for [`WalRecord::SetPqPoolFastState`].
+pub const TAG_SET_PQ_POOL_FAST_STATE: u8 = 61;
+/// Most anchors [`WalRecord::SetPqPoolFastState`] may carry.
+pub const MAX_PQ_POOL_ANCHORS: usize = 64;
+/// Most frozen rows (a nullifier and one competing spend) [`WalRecord::SetPqPoolFastState`]
+/// may carry.
+pub const MAX_PQ_POOL_FROZEN_ROWS: usize = 8_192;
 // A new tag goes after the last one; extend `is_known_wal_tag` to cover it.
 /// Most nullifiers in one `RecordSpentNullifiers` record (64 KiB).
 pub const MAX_NULLIFIERS_PER_RECORD: usize = 2_048;
@@ -155,6 +162,14 @@ pub enum WalRecord {
     RestoreReleaseHandover {
         summary: crate::release_handover::HandoverSummary,
         day_compute: Vec<(Address, u64)>,
+    },
+    /// The pool fast path's state after a seal (`TAG_SET_PQ_POOL_FAST_STATE = 61`,
+    /// `docs/CONSENSUS_PONC.md` §4.3.1): it replaces [`crate::PqPoolFastState`] whole.
+    SetPqPoolFastState {
+        /// The note-tree root after each of the last seals, oldest first.
+        anchors: Vec<Hash32>,
+        /// `(nullifier key, epoch frozen in, competing transaction id)`, sorted.
+        frozen: Vec<(Hash32, EpochId, Hash32)>,
     },
     RecordEpochSettlement {
         epoch: EpochId,

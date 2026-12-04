@@ -129,6 +129,10 @@ wire_table! {
         notes: List16(0..=PQ_POOL_NOTES_PER_PAGE, Bytes16(MAX_PQ_NOTE_WIRE_BYTES)),
     },
     29 => PqNullifierStatus { spent: List8(0..=MAX_PQ_NULLIFIER_QUERY, Flag01) },
+    140 => PoolSpendStatus {
+        tx_id: Hash, state: U8, epoch: U64,
+        notes: List16(0..=2, Bytes16(MAX_PQ_NOTE_WIRE_BYTES)),
+    },
     40 => DepositFilterRecord {
         owner: Addr, active: Flag01, min_deposit: Amt, strict_allowlist_only: Flag01,
         allowlist: List8(0..=16, Addr),

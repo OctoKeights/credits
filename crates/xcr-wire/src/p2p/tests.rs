@@ -130,6 +130,7 @@ fn seal_agreement_messages_round_trip_and_stay_within_one_packet() {
                     (Address::from_bytes([2u8; 32]), 0),
                 ],
                 stealth: vec![(Address::from_bytes([5u8; 32]), Amount::from_bits(900))],
+                pool: None,
             },
             next_epoch_seed: Hash32([8u8; 32]),
             next_committee_root: Hash32([9u8; 32]),
@@ -197,6 +198,11 @@ fn seal_agreement_messages_round_trip_and_stay_within_one_packet() {
             stealth: (0..MAX_SEAL_RESERVED_STEALTH as u32)
                 .map(|i| (Address::from_bytes(order_key(i)), Amount::from_bits(1)))
                 .collect(),
+            pool: Some(SealPoolListRef {
+                digest: Hash32([7u8; 32]),
+                spends: MAX_SEAL_POOL_SPENDS as u32,
+                releases: MAX_SEAL_POOL_RELEASES as u32,
+            }),
         },
         next_epoch_seed: Hash32([8u8; 32]),
         next_committee_root: Hash32([9u8; 32]),
@@ -219,6 +225,7 @@ fn seal_agreement_messages_round_trip_and_stay_within_one_packet() {
         SealReserves {
             pockets,
             stealth: Vec::new(),
+            pool: None,
         }
         .encode_into(&mut bytes);
         assert_eq!(SealReserves::decode_from(&bytes, &mut 0), None);
@@ -718,4 +725,62 @@ fn forged_length_headers_on_tiny_packets_never_overallocate_or_panic() {
     forged_share.extend_from_slice(&[0x22; 32]);
     forged_share.extend_from_slice(&u32::MAX.to_le_bytes());
     assert!(P2pMessage::decode(&forged_share).is_none());
+}
+
+/// A seal's reserves name its pool-spend list only when it has one, so a seal without one keeps
+/// the bytes (and the id) it had before lists existed (`docs/CONSENSUS_PONC.md` §4.3.1).
+#[test]
+fn a_pool_spend_list_is_named_by_the_reserves_without_changing_older_seals() {
+    let plain = SealReserves {
+        pockets: vec![(Address::from_bytes([1u8; 32]), 7)],
+        stealth: Vec::new(),
+        pool: None,
+    };
+    let mut old = Vec::new();
+    old.extend_from_slice(&1u32.to_le_bytes());
+    old.extend_from_slice(&[1u8; 32]);
+    old.extend_from_slice(&7u64.to_le_bytes());
+    old.extend_from_slice(&0u32.to_le_bytes());
+    let mut bytes = Vec::new();
+    plain.encode_into(&mut bytes);
+    assert_eq!(bytes, old);
+
+    let list = SealPoolSpendList {
+        spends: vec![Hash32([1u8; 32]), Hash32([2u8; 32])],
+        releases: Vec::new(),
+    };
+    assert!(list.is_well_formed());
+    let with_list = SealReserves {
+        pool: list.reference(),
+        ..plain.clone()
+    };
+    let mut bytes = Vec::new();
+    with_list.encode_into(&mut bytes);
+    assert_eq!(bytes.len(), with_list.encoded_len());
+    assert_eq!(
+        SealReserves::decode_from(&bytes, &mut 0),
+        Some(with_list.clone())
+    );
+    // The digest commits to every id and to the order.
+    let swapped = SealPoolSpendList {
+        spends: vec![Hash32([2u8; 32]), Hash32([1u8; 32])],
+        releases: Vec::new(),
+    };
+    assert!(!swapped.is_well_formed());
+    assert_ne!(swapped.digest(), list.digest());
+    assert_eq!(SealPoolSpendList::default().reference(), None);
+    // An empty or oversized list is never named.
+    for (spends, releases) in [(0u32, 0u32), (MAX_SEAL_POOL_SPENDS as u32 + 1, 0)] {
+        let mut bad = Vec::new();
+        SealReserves {
+            pool: Some(SealPoolListRef {
+                digest: Hash32([3u8; 32]),
+                spends,
+                releases,
+            }),
+            ..plain.clone()
+        }
+        .encode_into(&mut bad);
+        assert_eq!(SealReserves::decode_from(&bad, &mut 0), None);
+    }
 }

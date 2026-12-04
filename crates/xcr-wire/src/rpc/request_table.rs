@@ -351,6 +351,8 @@ wire_table! {
     213 => RotateAccountKey(rotation: KeyRotation),
     214 => RegisterEscapeKey(registration: EscapeRegistration),
     215 => GetKeyRecord { account: Addr },
+    // Private payments (`docs/CONSENSUS_PONC.md` §4.3.1): where a pool spend stands.
+    230 => GetPoolSpendStatus { tx_id: Hash },
 }
 
 impl NodeRpcRequest {

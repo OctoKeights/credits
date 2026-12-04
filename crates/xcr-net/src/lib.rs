@@ -70,8 +70,9 @@ pub use multi_transport::{
     SettlementConnectivityMode, TransportLocator,
 };
 pub use p2p::{
-    MAX_EPOCH_SEAL_SHARES, MAX_SEAL_SHARES_WIRE_BYTES, MAX_SYNC_PAGE_BYTES, MAX_SYNC_PAGE_ITEMS,
-    P2pHandshakePacket, P2pMessage, SealReserves, SyncItem, hello_chain_id_hash,
+    MAX_EPOCH_SEAL_SHARES, MAX_REQUESTED_POOL_SPENDS, MAX_SEAL_POOL_RELEASES, MAX_SEAL_POOL_SPENDS,
+    MAX_SEAL_SHARES_WIRE_BYTES, MAX_SYNC_PAGE_BYTES, MAX_SYNC_PAGE_ITEMS, P2pHandshakePacket,
+    P2pMessage, SealPoolListRef, SealPoolSpendList, SealReserves, SyncItem, hello_chain_id_hash,
     paginate_sync_items, seal_shares_wire_bytes,
 };
 pub use rpc::{
@@ -88,6 +89,10 @@ pub use rpc::{
     PQ_POOL_PAGE_BYTES, RETIRED_REQUEST_TAGS, RETIRED_RESPONSE_TAGS,
 };
 pub use rpc::{MAX_OFFLINE_ALLOWANCE_QUERY, OfflineAllowanceWire, OfflineClaimWire};
+pub use rpc::{
+    POOL_SPEND_FINAL, POOL_SPEND_FROZEN, POOL_SPEND_REFUSED, POOL_SPEND_SETTLED,
+    POOL_SPEND_UNKNOWN, POOL_SPEND_VOTING,
+};
 pub use rpc_family_guardian::{
     FamilyPocketWire, GuardianKeyWire, GuardianRegistrationWire, LimitedKeyAdjustWire,
     LimitedKeySpendWire, MAX_FAMILY_POCKET_SPENDS,

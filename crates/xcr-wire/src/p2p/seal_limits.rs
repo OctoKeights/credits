@@ -44,6 +44,18 @@ pub const MAX_SEAL_OPS: usize = 256;
 pub const MAX_SEAL_RESERVED_POCKETS: usize = 192;
 /// Most stealth outputs one seal may reserve for its operations.
 pub const MAX_SEAL_RESERVED_STEALTH: usize = 64;
+/// Most pool spends one seal may list ([`SealPoolSpendList`], `docs/CONSENSUS_PONC.md`
+/// §4.3.1). Each committee member votes for at most this many divided by the committee's
+/// largest size in an epoch, so the union of every member's votes always fits.
+pub const MAX_SEAL_POOL_SPENDS: usize = 3_072;
+/// Most frozen pool spends one seal may release with a certificate.
+pub const MAX_SEAL_POOL_RELEASES: usize = 64;
+/// Most pool spends one [`P2pMessage::RequestPoolSpends`] may ask for.
+pub const MAX_REQUESTED_POOL_SPENDS: usize = 64;
+/// The flag on the Pocket count of [`SealReserves`] that says a pool-spend list follows. A seal
+/// with no list keeps exactly the bytes, and so the id, it had before lists existed.
+const POOL_LIST_FLAG: u32 = 1 << 31;
+
 /// Most stealth outputs one [`P2pMessage::RequestStealthFunding`] may ask about.
 pub const MAX_REQUESTED_STEALTH_FUNDING: usize = 64;
 
@@ -64,23 +76,95 @@ pub const MAX_REQUESTED_STEALTH_FUNDING: usize = 64;
 ///
 /// Both lists are in address order and name an address once, so the same reserves always have
 /// the same bytes.
+///
+/// `pool` names the seal's pool-spend list by its digest and length
+/// ([`SealPoolSpendList::digest`]), when the seal has one. The list itself travels in its own
+/// message ([`P2pMessage::SealPoolSpends`]): it can hold thousands of ids, more than fit beside
+/// the shares in one proposal.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SealReserves {
     pub pockets: Vec<(Address, u64)>,
     pub stealth: Vec<(Address, Amount)>,
+    pub pool: Option<SealPoolListRef>,
+}
+
+/// A seal's pool-spend list as its reserves name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SealPoolListRef {
+    pub digest: Hash32,
+    pub spends: u32,
+    pub releases: u32,
+}
+
+/// The pool spends a seal applies (`docs/CONSENSUS_PONC.md` §4.3.1): `spends`, the ids of every
+/// pool spend the seal lists, in id order; `releases`, the ids of frozen spends it releases
+/// with a certificate, in id order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SealPoolSpendList {
+    pub spends: Vec<Hash32>,
+    pub releases: Vec<Hash32>,
+}
+
+impl SealPoolSpendList {
+    pub fn is_empty(&self) -> bool {
+        self.spends.is_empty() && self.releases.is_empty()
+    }
+
+    /// What the seal's reserves commit to.
+    pub fn digest(&self) -> Hash32 {
+        let mut spends = Vec::with_capacity(self.spends.len() * 32);
+        for id in &self.spends {
+            spends.extend_from_slice(id.as_bytes());
+        }
+        let mut releases = Vec::with_capacity(self.releases.len() * 32);
+        for id in &self.releases {
+            releases.extend_from_slice(id.as_bytes());
+        }
+        xcr_crypto::domain_hash(
+            "XCR.MESH.SEAL_POOL_SPENDS.V1",
+            &[
+                &(self.spends.len() as u32).to_le_bytes(),
+                &spends,
+                &(self.releases.len() as u32).to_le_bytes(),
+                &releases,
+            ],
+        )
+    }
+
+    /// How the seal's reserves name this list: `None` for an empty list.
+    pub fn reference(&self) -> Option<SealPoolListRef> {
+        (!self.is_empty()).then(|| SealPoolListRef {
+            digest: self.digest(),
+            spends: self.spends.len() as u32,
+            releases: self.releases.len() as u32,
+        })
+    }
+
+    /// Whether both lists are in strict id order and within their limits.
+    pub fn is_well_formed(&self) -> bool {
+        self.spends.len() <= MAX_SEAL_POOL_SPENDS
+            && self.releases.len() <= MAX_SEAL_POOL_RELEASES
+            && self.spends.windows(2).all(|w| w[0] < w[1])
+            && self.releases.windows(2).all(|w| w[0] < w[1])
+    }
 }
 
 impl SealReserves {
     pub fn is_empty(&self) -> bool {
-        self.pockets.is_empty() && self.stealth.is_empty()
+        self.pockets.is_empty() && self.stealth.is_empty() && self.pool.is_none()
     }
 
     pub fn encoded_len(&self) -> usize {
-        4 + self.pockets.len() * 40 + 4 + self.stealth.len() * 40
+        4 + self.pockets.len() * 40 + 4 + self.stealth.len() * 40 + self.pool.map_or(0, |_| 40)
     }
 
     pub fn encode_into(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(&(self.pockets.len() as u32).to_le_bytes());
+        let flag = if self.pool.is_some() {
+            POOL_LIST_FLAG
+        } else {
+            0
+        };
+        out.extend_from_slice(&(self.pockets.len() as u32 | flag).to_le_bytes());
         for (address, payments_made) in &self.pockets {
             out.extend_from_slice(address.as_bytes());
             out.extend_from_slice(&payments_made.to_le_bytes());
@@ -90,13 +174,23 @@ impl SealReserves {
             out.extend_from_slice(address.as_bytes());
             out.extend_from_slice(&amount.bits().to_le_bytes());
         }
+        if let Some(pool) = &self.pool {
+            out.extend_from_slice(pool.digest.as_bytes());
+            out.extend_from_slice(&pool.spends.to_le_bytes());
+            out.extend_from_slice(&pool.releases.to_le_bytes());
+        }
     }
 
     /// Reads reserves, refusing lists that are too long, out of address order, or that name an
     /// address twice.
     pub fn decode_from(bytes: &[u8], pos: &mut usize) -> Option<Self> {
-        fn list(bytes: &[u8], pos: &mut usize, max: usize) -> Option<Vec<(Address, u64)>> {
-            let count = take_u32(bytes, pos)? as usize;
+        fn list(
+            bytes: &[u8],
+            pos: &mut usize,
+            max: usize,
+            count: u32,
+        ) -> Option<Vec<(Address, u64)>> {
+            let count = count as usize;
             if count > max || count > bytes.get(*pos..)?.len() / 40 {
                 return None;
             }
@@ -111,12 +205,42 @@ impl SealReserves {
             }
             Some(out)
         }
-        let pockets = list(bytes, pos, MAX_SEAL_RESERVED_POCKETS)?;
-        let stealth = list(bytes, pos, MAX_SEAL_RESERVED_STEALTH)?
+        let first = take_u32(bytes, pos)?;
+        let has_pool = first & POOL_LIST_FLAG != 0;
+        let pockets = list(
+            bytes,
+            pos,
+            MAX_SEAL_RESERVED_POCKETS,
+            first & !POOL_LIST_FLAG,
+        )?;
+        let stealth_count = take_u32(bytes, pos)?;
+        let stealth = list(bytes, pos, MAX_SEAL_RESERVED_STEALTH, stealth_count)?
             .into_iter()
             .map(|(address, bits)| (address, Amount::from_bits(bits)))
             .collect();
-        Some(Self { pockets, stealth })
+        let pool = if has_pool {
+            let digest = Hash32::from_bytes(take32(bytes, pos)?);
+            let spends = take_u32(bytes, pos)?;
+            let releases = take_u32(bytes, pos)?;
+            if spends as usize > MAX_SEAL_POOL_SPENDS
+                || releases as usize > MAX_SEAL_POOL_RELEASES
+                || spends + releases == 0
+            {
+                return None;
+            }
+            Some(SealPoolListRef {
+                digest,
+                spends,
+                releases,
+            })
+        } else {
+            None
+        };
+        Some(Self {
+            pockets,
+            stealth,
+            pool,
+        })
     }
 }
 
@@ -193,6 +317,7 @@ const _: () = assert!(
         + MAX_SEAL_OPS * 32
         + 8
         + (MAX_SEAL_RESERVED_POCKETS + MAX_SEAL_RESERVED_STEALTH) * 40
+        + 40
         + 4 * 1024
         + xcr_consensus::MAX_SEAL_SIGNATURE_BYTES
         <= crate::MAX_FRAGMENTED_PACKET_BYTES
@@ -205,3 +330,9 @@ pub fn seal_shares_wire_bytes(shares: &[(ComputeShare, PublicKey, PublicKey)]) -
         .map(|(sh, _, _)| share_encoded_len(sh) + 66)
         .sum()
 }
+
+/// A seal's pool-spend list fits one transport packet.
+const _: () = assert!(
+    8 + (MAX_SEAL_POOL_SPENDS + MAX_SEAL_POOL_RELEASES) * 32 + 64
+        <= crate::MAX_FRAGMENTED_PACKET_BYTES
+);

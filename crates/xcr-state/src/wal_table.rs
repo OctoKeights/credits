@@ -85,6 +85,10 @@ payload_table! {
     TAG_RESTORE_RELEASE_HANDOVER => RestoreReleaseHandover {
         summary: Summary, day_compute: DAY_COMPUTE,
     },
+    TAG_SET_PQ_POOL_FAST_STATE => SetPqPoolFastState {
+        anchors: Counted32(MAX_PQ_POOL_ANCHORS, Hash),
+        frozen: Counted32(MAX_PQ_POOL_FROZEN_ROWS, (Hash, Epoch, Hash)),
+    },
     TAG_RECORD_EPOCH_SETTLEMENT => RecordEpochSettlement {
         epoch: Epoch, minted_emission: Amt, worker_fees: Amt, burned_fees: Amt,
         payouts: Counted32(ANY, (Addr, Amt)),

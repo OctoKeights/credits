@@ -124,6 +124,16 @@ wire_table! {
     48 => SealHandoverVote { vote: HandoverVoteCodec },
     49 => SealHandover { certificate: HandoverCert },
     50 => SealLinkProof { link: FramedItem },
+    60 => PoolSpendVoteRequest {
+        request_id: U64, tx_bytes: NonEmptyBytes(crate::rpc::MAX_PQ_POOL_TX_BYTES),
+    },
+    61 => PoolSpendCommit { tx_id: Hash, certificate: QuorumCert },
+    62 => SealPoolSpends {
+        spends: Unique32(0..=MAX_SEAL_POOL_SPENDS, Hash),
+        releases: Unique32(0..=MAX_SEAL_POOL_RELEASES, Hash),
+    },
+    63 => RequestSealPoolSpends { digest: Hash },
+    64 => RequestPoolSpends { ids: Unique32(1..=MAX_REQUESTED_POOL_SPENDS, Hash) },
     26 | 44 => [Hello, GenesisSeal] via super::message_special,
 }
 

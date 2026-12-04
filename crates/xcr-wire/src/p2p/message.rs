@@ -280,6 +280,38 @@ pub enum P2pMessage {
     SealLinkProof {
         link: SyncItem,
     },
+    /// Asks a committee member to vote for a shielded-pool spend (`tag 60`,
+    /// `docs/CONSENSUS_PONC.md` §4.3.1): the whole pool transaction. The member answers with a
+    /// [`P2pMessage::QuorumVoteReply`] whose `tx_id` is the spend's vote digest
+    /// (`xcr_stark::pool_tx::pool_spend_vote_digest`). With `request_id` zero nobody is
+    /// collecting votes: the spend is passed on so that every node, and the next seal's proposer,
+    /// holds it.
+    PoolSpendVoteRequest {
+        request_id: u64,
+        tx_bytes: Vec<u8>,
+    },
+    /// A pool spend's certificate (`tag 61`): votes worth a quorum of the committee of
+    /// `certificate.epoch` over the spend's vote digest. The spend is final. A node that does not
+    /// hold the transaction asks for it with [`P2pMessage::RequestPoolSpends`].
+    PoolSpendCommit {
+        tx_id: Hash32,
+        certificate: QuorumCertificate,
+    },
+    /// A seal's pool-spend list (`tag 62`), which the seal's reserves name by digest.
+    SealPoolSpends {
+        spends: Vec<Hash32>,
+        releases: Vec<Hash32>,
+    },
+    /// Asks for the pool-spend list with this digest (`tag 63`).
+    RequestSealPoolSpends {
+        digest: Hash32,
+    },
+    /// Asks for pool transactions by id (`tag 64`). The answer is one
+    /// [`P2pMessage::PoolSpendVoteRequest`] with `request_id` zero per transaction held, and its
+    /// [`P2pMessage::PoolSpendCommit`] if it is certified.
+    RequestPoolSpends {
+        ids: Vec<Hash32>,
+    },
 }
 
 /// The network commitment carried in [`P2pMessage::Hello`]: the chain id and which run of that

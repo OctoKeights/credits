@@ -39,6 +39,19 @@ use xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES;
 /// Largest quantum-safe pool transaction carried by RPC (a 53 KB proof plus notes and a
 /// deposit signature fit comfortably).
 pub const MAX_PQ_POOL_TX_BYTES: usize = 100 * 1024;
+/// [`crate::rpc::NodeRpcResponse::PoolSpendStatus`] states: the node has never heard of the spend.
+pub const POOL_SPEND_UNKNOWN: u8 = 0;
+/// The committee is voting on it; it is not final yet.
+pub const POOL_SPEND_VOTING: u8 = 1;
+/// A quorum certified it: it is final, and the next seal places its outputs in the note tree.
+pub const POOL_SPEND_FINAL: u8 = 2;
+/// A seal applied it: its outputs are in the note tree and can be spent.
+pub const POOL_SPEND_SETTLED: u8 = 3;
+/// Its sender also signed a conflicting spend of the same note; it waits for a certificate.
+pub const POOL_SPEND_FROZEN: u8 = 4;
+/// It was refused, or a seal listed it and it failed its checks there.
+pub const POOL_SPEND_REFUSED: u8 = 5;
+
 /// Notes per `PqPoolNotes` page (about 1.6 KB each, so a page stays near 40 KB).
 pub const PQ_POOL_NOTES_PER_PAGE: usize = 64;
 /// Most bytes of notes in one page (a note is about 1.2 KB). Pages are fragmented by the

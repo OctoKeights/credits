@@ -35,7 +35,9 @@
 //! The records the ledger keeps for each kind of contract and account object.
 
 use xcr_crypto::PublicKey;
-use xcr_types::{Address, Amount, Hash32, PocketState};
+use xcr_types::{Address, Amount, EpochId, Hash32, PocketState};
+
+use crate::WalRecord;
 
 /// Stored `Spending Pocket` entry pairing public verification key with live balance/nonce state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -232,4 +234,74 @@ pub struct StoredDrop {
     pub claim_key_root: Hash32,
     pub expiry_unix: u64,
     pub claimants: Vec<Address>,
+}
+
+/// What the pool fast path keeps in the ledger (`docs/CONSENSUS_PONC.md` §4.3.1): the roots a
+/// pool spend may prove against, and the nullifiers frozen because their owner signed two
+/// competing spends. Every node holds the same, it is in the state root, and a snapshot
+/// carries it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PqPoolFastState {
+    /// The note-tree root after each of the last seals, oldest first.
+    pub anchors: Vec<Hash32>,
+    /// `(nullifier key, epoch frozen in, competing transaction id)`, sorted.
+    pub frozen: Vec<(Hash32, EpochId, Hash32)>,
+}
+
+impl PqPoolFastState {
+    pub fn is_empty(&self) -> bool {
+        self.anchors.is_empty() && self.frozen.is_empty()
+    }
+
+    /// Whether `root` is the note-tree root after one of the seals kept as anchors.
+    pub fn is_anchor(&self, root: &Hash32) -> bool {
+        self.anchors.contains(root)
+    }
+
+    /// Whether the nullifier with this key is frozen.
+    pub fn is_frozen(&self, nullifier_key: &Hash32) -> bool {
+        self.frozen.iter().any(|(nf, _, _)| nf == nullifier_key)
+    }
+
+    /// The epoch a nullifier was frozen in and the spends competing for it.
+    pub fn frozen_candidates(&self, nullifier_key: &Hash32) -> Option<(EpochId, Vec<Hash32>)> {
+        let rows: Vec<&(Hash32, EpochId, Hash32)> = self
+            .frozen
+            .iter()
+            .filter(|(nf, _, _)| nf == nullifier_key)
+            .collect();
+        let epoch = rows.first()?.1;
+        Some((epoch, rows.iter().map(|(_, _, tx)| *tx).collect()))
+    }
+
+    /// The state's leaf in the ledger's state root.
+    pub fn leaf_hash(&self) -> Hash32 {
+        let mut anchors = Vec::with_capacity(self.anchors.len() * 32);
+        for a in &self.anchors {
+            anchors.extend_from_slice(a.as_bytes());
+        }
+        let mut frozen = Vec::with_capacity(self.frozen.len() * 72);
+        for (nf, epoch, tx) in &self.frozen {
+            frozen.extend_from_slice(nf.as_bytes());
+            frozen.extend_from_slice(&epoch.0.to_le_bytes());
+            frozen.extend_from_slice(tx.as_bytes());
+        }
+        xcr_crypto::domain_hash(
+            "XCR.STATE.POOL_FAST.V1",
+            &[
+                &(self.anchors.len() as u32).to_le_bytes(),
+                &anchors,
+                &(self.frozen.len() as u32).to_le_bytes(),
+                &frozen,
+            ],
+        )
+    }
+
+    /// The record that sets this state.
+    pub fn to_record(&self) -> WalRecord {
+        WalRecord::SetPqPoolFastState {
+            anchors: self.anchors.clone(),
+            frozen: self.frozen.clone(),
+        }
+    }
 }

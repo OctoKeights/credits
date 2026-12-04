@@ -65,12 +65,11 @@ use xcr_contracts::paychan::{
     ChannelCloseProof, PayChanVoucher, SubBitPayChanVoucher, paychan_open_signing_digest,
     paychan_reclaim_opens_at, verify_paychan_reclaim,
 };
-use xcr_contracts::tokens::{TokenIssue, token_send_digest};
 use xcr_crypto::Signature;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_storage::{
     PersistentLedger, StoredGroupPledge, StoredPayChannel, StoredScriptVault, StoredSessionState,
-    StoredToken, WalRecord,
+    WalRecord,
 };
 #[cfg(test)]
 use xcr_types::MIN_BASE_FEE_BITS;
@@ -258,35 +257,6 @@ fn execute_contract_rpc_unchecked(
             handle_execute_limited_key(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
 
-        req @ NodeRpcRequest::IssueToken { .. } => {
-            handle_issue_token(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
-        }
-
-        req @ NodeRpcRequest::SendToken { .. } => {
-            handle_send_token(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
-        }
-
-        NodeRpcRequest::GetTokenBalances { owner } => {
-            let assets = ledger
-                .tokens
-                .values()
-                .take(32)
-                .map(|a| {
-                    let bal = owner
-                        .and_then(|o| ledger.asset_balances.get(&(o, a.asset_id)).copied())
-                        .unwrap_or(a.total_supply);
-                    (
-                        a.asset_id,
-                        a.ticker.clone(),
-                        a.total_supply,
-                        a.decimals,
-                        bal,
-                    )
-                })
-                .collect();
-            Ok((NodeRpcResponse::AssetPortfolio { assets }, false))
-        }
-
         req @ NodeRpcRequest::CreateGroupPledge { .. } => {
             handle_create_group_pledge(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
@@ -401,7 +371,6 @@ mod milestone_pledges;
 mod paychan;
 mod script_vaults;
 mod summary;
-mod tokens;
 
 use checks_and_swaps::*;
 use group_pledges::*;
@@ -412,7 +381,6 @@ use milestone_pledges::*;
 use paychan::*;
 use script_vaults::*;
 use summary::*;
-use tokens::*;
 
 /// The context the sealed operations (`xcr-ops`) take.
 const fn ops_ctx(ctx: &HandlerCtx) -> xcr_ops::Ctx {

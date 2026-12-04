@@ -50,6 +50,7 @@
 #![forbid(unsafe_code)]
 
 pub mod htlc;
+pub mod tokens;
 
 use xcr_consensus::ProtocolRules;
 use xcr_state::{LedgerState, WalRecord};
@@ -203,9 +204,14 @@ pub fn execute(
         NodeRpcRequest::ClaimHtlc { .. } => htlc::claim(req, state, ctx),
         NodeRpcRequest::RefundHtlc { .. } => htlc::refund(req, state, ctx),
         NodeRpcRequest::GetHtlcs | NodeRpcRequest::GetHtlcById { .. } => htlc::list(req, state),
+        NodeRpcRequest::IssueToken { .. } => tokens::issue(chain, req, state, ctx),
+        NodeRpcRequest::SendToken { .. } => tokens::send(chain, req, state, ctx),
+        NodeRpcRequest::GetTokenBalances { .. } => tokens::balances(req, state),
         _ => return None,
     })
 }
 
 #[cfg(test)]
 mod htlc_tests;
+#[cfg(test)]
+mod tokens_tests;

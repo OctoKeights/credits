@@ -66,8 +66,8 @@ Each of these is `pubkey.to_address() == actor && pubkey.verify(digest, sig)`. T
 | `metered_checks.rs` | `handle_cash_or_cancel_metered_check` | `check_metered_cash`, `check_metered_cancel` (§2.1) |
 | `script_vaults.rs` | `handle_lock_script_vault` | `depositor_pubkey.to_address() != *depositor` |
 | `limited_keys.rs` | `handle_execute_limited_key` | `LimitedKeyGrant::from_bytes` (owner key hashes to owner, and the owner key is inside the grant id); revoke: `actor_pubkey.to_address() != grant.owner`; fee sponsor: `sp_pk.to_address() != *sp_addr`. The spend itself compares `*actor_pubkey != grant.session_pubkey`, a delegated key that rotation does not affect |
-| `tokens.rs` | `handle_issue_token` | `TokenIssue::verify` |
-| `tokens.rs` | `handle_send_token` | `sender_pubkey.to_address() != *sender` |
+| `xcr-ops/src/tokens.rs` | `tokens::issue` | `TokenIssue::verify` |
+| `xcr-ops/src/tokens.rs` | `tokens::send` | `sender_pubkey.to_address() != *sender` |
 | `group_pledges.rs` | `handle_create_group_pledge` | `creator_pubkey.to_address() != *creator` |
 | `group_pledges.rs` | `handle_join_group_pledge` | `backer_pubkey.to_address() != *backer` |
 | `milestone_pledges.rs` | `handle_create_milestone_pledge` | `creator_pubkey.to_address() != *creator` |

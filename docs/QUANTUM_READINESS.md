@@ -913,8 +913,49 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
   The composition chunks carry random masks that cancel in their sum, and a committed random
   polynomial masks the FRI input. This is the standard construction, but it **hasn't been
   formally proven or audited for this code**.
-- **Security:** the defaults (blowup 16, 27 queries, 20 grinding bits) give 128 bits under the
-  usual FRI conjecture. Prover and verifier bind the statement, public inputs and parameters.
+- **Security (proven, XCR-21, 2026-12-04):** the consensus parameters are blowup 32, 36
+  queries, 20 grinding bits, FRI folding by 2 then 8, remainder degree 16. They are chosen by
+  **proven** soundness, not the conjecture: `src/soundness.rs` computes the DEEP-ALI + FRI
+  error in the Johnson (list-decoding) regime, following the ethSTARK documentation (v1.2,
+  §5.10, Theorem 2) and the BCIKS20 proximity-gap theorem. With `|F| = p^3 ~ 2^192`,
+  `rho = 1/blowup`, padded trace length `n`, domain `|D| = n * blowup`, constraint degree `D`,
+  `k = 2` opening points, `s` queries, `g` grinding bits, `w` trace columns, `c` composition
+  chunks, folding arities `a_i`, and any `m >= 3` with `alpha = sqrt(rho) * (1 + 1/(2m))` and
+  list size `L = m / rho` (coarser than the Johnson list bound, so conservative):
+
+  ```text
+  e_ALI    = L / |F|
+  e_DEEP   = L * (D * (n + k - 1) + n) / (|F| - |D| - n)
+  e_COMMIT = ((2w + c) + sum (a_i - 1)) * (m + 1/2)^7 / (3 * rho^(3/2)) * |D|^2 / |F|
+  e_QUERY  = alpha^s * 2^-g
+  proven bits = max over m of -log2(e_ALI + e_DEEP + e_COMMIT + e_QUERY)
+  ```
+
+  Every statement the node or a wallet verifies has at least **109 proven bits** (89 from the
+  queries alone, 20 from grinding; the commitment-phase term sits at about 113 bits):
+
+  | Statement | Proven bits | Query bits (no grinding) |
+  |---|---|---|
+  | Pool spend, 0-2 inputs x 1-2 outputs | 109.2-109.4 | 89.3-89.5 |
+  | Legacy sweep, 1-2 inputs | 109.2-109.3 | 89.3-89.4 |
+  | Clean origin, association depth 1-32 | 109.3+ | 89.4+ |
+  | Post-quantum solvency | 109.5 | 89.5 |
+
+  The previous set (blowup 16, 27 queries, 20 grinding bits) gave 128 bits under the usual FRI
+  conjecture but only **73.7 proven bits**. The conjectured estimate of the new set is
+  `36 x 5 + 20 = 200` bits. Tests assert at least 100 proven bits for every pool, legacy-sweep,
+  clean-origin and solvency shape (`every_pool_statement_shape_has_100_proven_bits` and
+  siblings, `default_parameters_have_100_proven_bits`). Hash collision resistance (SHA-256) is
+  a separate assumption and not part of these numbers. Prover and verifier bind the statement,
+  public inputs and parameters; parameters are never read from a proof.
+- **Proof sizes under the proven parameters:** the largest pool transaction (two inputs, two
+  outputs with full 512-byte memos, a hybrid-signed deposit and a withdrawal) went from
+  61,253 bytes (proof 52,269) to **81,437 bytes (proof 72,453)**, inside the 100 KiB
+  `MAX_POOL_TX_BYTES` / `MAX_PQ_POOL_TX_BYTES` limit and its gossip frame; a test
+  (`the_largest_pool_transaction_fits_the_size_limit`) keeps it under 90% of the limit. Proving
+  takes about twice as long (twice the evaluation domain): about 0.33 s instead of 0.17 s for
+  that transaction in the optimised test build; verifying stays about 2 ms. Proofs made with the
+  old parameters do not verify (consensus change; every node and wallet upgrades together).
 - **Tests:** field arithmetic against 128-bit integer maths, extension field laws, transforms,
   Merkle paths, honest proofs, encoding round trips, and different proofs from fresh
   randomness. Refused: invalid traces, wrong outputs, other parameters and statements, and
@@ -936,7 +977,8 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
   | 8,192 rows x 32 columns | 72 KB | 1.3 s | 1.1 ms |
 
   About 0.3 s of each proving time is the 20-bit proof of work. Every size fits one 128 KiB
-  packet.
+  packet. (Measured with the stage-2 parameters, blowup 16 and 27 queries; see the proven
+  parameters above for today's pool sizes.)
 - **Stage 3, the RPO hash (2026-11-30):** `src/rpo.rs` is Rescue-Prime Optimized exactly as
   specified and used by Polygon Miden: a 12-element state (rate 8, capacity 4), 7 rounds,
   S-box `x^7` and its inverse, a circulant MDS matrix and the published round constants. It is

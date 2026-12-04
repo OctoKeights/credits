@@ -172,9 +172,35 @@ fn cube_trace(rows: usize, input: Fp) -> Vec<Fp> {
     x
 }
 
+/// XCR-21: the consensus parameters give at least 100 bits of *proven* soundness (Johnson
+/// regime, `xcr_stark::soundness`), not only conjectured bits; the previous set did not.
 #[test]
-fn default_parameters_target_128_bits() {
-    assert_eq!(PARAMS.conjectured_security_bits(), 128);
+fn default_parameters_have_100_proven_bits() {
+    assert_eq!(PARAMS.conjectured_security_bits(), 36 * 5 + 20);
+    let air = Fib {
+        rows: 100,
+        output: Fp::ZERO,
+        lax: false,
+    };
+    let r = PARAMS.proven_security(&air).unwrap();
+    assert!(r.proven_bits >= 100.0, "{r:?}");
+    assert!(r.query_bits_without_grinding >= 80.0, "{r:?}");
+
+    let old = StarkParams {
+        blowup: 16,
+        queries: 27,
+        grinding_bits: 20,
+        ..PARAMS
+    };
+    assert_eq!(old.conjectured_security_bits(), 128);
+    assert!(old.proven_security(&air).unwrap().proven_bits < 80.0);
+
+    // More queries raise the bound.
+    let more = StarkParams {
+        queries: PARAMS.queries + 4,
+        ..PARAMS
+    };
+    assert!(more.proven_security(&air).unwrap().proven_bits > r.proven_bits);
 }
 
 #[test]

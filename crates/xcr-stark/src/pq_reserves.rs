@@ -452,6 +452,20 @@ pub fn verify_pq_solvency(proof: &PqSolvencyProof) -> Result<(), VerifyError> {
 mod tests {
     use super::*;
 
+    /// XCR-21: solvency proofs have at least 100 bits of proven soundness.
+    #[test]
+    fn solvency_proofs_have_100_proven_bits() {
+        let air = PqSolvencyAir {
+            statement: PqSolvencyStatement {
+                customer_tree_root: [Fp::ONE; 4],
+                liability_commitment: [Fp::ONE; 4],
+                public_assets_bits: 1,
+            },
+        };
+        let r = StarkParams::DEFAULT.proven_security(&air).unwrap();
+        assert!(r.proven_bits >= 100.0, "{r:?}");
+    }
+
     #[test]
     fn pq_stark_proof_of_reserves_proves_solvency_verifies_entries_and_rejects_shortfall() {
         let customers = vec![

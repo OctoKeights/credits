@@ -683,6 +683,22 @@ mod tests {
     use super::*;
     use crate::pool::{NoteTree, SpendingKey, create_note, nullifier};
 
+    /// XCR-21: clean-origin proofs of every association-tree depth have at least 100 bits of
+    /// proven soundness under the consensus parameters.
+    #[test]
+    fn every_clean_origin_depth_has_100_proven_bits() {
+        let st = CleanOriginStatement {
+            association_root: [Fp::ONE; 4],
+            exclusion_nullifier: [Fp::ONE; 4],
+            tx_binding: [0; 32],
+        };
+        for depth in 1..=MAX_CLEAN_ASSOC_DEPTH {
+            let air = CleanOriginAir::new(st.clone(), depth).unwrap();
+            let r = StarkParams::DEFAULT.proven_security(&air).unwrap();
+            assert!(r.proven_bits >= 100.0, "depth {depth}: {r:?}");
+        }
+    }
+
     /// Builds a compact RPO Merkle tree of arbitrary depth (`1..=16`) for fast unit testing.
     fn build_small_rpo_tree(
         depth: usize,

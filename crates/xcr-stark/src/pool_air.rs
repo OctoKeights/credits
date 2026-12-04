@@ -989,6 +989,39 @@ pub fn verify_legacy_sweep(
 mod tests {
     use super::*;
 
+    /// XCR-21: every shape of spend and legacy-sweep proof the pool accepts has at least 100
+    /// bits of *proven* soundness under the consensus parameters.
+    #[test]
+    fn every_pool_statement_shape_has_100_proven_bits() {
+        let d = |t: u64| [Fp::new(t), Fp::ZERO, Fp::ZERO, Fp::ZERO];
+        for (i, o) in [(0, 1), (0, 2), (1, 1), (1, 2), (2, 1), (2, 2)] {
+            let air = SpendAir::new(SpendStatement {
+                root: d(1),
+                nullifiers: (0..i).map(|k| d(10 + k as u64)).collect(),
+                commitments: (0..o).map(|k| d(20 + k as u64)).collect(),
+                value_balance: 0,
+                binding: [0; 32],
+            })
+            .unwrap();
+            let r = StarkParams::DEFAULT.proven_security(&air).unwrap();
+            assert!(r.proven_bits >= 100.0, "spend {i}x{o}: {r:?}");
+        }
+        for i in 1..=2 {
+            let air = LegacySweepAir::new(LegacySweepStatement {
+                root: d(1),
+                owner: d(2),
+                lk: d(3),
+                nullifiers: (0..i).map(|k| d(10 + k as u64)).collect(),
+                commitments: vec![d(20)],
+                value_balance: 1,
+                binding: [0; 32],
+            })
+            .unwrap();
+            let r = StarkParams::DEFAULT.proven_security(&air).unwrap();
+            assert!(r.proven_bits >= 100.0, "legacy sweep {i}: {r:?}");
+        }
+    }
+
     #[test]
     fn schedules_leave_room_for_every_range_check() {
         for (i, o) in [(0, 1), (0, 2), (1, 1), (1, 2), (2, 1), (2, 2)] {

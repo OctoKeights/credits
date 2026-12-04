@@ -51,8 +51,13 @@
 //!   the witness. This follows the standard construction but **has not been formally proven or
 //!   audited for this code**.
 //!
-//! Security of the defaults ([`StarkParams::DEFAULT`]) is the usual *conjectured* FRI
-//! estimate: `queries x log2(blowup) + grinding = 27 x 4 + 20 = 128` bits.
+//! Security of the defaults ([`StarkParams::DEFAULT`]: blowup 32, 36 queries, 20 grinding bits)
+//! is stated as **proven** soundness (XCR-21): at least 109 bits for every statement the node
+//! verifies, from the Johnson-regime DEEP-ALI + FRI bound in [`soundness`] (89 bits from the
+//! queries alone, 20 from grinding). The usual *conjectured* estimate
+//! `queries x log2(blowup) + grinding = 36 x 5 + 20 = 200` bits is no longer what the parameters
+//! are chosen by; the previous set (blowup 16, 27 queries) met 128 conjectured bits but only 73
+//! proven.
 
 #![forbid(unsafe_code)]
 
@@ -71,6 +76,7 @@ pub mod proof;
 pub mod prover;
 pub mod rpo;
 pub mod rpo_air;
+pub mod soundness;
 pub mod transcript;
 pub mod verifier;
 
@@ -105,15 +111,21 @@ pub struct StarkParams {
 }
 
 impl StarkParams {
+    /// The consensus parameter set: every pool, clean-origin and solvency proof is made and
+    /// checked with it. Chosen for at least 100 bits of proven soundness on every statement shape
+    /// (tests in `pool_air`, `clean_origin`, `pq_reserves`), with the largest pool transaction
+    /// (two inputs, two outputs with full memos, a hybrid-signed deposit and a withdrawal) at
+    /// about 81 KB, inside `pool_tx::MAX_POOL_TX_BYTES` (100 KiB).
     pub const DEFAULT: Self = Self {
-        blowup: 16,
-        queries: 27,
+        blowup: 32,
+        queries: 36,
         grinding_bits: 20,
         fri_arity: 8,
         remainder_degree: 16,
     };
 
-    /// Conjectured soundness in bits (the ethSTARK / FRI proximity-gap conjecture).
+    /// Conjectured soundness in bits (the ethSTARK / FRI proximity-gap conjecture). Parameters
+    /// are chosen by [`StarkParams::proven_security`] instead; see [`soundness`].
     pub fn conjectured_security_bits(&self) -> u32 {
         self.queries as u32 * self.blowup.trailing_zeros() + self.grinding_bits
     }

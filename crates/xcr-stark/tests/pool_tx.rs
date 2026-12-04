@@ -223,3 +223,66 @@ fn legacy_sweep_branch_b_proves_without_ask_and_forbids_nonzero_change() {
     wrong_lk.legacy_sweep.as_mut().unwrap().lk[0] += xcr_stark::Fp::ONE;
     assert!(wrong_lk.verify_proof().is_err());
 }
+
+/// XCR-21: the largest transaction the pool accepts (two inputs, two outputs with full memos, a
+/// hybrid-signed deposit and a withdrawal) still fits the node's and the wire's size limit under
+/// the consensus STARK parameters, with room to spare.
+#[test]
+fn the_largest_pool_transaction_fits_the_size_limit() {
+    use xcr_stark::pool::MAX_MEMO_BYTES;
+    use xcr_stark::pool_tx::MAX_POOL_TX_BYTES;
+
+    let alice = SpendingKey::from_seed(&[1; 32]);
+    let mut pocket = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [3; 32]);
+    let mut tree = NoteTree::new();
+    let n1 = create_note(&alice.address(), 1_000, b"", &[4; 32]).unwrap();
+    let n2 = create_note(&alice.address(), 2_000, b"", &[5; 32]).unwrap();
+    let p1 = tree.append(n1.1.cm);
+    let p2 = tree.append(n2.1.cm);
+    let inputs: Vec<SpendInput> = [(n1, p1), (n2, p2)]
+        .into_iter()
+        .map(|(n, p)| SpendInput {
+            note: n.0,
+            position: p,
+            path: tree.path(p).unwrap(),
+            ask: alice.ask,
+            nk: alice.nk,
+        })
+        .collect();
+    let memo = [7u8; MAX_MEMO_BYTES];
+    let o1 = create_note(&alice.address(), 1_500, &memo, &[6; 32]).unwrap();
+    let o2 = create_note(&alice.address(), 1_490, &memo, &[8; 32]).unwrap();
+    let deposit = Deposit {
+        from: pocket.address(),
+        amount: 100,
+        public_key: pocket.public_key(),
+        signature: Vec::new(),
+    };
+    let withdrawal = Withdrawal {
+        to: Address::from_bytes([9; 32]),
+        amount: 100,
+    };
+    let mut tx = build_pool_tx(
+        tree.root(),
+        &inputs,
+        &[o1, o2],
+        10,
+        Some(deposit),
+        Some(withdrawal),
+        [5; 32],
+    )
+    .unwrap();
+    let sig = pocket
+        .sign_publishing_key_bundle(tx.tx_id().as_bytes())
+        .unwrap();
+    tx.deposit.as_mut().unwrap().signature = sig.to_bytes();
+    let bytes = tx.to_bytes();
+    eprintln!(
+        "largest pool tx: {} bytes (proof {} bytes)",
+        bytes.len(),
+        tx.proof.to_bytes().len()
+    );
+    assert!(bytes.len() <= MAX_POOL_TX_BYTES * 9 / 10, "{}", bytes.len());
+    let back = PoolTx::from_bytes(&bytes).unwrap();
+    assert_eq!(back.verify_proof(), Ok(()));
+}

@@ -50,7 +50,7 @@ which transaction.
 | Threshold custody | `xcr-crypto/src/multisig.rs`, `xcr-sdk/src/multisig.rs` | k-of-n multisig of hybrid signatures (FROST removed) | Quantum-resistant (item 10, §6.6) |
 | Backup shares | `xcr-sdk/src/shamir.rs` | GF(256) Shamir | Safe (secure against unlimited computing power) |
 | Confidential amounts | `xcr-zk` | Pedersen + Bulletproofs | Hiding is safe; **binding and soundness are not** (see §4) |
-| Shielded pool & clean-origin proofs | `xcr-stark` (`pool`, `pool_air`, `pool_tx`, `clean_origin`), `xcr-node/src/pq_pool.rs` | Zero-knowledge STARK over Goldilocks, RPO and SHA-256 commitments, ML-KEM-768 notes, and `clean_origin` non-flagged lineage STARKs | Quantum-resistant by design (item 14). **Not yet externally audited** |
+| Shielded pool & clean-origin proofs | `xcr-stark` (`pool`, `pool_air`, `pool_tx`, `clean_origin`), `xcr-ops/src/pq_pool.rs` | Zero-knowledge STARK over Goldilocks, RPO and SHA-256 commitments, ML-KEM-768 notes, and `clean_origin` non-flagged lineage STARKs | Quantum-resistant by design (item 14). **Not yet externally audited** |
 | Hashing, Merkle trees, addresses | everywhere | SHA-256 | Safe |
 | SHA-3 / SHAKE (building block for ML-DSA and ML-KEM) | `xcr-crypto/src/keccak.rs` | FIPS 202 Keccak-f[1600] | Safe (Grover only). Passes every NIST CAVP vector (§9, item 4) |
 | ML-DSA-65 signatures (for hybrid accounts) | `xcr-crypto/src/ml_dsa.rs` | FIPS 204 module lattices | Quantum-safe. Passes every applicable NIST ACVP vector (§9, item 5). Used by every hybrid account, validator vote and multisig member |
@@ -1062,7 +1062,7 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     pool's notes and balance are part of the state root and the locked-supply total. Replay
     and compaction rebuild the pool exactly; the compaction test fails if the pool's
     compaction block is switched off.
-  - **Node** (`xcr-node/src/pq_pool.rs`): it checks the fee, the anchor, the nullifiers (new
+  - **Node** (the rules in `xcr-ops/src/pq_pool.rs`, run by `xcr-node/src/pq_pool.rs`): it checks the fee, the anchor, the nullifiers (new
     and distinct), the deposit signature and balance, that the withdrawal Pocket exists, and
     the turnstile. Then it verifies the proof and writes the record.
   - **Pool conservation in every build (E18, 2026-12-04):** the node's check that the new pool

@@ -123,6 +123,7 @@ dependencies = [
  "xcr-consensus",
  "xcr-contracts",
  "xcr-crypto",
+ "xcr-stark",
  "xcr-state",
  "xcr-types",
  "xcr-wire",

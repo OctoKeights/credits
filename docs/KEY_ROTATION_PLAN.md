@@ -119,7 +119,7 @@ No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the ex
 | `xcr-ops/src/guardian_and_family.rs` | `adjust_limited_key` (through `guardian_and_family::execute`) | `verify_limited_key_adjust_sig` |
 | `xcr-node/src/offline_allowance.rs` | `open` | `verify_allowance_open`; the handler stores `owner_pubkey` on the allowance (§3) |
 | `xcr-node/src/offline_allowance.rs` | `claim` | `OfflinePayment::verify_signature` and `p.terms.owner_pubkey != a.owner_pubkey`; also `recipient_pubkey ... to_address() == p.recipient`, which opens the recipient's Pocket with that key |
-| `xcr-node/src/pq_pool.rs` | `apply_pool_tx` | `verify_pocket_sig` on a deposit |
+| `xcr-ops/src/pq_pool.rs` | `pq_pool::transact` | `verify_pocket_sig` on a deposit |
 | `xcr-ops/src/account_ops.rs` | `account_ops::register` | `public_key.to_address() != address` (opening a Pocket: stays as it is, an address is still born from its first key) |
 | `xcr-ops/src/account_ops.rs` | `account_ops::claim_stealth` | `claimant_pubkey.to_address() != claimant_pocket` |
 | `xcr-node/src/mesh_node/payment_verify.rs` | `SenderKey::of` | **The payment path.** A `FastTransfer` is checked against `ledger.pockets[from].public_key` and `ledger.key_bundles[from]`, copied for a worker thread. The comment says "An address is the hash of its key, so neither changes while the check runs", which rotation makes false |

@@ -73,6 +73,7 @@ pub mod milestone_pledges;
 pub mod orders;
 pub mod paychan;
 pub mod polls;
+pub mod pq_pool;
 pub mod prices;
 pub mod restricted_keys;
 pub mod script_vaults;
@@ -113,6 +114,9 @@ pub struct Ctx {
     pub legacy_window: LegacyWindowRules,
     /// A guardian may sign with a stateless hybrid key ([`ProtocolRules::stateless_guardian_keys`]).
     pub stateless_guardian_keys: bool,
+    /// A full pool note tree starts a new era instead of refusing the note
+    /// ([`ProtocolRules::pool_note_eras`]).
+    pub pool_note_eras: bool,
 }
 
 impl Ctx {
@@ -129,6 +133,7 @@ impl Ctx {
             handle_expiry: rules.handle_expiry,
             legacy_window: rules.legacy_window,
             stateless_guardian_keys: rules.stateless_guardian_keys,
+            pool_note_eras: rules.pool_note_eras,
         }
     }
 }
@@ -479,6 +484,8 @@ mod orders_tests;
 mod paychan_tests;
 #[cfg(test)]
 mod polls_tests;
+#[cfg(test)]
+mod pq_pool_tests;
 #[cfg(test)]
 mod prices_tests;
 #[cfg(test)]

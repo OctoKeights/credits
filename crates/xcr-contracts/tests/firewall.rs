@@ -38,7 +38,9 @@
 //! nodes two different answers. This test reads every source file of the sealed crates
 //! (`xcr-codec`, `xcr-contracts`, `xcr-wire`, `xcr-kernel`, `xcr-state` and `xcr-ops`) and
 //! fails if one names such an API outside its tests, and checks that none depends on a crate
-//! that could reach one on its behalf.
+//! that could reach one on its behalf. The one rules-layer crate a sealed crate may use
+//! without it being sealed, `xcr-stark`, may name such an API only on the lines listed in
+//! `UNSEALED_RULE_DEPS`, each of which gives every node the same answer.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -111,9 +113,35 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "xcr-consensus",
             "xcr-wire",
             "xcr-state",
+            // Not sealed (see `UNSEALED_RULE_DEPS`): the pool's STARK proofs are a consensus
+            // rule, and `xcr-stark` verifies them.
+            "xcr-stark",
         ],
     ),
 ];
+
+/// Rules-layer crates a sealed crate may depend on although they are not sealed themselves,
+/// each with every line outside its tests that names a forbidden API, and why that line gives
+/// every node the same answer. `unsealed_rule_deps_reach_outside_only_where_listed` fails if
+/// such a crate names a forbidden API anywhere else, so the exception covers these lines and
+/// nothing a later change adds.
+///
+/// `xcr-stark` (a dependency of `xcr-ops`, which verifies the shielded pool's proofs):
+/// - `par.rs` spreads independent work over `std::thread` scoped threads and joins it in
+///   order, so every helper returns exactly what the serial loop would. The number of threads
+///   (`available_parallelism`) changes only how fast a result comes, never the result.
+/// - `pq_reserves.rs` seeds the solvency *prover* with `xcr_crypto::os_random_32`, which
+///   `xcr-crypto` (already allowed) exposes anyway. A proof's randomness is the prover's
+///   secret; verifying it reads none, and `xcr-ops` only verifies.
+const UNSEALED_RULE_DEPS: &[(&str, &[(&str, &str)])] = &[(
+    "xcr-stark",
+    &[
+        ("par.rs", "std::thread::available_parallelism()"),
+        ("par.rs", "std::thread::scope(|s| {"),
+        ("par.rs", "let found = std::thread::scope(|s| {"),
+        ("pq_reserves.rs", "xcr_crypto::os_random_32(),"),
+    ],
+)];
 
 fn crates_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -265,6 +293,58 @@ fn test_items_are_skipped_and_nothing_else() {
                 #[cfg(test)]\nmod kit;\nuse std::fs;\n";
     let kept: Vec<&str> = rule_lines(text).into_iter().map(|(_, l)| l).collect();
     assert_eq!(kept, ["use a;", "pub use b;", "use std::fs;"]);
+}
+
+#[test]
+fn unsealed_rule_deps_reach_outside_only_where_listed() {
+    let mut problems = Vec::new();
+    for (name, allowed) in UNSEALED_RULE_DEPS {
+        assert!(
+            ALLOWED_DEPS.iter().any(|(_, deps)| deps.contains(name)),
+            "{name} is listed as an unsealed rule dependency but no sealed crate uses it"
+        );
+        let mut files = Vec::new();
+        rust_files(&crates_dir().join(name).join("src"), &mut files);
+        assert!(!files.is_empty(), "{name} has no source files");
+        let test_only = test_only_files(&files);
+        let mut seen = Vec::new();
+        for file in &files {
+            if test_only.iter().any(|t| file.starts_with(t)) {
+                continue;
+            }
+            let file_name = file.file_name().and_then(|f| f.to_str()).unwrap_or("");
+            let text = fs::read_to_string(file).expect("read source file");
+            for (number, line) in rule_lines(&text) {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                for word in FORBIDDEN {
+                    if !line.contains(word) || (*word == "std::net" && names_only_net_values(line))
+                    {
+                        continue;
+                    }
+                    let listed = allowed
+                        .iter()
+                        .position(|&(f, l)| f == file_name && l == line.trim());
+                    if let Some(index) = listed {
+                        seen.push(index);
+                    } else {
+                        problems.push(format!("{}:{number}: {word}", file.display()));
+                    }
+                }
+            }
+        }
+        for (index, entry) in allowed.iter().enumerate() {
+            if !seen.contains(&index) {
+                problems.push(format!("{name}: listed line no longer found: {entry:?}"));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "unsealed rule dependencies reach outside where not listed:\n{}",
+        problems.join("\n")
+    );
 }
 
 #[test]

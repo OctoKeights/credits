@@ -103,7 +103,7 @@ const _: () = assert!(
         + (MAX_SEAL_RESERVED_POCKETS + MAX_SEAL_RESERVED_STEALTH) * 40
         + 4 * 1024
         + xcr_consensus::MAX_SEAL_SIGNATURE_BYTES
-        <= crate::transport::MAX_FRAGMENTED_PACKET_BYTES
+        <= crate::MAX_FRAGMENTED_PACKET_BYTES
 );
 
 /// The wire size of a seal's `shares`, as counted against [`MAX_SEAL_SHARES_WIRE_BYTES`].

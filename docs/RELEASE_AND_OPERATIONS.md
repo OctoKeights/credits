@@ -15,7 +15,7 @@ This runbook describes how the seven `xcr-org` repositories fit together, which 
 Credits is split into seven repositories. The node and the gateway build without third-party Rust crates, shared interface code is written once, and the iOS and Android bindings are kept apart from each other and from the desktop code:
 
 ```text
-xcr-org/xcr-core  (tag: core-X.Y.Z; 19 crates, no external crates in Cargo.lock)
+xcr-org/xcr-core  (tag: core-X.Y.Z; 20 crates, no external crates in Cargo.lock)
  ├──► xcr-org/xcr-gateway  (pins core-X.Y.Z; no crates.io crates; swaps/CreditAtomicSwap.sol)
  ├──► xcr-org/xcr-ui       (pins core-X.Y.Z; tag: ui-X.Y.Z; xcr-ui, xcr-mobile, xcr-multichain)
  │     ├──► xcr-org/xcr-desktop  (pins both core-X.Y.Z and ui-X.Y.Z; tag: desktop-X.Y.N)
@@ -86,7 +86,7 @@ All three check the archive against the `.sha256` file published in the same rel
    - A new `pub mod <name>;` in `crates/xcr-sdk/src/lib.rs` needs an entry in `SDK_MODULES`.
    - A new CLI subcommand or flag in `crates/xcr-cli/src/main.rs` needs an entry in `CLI_DOCS` and, for a flag that takes a value, in `value_hint`.
    - A new JSON-RPC method (`jsonrpc.rs`) or HTTP route (`live_wallet.rs`) in `xcr-gateway` needs an entry in `JSONRPC_DOCS` or `HTTP_DOCS`.
-   - A new `NodeRpcRequest` or `NodeRpcResponse` variant is picked up automatically, with its tag read from `crates/xcr-net/src/rpc/request_table.rs` or `response_table.rs`.
+   - A new `NodeRpcRequest` or `NodeRpcResponse` variant is picked up automatically, with its tag read from `crates/xcr-wire/src/rpc/request_table.rs` or `response_table.rs`.
 5. **Layers and pinned formats (`xcr-core`).** `crates/xcr-contracts/tests/layers.rs` fails if a crate depends on a lower layer or has no layer, and the vector files under `crates/*/tests/vectors/` pin every wire and storage format ([UPGRADES.md](UPGRADES.md) §10).
 
 ---

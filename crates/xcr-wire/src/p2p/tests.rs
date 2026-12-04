@@ -160,7 +160,7 @@ fn seal_agreement_messages_round_trip_and_stay_within_one_packet() {
                 .collect(),
         },
     };
-    assert!(biggest.encode().len() <= crate::transport::MAX_FRAGMENTED_PACKET_BYTES);
+    assert!(biggest.encode().len() <= crate::MAX_FRAGMENTED_PACKET_BYTES);
     assert_eq!(P2pMessage::decode(&biggest.encode()), Some(biggest));
     // Reserves name an address once and in address order, so they have one encoding.
     for pockets in [
@@ -199,7 +199,7 @@ fn seal_agreement_messages_round_trip_and_stay_within_one_packet() {
         },
     };
     let bytes = everyone.encode();
-    assert!(bytes.len() <= crate::transport::MAX_FRAGMENTED_PACKET_BYTES);
+    assert!(bytes.len() <= crate::MAX_FRAGMENTED_PACKET_BYTES);
     assert_eq!(P2pMessage::decode(&bytes), Some(everyone));
 }
 
@@ -571,12 +571,7 @@ fn genesis_proof_carries_a_bounded_header_chain_and_no_header_pair() {
         assert_eq!(P2pMessage::decode(&raw), Some(msg));
     }
     // The largest proof fits one fragmented transport packet with room for framing.
-    const {
-        assert!(
-            1 + 2 + MAX_GENESIS_CHAIN_HEADERS * 80
-                < crate::transport::MAX_FRAGMENTED_PACKET_BYTES / 2
-        )
-    };
+    const { assert!(1 + 2 + MAX_GENESIS_CHAIN_HEADERS * 80 < crate::MAX_FRAGMENTED_PACKET_BYTES / 2) };
 
     // Too few or too many headers, a count that disagrees with the bytes, trailing bytes.
     for n in [

@@ -26,24 +26,25 @@
 //
 
 #![forbid(unsafe_code)]
-// `wire_table!` takes one step per message; the request table has over a hundred.
-#![recursion_limit = "512"]
-//! Low-latency wire framing (`XCR1`), QUIC-style multiplexed UDP socket transport (`XQ01`),
-//! and cryptographic edge relay receipts.
+//! QUIC-style multiplexed UDP socket transport (`XQ01`), the Kademlia DHT, NAT traversal, the
+//! encrypted peer mesh handshake and the RPC client.
+//!
+//! The formats of the messages they carry are in `xcr-wire` (rules layer); they are re-exported
+//! here under their old paths, so `xcr_net::p2p::P2pMessage` and `xcr_net::NodeRpcRequest` still
+//! work.
 
 pub mod dht;
 pub mod handshake;
 pub mod multi_transport;
-pub mod p2p;
 pub mod rpc;
-pub mod rpc_family_guardian;
-pub mod rpc_node_update;
-pub mod rpc_vault_and_legacy;
 pub mod serverless_bootstrap;
 pub mod transport;
 pub mod wallet_peers;
-#[cfg(test)]
-mod wire_test_kit;
+
+pub use xcr_wire::{
+    ChannelTag, RelayReceipt, WIRE_MAGIC, WIRE_VERSION, WireFrame, p2p, rpc_family_guardian,
+    rpc_node_update, rpc_vault_and_legacy,
+};
 
 pub use dht::{
     KademliaRoutingTable, NatDetector, NatTopology, PeerDescriptor, is_public_ip, network_range,
@@ -102,138 +103,3 @@ pub use transport::{
     UdpQuicEndpoint,
 };
 pub use wallet_peers::{PeerBook, PeerSource, find_nearby_nodes};
-
-use xcr_crypto::{domain_hash, sha256};
-use xcr_types::{Address, EpochId, Hash32};
-
-/// 4-byte wire protocol magic (`"XCR1"`).
-pub const WIRE_MAGIC: [u8; 4] = *b"XCR1";
-
-/// Protocol wire version.
-pub const WIRE_VERSION: u8 = 1;
-
-/// Multiplexed QUIC stream message categories.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum ChannelTag {
-    ShareDagGossip = 1,
-    FastPathRequest = 2,
-    FastPathVote = 3,
-    FinalityCertificate = 4,
-    BftDagVertex = 5,
-    ClientRpcRequest = 6,
-    ClientRpcResponse = 7,
-    P2pHandshake = 8,
-    P2pEncryptedMesh = 9,
-}
-
-impl ChannelTag {
-    pub const fn from_u8(v: u8) -> Option<Self> {
-        match v {
-            1 => Some(Self::ShareDagGossip),
-            2 => Some(Self::FastPathRequest),
-            3 => Some(Self::FastPathVote),
-            4 => Some(Self::FinalityCertificate),
-            5 => Some(Self::BftDagVertex),
-            6 => Some(Self::ClientRpcRequest),
-            7 => Some(Self::ClientRpcResponse),
-            8 => Some(Self::P2pHandshake),
-            9 => Some(Self::P2pEncryptedMesh),
-            _ => None,
-        }
-    }
-}
-
-/// Authenticated binary wire packet (`XCR1` + version + channel + length + payload + 8-byte checksum).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WireFrame {
-    pub channel: ChannelTag,
-    pub payload: Vec<u8>,
-}
-
-impl WireFrame {
-    pub fn encode_raw_into(channel: ChannelTag, payload: &[u8], out: &mut Vec<u8>) {
-        let start = out.len();
-        out.reserve(18 + payload.len());
-        out.extend_from_slice(&WIRE_MAGIC);
-        out.push(WIRE_VERSION);
-        out.push(channel as u8);
-        out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        out.extend_from_slice(payload);
-        let tag = sha256(&out[start..]);
-        out.extend_from_slice(&tag[..8]);
-    }
-
-    pub fn encode(&self) -> Vec<u8> {
-        let mut buf = Vec::with_capacity(18 + self.payload.len());
-        Self::encode_raw_into(self.channel, &self.payload, &mut buf);
-        buf
-    }
-
-    pub fn decode(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() < 18 || bytes[0..4] != WIRE_MAGIC || bytes[4] != WIRE_VERSION {
-            return None;
-        }
-        let channel = ChannelTag::from_u8(bytes[5])?;
-        let payload_len = u32::from_le_bytes(bytes[6..10].try_into().ok()?) as usize;
-        if bytes.len() != 10 + payload_len + 8 {
-            return None;
-        }
-        let body = &bytes[..10 + payload_len];
-        let expected_tag = sha256(body);
-        if bytes[10 + payload_len..] != expected_tag[..8] {
-            return None;
-        }
-        Some(Self {
-            channel,
-            payload: bytes[10..10 + payload_len].to_vec(),
-        })
-    }
-}
-
-/// Cryptographic receipt crediting an edge node for low-latency packet relay during an epoch.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RelayReceipt {
-    pub epoch: EpochId,
-    pub relay_node: Address,
-    pub relayed_packets: u32,
-    pub receipt_root: Hash32,
-}
-
-impl RelayReceipt {
-    pub fn new(epoch: EpochId, relay_node: Address, packet_hashes: &[Hash32]) -> Self {
-        let mut raw = Vec::with_capacity(packet_hashes.len() * 32);
-        for h in packet_hashes {
-            raw.extend_from_slice(h.as_bytes());
-        }
-        let receipt_root = domain_hash(
-            "XCR.NET.RELAY_RECEIPT.V1",
-            &[&epoch.0.to_le_bytes(), relay_node.as_bytes(), &raw],
-        );
-        Self {
-            epoch,
-            relay_node,
-            relayed_packets: packet_hashes.len() as u32,
-            receipt_root,
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wire_frame_roundtrip_and_corruption_detection() {
-        let frame = WireFrame {
-            channel: ChannelTag::FastPathRequest,
-            payload: b"xcr-1rtt-payload".to_vec(),
-        };
-        let mut raw = frame.encode();
-        assert_eq!(WireFrame::decode(&raw).unwrap(), frame);
-
-        // Flip 1 bit in payload: checksum must reject!
-        raw[12] ^= 0x01;
-        assert!(WireFrame::decode(&raw).is_none());
-    }
-}

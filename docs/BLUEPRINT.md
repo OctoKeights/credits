@@ -119,8 +119,9 @@ xcr-core/
 │   ├── xcr-stark/                  Goldilocks and RPO STARKs, quantum-safe shielded pool and clean-origin proofs
 │   ├── xcr-consensus/              Committee lottery, one-round-trip fast path, epoch seals, BFT DAG, 85% upgrade signalling, Bitcoin header genesis proof
 │   ├── xcr-contracts/              Contract rules: types, signing digests, signature checks and limits
+│   ├── xcr-wire/                   Every message format: XCR1 framing, peer messages, RPC requests and replies
 │   │                               Node: how a node talks, stores and updates itself
-│   ├── xcr-net/                    XQ01/XCR1 framing, UDP transport, Kademlia DHT, Merkle-swarm chunking and RPC
+│   ├── xcr-net/                    XQ01 UDP transport, Kademlia DHT, NAT traversal, mesh handshake and RPC client
 │   ├── xcr-storage/                Crash-safe write-ahead log, sparse Merkle state tree and dormant-account archiving
 │   ├── xcr-release/                Release manifests for nodes and apps, and who may sign them
 │   ├── xcr-secrets/                Master seed, per-network seed and the node's admin token

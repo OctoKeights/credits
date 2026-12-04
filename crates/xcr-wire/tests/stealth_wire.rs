@@ -5,8 +5,9 @@
 //! ciphertexts are refused.
 
 use xcr_crypto::{PublicKey, SignatureScheme, StealthKeypair, derive_stealth_output};
-use xcr_net::{NodeRpcRequest, NodeRpcResponse, P2pMessage};
 use xcr_types::{Address, Amount, Hash32};
+use xcr_wire::p2p::P2pMessage;
+use xcr_wire::rpc::{NodeRpcRequest, NodeRpcResponse};
 
 #[allow(clippy::type_complexity)]
 fn sample() -> (

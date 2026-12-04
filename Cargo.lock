@@ -69,12 +69,9 @@ version = "0.5.5"
 name = "xcr-net"
 version = "0.5.5"
 dependencies = [
- "xcr-codec",
- "xcr-consensus",
- "xcr-contracts",
  "xcr-crypto",
- "xcr-ponc",
  "xcr-types",
+ "xcr-wire",
 ]
 
 [[package]]
@@ -172,6 +169,18 @@ dependencies = [
  "xcr-stark",
  "xcr-types",
  "xcr-zk",
+]
+
+[[package]]
+name = "xcr-wire"
+version = "0.5.5"
+dependencies = [
+ "xcr-codec",
+ "xcr-consensus",
+ "xcr-contracts",
+ "xcr-crypto",
+ "xcr-ponc",
+ "xcr-types",
 ]
 
 [[package]]

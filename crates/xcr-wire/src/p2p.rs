@@ -20,7 +20,7 @@ use xcr_crypto::{
 use xcr_ponc::{ComputeShare, WorkProof};
 use xcr_types::{Address, Amount, EpochId, Hash32, PocketState, Transaction, TransactionKind};
 
-use crate::dht::{PeerDescriptor, decode_socket_addr, encode_socket_addr};
+use crate::peer::{PeerDescriptor, decode_socket_addr, encode_socket_addr};
 
 mod fields;
 mod handshake;

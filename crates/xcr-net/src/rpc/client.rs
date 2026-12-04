@@ -7,11 +7,12 @@ use std::io;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use xcr_types::Hash32;
-
 use crate::{ChannelTag, UdpQuicEndpoint};
 
-use super::{NodeRpcRequest, NodeRpcResponse, StealthOutputRecordV2};
+use xcr_wire::rpc::{
+    NodeRpcRequest, NodeRpcResponse, STEALTH_OUTPUTS_PER_PAGE, StealthOutputRecordV2,
+    contract_op_id,
+};
 
 /// Persistent reusable UDP RPC channel avoiding per-request kernel socket `bind`/`close` syscalls
 /// and matching transaction receipts by `tx.id` so late retry datagrams never cross streams.
@@ -146,19 +147,9 @@ impl PersistentRpcChannel {
 /// a seal, however short the timeout it was called with: two Mainnet epochs and some slack.
 pub const CONTRACT_SEAL_PATIENCE: Duration = Duration::from_secs(150);
 
-/// The id of a contract operation: a hash of the encoded request, exactly as it is gossiped and
-/// listed in a seal.
-pub fn contract_op_id(encoded_rpc: &[u8]) -> Hash32 {
-    xcr_crypto::domain_hash("XCR.CONTRACT.OP.V1", &[encoded_rpc])
-}
-
 pub(crate) fn contract_retry_delay(retry_after_ms: u32) -> Duration {
     Duration::from_millis(u64::from(retry_after_ms).clamp(20, 1_000))
 }
-
-/// Sends a 1-RTT UDP RPC request to `node_addr` with automatic idempotent packet-loss retry.
-/// Unclaimed stealth outputs a node lists per page.
-pub const STEALTH_OUTPUTS_PER_PAGE: usize = 64;
 
 /// Every unclaimed stealth output `node` knows, fetched a page at a time. Nodes used to list
 /// only the first 32, so a payment that sorted later could never be found by its recipient
@@ -188,6 +179,7 @@ pub fn fetch_all_stealth_outputs(
     }
 }
 
+/// Sends a 1-RTT UDP RPC request to `node_addr` with automatic idempotent packet-loss retry.
 pub fn rpc_call(
     node_addr: SocketAddr,
     request: &NodeRpcRequest,

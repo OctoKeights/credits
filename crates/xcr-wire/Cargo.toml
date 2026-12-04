@@ -1,0 +1,18 @@
+[package]
+name = "xcr-wire"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Every message Credits (XCR) nodes and wallets exchange, byte for byte: framing, peer messages and RPC requests and replies."
+
+[dependencies]
+xcr-types = { path = "../xcr-types" }
+xcr-crypto = { path = "../xcr-crypto" }
+xcr-codec = { path = "../xcr-codec" }
+xcr-contracts = { path = "../xcr-contracts" }
+xcr-ponc = { path = "../xcr-ponc" }
+xcr-consensus = { path = "../xcr-consensus" }
+
+[lints]
+workspace = true

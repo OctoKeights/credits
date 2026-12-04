@@ -4,15 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Wire packet codec, QUIC UDP transport, Kademlia DHT, NAT traversal, and encrypted P2P mesh."
+description = "QUIC UDP transport, Kademlia DHT, NAT traversal, and encrypted P2P mesh."
 
 [dependencies]
 xcr-types = { path = "../xcr-types" }
 xcr-crypto = { path = "../xcr-crypto" }
-xcr-codec = { path = "../xcr-codec" }
-xcr-contracts = { path = "../xcr-contracts" }
-xcr-ponc = { path = "../xcr-ponc" }
-xcr-consensus = { path = "../xcr-consensus" }
+xcr-wire = { path = "../xcr-wire" }
 
 [lints]
 workspace = true

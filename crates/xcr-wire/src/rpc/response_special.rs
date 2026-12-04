@@ -47,7 +47,7 @@ pub(crate) fn encode_response(resp: &NodeRpcResponse, out: &mut Vec<u8>) {
             let n = peers.len().min(MAX_PEERS_IN_REPLY);
             U16.put(&(n as u16), out);
             for peer in &peers[..n] {
-                crate::dht::encode_socket_addr(peer, out);
+                crate::peer::encode_socket_addr(peer, out);
             }
         }
         _ => {}
@@ -92,7 +92,7 @@ pub(crate) fn decode_response(tag: u8, bytes: &[u8]) -> Option<NodeRpcResponse> 
             }
             let mut peers = Vec::with_capacity(n);
             for _ in 0..n {
-                peers.push(crate::dht::decode_socket_addr(bytes, pos)?);
+                peers.push(crate::peer::decode_socket_addr(bytes, pos)?);
             }
             NodeRpcResponse::Peers { peers }
         }

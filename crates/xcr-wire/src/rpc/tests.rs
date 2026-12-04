@@ -5,17 +5,13 @@
 #![allow(unused_imports)]
 
 use super::*;
-use std::io;
 use std::net::SocketAddr;
-use std::time::{Duration, Instant};
 
 use xcr_crypto::{
     HYBRID_SIGNATURE_WITH_KEY_BYTES, PublicKey, STEALTH_KEM_CT_BYTES, STEALTH_META_ADDRESS_BYTES,
     SignatureScheme,
 };
 use xcr_types::{Address, Amount, EpochId, Hash32, Transaction, TransactionKind};
-
-use crate::{ChannelTag, UdpQuicEndpoint};
 
 mod telemetry_wire_tests {
     use super::*;

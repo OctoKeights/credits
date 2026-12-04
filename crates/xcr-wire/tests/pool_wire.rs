@@ -2,12 +2,12 @@
 
 //! Quantum-safe pool messages round-trip, respect their bounds, and fit through gossip.
 
-use xcr_net::p2p::{MAX_GOSSIPED_CONTRACT_RPC_BYTES, P2pMessage};
-use xcr_net::{
+use xcr_types::Amount;
+use xcr_wire::p2p::{MAX_GOSSIPED_CONTRACT_RPC_BYTES, P2pMessage};
+use xcr_wire::rpc::{
     MAX_PQ_NULLIFIER_QUERY, MAX_PQ_POOL_TX_BYTES, NodeRpcRequest, NodeRpcResponse,
     PQ_POOL_NOTES_PER_PAGE, PQ_POOL_PAGE_BYTES,
 };
-use xcr_types::Amount;
 
 #[test]
 fn pool_rpcs_round_trip_within_bounds() {
@@ -63,8 +63,8 @@ fn pool_rpcs_round_trip_within_bounds() {
 
 #[test]
 fn contract_sync_items_round_trip() {
-    use xcr_net::p2p::SyncItem;
     use xcr_types::Hash32;
+    use xcr_wire::p2p::SyncItem;
     let items = vec![
         SyncItem::ContractRecord(vec![5; 28_000]),
         SyncItem::ContractRecord(vec![6; 33]),
@@ -87,7 +87,7 @@ fn contract_sync_items_round_trip() {
     SyncItem::ContractRecord(Vec::new()).encode_into(&mut empty);
     assert_eq!(SyncItem::decode_from(&empty, &mut 0), None);
     let mut out = Vec::new();
-    SyncItem::ContractRecord(vec![0; xcr_net::p2p::MAX_SYNC_CONTRACT_RECORD_BYTES + 1])
+    SyncItem::ContractRecord(vec![0; xcr_wire::p2p::MAX_SYNC_CONTRACT_RECORD_BYTES + 1])
         .encode_into(&mut out);
     let mut pos = 0;
     assert_eq!(SyncItem::decode_from(&out, &mut pos), None);

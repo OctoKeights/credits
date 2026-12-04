@@ -10,10 +10,7 @@ use std::time::{Duration, Instant};
 /// Largest UDP payload sent as a single datagram: fits the IPv6 minimum MTU (1,280 bytes) after
 /// IP and UDP headers, and common VPN and tunnel overheads.
 pub const MAX_DATAGRAM_BYTES: usize = 1_200;
-/// Largest packet that may be sent at all (fragmented when above [`MAX_DATAGRAM_BYTES`]). Sized
-/// for the largest finality commit: a quorum certificate of hybrid votes (about 51 KB) carrying
-/// a k-of-n multisig spend (up to about 43 KB, `docs/QUANTUM_READINESS.md` item 10).
-pub const MAX_FRAGMENTED_PACKET_BYTES: usize = 128 * 1024;
+pub use xcr_wire::MAX_FRAGMENTED_PACKET_BYTES;
 
 pub(crate) const FRAG_MAGIC: [u8; 4] = *b"XQF1";
 pub(crate) const FRAG_HEADER_LEN: usize = 4 + 8 + 2 + 2; // magic + message id + index + count

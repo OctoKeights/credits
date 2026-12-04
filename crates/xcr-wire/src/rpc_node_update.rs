@@ -16,7 +16,7 @@ pub const MAX_SEED_RELEASE_CHUNK_CAP_BYTES: usize = 65_536;
 /// policy and still leaves room for a full chunk in the same packet.
 pub const MAX_RELEASE_MANIFEST_WIRE_BYTES: usize = 88 * 1024;
 pub const MAX_RELEASE_MERKLE_PROOF_LEN: usize = 16;
-const MAX_TRANSPORT_PAYLOAD: usize = crate::transport::MAX_FRAGMENTED_PACKET_BYTES;
+const MAX_TRANSPORT_PAYLOAD: usize = crate::MAX_FRAGMENTED_PACKET_BYTES;
 
 const _: () = assert!(MAX_RELEASE_CHUNK_WIRE_BYTES <= MAX_SEED_RELEASE_CHUNK_CAP_BYTES);
 // The largest manifest and a full chunk with its proof must fit in one packet.

@@ -40,9 +40,7 @@ const _: () = assert!(
             * (32 + 2 + 32 + 1 + 4 + LEGACY_KEM_CT_BYTES + LEGACY_NOTE_SEALED_BYTES)
         <= MAX_FINALIZED_LEGACY_PAGE_BYTES
 );
-const _: () = assert!(
-    MAX_FINALIZED_LEGACY_PAGE_BYTES + 1024 <= crate::transport::MAX_FRAGMENTED_PACKET_BYTES
-);
+const _: () = assert!(MAX_FINALIZED_LEGACY_PAGE_BYTES + 1024 <= crate::MAX_FRAGMENTED_PACKET_BYTES);
 
 /// Deposits `amount` from `owner`'s `Pocket` into their on-chain 24-hour `Savings Vault`.
 #[derive(Clone, Debug, PartialEq, Eq)]

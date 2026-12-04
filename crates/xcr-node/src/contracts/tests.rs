@@ -439,3 +439,69 @@ fn htlc_paychan_check_and_swap_offer_end_to_end_wal_persistence() {
     drop(reopened);
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Cashing a cheque to a payee with no Pocket is one record: it takes the drawer's money,
+/// opens the payee's Pocket holding the amount (with the protocol's default limit) and
+/// nothing else. There is no second record that could be refused after the first was written.
+#[test]
+fn cashing_a_cheque_opens_the_payees_pocket_in_the_same_record() {
+    let dir = env::temp_dir().join(format!("xcr_cheque_one_record_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let (drawer_master, payee_master) = ([0xC1u8; 32], [0xC2u8; 32]);
+    let drawer = xcr_contracts::keys::pocket_keypair(&drawer_master);
+    let payee = xcr_contracts::keys::pocket_keypair(&payee_master).address();
+    let mut ledger = PersistentLedger::open(dir.join("credit.wal")).unwrap();
+    ledger
+        .append(WalRecord::UpsertPocket {
+            address: drawer.address(),
+            public_key: drawer.public_key(),
+            state: PocketState::new(
+                Amount::from_credits(50).unwrap(),
+                Amount::from_credits(50).unwrap(),
+            ),
+        })
+        .unwrap();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let amount = Amount::from_credits(4).unwrap();
+    let chk = DigitalCheck::issue(
+        &crate::test_chain(),
+        &drawer_master,
+        payee,
+        Amount::from_credits(10).unwrap(),
+        now + 3_600,
+        [9u8; 16],
+    )
+    .unwrap();
+    let (pk, sig) = sign_check_cash(&crate::test_chain(), &payee_master, &chk, amount).unwrap();
+    let records_before = ledger.record_count();
+    let (resp, mutated) = execute_contract_rpc(
+        &NodeRpcRequest::CashOrCancelCheck {
+            is_cancel: false,
+            check_bytes: chk.to_bytes().to_vec(),
+            check_id: chk.check_id,
+            actor_pubkey: pk,
+            actual_amount: amount,
+            actor_sig65: sig,
+        },
+        &mut ledger,
+        &mut BTreeMap::new(),
+        &mut 0,
+    )
+    .unwrap();
+    assert!(mutated, "{resp:?}");
+    assert_eq!(ledger.record_count(), records_before + 1);
+    let opened = &ledger.pockets[&payee].state;
+    assert_eq!(opened.balance, amount);
+    assert_eq!(opened.daily_limit, xcr_types::DEFAULT_POCKET_DAILY_LIMIT);
+    // And the log replays to the same ledger.
+    let root = ledger.state_merkle_root();
+    drop(ledger);
+    let ledger = PersistentLedger::open(dir.join("credit.wal")).unwrap();
+    assert_eq!(ledger.state_merkle_root(), root);
+    assert_eq!(ledger.pockets[&payee].state.balance, amount);
+    let _ = fs::remove_dir_all(dir);
+}

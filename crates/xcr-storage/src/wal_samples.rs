@@ -206,7 +206,7 @@ const KINDS: &[(&str, Build, &[&str])] = &[
     ("KeepStealthRemainder", keep_remainder, &[]),
     ("UpsertHtlc", htlc, &["preimage"]),
     ("UpsertPayChan", paychan, &[]),
-    ("SettleCheck", settle_check, &[]),
+    ("SettleCheck", settle_check, &["auto_onboard"]),
     ("UpsertScriptVault", script_vault, &[]),
     ("UpsertSessionState", session_state, &[]),
     ("UpsertToken", token, &["asset"]),

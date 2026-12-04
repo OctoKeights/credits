@@ -391,7 +391,7 @@ A credit to an address that holds no Pocket at that seal (it may have been archi
 
 $$\text{id}_{\text{open}} = \text{chain\_domain\_hash}(\texttt{"XCR.POCKET.REGISTER.V1"}, \text{chain}, [a, \text{LE}_{64}(\text{daily\_limit}), \text{LE}_{64}(\text{grant})])$$
 
-(`xcr_contracts::pocket_registration`). The grant is clamped by the network (zero on Mainnet). Registering a Pocket that exists changes nothing. A Pocket opened while its owner claims money into it (a stealth output, a held payment, a drop, a cheque; each signed by the new owner) gets $\text{daily\_limit} = $ `DEFAULT_POCKET_DAILY_LIMIT` $= 250 \cdot 10^6$ bits, as does a miner's reward Pocket opened by a seal.
+(`xcr_contracts::pocket_registration`). The grant is clamped by the network (zero on Mainnet). Registering a Pocket that exists changes nothing. A Pocket opened while its owner claims money into it (a stealth output, a held payment, a drop, a cheque; each signed by the new owner) gets $\text{daily\_limit} = $ `DEFAULT_POCKET_DAILY_LIMIT` $= 250 \cdot 10^6$ bits, as does a miner's reward Pocket opened by a seal. A cheque cashed to a payee with no Pocket is one `SettleCheck` record (WAL tag 8) that debits the drawer and carries the payee's new Pocket holding the amount.
 
 **Free transfers.** A `FreeDailyTransfer` of $x$ from a Pocket of balance $b$ is accepted only if $b - x \ge 10^6$ bits (`FREE_TRANSFER_MIN_BALANCE_BITS`), at most three a day.
 

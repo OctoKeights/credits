@@ -361,7 +361,11 @@ impl PersistentLedger {
                 check_id,
                 pocket_updates,
                 fee_burned,
+                auto_onboard_pocket,
             } => {
+                if let Some((addr, public_key, state)) = auto_onboard_pocket {
+                    self.upsert_pocket_mem(addr, StoredPocket { public_key, state }, update_acc);
+                }
                 self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
                 self.insert_nullifier_mem(check_id, update_acc);
                 self.finalized_txs.insert(check_id);

@@ -76,6 +76,7 @@ pub(super) fn handle_cash_or_cancel_check(
                 check_id: *check_id,
                 pocket_updates: Vec::new(),
                 fee_burned: Amount::ZERO,
+                auto_onboard_pocket: None,
             })?;
             ledger.flush_wal()?;
             return Ok((
@@ -138,35 +139,40 @@ pub(super) fn handle_cash_or_cancel_check(
             ));
         }
         let mut updates = Vec::new();
+        let mut auto_onboard_pocket = None;
         if chk.drawer == chk.payee {
             let net = drawer_cur_bal.checked_sub(min_fee).unwrap_or(Amount::ZERO);
             updates.push((chk.drawer, net));
         } else {
             updates.push((chk.drawer, new_drawer_bal));
-            if let Some(payee) = ledger.pockets.get(&chk.payee) {
-                updates.push((
-                    chk.payee,
-                    payee.state.balance.saturating_add(*actual_amount),
-                ));
+            match ledger.pockets.get(&chk.payee) {
+                Some(payee) => {
+                    let Some(payee_after) = payee.state.balance.checked_add(*actual_amount) else {
+                        return Ok((reject(ledger, *check_id, "payee balance overflow"), false));
+                    };
+                    updates.push((chk.payee, payee_after));
+                }
+                // A payee with no Pocket is given one, holding the amount, by the same record
+                // that takes the drawer's money.
+                None => {
+                    auto_onboard_pocket = Some((
+                        chk.payee,
+                        *actor_pubkey,
+                        PocketState::new(*actual_amount, xcr_types::DEFAULT_POCKET_DAILY_LIMIT),
+                    ));
+                }
             }
         }
         let fs = FeeSplit::compute(min_fee);
         *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+        // One record: it takes the drawer's money (so it is the one a seal must have reserved
+        // the drawer's Pocket for), pays the payee, and opens the payee's Pocket if need be.
         ledger.append_nosync(WalRecord::SettleCheck {
             check_id: *check_id,
             pocket_updates: updates,
             fee_burned: fs.burned,
+            auto_onboard_pocket,
         })?;
-        // The record that takes the drawer's money comes first: it is the one a seal must have
-        // reserved the drawer's Pocket for. A payee with no Pocket is given one holding the
-        // amount.
-        if payee_is_new {
-            ledger.append_nosync(WalRecord::UpsertPocket {
-                address: chk.payee,
-                public_key: *actor_pubkey,
-                state: PocketState::new(*actual_amount, xcr_types::DEFAULT_POCKET_DAILY_LIMIT),
-            })?;
-        }
         ledger.flush_wal()?;
         Ok((
             NodeRpcResponse::ContractReceipt {

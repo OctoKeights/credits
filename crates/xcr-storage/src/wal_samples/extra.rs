@@ -31,6 +31,7 @@ pub(super) fn edge_cases() -> Vec<Sample> {
                 check_id: m.hash(),
                 pocket_updates: m.pockets(n),
                 fee_burned: m.amt(),
+                auto_onboard_pocket: None,
             },
         );
         edge(

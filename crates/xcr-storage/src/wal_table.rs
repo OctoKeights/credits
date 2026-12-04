@@ -57,7 +57,10 @@ payload_table! {
     TAG_UPSERT_PAYCHAN => UpsertPayChan {
         channel: PayChan, fee_burned: Amt, pocket_updates: POCKETS,
     },
-    TAG_SETTLE_CHECK => SettleCheck { check_id: Hash, fee_burned: Amt, pocket_updates: POCKETS },
+    TAG_SETTLE_CHECK => SettleCheck {
+        check_id: Hash, fee_burned: Amt, pocket_updates: POCKETS,
+        auto_onboard_pocket: Opt((Addr, Pubkey, Pocket)),
+    },
     TAG_UPSERT_SCRIPT_VAULT => UpsertScriptVault {
         vault: ScriptVault, fee_burned: Amt, pocket_updates: POCKETS,
     },

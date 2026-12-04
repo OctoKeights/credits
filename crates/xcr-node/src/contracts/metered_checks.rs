@@ -95,6 +95,7 @@ pub(super) fn handle_cash_or_cancel_metered_check(
             check_id: id,
             pocket_updates: Vec::new(),
             fee_burned: Amount::ZERO,
+            auto_onboard_pocket: None,
         })?;
         ledger.flush_wal()?;
         return Ok((
@@ -201,6 +202,7 @@ pub(super) fn handle_cash_or_cancel_metered_check(
         check_id: id,
         pocket_updates: updates,
         fee_burned: split.burned,
+        auto_onboard_pocket: None,
     })?;
     ledger.flush_wal()?;
     Ok((

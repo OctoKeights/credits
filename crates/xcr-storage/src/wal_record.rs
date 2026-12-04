@@ -152,6 +152,10 @@ pub enum WalRecord {
         check_id: Hash32,
         pocket_updates: Vec<(Address, Amount)>,
         fee_burned: Amount,
+        /// A payee with no Pocket is given one here, holding what the cheque pays, in the same
+        /// record that takes the drawer's money: cashing a cheque is one record, whole or not
+        /// at all.
+        auto_onboard_pocket: Option<(Address, PublicKey, PocketState)>,
     },
     UpsertScriptVault {
         vault: StoredScriptVault,

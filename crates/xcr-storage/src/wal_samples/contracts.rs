@@ -45,6 +45,7 @@ pub(super) fn settle_check(m: &mut Maker) -> WalRecord {
         check_id: m.hash(),
         pocket_updates: m.pockets(m.many()),
         fee_burned: m.amt(),
+        auto_onboard_pocket: m.opt(Maker::onboard),
     }
 }
 

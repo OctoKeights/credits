@@ -377,11 +377,22 @@ pub fn tax_csv(entries: &[ActivityEntry], year: Option<i64>) -> String {
             "{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02},{},{direction},{sign}{},{},{}\r\n",
             csv_field(&e.kind),
             e.amount.to_decimal_string(),
-            csv_field(&e.reference),
+            csv_field(exported_reference(&e.reference)),
             csv_field(&e.memo),
         ));
     }
     out
+}
+
+/// A reference that is safe to copy out of the wallet. A cash link's reference is the link
+/// itself (`xcr://claim#<secret>`), which spends the money while it is unclaimed, so an export
+/// names it instead of copying it.
+fn exported_reference(reference: &str) -> &str {
+    if reference.to_ascii_lowercase().contains("claim#") {
+        "Cash link"
+    } else {
+        reference
+    }
 }
 
 /// Quotes a CSV field when it needs it (RFC 4180), and defuses text a spreadsheet would run as
@@ -533,11 +544,26 @@ mod tests {
             "Date (UTC),Type,Direction,Amount (XCR),Reference,Memo\r\n\
              2026-12-31 23:59:59,received,in,25.000000,xcr1_aa,practice coins\r\n\
              2027-01-01 00:00:00,sent,out,-1.250000,tx_01,Flat White\r\n\
-             2027-01-01 10:40:00,voucher_in,in,0.500000,xcr://claim#ab,\r\n"
+             2027-01-01 10:40:00,voucher_in,in,0.500000,Cash link,\r\n"
         );
         let y2027 = tax_csv(&entries, Some(2027));
         assert_eq!(y2027.lines().count(), 3);
         assert!(!y2027.contains("practice coins"));
+    }
+
+    #[test]
+    fn tax_csv_never_copies_a_cash_link() {
+        let secret = "ab".repeat(32);
+        let entries = vec![ActivityEntry {
+            timestamp_unix: 1_767_225_600,
+            kind: KIND_SENT.to_string(),
+            amount: Amount::from_bits(5),
+            reference: format!("XCR://Claim#{secret}?chips=5"),
+            memo: String::from("gift"),
+        }];
+        let csv = tax_csv(&entries, None);
+        assert!(!csv.contains(&secret), "{csv}");
+        assert!(csv.contains(",Cash link,gift"), "{csv}");
     }
 
     #[test]

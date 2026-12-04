@@ -25,10 +25,10 @@ No independent third-party audit has been completed (§4). The protections below
   | :--- | :--- | :--- |
   | SHA-256 | RFC 6234 | Published test vectors |
   | SHA-3 and SHAKE | FIPS 202 | Full NIST CAVP suite, including Monte Carlo tests |
-  | ML-DSA-65 | FIPS 204 | NIST ACVP key generation, signing and verification vectors |
-  | ML-KEM-768 | FIPS 203 | NIST ACVP key generation, encapsulation, decapsulation and key-check vectors |
+  | ML-DSA-65 | FIPS 204 | NIST ACVP key generation, signing and verification vectors; Wycheproof verification vectors |
+  | ML-KEM-768 | FIPS 203 | NIST ACVP key generation, encapsulation, decapsulation and key-check vectors; Wycheproof vectors |
   | Rescue-Prime Optimized (RPO) | Goldilocks STARK hash | Polygon Miden published constants and test vectors |
-  | X25519 & ChaCha20-Poly1305 | RFC 7748 & RFC 8439 | Official RFC test vectors |
+  | X25519 & ChaCha20-Poly1305 | RFC 7748 & RFC 8439 | Official RFC test vectors; Wycheproof vectors |
 
   Edwards25519 verification rejects the identity and points outside the prime-order subgroup (`is_prime_order()` in `HybridKeyBundle::from_parts`, and the checks in `schnorr_verify`). Every zero-knowledge and commitment decode (Pedersen commitments, Bulletproof and AOS range-proof points, the confidential-transfer excess nonce, the light-client supply proof, reserves liability leaves) goes through `EdwardsPoint::from_bytes_torsion_free`, which accepts only the canonical encoding of a point in the prime-order subgroup, so a commitment cannot be re-encoded as `C + T` for a small-order `T` (XCR-20). The protocol also uses stateful WOTS+ Merkle one-time guardian keys, 672-byte 64-bit Bulletproofs, and Goldilocks+RPO zero-knowledge STARKs, whose consensus parameters (blowup 32, 36 queries, 20 grinding bits) give at least 109 bits of **proven** soundness (Johnson-regime DEEP-ALI + FRI bound, `crates/xcr-stark/src/soundness.rs`; [QUANTUM_READINESS.md](QUANTUM_READINESS.md) item 14), not only conjectured bits (XCR-21).
 - **Post-quantum signatures and release verification.**

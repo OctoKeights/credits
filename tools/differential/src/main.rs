@@ -51,7 +51,10 @@
 //!
 //! It also runs the NIST ACVP key-generation vectors that `xcr-crypto` keeps
 //! (`crates/xcr-crypto/tests/vectors`) through the reference crates, so the two
-//! implementations and NIST's expected values are checked against each other.
+//! implementations and NIST's expected values are checked against each other, and the C2SP
+//! Wycheproof ML-KEM-768 encapsulation, ML-DSA-65 verification and X25519 vectors
+//! (`crates/xcr-crypto/tests/vectors/wycheproof`), where both implementations must give
+//! Wycheproof's expected outcome.
 //!
 //! ```text
 //! cargo run --release --manifest-path tools/differential/Cargo.toml -- [ITERATIONS] [SEED]
@@ -581,6 +584,77 @@ fn acvp(r: &mut Report) {
     }
 }
 
+// ------------------------------------------------------------------------------------------
+// C2SP Wycheproof vectors through both implementations
+// ------------------------------------------------------------------------------------------
+
+/// Every Wycheproof case's expected outcome, as a bool (`valid` and `acceptable` mean the
+/// operation succeeds; X25519 has no `invalid` cases).
+fn wycheproof_cases(path: &str) -> Vec<(serde_json::Value, serde_json::Value, bool)> {
+    let doc = load(path);
+    let mut out = Vec::new();
+    for g in doc["testGroups"].as_array().expect("groups") {
+        for t in g["tests"].as_array().expect("tests") {
+            let ok = t["result"].as_str().expect("result") != "invalid";
+            out.push((g.clone(), t.clone(), ok));
+        }
+    }
+    out
+}
+
+fn wycheproof(r: &mut Report) {
+    let h = |v: &serde_json::Value| hex(v.as_str().unwrap_or(""));
+    for (_, t, want) in wycheproof_cases("wycheproof/mlkem_768_encaps_test.json") {
+        let (ek, m) = (h(&t["ek"]), h(&t["m"]));
+        let m: [u8; 32] = m.try_into().expect("32-byte m");
+        let ours = xcr_crypto::ML_KEM_768.encapsulate_internal(&ek, &m).ok();
+        let theirs = ek
+            .as_slice()
+            .try_into()
+            .ok()
+            .and_then(|key| ml_kem::EncapsulationKey::<ml_kem::MlKem768>::new(&key).ok())
+            .map(|ek| {
+                let (c, k) = ek.encapsulate_deterministic(&m.into());
+                (k.into(), c.to_vec())
+            });
+        r.eq("Wycheproof ML-KEM-768 encaps (xcr)", ours.is_some(), want);
+        r.eq(
+            "Wycheproof ML-KEM-768 encaps (reference)",
+            theirs.is_some(),
+            want,
+        );
+        r.eq("Wycheproof ML-KEM-768 encaps output", ours, theirs);
+    }
+    for (g, t, want) in wycheproof_cases("wycheproof/mldsa_65_verify_test.json") {
+        let (pk, msg, ctx, sig) = (h(&g["publicKey"]), h(&t["msg"]), h(&t["ctx"]), h(&t["sig"]));
+        let ours = xcr_crypto::ML_DSA_65.verify(&pk, &msg, &ctx, &sig);
+        let theirs = pk
+            .as_slice()
+            .try_into()
+            .ok()
+            .map(ml_dsa::VerifyingKey::<ml_dsa::MlDsa65>::decode)
+            .zip(ml_dsa::Signature::<ml_dsa::MlDsa65>::try_from(sig.as_slice()).ok())
+            .is_some_and(|(vk, s)| vk.verify_with_context(&msg, &ctx, &s));
+        r.eq("Wycheproof ML-DSA-65 verify (xcr)", ours, want);
+        r.eq("Wycheproof ML-DSA-65 verify (reference)", theirs, want);
+    }
+    for (_, t, _) in wycheproof_cases("wycheproof/x25519_test.json") {
+        let k: [u8; 32] = h(&t["private"]).try_into().expect("32 bytes");
+        let u: [u8; 32] = h(&t["public"]).try_into().expect("32 bytes");
+        let want = h(&t["shared"]);
+        r.eq(
+            "Wycheproof X25519 (xcr)",
+            xcr_crypto::x25519(&k, &u).to_vec(),
+            want.clone(),
+        );
+        r.eq(
+            "Wycheproof X25519 (reference)",
+            x25519_dalek::x25519(k, u).to_vec(),
+            want,
+        );
+    }
+}
+
 /// One group of checks.
 type Suite<'a> = dyn Fn(&mut Report, &mut Rng) + 'a;
 
@@ -595,7 +669,7 @@ fn main() -> ExitCode {
     println!("differential tests: {iterations} iterations, seed {seed}");
     let mut rng = Rng(seed | 1);
     let mut total = Report::default();
-    let suites: [(&str, &Suite); 5] = [
+    let suites: [(&str, &Suite); 6] = [
         ("ML-KEM (ml-kem)", &|r, g| ml_kem(r, g, iterations)),
         ("ML-DSA (ml-dsa)", &|r, g| ml_dsa(r, g, iterations / 4 + 1)),
         ("Curve25519 (dalek)", &|r, g| {
@@ -606,6 +680,7 @@ fn main() -> ExitCode {
             symmetric(r, g, iterations * 4)
         }),
         ("NIST ACVP keyGen through both", &|r, _| acvp(r)),
+        ("Wycheproof through both", &|r, _| wycheproof(r)),
     ];
     for (name, suite) in suites {
         let mut r = Report::default();

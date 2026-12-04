@@ -111,10 +111,12 @@ pub use rpc_vault_and_legacy::{
 pub use serverless_bootstrap::{
     HolePunchPlan, HolePunchRelay, KrpcDecodedResponse, LAN_RENDEZVOUS_MAGIC,
     LAN_RENDEZVOUS_MULTICAST_IPV4, LAN_RENDEZVOUS_PORT, LanRendezvousBeacon, LanRendezvousFrame,
-    MainlineDhtNode, PUBLIC_MAINLINE_DHT_ROUTERS, SECONDS_PER_UTC_DAY,
+    MainlineDhtNode, MainlineDhtNode6, PUBLIC_MAINLINE_DHT_ROUTERS, SECONDS_PER_UTC_DAY,
     active_rendezvous_info_hashes, decode_krpc_peers_and_nodes, discover_via_public_mainline_dht,
     encode_announce_peer, encode_find_node, encode_get_peers, encode_get_peers_response,
-    query_mainline_dht_endpoints, rendezvous_info_hash,
+    encode_get_peers_response_v6, query_mainline_dht_endpoints, rendezvous_info_hash,
 };
-pub use transport::{QUIC_UDP_MAGIC, QuicPacket, UdpQuicEndpoint};
+pub use transport::{
+    QUIC_UDP_MAGIC, QuicPacket, UdpQuicEndpoint, canonical_peer_addr, wire_peer_addr,
+};
 pub use wallet_peers::{PeerBook, PeerSource, find_nearby_nodes};

@@ -417,7 +417,11 @@ impl NodeState {
             .retain(|_, (_, t)| t.elapsed() < Duration::from_millis(1_500));
         let targets: Vec<SocketAddr> = self.known_targets.iter().copied().collect();
         for target_addr in targets {
+            // Only a unicast address of a family this node's socket speaks (IPv6 sockets reach
+            // IPv4 peers too): a multicast or unspecified address would never be a peer, and
+            // an unspecified one would reach this very host.
             if target_addr != self.actual_bind
+                && self.endpoint.can_dial(&target_addr)
                 && !self.sessions.contains_key(&target_addr)
                 && !self.pending_handshakes.contains_key(&target_addr)
                 && !self

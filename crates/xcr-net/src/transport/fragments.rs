@@ -45,7 +45,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{SocketAddr, SocketAddrV4, SocketAddrV6, UdpSocket};
 use std::time::{Duration, Instant};
 
 /// Largest UDP payload sent as a single datagram: fits the IPv6 minimum MTU (1,280 bytes) after
@@ -135,22 +135,58 @@ pub(crate) fn fragment_packet(
         .collect())
 }
 
+/// The address a socket is given for `peer`. A socket bound to an IPv6 address (`[::]` listens
+/// on IPv4 too, where the system allows it) reaches an IPv4 peer at its IPv4-mapped IPv6 address
+/// (`::ffff:a.b.c.d`); any other address is used as it is.
+pub fn wire_peer_addr(socket_is_ipv6: bool, peer: SocketAddr) -> SocketAddr {
+    match peer {
+        SocketAddr::V4(v4) if socket_is_ipv6 => {
+            SocketAddr::V6(SocketAddrV6::new(v4.ip().to_ipv6_mapped(), v4.port(), 0, 0))
+        }
+        other => other,
+    }
+}
+
+/// A peer's address as a node keys it: an IPv4-mapped IPv6 address (how a dual-stack socket
+/// reports an IPv4 sender) is unwrapped to the IPv4 address, so a peer has one address whichever
+/// way it was heard or configured.
+pub fn canonical_peer_addr(addr: SocketAddr) -> SocketAddr {
+    match addr {
+        SocketAddr::V6(v6) => match v6.ip().to_ipv4_mapped() {
+            Some(v4) => SocketAddr::V4(SocketAddrV4::new(v4, v6.port())),
+            None => addr,
+        },
+        v4 => v4,
+    }
+}
+
+/// `socket.send_to(buf, peer)`, with `peer` written for the socket's address family.
+pub(crate) fn send_to_peer(
+    socket: &UdpSocket,
+    socket_is_ipv6: bool,
+    buf: &[u8],
+    peer: SocketAddr,
+) -> io::Result<usize> {
+    socket.send_to(buf, wire_peer_addr(socket_is_ipv6, peer))
+}
+
 /// Sends `packet` to `peer`, fragmenting it first if it exceeds [`MAX_DATAGRAM_BYTES`].
 pub(crate) fn send_packet(
     socket: &UdpSocket,
+    socket_is_ipv6: bool,
     next_fragment_id: &mut u64,
     packet: &[u8],
     peer: SocketAddr,
     cookies: FragmentCookies,
 ) -> io::Result<()> {
     if packet.len() <= MAX_DATAGRAM_BYTES {
-        socket.send_to(packet, peer)?;
+        send_to_peer(socket, socket_is_ipv6, packet, peer)?;
         return Ok(());
     }
     let id = *next_fragment_id;
     *next_fragment_id = id.wrapping_add(1);
     for datagram in fragment_packet(id, cookies, packet)? {
-        socket.send_to(&datagram, peer)?;
+        send_to_peer(socket, socket_is_ipv6, &datagram, peer)?;
     }
     Ok(())
 }

@@ -43,7 +43,7 @@ use std::{io, thread};
 
 use crate::transport::fragments::{
     FRAG_MAGIC, FragmentCookies, FragmentHeader, MAX_DATAGRAM_BYTES, REASSEMBLY_TIMEOUT,
-    Reassembler, send_packet,
+    Reassembler, canonical_peer_addr, send_packet, send_to_peer,
 };
 use crate::transport::packet::{QuicPacket, write_quic_header};
 use crate::transport::retry_cookie::{
@@ -133,6 +133,7 @@ impl UdpQuicEndpoint {
                     match socket.recv_from(&mut buf) {
                         Ok((len, src)) => {
                             thread_queued.fetch_add(1, Ordering::Relaxed);
+                            let src = canonical_peer_addr(src);
                             match tx.try_send((buf[..len].to_vec(), src)) {
                                 Ok(()) => {}
                                 // Queue full: drop it, as a full socket buffer would.
@@ -251,7 +252,7 @@ impl UdpQuicEndpoint {
         session.cookie_requested = Some(now);
         session.last_active = now;
         let request = encode_cookie_request(self.cookie_guard.cookie_for(peer));
-        self.socket.send_to(&request, peer)?;
+        send_to_peer(&self.socket, self.local_addr.is_ipv6(), &request, peer)?;
         Ok(true)
     }
 
@@ -372,6 +373,15 @@ impl UdpQuicEndpoint {
         }
     }
 
+    /// Whether this endpoint can send to `peer` at all: a unicast address of a family its socket
+    /// speaks. An IPv4 socket can't reach an IPv6 peer; an IPv6 socket reaches IPv4 peers at their
+    /// IPv4-mapped addresses. A multicast, broadcast or unspecified address is never a peer (an
+    /// unspecified one would reach this very host).
+    pub fn can_dial(&self, peer: &SocketAddr) -> bool {
+        let family_ok = self.local_addr.is_ipv6() || canonical_peer_addr(*peer).is_ipv4();
+        family_ok && peer.port() != 0 && Self::is_unicast_peer(&canonical_peer_addr(*peer))
+    }
+
     fn is_unicast_peer(peer: &SocketAddr) -> bool {
         match peer.ip() {
             std::net::IpAddr::V4(v4) => {
@@ -418,6 +428,7 @@ impl UdpQuicEndpoint {
         };
         send_packet(
             &self.socket,
+            self.local_addr.is_ipv6(),
             &mut self.next_fragment_id,
             &self.tx_buf,
             peer,
@@ -483,6 +494,7 @@ impl UdpQuicEndpoint {
                 let out = match received {
                     Ok((len, src)) => {
                         let now = Instant::now();
+                        let src = canonical_peer_addr(src);
                         Ok((src, self.on_datagram(src, &buf[..len], now), now))
                     }
                     Err(e) => Err(e),
@@ -527,7 +539,7 @@ impl UdpQuicEndpoint {
         if let Some(requester_cookie) = decode_cookie_request(datagram) {
             let reply =
                 encode_cookie_reply(requester_cookie, self.cookie_guard.cookie_for_at(src, now));
-            let _ = self.socket.send_to(&reply, src);
+            let _ = send_to_peer(&self.socket, self.local_addr.is_ipv6(), &reply, src);
             return None;
         }
         if let Some((echo, cookie)) = decode_cookie_reply(datagram) {
@@ -556,7 +568,7 @@ impl UdpQuicEndpoint {
                             header.cookies.ret,
                             self.cookie_guard.cookie_for_at(src, now),
                         );
-                        let _ = self.socket.send_to(&reply, src);
+                        let _ = send_to_peer(&self.socket, self.local_addr.is_ipv6(), &reply, src);
                     }
                     return None;
                 }
@@ -585,6 +597,7 @@ impl UdpQuicEndpoint {
             let cookies = self.fragment_cookies(src);
             let _ = send_packet(
                 &self.socket,
+                self.local_addr.is_ipv6(),
                 &mut self.next_fragment_id,
                 &stashed.packet,
                 src,

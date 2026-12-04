@@ -81,6 +81,10 @@ jobs:
       # take minutes, so they run in the network-tests job below, on merges to main.
       - name: Run full unit, Byzantine fuzz, and multi-process P2P test suite
         run: cargo test --workspace --exclude xcr-testnet
+        env:
+          # GitHub's Ubuntu runners have IPv6 loopback, so the IPv6 tests must run there, not
+          # skip (CLAIM-SAFE-07). Other hosts may lack it and skip them.
+          XCR_REQUIRE_IPV6: ${{ matrix.os == 'ubuntu-latest' && '1' || '' }}
 
       # The Mainnet readiness gates (pinned Bitcoin genesis checkpoint, pinned release authority)
       # can only pass shortly before launch. Here they are a warning on every run; release.yml

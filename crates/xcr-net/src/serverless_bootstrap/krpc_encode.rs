@@ -43,6 +43,13 @@ pub struct MainlineDhtNode {
     pub addr: SocketAddrV4,
 }
 
+/// Compact 38-byte BEP-32 IPv6 DHT routing contact (`[node_id: 20B][ipv6: 16B][port_be: 2B]`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MainlineDhtNode6 {
+    pub node_id: [u8; 20],
+    pub addr: SocketAddrV6,
+}
+
 /// Extracted peer endpoints, closer Kademlia DHT contacts, and announce write token from a KRPC packet.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KrpcDecodedResponse {
@@ -52,6 +59,8 @@ pub struct KrpcDecodedResponse {
     pub target_or_info_hash: Option<[u8; 20]>,
     pub peers: Vec<SocketAddr>,
     pub nodes: Vec<MainlineDhtNode>,
+    /// BEP-32 IPv6 contacts (`nodes6`), what an IPv6 DHT node answers with.
+    pub nodes6: Vec<MainlineDhtNode6>,
     pub token: Option<Vec<u8>>,
     pub announced_port: Option<u16>,
     pub implied_port: bool,
@@ -229,6 +238,57 @@ pub fn encode_get_peers_response(
     push_bencode_bytes(&mut out, b"t");
     push_bencode_bytes(&mut out, tx_id);
     // "y": "r"
+    push_bencode_bytes(&mut out, b"y");
+    push_bencode_bytes(&mut out, b"r");
+    out.push(b'e');
+    out
+}
+
+/// Encodes a BEP-32 `get_peers` KRPC response from an IPv6 DHT node: compact 18-byte IPv6
+/// `values`, 38-byte `nodes6`, and `token`.
+#[must_use]
+pub fn encode_get_peers_response_v6(
+    tx_id: &[u8],
+    responder_id: &[u8; 20],
+    peers: &[SocketAddrV6],
+    nodes6: &[MainlineDhtNode6],
+    token: &[u8],
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(96 + peers.len() * 20 + nodes6.len() * 38 + token.len());
+    out.push(b'd');
+    // "r": {"id", "nodes6", "token", "values"} (sorted!)
+    push_bencode_bytes(&mut out, b"r");
+    out.push(b'd');
+    push_bencode_bytes(&mut out, b"id");
+    push_bencode_bytes(&mut out, responder_id);
+    if !nodes6.is_empty() {
+        let mut packed = Vec::with_capacity(nodes6.len() * 38);
+        for n in nodes6 {
+            packed.extend_from_slice(&n.node_id);
+            packed.extend_from_slice(&n.addr.ip().octets());
+            packed.extend_from_slice(&n.addr.port().to_be_bytes());
+        }
+        push_bencode_bytes(&mut out, b"nodes6");
+        push_bencode_bytes(&mut out, &packed);
+    }
+    if !token.is_empty() {
+        push_bencode_bytes(&mut out, b"token");
+        push_bencode_bytes(&mut out, token);
+    }
+    if !peers.is_empty() {
+        push_bencode_bytes(&mut out, b"values");
+        out.push(b'l');
+        for peer in peers {
+            let mut compact = [0u8; 18];
+            compact[0..16].copy_from_slice(&peer.ip().octets());
+            compact[16..18].copy_from_slice(&peer.port().to_be_bytes());
+            push_bencode_bytes(&mut out, &compact);
+        }
+        out.push(b'e');
+    }
+    out.push(b'e');
+    push_bencode_bytes(&mut out, b"t");
+    push_bencode_bytes(&mut out, tx_id);
     push_bencode_bytes(&mut out, b"y");
     push_bencode_bytes(&mut out, b"r");
     out.push(b'e');

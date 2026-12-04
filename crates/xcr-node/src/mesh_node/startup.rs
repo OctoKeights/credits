@@ -109,7 +109,12 @@ pub fn run_mesh_peer_with_reward_pubkey(
     // Every peer identity heard from in the last 24 hours, for the "seen" count.
     let peers_seen: BTreeMap<Address, Instant> = BTreeMap::new();
     let last_peer_sweep = Instant::now();
-    let mut known_targets: BTreeSet<SocketAddr> = cfg.seed_peers.iter().copied().collect();
+    // Seeds are keyed as the transport reports senders: IPv4-mapped IPv6 unwrapped to IPv4.
+    let mut known_targets: BTreeSet<SocketAddr> = cfg
+        .seed_peers
+        .iter()
+        .map(|&a| xcr_net::canonical_peer_addr(a))
+        .collect();
     // Peers from last time come first in importance: with them, the seed list isn't needed.
     known_targets.extend(load_saved_peers(&cfg.data_dir));
     // Anchors from last time: long-standing peers this node dialled. They are dialled before

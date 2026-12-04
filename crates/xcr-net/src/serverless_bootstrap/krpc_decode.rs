@@ -216,7 +216,8 @@ pub(super) fn parse_bencode_value<'a>(
 }
 
 /// Safely parses a BEP-5 KRPC response or query packet (`<= 8 KiB`), extracting compact 6-byte
-/// IPv4 (and 18-byte IPv6) `values`, 26-byte `nodes`, `token`, and query arguments.
+/// IPv4 (and 18-byte IPv6) `values`, 26-byte `nodes`, 38-byte BEP-32 `nodes6`, `token`, and
+/// query arguments.
 #[must_use]
 pub fn decode_krpc_peers_and_nodes(packet: &[u8]) -> Option<KrpcDecodedResponse> {
     if packet.is_empty() || packet.len() > MAX_KRPC_PACKET_BYTES {
@@ -285,6 +286,22 @@ pub fn decode_krpc_peers_and_nodes(packet: &[u8]) -> Option<KrpcDecodedResponse>
                         out.nodes.push(MainlineDhtNode {
                             node_id,
                             addr: SocketAddrV4::new(ip, port),
+                        });
+                    }
+                }
+            }
+            if let Some(nodes_raw) = r_dict.get_bytes(b"nodes6")
+                && nodes_raw.len() % 38 == 0
+            {
+                for chunk in nodes_raw.as_chunks::<38>().0 {
+                    let node_id: [u8; 20] = chunk[0..20].try_into().ok()?;
+                    let octets: [u8; 16] = chunk[20..36].try_into().ok()?;
+                    let ip = Ipv6Addr::from(octets);
+                    let port = u16::from_be_bytes([chunk[36], chunk[37]]);
+                    if port != 0 && !ip.is_unspecified() && !ip.is_multicast() {
+                        out.nodes6.push(MainlineDhtNode6 {
+                            node_id,
+                            addr: SocketAddrV6::new(ip, port, 0, 0),
                         });
                     }
                 }

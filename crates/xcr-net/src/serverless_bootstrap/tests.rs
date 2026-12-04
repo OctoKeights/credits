@@ -561,3 +561,105 @@ fn hostile_discovery_packets_never_panic() {
     );
     println!("{tried} hostile discovery packets handled without a panic");
 }
+
+/// Whether this host has IPv6 loopback. Without it an IPv6 test is skipped, except where
+/// `XCR_REQUIRE_IPV6=1` (CI) says the host must have it: then the test fails.
+fn ipv6_or_skip(test: &str) -> bool {
+    match UdpSocket::bind("[::1]:0") {
+        Ok(_) => true,
+        Err(e) => {
+            assert!(
+                std::env::var("XCR_REQUIRE_IPV6").as_deref() != Ok("1"),
+                "{test}: XCR_REQUIRE_IPV6=1 but this host can't bind [::1]: {e}"
+            );
+            eprintln!("{test}: skipped, no IPv6 loopback here ({e})");
+            false
+        }
+    }
+}
+
+/// BEP 32: an IPv6 DHT node's `nodes6` contacts and 18-byte `values` survive the round trip,
+/// and contacts no one could be reached at (unspecified, multicast, port 0) are dropped.
+#[test]
+fn bep32_nodes6_and_ipv6_values_round_trip() {
+    let contact = |id: u8, addr: &str| MainlineDhtNode6 {
+        node_id: [id; 20],
+        addr: addr.parse().unwrap(),
+    };
+    let good = contact(1, "[2001:db8::7]:6881");
+    let peer: SocketAddrV6 = "[2001:db8::42]:9501".parse().unwrap();
+    let reply = encode_get_peers_response_v6(
+        b"t6",
+        &[9; 20],
+        &[peer],
+        &[
+            good,
+            contact(2, "[::]:6881"),
+            contact(3, "[ff02::1]:6881"),
+            contact(4, "[2001:db8::8]:0"),
+        ],
+        b"tok",
+    );
+    let r = decode_krpc_peers_and_nodes(&reply).unwrap();
+    assert_eq!(r.tx_id, b"t6");
+    assert_eq!(r.nodes6, vec![good]);
+    assert!(r.nodes.is_empty());
+    assert_eq!(r.peers, vec![SocketAddr::V6(peer)]);
+    assert_eq!(r.token.as_deref(), Some(&b"tok"[..]));
+    // A `nodes6` whose length is not a whole number of contacts is ignored.
+    let mut bad = encode_get_peers_response_v6(b"t7", &[9; 20], &[], &[good], b"");
+    let at = bad.windows(6).position(|w| w == b"nodes6").unwrap();
+    // "6:nodes6" then "38:<contact>": change the length prefix to 37 and drop a byte.
+    bad.splice(at + 6..at + 9, b"37:".iter().copied());
+    bad.remove(at + 9);
+    assert!(
+        decode_krpc_peers_and_nodes(&bad).is_none_or(|r| r.nodes6.is_empty()),
+        "a truncated nodes6 gives no contacts"
+    );
+}
+
+/// The DHT walk follows IPv6 contacts (`nodes6`) on an IPv6 socket, over real `[::1]` sockets.
+#[test]
+fn an_ipv6_dht_walk_follows_nodes6_to_a_peer() {
+    if !ipv6_or_skip("an_ipv6_dht_walk_follows_nodes6_to_a_peer") {
+        return;
+    }
+    let info_hash = rendezvous_info_hash("credits-mainnet", 1, 20_501);
+    let router = UdpSocket::bind("[::1]:0").unwrap();
+    let closer = UdpSocket::bind("[::1]:0").unwrap();
+    let router_addr = router.local_addr().unwrap();
+    let SocketAddr::V6(closer_v6) = closer.local_addr().unwrap() else {
+        unreachable!()
+    };
+    let advertised: SocketAddrV6 = "[2001:db8::200]:9501".parse().unwrap();
+    let server = std::thread::spawn(move || {
+        let mut buf = [0u8; 1_500];
+        let (n, src) = router.recv_from(&mut buf).unwrap();
+        let q = decode_krpc_peers_and_nodes(&buf[..n]).unwrap();
+        let reply = encode_get_peers_response_v6(
+            &q.tx_id,
+            &[0x10; 20],
+            &[],
+            &[MainlineDhtNode6 {
+                node_id: info_hash,
+                addr: closer_v6,
+            }],
+            b"",
+        );
+        router.send_to(&reply, src).unwrap();
+        let (n, src) = closer.recv_from(&mut buf).unwrap();
+        let q = decode_krpc_peers_and_nodes(&buf[..n]).unwrap();
+        let reply = encode_get_peers_response_v6(&q.tx_id, &info_hash, &[advertised], &[], b"");
+        closer.send_to(&reply, src).unwrap();
+    });
+    let found = query_mainline_dht_endpoints(
+        &[router_addr],
+        &[0x42; 20],
+        &info_hash,
+        None,
+        Duration::from_millis(500),
+    )
+    .unwrap();
+    assert_eq!(found, vec![SocketAddr::V6(advertised)]);
+    server.join().unwrap();
+}

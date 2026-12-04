@@ -675,3 +675,43 @@ fn a_fragmented_packet_without_a_cookie_is_sent_again_with_one() {
     assert!(a.on_datagram(addr_b, &forged, Instant::now()).is_none());
     assert_eq!(a.peer_cookie(&addr_b), Some(cookie));
 }
+
+/// A dual-stack socket hears IPv4 peers at IPv4-mapped addresses; the transport keys them by
+/// their IPv4 form and writes them back mapped, so a peer has one address however it is heard.
+#[test]
+fn ipv4_mapped_peers_have_one_address() {
+    let v4: SocketAddr = "203.0.113.7:9400".parse().unwrap();
+    let mapped: SocketAddr = "[::ffff:203.0.113.7]:9400".parse().unwrap();
+    let v6: SocketAddr = "[2001:db8::7]:9400".parse().unwrap();
+    assert_eq!(canonical_peer_addr(mapped), v4);
+    assert_eq!(canonical_peer_addr(v4), v4);
+    assert_eq!(canonical_peer_addr(v6), v6);
+    assert_eq!(wire_peer_addr(true, v4), mapped);
+    assert_eq!(wire_peer_addr(false, v4), v4);
+    assert_eq!(wire_peer_addr(true, v6), v6);
+    assert_eq!(canonical_peer_addr(wire_peer_addr(true, v4)), v4);
+}
+
+/// An IPv4 endpoint dials only unicast IPv4 addresses (IPv4-mapped ones included); never an IPv6
+/// address it has no route to, nor a multicast, broadcast or unspecified one, nor port 0.
+#[test]
+fn an_endpoint_dials_only_unicast_addresses_of_its_family() {
+    let ep = UdpQuicEndpoint::bind_loopback(1, Duration::from_millis(5)).unwrap();
+    for ok in [
+        "127.0.0.1:9400",
+        "203.0.113.7:9400",
+        "[::ffff:203.0.113.7]:9400",
+    ] {
+        assert!(ep.can_dial(&ok.parse().unwrap()), "{ok}");
+    }
+    for no in [
+        "[2001:db8::7]:9400",
+        "[::1]:9400",
+        "0.0.0.0:9400",
+        "255.255.255.255:9400",
+        "239.255.88.67:9400",
+        "127.0.0.1:0",
+    ] {
+        assert!(!ep.can_dial(&no.parse().unwrap()), "{no}");
+    }
+}

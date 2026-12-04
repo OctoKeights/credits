@@ -44,8 +44,13 @@ pub(super) fn xor_dist_20(a: &[u8; 20], b: &[u8; 20]) -> [u8; 20] {
     out
 }
 
-/// Queries explicit BEP-5 DHT router socket addresses using non-blocking UDP `get_peers` walk
-/// (and optional `announce_peer` when `announce_port` is `Some`), bounded strictly by `timeout`.
+/// Queries explicit DHT router socket addresses using non-blocking UDP `get_peers` walks (and
+/// optional `announce_peer` when `announce_port` is `Some`), bounded strictly by `timeout`.
+///
+/// IPv4 routers are walked on an IPv4 socket over BEP-5 `nodes`, and IPv6 routers on an IPv6
+/// socket over BEP-32 `nodes6`, side by side (each DHT answers in its own address family, and
+/// an announce from an IPv6 socket puts this node in the IPv6 DHT). A family this host can't
+/// open a socket for is skipped; the call fails only if neither works.
 pub fn query_mainline_dht_endpoints(
     entry_routers: &[SocketAddr],
     local_node_id: &[u8; 20],
@@ -53,17 +58,78 @@ pub fn query_mainline_dht_endpoints(
     announce_port: Option<u16>,
     timeout: Duration,
 ) -> io::Result<Vec<SocketAddr>> {
-    if entry_routers.is_empty() {
-        return Ok(Vec::new());
+    let v4: Vec<SocketAddr> = entry_routers
+        .iter()
+        .copied()
+        .filter(SocketAddr::is_ipv4)
+        .collect();
+    let v6: Vec<SocketAddr> = entry_routers
+        .iter()
+        .copied()
+        .filter(SocketAddr::is_ipv6)
+        .collect();
+    // Both walks run at once, so the call still takes at most `timeout`.
+    let results: Vec<io::Result<Vec<SocketAddr>>> = std::thread::scope(|scope| {
+        let walks: Vec<_> = [(v4, false), (v6, true)]
+            .into_iter()
+            .filter(|(routers, _)| !routers.is_empty())
+            .map(|(routers, ipv6)| {
+                scope.spawn(move || {
+                    dht_walk(
+                        &routers,
+                        ipv6,
+                        local_node_id,
+                        info_hash,
+                        announce_port,
+                        timeout,
+                    )
+                })
+            })
+            .collect();
+        walks
+            .into_iter()
+            .map(|w| {
+                w.join()
+                    .unwrap_or_else(|_| Err(io::Error::other("DHT walk panicked")))
+            })
+            .collect()
+    });
+    let mut discovered = Vec::new();
+    let mut walked = false;
+    let mut last_err = None;
+    for result in results {
+        match result {
+            Ok(peers) => {
+                walked = true;
+                for p in peers {
+                    if !discovered.contains(&p) {
+                        discovered.push(p);
+                    }
+                }
+            }
+            Err(e) => last_err = Some(e),
+        }
     }
-    let socket = UdpSocket::bind("0.0.0.0:0")?;
+    match last_err {
+        Some(e) if !walked => Err(e),
+        _ => Ok(discovered),
+    }
+}
+
+/// One `get_peers` walk over the DHT of one address family (`ipv6`: BEP 32, else BEP 5).
+fn dht_walk(
+    entry_routers: &[SocketAddr],
+    ipv6: bool,
+    local_node_id: &[u8; 20],
+    info_hash: &[u8; 20],
+    announce_port: Option<u16>,
+    timeout: Duration,
+) -> io::Result<Vec<SocketAddr>> {
+    let socket = UdpSocket::bind(if ipv6 { "[::]:0" } else { "0.0.0.0:0" })?;
     socket.set_nonblocking(true)?;
 
-    let mut frontier: Vec<([u8; 20], SocketAddr)> = entry_routers
-        .iter()
-        .filter(|sa| sa.is_ipv4())
-        .map(|&sa| ([0xff; 20], sa))
-        .collect();
+    let mut frontier: Vec<([u8; 20], SocketAddr)> =
+        entry_routers.iter().map(|&sa| ([0xff; 20], sa)).collect();
     let mut queried: HashSet<SocketAddr> = HashSet::new();
     let mut pending_queries: BTreeMap<SocketAddr, [u8; 2]> = BTreeMap::new();
     let mut discovered_peers: Vec<SocketAddr> = Vec::new();
@@ -93,6 +159,7 @@ pub fn query_mainline_dht_endpoints(
         loop {
             match socket.recv_from(&mut rx_buf) {
                 Ok((len, responder_src)) => {
+                    let responder_src = crate::canonical_peer_addr(responder_src);
                     let Some(expected_tx) = pending_queries.get(&responder_src).copied() else {
                         continue;
                     };
@@ -124,10 +191,22 @@ pub fn query_mainline_dht_endpoints(
                         );
                         let _ = socket.send_to(&ann_pkt, responder_src);
                     }
-                    for n in resp.nodes {
-                        let sa = SocketAddr::V4(n.addr);
+                    // Contacts of this walk's own family only: the other family's DHT is walked
+                    // from its own socket.
+                    let contacts: Vec<([u8; 20], SocketAddr)> = if ipv6 {
+                        resp.nodes6
+                            .iter()
+                            .map(|n| (n.node_id, SocketAddr::V6(n.addr)))
+                            .collect()
+                    } else {
+                        resp.nodes
+                            .iter()
+                            .map(|n| (n.node_id, SocketAddr::V4(n.addr)))
+                            .collect()
+                    };
+                    for (node_id, sa) in contacts {
                         if !queried.contains(&sa) && !frontier.iter().any(|(_, a)| *a == sa) {
-                            frontier.push((xor_dist_20(&n.node_id, info_hash), sa));
+                            frontier.push((xor_dist_20(&node_id, info_hash), sa));
                         }
                     }
                 }
@@ -172,7 +251,7 @@ pub fn discover_via_public_mainline_dht(
     let mut routers = Vec::new();
     for host in PUBLIC_MAINLINE_DHT_ROUTERS {
         if let Ok(addrs) = host.to_socket_addrs() {
-            for a in addrs.filter(SocketAddr::is_ipv4) {
+            for a in addrs {
                 if !routers.contains(&a) {
                     routers.push(a);
                 }

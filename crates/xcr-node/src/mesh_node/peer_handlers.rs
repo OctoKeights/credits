@@ -47,7 +47,8 @@ impl NodeState {
                         && desc.socket_addr != self.actual_bind
                         && self.known_targets.len() < MAX_KNOWN_TARGETS
                     {
-                        self.known_targets.insert(desc.socket_addr);
+                        self.known_targets
+                            .insert(xcr_net::canonical_peer_addr(desc.socket_addr));
                     }
                 }
             }
@@ -400,7 +401,8 @@ impl NodeState {
                     // A suggestion to dial, not yet a peer: it enters the routing table (and is
                     // passed on to others) only once it says `Hello` itself.
                     if self.known_targets.len() < MAX_KNOWN_TARGETS {
-                        self.known_targets.insert(peer_desc.socket_addr);
+                        self.known_targets
+                            .insert(xcr_net::canonical_peer_addr(peer_desc.socket_addr));
                     }
                 }
             }

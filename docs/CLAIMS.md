@@ -513,12 +513,21 @@ One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SU
 - proof: wiring
 - doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **6** | Price references |"
 
-## CLAIM-SAFE-07: Nodes can run over IPv6, overlay routes, radio meshes and delay-tolerant links
+## CLAIM-SAFE-07: Nodes peer over IPv6, and dual-stack nodes with IPv4 ones
 
 - status: planned
 - launch: required
 - proof: wiring
-- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **7** | Networking |"
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **7** | Networking |" | "not yet active"
+- note: Built, with its wiring test `crates/xcr-node/tests/ipv6_peers.rs::nodes_peer_over_ipv6_and_dial_no_unreachable_address`, which needs IPv6 loopback (CI sets `XCR_REQUIRE_IPV6=1` on ubuntu-latest, so there it cannot skip). Promote once CI shows the IPv6 test passing.
+
+## CLAIM-SAFE-07b: Nodes run over overlay routes, radio meshes and delay-tolerant links
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **7** | Networking |" | "library only"
+- note: `TransportLocator` and `LocalityBridgeCommit` are library code; the node has no LoRa, BLE or bundle-protocol driver.
 
 ## CLAIM-SAFE-08: Proof of reserves uses a curve-free, quantum-safe STARK
 

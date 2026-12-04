@@ -135,7 +135,9 @@ xcr-core/
 │   ├── xcr-sdk/                    Self-custody wallet SDK: two-slot Argon2id XCRENC06 keystore (duress PIN), QR codes, swaps
 │   ├── xcr-wallet/                 Wallet library shared by the apps, the gateway and xcr-cli
 │   ├── xcr-cli/                    Command-line wallet, exchange, atomic swaps, release signing and seeding, and audit tools
-│   └── xcr-bench-fuzz/             Wire, cryptography and zero-knowledge fuzzers, and Byzantine-fault simulations
+│   ├── xcr-bench-fuzz/             Wire, cryptography and zero-knowledge fuzzers, and Byzantine-fault simulations
+│   ├── xcr-claims/                 Claims ledger check: documented claims tied to their tests
+│   └── xcr-sim/                    Deterministic 1,000-year simulations of the economic and permanent rules
 ├── BUILD_NUMBER
 └── Cargo.toml
 ```

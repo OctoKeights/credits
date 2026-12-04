@@ -94,8 +94,10 @@ The workspace is kept in three layers. A crate may depend on the layers above it
 | `crates/xcr-wallet` | Wallet library that holds a wallet file and talks to a node; shared by the apps, the gateway and `xcr-cli` |
 | `crates/xcr-cli` | Command-line wallet, exchange, swap, release-signing, P2P swarm release seeding, and audit tools |
 | `crates/xcr-bench-fuzz` | Fuzzing and Byzantine-fault simulations |
+| `crates/xcr-claims` | The claims ledger check: every documented claim in `docs/CLAIMS.md` names its status and the tests that prove it (testing layer 1) |
+| `crates/xcr-sim` | Deterministic long-horizon simulations of the economic and permanent rules over 1,000 years and more (testing layer 5) |
 
-`xcr-os-rng` and `xcr-gpu-sys` contain the minimal `unsafe` code needed to read operating-system entropy and to load OpenCL on Linux. `xcr-secrets` denies `unsafe` code and allows it in one module, `owner_only::windows_acl`, the Windows calls that give secret files an owner-only access-control list. The workspace lint `unsafe_code = "forbid"` applies to the other 20 crates.
+`xcr-os-rng` and `xcr-gpu-sys` contain the minimal `unsafe` code needed to read operating-system entropy and to load OpenCL on Linux. `xcr-secrets` denies `unsafe` code and allows it in one module, `owner_only::windows_acl`, the Windows calls that give secret files an owner-only access-control list. The workspace lint `unsafe_code = "forbid"` applies to the other 21 crates.
 
 ---
 

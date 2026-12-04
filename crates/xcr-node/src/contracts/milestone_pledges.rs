@@ -57,6 +57,7 @@ pub(super) fn handle_create_milestone_pledge(
     chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
+    unsettled_fee_bits: &mut i64,
     ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     let NodeRpcRequest::CreateMilestonePledge {
@@ -68,6 +69,7 @@ pub(super) fn handle_create_milestone_pledge(
         goal_amount,
         deadline_unix,
         tranches,
+        fee,
         salt,
         sig65,
     } = req
@@ -114,6 +116,7 @@ pub(super) fn handle_create_milestone_pledge(
         *goal_amount,
         *deadline_unix,
         &schedule,
+        *fee,
         salt,
     );
     let sig_ok = Signature::from_bytes(sig65)
@@ -141,6 +144,22 @@ pub(super) fn handle_create_milestone_pledge(
     if let Err(e) = validate_deadline(*deadline_unix, ctx.now_unix) {
         return Ok((reject(ledger, id, &e.to_string()), false));
     }
+    if *fee < ctx.min_fee {
+        return Ok((reject(ledger, id, "fee below the network minimum"), false));
+    }
+    let Some(new_balance) = ledger
+        .pockets
+        .get(creator)
+        .and_then(|p| p.state.balance.checked_sub(*fee))
+    else {
+        return Ok((
+            reject(ledger, id, "creator Pocket missing or short of the fee"),
+            false,
+        ));
+    };
+    let split = FeeSplit::compute(*fee);
+    crate::add_unsettled_fee(unsettled_fee_bits, &split);
+    // This one record takes the fee from the creator and stores the pledge.
     ledger.append_nosync(WalRecord::UpsertMilestonePledge {
         tx_id: id,
         pledge: StoredMilestonePledge {
@@ -158,8 +177,8 @@ pub(super) fn handle_create_milestone_pledge(
             owed: Vec::new(),
             closed_unix: 0,
         },
-        pocket_updates: Vec::new(),
-        fee_burned: Amount::ZERO,
+        pocket_updates: vec![(*creator, new_balance)],
+        fee_burned: split.burned,
     })?;
     ledger.flush_wal()?;
     Ok((

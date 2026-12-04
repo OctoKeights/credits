@@ -366,6 +366,7 @@ pub fn cli_create_group_pledge(
         title,
         goal_amount,
         deadline_unix,
+        Amount::from_bits(MIN_BASE_FEE_BITS),
         salt,
     )
     .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
@@ -379,6 +380,7 @@ pub fn cli_create_group_pledge(
             title: title.trim().to_owned(),
             goal_amount,
             deadline_unix,
+            fee: Amount::from_bits(MIN_BASE_FEE_BITS),
             salt,
             sig65,
         },

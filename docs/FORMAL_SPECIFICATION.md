@@ -340,7 +340,7 @@ A reading above the ceiling does not raise the ceiling. **Cancelling**: the draw
 
 ### 8.7 Milestone pledges with a backer veto (`xcr_contracts::milestone_pledges`)
 
-A plain group pledge (`XCR.GROUP_PLEDGE.CREATE.V2`) pays its whole pot to the beneficiary when its goal is met. A milestone pledge releases the pot in $n$ scheduled **tranches**, $2 \le n \le 4$, and its backers can cancel the tranches not yet released. The plain pledge, its requests, its record (WAL tag 12) and its leaf are unchanged.
+A plain group pledge (`XCR.GROUP_PLEDGE.CREATE.V3`) pays its whole pot to the beneficiary when its goal is met. A milestone pledge releases the pot in $n$ scheduled **tranches**, $2 \le n \le 4$, and its backers can cancel the tranches not yet released. The plain pledge, its requests, its record (WAL tag 12) and its leaf are unchanged.
 
 **The schedule.** Tranche $i$ ($1 \le i \le n$) is a share $s_i$ in basis points and an unlock time $u_i$. `validate_schedule(tranches, deadline)` accepts it iff:
 
@@ -411,3 +411,6 @@ $$\text{id} = \text{chain\_domain\_hash}(\texttt{"XCR.DROP.CREATE.V3"}, \text{ch
 
 signed by the creator; $\text{expiry}$ must be later than the seal's time. `ClaimDrop` (tag 62) pays one share to $c$ only if, with $m = \text{chain\_domain\_hash}(\texttt{"XCR.DROP.CLAIM.V2"}, \text{chain}, [\text{id}, c])$, a key $K$ with $\text{addr}(K) = r$ and $c$'s own key both sign $m$, the seal's time is before $\text{expiry}$, a share is left and $c$ has not claimed this drop. The secret never reaches the network, and a claim copied in transit and given another claimant fails both signatures. `ReclaimDrop` (tag 71) returns $\text{each} \cdot \text{remaining}$ to the creator, once, only at or after $\text{expiry}$ and only with the creator's signature over $\text{chain\_domain\_hash}(\texttt{"XCR.DROP.RECLAIM.V1"}, \text{chain}, [\text{id}, \text{creator}])$.
 
+### 8.10 Creating a group pledge (`xcr_contracts::group_pledges`)
+
+Creating a plain pledge (`CreateGroupPledge`, request tag 31) or a milestone pledge (`CreateMilestonePledge`, tag 206) costs the creator a signed `fee` of at least the network minimum: the create digests (`XCR.GROUP_PLEDGE.CREATE.V3`, `XCR.GROUP_PLEDGE.MILESTONE_CREATE.V3`) carry $\text{LE}_{64}(\text{fee})$ before the salt, and the one record that stores the pledge takes the fee from the creator's Pocket. A plain pledge created at seal time $t$ needs $t < \text{deadline} \le t + 31{,}536{,}000$ (`MAX_GROUP_PLEDGE_SPAN_SECS`, 365 days), as a milestone pledge already did. The total pledged, $\sum a_i$, is computed with checked addition (`group_pledge_total`); a join that would overflow it is refused, and so is a payout or refund that would overflow a Pocket.

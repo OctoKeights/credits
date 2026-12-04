@@ -82,7 +82,7 @@ impl World {
         let mut l = PersistentLedger::open(&path).unwrap();
         l.append(WalRecord::RecordEpochSettlement {
             epoch: EpochId(1),
-            minted_emission: xcr(400),
+            minted_emission: xcr(410),
             worker_fees: Amount::ZERO,
             burned_fees: Amount::ZERO,
             payouts: Vec::new(),
@@ -93,7 +93,7 @@ impl World {
             (BOB, 100),
             (CAROL, 100),
             (MALLORY, 100),
-            (CREATOR, 0),
+            (CREATOR, 10),
             (BEN, 0),
         ] {
             let kp = xcr_sdk::pocket_keypair(&seed);
@@ -156,7 +156,9 @@ impl World {
         if out.2 {
             self.fees += match req {
                 NodeRpcRequest::JoinGroupPledge { fee, .. }
-                | NodeRpcRequest::VetoGroupPledge { fee, .. } => u128::from(fee.bits()),
+                | NodeRpcRequest::VetoGroupPledge { fee, .. }
+                | NodeRpcRequest::CreateGroupPledge { fee, .. }
+                | NodeRpcRequest::CreateMilestonePledge { fee, .. } => u128::from(fee.bits()),
                 _ => 0,
             };
         }
@@ -272,6 +274,7 @@ fn create_req(
         goal,
         deadline,
         tranches,
+        bits(FEE),
         [salt; 16],
     )
     .unwrap();
@@ -288,6 +291,7 @@ fn create_req(
                 .iter()
                 .map(|t| (t.share_bps, t.unlock_unix))
                 .collect(),
+            fee: bits(FEE),
             salt: [salt; 16],
             sig65,
         },
@@ -663,6 +667,7 @@ fn vetoes_that_must_be_refused() {
         "Plain",
         xcr(5),
         DEADLINE,
+        bits(FEE),
         [3; 16],
     )
     .unwrap();
@@ -675,6 +680,7 @@ fn vetoes_that_must_be_refused() {
             title: "Plain".to_owned(),
             goal_amount: xcr(5),
             deadline_unix: DEADLINE,
+            fee: bits(FEE),
             salt: [3; 16],
             sig65,
         },
@@ -1074,6 +1080,7 @@ fn a_plain_pledge_works_as_before_beside_a_milestone_pledge() {
         "Plain",
         xcr(40),
         DEADLINE,
+        bits(FEE),
         [1; 16],
     )
     .unwrap();
@@ -1087,6 +1094,7 @@ fn a_plain_pledge_works_as_before_beside_a_milestone_pledge() {
             title: "Plain".to_owned(),
             goal_amount: xcr(40),
             deadline_unix: DEADLINE,
+            fee: bits(FEE),
             salt: [1; 16],
             sig65,
         },
@@ -1130,6 +1138,7 @@ fn a_plain_pledge_takes_no_backers_from_its_deadline_on() {
         "Late",
         xcr(40),
         DEADLINE,
+        bits(FEE),
         [2; 16],
     )
     .unwrap();
@@ -1142,6 +1151,7 @@ fn a_plain_pledge_takes_no_backers_from_its_deadline_on() {
             title: "Late".to_owned(),
             goal_amount: xcr(40),
             deadline_unix: DEADLINE,
+            fee: bits(FEE),
             salt: [2; 16],
             sig65,
         },
@@ -1302,6 +1312,77 @@ fn the_veto_refund_of_the_largest_pledge_fits_its_records() {
     assert_eq!(w.locked(), 0);
     assert!(!w.pledge(&id).is_live());
     assert_eq!(w.balance(&BEN), first.bits());
+    w.reopen_and_compact();
+    w.done();
+}
+
+fn plain_create_req(
+    seed: &[u8; 32],
+    deadline: u64,
+    fee: Amount,
+    salt: u8,
+) -> (NodeRpcRequest, Hash32) {
+    let (creator, creator_pubkey, id, sig65) = sign_group_pledge_create(
+        &crate::test_chain(),
+        seed,
+        &addr(&BEN),
+        "Plain",
+        xcr(5),
+        deadline,
+        fee,
+        [salt; 16],
+    )
+    .unwrap();
+    (
+        NodeRpcRequest::CreateGroupPledge {
+            group_pledge_id: id,
+            creator,
+            creator_pubkey,
+            beneficiary: addr(&BEN),
+            title: "Plain".to_owned(),
+            goal_amount: xcr(5),
+            deadline_unix: deadline,
+            fee,
+            salt: [salt; 16],
+            sig65,
+        },
+        id,
+    )
+}
+
+/// Creating a pledge of either kind costs the creator the network's minimum fee, taken by the
+/// record that creates it; a plain pledge's deadline must be in the future and at most a year
+/// away.
+#[test]
+fn creating_a_pledge_costs_the_fee_and_its_deadline_is_bounded() {
+    let mut w = World::new("create_fee");
+    let year = xcr_contracts::group_pledges::MAX_GROUP_PLEDGE_SPAN_SECS;
+    // Below the minimum fee, or from a Pocket that cannot pay it: refused.
+    let (cheap, _) = plain_create_req(&CREATOR, DEADLINE, bits(FEE - 1), 1);
+    w.refused(&cheap, T0, "fee below");
+    let (broke, _) = plain_create_req(&BEN, DEADLINE, bits(FEE), 1);
+    w.refused(&broke, T0, "insufficient creator balance");
+    // A deadline already passed, or more than a year away: refused.
+    let (past, _) = plain_create_req(&CREATOR, T0, bits(FEE), 2);
+    w.refused(&past, T0, "at most a year away");
+    let (far, _) = plain_create_req(&CREATOR, T0 + year + 1, bits(FEE), 3);
+    w.refused(&far, T0, "at most a year away");
+    let (forever, _) = plain_create_req(&CREATOR, u64::MAX, bits(FEE), 4);
+    w.refused(&forever, T0, "at most a year away");
+    // Exactly a year away, paying the fee: created, and the creator paid it.
+    let before = w.balance(&CREATOR);
+    let (ok, id) = plain_create_req(&CREATOR, T0 + year, bits(FEE), 5);
+    w.ok(&ok, T0);
+    assert!(w.l.group_pledges.contains_key(&id));
+    assert_eq!(w.balance(&CREATOR), before - FEE);
+    // The same request again is answered as done and charges nothing more.
+    let (_, _, mutated) = w.run(&ok, T0 + 1);
+    assert!(!mutated);
+    assert_eq!(w.balance(&CREATOR), before - FEE);
+    // A milestone pledge costs the fee too.
+    let (m, _) = create_req(xcr(40), &schedule(), DEADLINE, 7);
+    w.ok(&m, T0);
+    assert_eq!(w.balance(&CREATOR), before - 2 * FEE);
     w.reopen_and_compact();
     w.done();
 }

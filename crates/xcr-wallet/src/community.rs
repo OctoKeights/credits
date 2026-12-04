@@ -172,6 +172,7 @@ pub fn group_pledge_create_with_seed(
         title,
         goal,
         deadline_unix,
+        Amount::from_bits(MIN_BASE_FEE_BITS),
         salt,
     )
     .map_err(invalid)?;
@@ -185,6 +186,7 @@ pub fn group_pledge_create_with_seed(
             title: title.to_owned(),
             goal_amount: goal,
             deadline_unix,
+            fee: Amount::from_bits(MIN_BASE_FEE_BITS),
             salt,
             sig65,
         },

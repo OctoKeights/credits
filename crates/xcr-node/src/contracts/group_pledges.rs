@@ -10,8 +10,12 @@ pub(super) fn handle_create_group_pledge(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
-    _unsettled_fee_bits: &mut i64,
+    unsettled_fee_bits: &mut i64,
+    ctx: &HandlerCtx,
 ) -> io::Result<(NodeRpcResponse, bool)> {
+    let HandlerCtx {
+        min_fee, now_unix, ..
+    } = *ctx;
     let NodeRpcRequest::CreateGroupPledge {
         group_pledge_id,
         creator,
@@ -20,6 +24,7 @@ pub(super) fn handle_create_group_pledge(
         title,
         goal_amount,
         deadline_unix,
+        fee,
         salt,
         sig65,
     } = req
@@ -58,6 +63,7 @@ pub(super) fn handle_create_group_pledge(
             title,
             *goal_amount,
             *deadline_unix,
+            *fee,
             salt,
         );
         let sig_ok = Signature::from_bytes(sig65)
@@ -79,6 +85,40 @@ pub(super) fn handle_create_group_pledge(
                 false,
             ));
         }
+        if !group_pledge_deadline_ok(now_unix, *deadline_unix) {
+            return Ok((
+                reject(
+                    ledger,
+                    *group_pledge_id,
+                    "a group pledge's deadline must be in the future and at most a year away",
+                ),
+                false,
+            ));
+        }
+        if *fee < min_fee {
+            return Ok((
+                reject(ledger, *group_pledge_id, "fee below the network minimum"),
+                false,
+            ));
+        }
+        let Some(c_bal) = ledger.pockets.get(creator).map(|p| p.state.balance) else {
+            return Ok((
+                reject(ledger, *group_pledge_id, "creator Pocket not found"),
+                false,
+            ));
+        };
+        let Some(new_c_bal) = c_bal.checked_sub(*fee) else {
+            return Ok((
+                reject(
+                    ledger,
+                    *group_pledge_id,
+                    "insufficient creator balance for the fee",
+                ),
+                false,
+            ));
+        };
+        let fs = FeeSplit::compute(*fee);
+        crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         ledger.append_nosync(WalRecord::UpsertGroupPledge {
             tx_id: *group_pledge_id,
             group_pledge: StoredGroupPledge {
@@ -91,8 +131,8 @@ pub(super) fn handle_create_group_pledge(
                 status: 0,
                 pledges: Vec::new(),
             },
-            pocket_updates: Vec::new(),
-            fee_burned: Amount::ZERO,
+            pocket_updates: vec![(*creator, new_c_bal)],
+            fee_burned: fs.burned,
         })?;
         ledger.flush_wal()?;
         Ok((
@@ -197,10 +237,12 @@ pub(super) fn handle_join_group_pledge(
             ));
         };
         camp.pledges.push((*backer, *amount));
-        let total_now = camp
-            .pledges
-            .iter()
-            .fold(Amount::ZERO, |s, (_, a)| s.saturating_add(*a));
+        let Some(total_now) = group_pledge_total(&camp.pledges) else {
+            return Ok((
+                reject(ledger, *pledge_id, "the pledged total would overflow"),
+                false,
+            ));
+        };
         let fs = FeeSplit::compute(*fee);
         crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         ledger.append_nosync(WalRecord::UpsertGroupPledge {
@@ -259,10 +301,12 @@ pub(super) fn handle_finalize_group_pledge(
                 false,
             ));
         }
-        let total_pledged = camp
-            .pledges
-            .iter()
-            .fold(Amount::ZERO, |s, (_, a)| s.saturating_add(*a));
+        let Some(total_pledged) = group_pledge_total(&camp.pledges) else {
+            return Ok((
+                reject(ledger, *group_pledge_id, "the pledged total overflows"),
+                false,
+            ));
+        };
         let fin_tx = xcr_crypto::domain_hash(
             "XCR.GROUP_PLEDGE.FINALIZE.V1",
             &[group_pledge_id.as_bytes()],
@@ -283,11 +327,14 @@ pub(super) fn handle_finalize_group_pledge(
                     false,
                 ));
             };
+            let Some(new_ben_bal) = ben_bal.checked_add(total_pledged) else {
+                return Ok((reject(ledger, *group_pledge_id, "overflow"), false));
+            };
             camp.status = 1;
             ledger.append_nosync(WalRecord::UpsertGroupPledge {
                 tx_id: fin_tx,
                 group_pledge: camp.clone(),
-                pocket_updates: vec![(camp.beneficiary, ben_bal.saturating_add(total_pledged))],
+                pocket_updates: vec![(camp.beneficiary, new_ben_bal)],
                 fee_burned: Amount::ZERO,
             })?;
             ledger.flush_wal()?;
@@ -323,7 +370,10 @@ pub(super) fn handle_finalize_group_pledge(
                         false,
                     ));
                 };
-                refund_map.insert(*backer, cur.saturating_add(*amt));
+                let Some(refunded) = cur.checked_add(*amt) else {
+                    return Ok((reject(ledger, *group_pledge_id, "overflow"), false));
+                };
+                refund_map.insert(*backer, refunded);
             }
             let updates: Vec<_> = refund_map.into_iter().collect();
             ledger.append_nosync(WalRecord::UpsertGroupPledge {

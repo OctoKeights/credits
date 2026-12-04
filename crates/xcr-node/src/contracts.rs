@@ -19,7 +19,10 @@ use xcr_contracts::credscript::{
     CredEvalContext, CredScript, decode_witness_stack, script_vault_lock_digest,
     script_vault_spend_digest,
 };
-use xcr_contracts::group_pledges::{group_pledge_create_digest, group_pledge_join_digest};
+use xcr_contracts::group_pledges::{
+    group_pledge_create_digest, group_pledge_deadline_ok, group_pledge_join_digest,
+    group_pledge_total,
+};
 use xcr_contracts::htlc_offers::{AtomicSwapOffer, htlc_lock_signing_digest, verify_htlc_preimage};
 use xcr_contracts::limited_keys::{
     LimitedKeyGrant, covered_fee_digest, limited_key_revoke_digest, limited_key_spend_digest,
@@ -298,11 +301,11 @@ fn execute_contract_rpc_unchecked(
         }
 
         req @ NodeRpcRequest::CreateGroupPledge { .. } => {
-            handle_create_group_pledge(chain, req, ledger, swap_offers, unsettled_fee_bits)
+            handle_create_group_pledge(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::CreateMilestonePledge { .. } => {
-            handle_create_milestone_pledge(chain, req, ledger, &ctx)
+            handle_create_milestone_pledge(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         // The plain pledge's join request also joins a milestone pledge.

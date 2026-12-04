@@ -108,7 +108,7 @@ wire_table! {
     30 => GetTokenBalances { owner: Opt(Addr) },
     31 => CreateGroupPledge {
         group_pledge_id: Hash, creator: Addr, creator_pubkey: Pubkey, beneficiary: Addr,
-        title: Str(48), goal_amount: Amt, deadline_unix: U64, salt: Raw, sig65: Sig,
+        title: Str(48), goal_amount: Amt, deadline_unix: U64, fee: Amt, salt: Raw, sig65: Sig,
     },
     32 => JoinGroupPledge {
         pledge_id: Hash, group_pledge_id: Hash, backer: Addr, backer_pubkey: Pubkey, amount: Amt,
@@ -296,7 +296,7 @@ wire_table! {
     206 => CreateMilestonePledge {
         group_pledge_id: Hash, creator: Addr, creator_pubkey: Pubkey, beneficiary: Addr,
         title: Str(48), goal_amount: Amt, deadline_unix: U64, tranches: List8(2..=4, (U16, U64)),
-        salt: Raw, sig65: Sig,
+        fee: Amt, salt: Raw, sig65: Sig,
     },
     207 => VetoGroupPledge {
         veto_id: Hash, group_pledge_id: Hash, backer: Addr, backer_pubkey: Pubkey,

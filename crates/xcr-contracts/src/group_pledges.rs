@@ -13,6 +13,26 @@
 use xcr_crypto::{PublicKey, chain_domain_hash};
 use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
+/// The latest deadline a group pledge may have: one year after the seal that creates it. Money
+/// pledged to it is locked until then, so an unbounded deadline would lock backers' money for
+/// ever.
+pub const MAX_GROUP_PLEDGE_SPAN_SECS: u64 = 365 * 86_400;
+
+/// A group pledge created at `now_unix` may have this deadline: in the future, and at most
+/// [`MAX_GROUP_PLEDGE_SPAN_SECS`] away.
+pub const fn group_pledge_deadline_ok(now_unix: u64, deadline_unix: u64) -> bool {
+    now_unix < deadline_unix && deadline_unix <= now_unix.saturating_add(MAX_GROUP_PLEDGE_SPAN_SECS)
+}
+
+/// Everything pledged so far, or `None` if the sum does not fit (a pledge that would make it so
+/// is refused).
+pub fn group_pledge_total(pledges: &[(Address, Amount)]) -> Option<Amount> {
+    pledges
+        .iter()
+        .try_fold(Amount::ZERO, |s, (_, a)| s.checked_add(*a))
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn group_pledge_create_digest(
     chain: &ChainDomain,
     creator: &Address,
@@ -20,10 +40,11 @@ pub fn group_pledge_create_digest(
     title: &str,
     goal_amount: Amount,
     deadline_unix: u64,
+    fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
     chain_domain_hash(
-        "XCR.GROUP_PLEDGE.CREATE.V2",
+        "XCR.GROUP_PLEDGE.CREATE.V3",
         chain,
         &[
             creator.as_bytes(),
@@ -31,11 +52,15 @@ pub fn group_pledge_create_digest(
             title.as_bytes(),
             &goal_amount.bits().to_le_bytes(),
             &deadline_unix.to_le_bytes(),
+            &fee.bits().to_le_bytes(),
             salt,
         ],
     )
 }
 
+/// Signs the creation of a group pledge; the creator pays `fee`, at least the network's
+/// minimum.
+#[allow(clippy::too_many_arguments)]
 pub fn sign_group_pledge_create(
     chain: &ChainDomain,
     master_seed: &[u8; 32],
@@ -43,6 +68,7 @@ pub fn sign_group_pledge_create(
     title: &str,
     goal_amount: Amount,
     deadline_unix: u64,
+    fee: Amount,
     salt: [u8; 16],
 ) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     let t = title.trim();
@@ -59,6 +85,7 @@ pub fn sign_group_pledge_create(
         t,
         goal_amount,
         deadline_unix,
+        fee,
         &salt,
     );
     let sig_vec = crate::keys::sign_self_contained(&mut kp, group_pledge_id.as_bytes());
@@ -118,6 +145,7 @@ mod tests {
             "Open Hardware NFC Wallet",
             Amount::from_credits(500).unwrap(),
             1_900_000_000,
+            Amount::from_bits(500),
             [2u8; 16],
         )
         .unwrap();
@@ -132,5 +160,31 @@ mod tests {
             [3u8; 16],
         );
         assert!(b_pk.verify(pid.as_bytes(), &Signature::from_bytes(&p_sig).unwrap()));
+    }
+
+    #[test]
+    fn deadline_is_bounded_and_totals_never_wrap() {
+        let now = 1_900_000_000;
+        assert!(!group_pledge_deadline_ok(now, now));
+        assert!(!group_pledge_deadline_ok(now, now - 1));
+        assert!(group_pledge_deadline_ok(now, now + 1));
+        assert!(group_pledge_deadline_ok(
+            now,
+            now + MAX_GROUP_PLEDGE_SPAN_SECS
+        ));
+        assert!(!group_pledge_deadline_ok(
+            now,
+            now + MAX_GROUP_PLEDGE_SPAN_SECS + 1
+        ));
+        assert!(!group_pledge_deadline_ok(now, u64::MAX));
+        let a = Address::from_bytes([1; 32]);
+        assert_eq!(
+            group_pledge_total(&[(a, Amount::from_bits(2)), (a, Amount::from_bits(3))]),
+            Some(Amount::from_bits(5))
+        );
+        assert_eq!(
+            group_pledge_total(&[(a, Amount::from_bits(u64::MAX)), (a, Amount::from_bits(1))]),
+            None
+        );
     }
 }

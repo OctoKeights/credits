@@ -232,6 +232,8 @@ pub enum NodeRpcRequest {
         title: String,
         goal_amount: Amount,
         deadline_unix: u64,
+        /// Paid by the creator, at least the network's minimum.
+        fee: Amount,
         salt: [u8; 16],
         sig65: Vec<u8>,
     },
@@ -805,6 +807,8 @@ pub enum NodeRpcRequest {
         goal_amount: Amount,
         deadline_unix: u64,
         tranches: Vec<(u16, u64)>,
+        /// Paid by the creator, at least the network's minimum.
+        fee: Amount,
         salt: [u8; 16],
         sig65: Vec<u8>,
     },

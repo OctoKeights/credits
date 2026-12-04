@@ -245,14 +245,14 @@ fn a_majority_veto_refunds_what_a_milestone_pledge_has_not_released() {
 
     // ------------------------------------------------------------------------------------
     // 2. The creator opens the pledge: 25% at funding, 35% and 40% shortly after the deadline.
-    //    Opening it costs nothing and moves nothing.
+    //    Opening it costs the creator the minimum fee and moves nothing else.
     // ------------------------------------------------------------------------------------
     let out = run_create(&["2500@funded", "3500@+5s", "4000@+10s"], true);
     assert!(out.contains("GroupPledge Open  : true"), "{out}");
     assert!(out.contains("Nobody has to close it"), "{out}");
     let id = field(&out, "GroupPledge ID    : ");
     assert_eq!(id.len(), 64, "{out}");
-    assert_eq!(balance(creator, node), c0);
+    assert_eq!(balance(creator, node), c0 - FEE);
     let show = |wallet: &Path, node: SocketAddr| {
         cli(
             wallet,
@@ -413,7 +413,8 @@ fn a_majority_veto_refunds_what_a_milestone_pledge_has_not_released() {
     wait_for_balance(alice, node, alice_end, 30, "Alice's refund");
     wait_for_balance(bob, node, bob_end, 30, "Bob's refund");
     assert_eq!(balance(ben, node), n0 + bits("1.5"));
-    assert_eq!(balance(creator, node), c0);
+    // The creator paid the fee for each of the two pledges it opened.
+    assert_eq!(balance(creator, node), c0 - 2 * FEE);
     // Not one bit was made or lost: the three balances moved by exactly the fees.
     assert_eq!(
         balance(alice, node) + balance(bob, node) + balance(ben, node),

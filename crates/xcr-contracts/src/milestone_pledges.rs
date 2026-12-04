@@ -323,6 +323,7 @@ pub fn milestone_pledge_create_digest(
     goal_amount: Amount,
     deadline_unix: u64,
     tranches: &[Tranche],
+    fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
     let mut schedule = Vec::with_capacity(1 + tranches.len() * 10);
@@ -332,7 +333,7 @@ pub fn milestone_pledge_create_digest(
         schedule.extend_from_slice(&tranche.unlock_unix.to_le_bytes());
     }
     chain_domain_hash(
-        "XCR.GROUP_PLEDGE.MILESTONE_CREATE.V2",
+        "XCR.GROUP_PLEDGE.MILESTONE_CREATE.V3",
         chain,
         &[
             creator.as_bytes(),
@@ -342,6 +343,7 @@ pub fn milestone_pledge_create_digest(
             &goal_amount.bits().to_le_bytes(),
             &deadline_unix.to_le_bytes(),
             &schedule,
+            &fee.bits().to_le_bytes(),
             salt,
         ],
     )
@@ -359,6 +361,7 @@ pub fn sign_milestone_pledge_create(
     goal_amount: Amount,
     deadline_unix: u64,
     tranches: &[Tranche],
+    fee: Amount,
     salt: [u8; 16],
 ) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     if title.is_empty() || title.len() > 48 || goal_amount.is_zero() {
@@ -374,6 +377,7 @@ pub fn sign_milestone_pledge_create(
         goal_amount,
         deadline_unix,
         tranches,
+        fee,
         &salt,
     );
     let sig = crate::keys::sign_self_contained(&mut kp, id.as_bytes());
@@ -854,6 +858,7 @@ mod tests {
             goal,
             DEADLINE,
             &three(),
+            bits(500),
             [2u8; 16],
         )
         .unwrap();
@@ -867,6 +872,7 @@ mod tests {
                 goal,
                 DEADLINE,
                 tranches,
+                bits(500),
                 &[2u8; 16],
             )
         };
@@ -888,6 +894,7 @@ mod tests {
                 "Open Hardware NFC Wallet",
                 goal,
                 DEADLINE,
+                bits(500),
                 &[2u8; 16],
             ),
             id

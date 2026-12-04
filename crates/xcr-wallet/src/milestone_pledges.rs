@@ -122,6 +122,7 @@ pub fn milestone_pledge_create_with_seed(
         goal,
         deadline_unix,
         tranches,
+        Amount::from_bits(MIN_BASE_FEE_BITS),
         salt,
     )
     .map_err(invalid)?;
@@ -139,6 +140,7 @@ pub fn milestone_pledge_create_with_seed(
                 .iter()
                 .map(|t| (t.share_bps, t.unlock_unix))
                 .collect(),
+            fee: Amount::from_bits(MIN_BASE_FEE_BITS),
             salt,
             sig65,
         },

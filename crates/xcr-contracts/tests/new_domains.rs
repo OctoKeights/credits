@@ -35,7 +35,7 @@ const DOMAINS: &[(&str, &str)] = &[
     ("XCR.ENDORSE.REVOKE.V2", "deeds_and_endorsements.rs"),
     ("XCR.FREE_TRANSFER.V2", "free_transfers.rs"),
     ("XCR.POCKET.REGISTER.V1", "pocket_registration.rs"),
-    ("XCR.GROUP_PLEDGE.CREATE.V2", "group_pledges.rs"),
+    ("XCR.GROUP_PLEDGE.CREATE.V3", "group_pledges.rs"),
     ("XCR.GROUP_PLEDGE.JOIN.V2", "group_pledges.rs"),
     ("XCR.GUARDIAN.REGISTER.V2", "guardian_keys.rs"),
     ("XCR.BURN_RECEIPT.FEE_SIGN.V3", "held_payments_and_drops.rs"),
@@ -71,7 +71,7 @@ const DOMAINS: &[(&str, &str)] = &[
     ("XCR.CHECK.METER_KEY.V1", "metered_checks.rs"),
     ("XCR.CHECK.METER_READING.V2", "metered_checks.rs"),
     (
-        "XCR.GROUP_PLEDGE.MILESTONE_CREATE.V2",
+        "XCR.GROUP_PLEDGE.MILESTONE_CREATE.V3",
         "milestone_pledges.rs",
     ),
     ("XCR.GROUP_PLEDGE.VETO.V2", "milestone_pledges.rs"),

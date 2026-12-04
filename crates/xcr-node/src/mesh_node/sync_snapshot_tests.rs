@@ -113,3 +113,90 @@ fn pinned_snapshots_are_bounded() {
         "the newest snapshot is kept"
     );
 }
+
+fn digest_of(items: &[SyncItem]) -> Hash32 {
+    let mut digest = SnapshotDigest::new();
+    for item in items {
+        digest.add(item);
+    }
+    digest.finish()
+}
+
+fn header(unsettled_fee_bits: i64) -> SyncItem {
+    SyncItem::Header {
+        active_epoch: EpochId(7),
+        settled_epoch: EpochId(6),
+        active_epoch_seed: Hash32::from_bytes([3; 32]),
+        circulating_supply: Amount::from_bits(1_000),
+        total_burned: Amount::from_bits(10),
+        endurance_balance: Amount::from_bits(5),
+        unsettled_fee_bits,
+        seal_time_unix: 1_700_000_000,
+    }
+}
+
+/// Everything a snapshot carries besides the ledger tree is part of the root a precommit
+/// attests: a snapshot whose unsettled fees, finalized transactions or reward tallies differ
+/// from what the committee held has another root, and is refused like a wrong ledger.
+#[test]
+fn the_attested_root_covers_every_value_a_snapshot_carries() {
+    let ledger_root = Hash32::from_bytes([9; 32]);
+    let honest = vec![
+        header(1_234),
+        SyncItem::FinalizedTx(Hash32::from_bytes([1; 32])),
+        SyncItem::MinerBalance {
+            address: Address::from_bytes([2; 32]),
+            amount: Amount::from_bits(77),
+        },
+    ];
+    let attested = attested_snapshot_root(&ledger_root, &digest_of(&honest));
+
+    let mut more_fees = honest.clone();
+    more_fees[0] = header(1_235);
+    let mut extra_tx = honest.clone();
+    extra_tx.push(SyncItem::FinalizedTx(Hash32::from_bytes([4; 32])));
+    let mut bigger_tally = honest.clone();
+    bigger_tally[2] = SyncItem::MinerBalance {
+        address: Address::from_bytes([2; 32]),
+        amount: Amount::from_bits(78),
+    };
+    let mut reordered = honest.clone();
+    reordered.swap(1, 2);
+    for forged in [more_fees, extra_tx, bigger_tally, reordered] {
+        assert_ne!(
+            attested_snapshot_root(&ledger_root, &digest_of(&forged)),
+            attested
+        );
+    }
+    assert_ne!(
+        attested_snapshot_root(&Hash32::from_bytes([8; 32]), &digest_of(&honest)),
+        attested,
+        "the ledger root is part of it too"
+    );
+}
+
+/// A joiner computes the same digest from the pages it receives as the server did from the
+/// items it pinned, although the served pages also carry the chain of seals and key bundles.
+#[test]
+fn a_joiner_digests_the_served_pages_as_the_server_digested_its_items() {
+    let state = {
+        let mut state = vec![header(5)];
+        state.extend(items(1, 3_000));
+        state
+    };
+    let identity = PeerIdentity::from_seed([5; 32]);
+    let mut served = vec![SyncItem::ValidatorKeyBundle(
+        identity.validator_key_bundle().clone(),
+    )];
+    served.extend(state.iter().cloned());
+    let pages = SyncPages::new(served);
+    let mut joiner = InFlightWanSync::default();
+    joiner.begin("127.0.0.1:9".parse().unwrap());
+    let total = pages.page_count();
+    let now = Instant::now();
+    for page in 0..total {
+        let progress = joiner.accept(7, page, total, pages.page(page).unwrap().to_vec(), now);
+        assert_eq!(progress == SyncProgress::Complete, page + 1 == total);
+    }
+    assert_eq!(joiner.digest, digest_of(&state));
+}

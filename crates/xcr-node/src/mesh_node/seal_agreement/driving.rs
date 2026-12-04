@@ -211,9 +211,10 @@ impl NodeState {
         // The state this node holds right after the seal, before any payment of the new epoch:
         // its precommits in the next seal attest this root, and joiners are served this state
         // once that seal's certificate does.
-        let root = self.ledger.state_merkle_root();
+        let ledger_root = self.ledger.state_merkle_root();
+        let root =
+            self.pin_seal_snapshot(epoch, ledger_root, time_unix, ops, reserves, settled_fees, shares);
         self.seal_chain.note_root(&self.cfg.data_dir, root);
-        self.pin_seal_snapshot(epoch, root, time_unix, ops, reserves, settled_fees, shares);
         self.seal.round = None;
         self.seal.last_seal_time_unix = time_unix;
         // The seal opened an epoch and may have created or funded Pockets: certified payments

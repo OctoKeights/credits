@@ -35,6 +35,7 @@
 //! Ledger sync over the WAN: the in-flight download, paging, served snapshots and building or importing sync items.
 
 use super::*;
+use xcr_crypto::Sha256;
 
 /// The contents of the seal a snapshot was taken right after: its epoch, contract operations,
 /// reserves, settled fees and shares.
@@ -58,8 +59,73 @@ pub(super) struct SealSnapshot {
 /// Snapshots kept: the one the latest certificate attests, and the one the next will.
 pub(super) const SEAL_SNAPSHOTS_KEPT: usize = 2;
 
+/// The root a validator's precommit attests for the state it held right after a seal: the
+/// ledger's state root together with the digest of every item of its catch-up snapshot
+/// ([`SnapshotDigest`]). The state root alone leaves out what the ledger tree does not hold,
+/// such as the fees waiting for the next seal, the finalized transaction ids and the reward
+/// tallies; with the digest, nothing a joiner adopts from a snapshot is left unproven.
+pub(super) fn attested_snapshot_root(ledger_root: &Hash32, items_digest: &Hash32) -> Hash32 {
+    domain_hash(
+        "XCR.NODE.SNAPSHOT_ROOT.V1",
+        &[ledger_root.as_bytes(), items_digest.as_bytes()],
+    )
+}
+
+/// A running digest of a snapshot's state items, in the order they are served. It leaves out
+/// what is proven another way: the chain of seals and the validator key bundles its
+/// certificates need (checked against the certificates), and hybrid account key bundles (each
+/// must hash to its account's key commitment, `PersistentLedger::key_bundle_fits`).
+pub(super) struct SnapshotDigest {
+    hasher: Sha256,
+    buf: Vec<u8>,
+}
+
+impl SnapshotDigest {
+    pub(super) fn new() -> Self {
+        let mut hasher = Sha256::new();
+        let domain = "XCR.NODE.SNAPSHOT_ITEMS.V1";
+        hasher.update(&(domain.len() as u32).to_le_bytes());
+        hasher.update(domain.as_bytes());
+        Self {
+            hasher,
+            buf: Vec::new(),
+        }
+    }
+
+    /// Whether `item` is part of the digest.
+    pub(super) fn covers(item: &SyncItem) -> bool {
+        !matches!(
+            item,
+            SyncItem::KeyBundle { .. }
+                | SyncItem::ValidatorKeyBundle(_)
+                | SyncItem::GenesisSealLink { .. }
+                | SyncItem::SealLink { .. }
+                | SyncItem::Unrecognized { .. }
+        )
+    }
+
+    pub(super) fn add(&mut self, item: &SyncItem) {
+        if !Self::covers(item) {
+            return;
+        }
+        self.buf.clear();
+        item.encode_into(&mut self.buf);
+        self.hasher.update(&(self.buf.len() as u64).to_le_bytes());
+        self.hasher.update(&self.buf);
+    }
+
+    pub(super) fn finish(self) -> Hash32 {
+        Hash32(self.hasher.finalize())
+    }
+}
+
 #[derive(Default)]
 pub(super) struct InFlightWanSync {
+    /// The digest of the state items received so far, in order ([`SnapshotDigest`]); taken
+    /// when the last page is in.
+    pub(super) items_digest: Option<SnapshotDigest>,
+    /// [`Self::items_digest`] once every page is in.
+    pub(super) digest: Hash32,
     pub(super) peer: Option<SocketAddr>,
     /// The source peer's snapshot being paged through; 0 until its first page arrives.
     pub(super) snapshot_id: u64,
@@ -157,6 +223,9 @@ impl InFlightWanSync {
         }
         self.last_progress_at = Some(now);
         if self.next_apply >= self.total_pages {
+            if let Some(digest) = self.items_digest.take() {
+                self.digest = digest.finish();
+            }
             SyncProgress::Complete
         } else {
             SyncProgress::Progress
@@ -195,7 +264,9 @@ impl InFlightWanSync {
 
     /// Adds one page's items to the state being gathered.
     pub(super) fn absorb(&mut self, items: Vec<SyncItem>) {
+        let digest = self.items_digest.get_or_insert_with(SnapshotDigest::new);
         for item in items {
+            digest.add(&item);
             match item {
                 SyncItem::Header {
                     active_epoch: ae,

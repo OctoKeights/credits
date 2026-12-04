@@ -116,18 +116,20 @@ impl NodeState {
     }
 
     /// Keeps the ledger as it stands right after the seal of `epoch` (just applied, with these
-    /// contents), to serve joiners once the next seal's certificate attests `root`.
+    /// contents), to serve joiners once the next seal's certificate attests it, and returns the
+    /// root this node's precommits attest: the ledger's state root `ledger_root` together with
+    /// every other value the snapshot carries ([`attested_snapshot_root`]).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn pin_seal_snapshot(
         &mut self,
         epoch: EpochId,
-        root: Hash32,
+        ledger_root: Hash32,
         time_unix: u64,
         ops: &[Hash32],
         reserves: &SealReserves,
         settled_fees: Amount,
         shares: &[(ComputeShare, PublicKey, PublicKey)],
-    ) {
+    ) -> Hash32 {
         let body = SyncItem::SealBody {
             epoch,
             ops: ops.to_vec(),
@@ -144,6 +146,11 @@ impl NodeState {
             &self.ledger,
             body,
         );
+        let mut digest = SnapshotDigest::new();
+        for item in &items {
+            digest.add(item);
+        }
+        let root = attested_snapshot_root(&ledger_root, &digest.finish());
         self.seal_snapshots.push_back(SealSnapshot {
             epoch,
             root,
@@ -152,6 +159,7 @@ impl NodeState {
         while self.seal_snapshots.len() > SEAL_SNAPSHOTS_KEPT {
             self.seal_snapshots.pop_front();
         }
+        root
     }
 
     pub(super) fn on_sync_chunk_response(
@@ -302,7 +310,7 @@ impl NodeState {
             Ok(staged)
         })();
         let staged_root = match stage_result {
-            Ok(staged) => staged.state_merkle_root(),
+            Ok(staged) => attested_snapshot_root(&staged.state_merkle_root(), &finished.digest),
             Err(e) => {
                 eprintln!("[sync] invalid synced state ({e})");
                 let _ = fs::remove_file(&stage_wal);
@@ -408,9 +416,8 @@ impl NodeState {
         self.active_epoch = at.next_epoch;
         self.active_epoch_seed = at.next_epoch_seed;
         self.endurance_pool.balance = at.endurance;
-        // Not covered by any seal: the fees paid since the last seal that the next one may
-        // settle. A wrong value only makes this node, as a validator, wait for or refuse a seal;
-        // the committee's quorum decides what is settled.
+        // The fees paid since the last seal that the next one may settle: part of the attested
+        // root like everything else the snapshot carries.
         self.unsettled_fee_bits = finished.unsettled_fee_bits;
         let mut committee = at.committee.clone();
         if let Some(committee) = committee.as_mut() {

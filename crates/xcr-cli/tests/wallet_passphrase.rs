@@ -124,7 +124,11 @@ fn recovery_words_are_never_taken_from_the_command_line() {
 
     // Piped in: the new wallet's passphrase, then the words.
     let restored = dir.join("restored.wallet");
-    let out = cli(&restored, &["recover"], Some(&format!("new pass\n{phrase}\n")));
+    let out = cli(
+        &restored,
+        &["recover"],
+        Some(&format!("new pass\n{phrase}\n")),
+    );
     assert!(out.status.success(), "{out:?}");
     let opened = load_master_seed(&WalletFile::with_passphrase(&restored, pass("new pass")));
     assert_eq!(opened.unwrap(), seed);

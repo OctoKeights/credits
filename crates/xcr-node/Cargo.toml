@@ -20,6 +20,7 @@ xcr-secrets = { path = "../xcr-secrets" }
 xcr-stark = { path = "../xcr-stark" }
 xcr-gpu-sys = { path = "../xcr-gpu-sys" }
 xcr-kernel = { path = "../xcr-kernel" }
+xcr-ops = { path = "../xcr-ops" }
 xcr-durable-fs = { path = "../xcr-durable-fs" }
 
 [dev-dependencies]

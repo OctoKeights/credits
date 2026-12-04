@@ -201,8 +201,8 @@ fn workspace_crates_and_policy_docs_are_apache_2_0() {
     check_set("workspace crates", &ws);
     assert_eq!(
         ws.ours.len(),
-        25,
-        "expected all 25 core workspace crates in dependency closure, got: {:?}",
+        26,
+        "expected all 26 core workspace crates in dependency closure, got: {:?}",
         ws.ours
     );
 

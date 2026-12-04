@@ -57,7 +57,7 @@ use xcr_contracts::group_pledges::{
     group_pledge_create_digest, group_pledge_deadline_ok, group_pledge_join_digest,
     group_pledge_total,
 };
-use xcr_contracts::htlc_offers::{AtomicSwapOffer, htlc_lock_signing_digest, verify_htlc_preimage};
+use xcr_contracts::htlc_offers::AtomicSwapOffer;
 use xcr_contracts::limited_keys::{
     LimitedKeyGrant, covered_fee_digest, limited_key_revoke_digest, limited_key_spend_digest,
 };
@@ -69,8 +69,8 @@ use xcr_contracts::tokens::{TokenIssue, token_send_digest};
 use xcr_crypto::Signature;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_storage::{
-    PersistentLedger, StoredGroupPledge, StoredHtlc, StoredPayChannel, StoredScriptVault,
-    StoredSessionState, StoredToken, WalRecord,
+    PersistentLedger, StoredGroupPledge, StoredPayChannel, StoredScriptVault, StoredSessionState,
+    StoredToken, WalRecord,
 };
 #[cfg(test)]
 use xcr_types::MIN_BASE_FEE_BITS;
@@ -173,61 +173,10 @@ fn execute_contract_rpc_unchecked(
         hybrid_accounts_only: rules.hybrid_accounts_only,
         demo_fiat_mediator_enabled: rules.demo_fiat_mediator_enabled,
     };
+    if let Some(outcome) = xcr_ops::execute(chain, req, ledger, &ops_ctx(&ctx)) {
+        return write_outcome(ledger, unsettled_fee_bits, outcome);
+    }
     match req {
-        req @ NodeRpcRequest::LockHtlc { .. } => {
-            handle_lock_htlc(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
-        }
-
-        req @ NodeRpcRequest::ClaimHtlc { .. } => {
-            handle_claim_htlc(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
-        }
-
-        req @ NodeRpcRequest::RefundHtlc { .. } => {
-            handle_refund_htlc(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
-        }
-
-        NodeRpcRequest::GetHtlcs => {
-            let escrows = ledger
-                .htlcs
-                .values()
-                .rev()
-                .take(32)
-                .map(|h| {
-                    (
-                        h.escrow_id,
-                        h.sender,
-                        h.recipient,
-                        h.amount,
-                        h.hashlock,
-                        h.expiry_unix,
-                        h.status,
-                        h.revealed_preimage,
-                    )
-                })
-                .collect();
-            Ok((NodeRpcResponse::HtlcList { escrows }, false))
-        }
-
-        NodeRpcRequest::GetHtlcById { escrow_id } => {
-            let escrows = ledger
-                .htlcs
-                .get(escrow_id)
-                .map(|h| {
-                    vec![(
-                        h.escrow_id,
-                        h.sender,
-                        h.recipient,
-                        h.amount,
-                        h.hashlock,
-                        h.expiry_unix,
-                        h.status,
-                        h.revealed_preimage,
-                    )]
-                })
-                .unwrap_or_default();
-            Ok((NodeRpcResponse::HtlcList { escrows }, false))
-        }
-
         req @ NodeRpcRequest::OpenPayChannel { .. } => {
             handle_open_pay_channel(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
@@ -446,7 +395,6 @@ fn execute_contract_rpc_unchecked(
 
 mod checks_and_swaps;
 mod group_pledges;
-mod htlc;
 mod limited_keys;
 mod metered_checks;
 mod milestone_pledges;
@@ -457,7 +405,6 @@ mod tokens;
 
 use checks_and_swaps::*;
 use group_pledges::*;
-use htlc::*;
 pub use limited_keys::*;
 use metered_checks::*;
 pub use milestone_pledges::settle_milestone_pledges;
@@ -466,6 +413,39 @@ use paychan::*;
 use script_vaults::*;
 use summary::*;
 use tokens::*;
+
+/// The context the sealed operations (`xcr-ops`) take.
+const fn ops_ctx(ctx: &HandlerCtx) -> xcr_ops::Ctx {
+    xcr_ops::Ctx {
+        now_unix: ctx.now_unix,
+        min_fee: ctx.min_fee,
+        hybrid_accounts_only: ctx.hybrid_accounts_only,
+        demo_fiat_mediator_enabled: ctx.demo_fiat_mediator_enabled,
+    }
+}
+
+/// Carries out what a sealed operation decided: writes its records to the log (which applies
+/// them), holds its unburned fees until the seal, and replies with the state root after the
+/// write. Returns `(response, newly_mutated)`.
+fn write_outcome(
+    ledger: &mut PersistentLedger,
+    unsettled_fee_bits: &mut i64,
+    outcome: xcr_ops::Outcome,
+) -> io::Result<(NodeRpcResponse, bool)> {
+    match outcome {
+        xcr_ops::Outcome::Answer(response) => Ok((response, false)),
+        xcr_ops::Outcome::Write(change) => {
+            for split in &change.fees {
+                crate::add_unsettled_fee(unsettled_fee_bits, split);
+            }
+            for record in change.records {
+                ledger.append_nosync(record)?;
+            }
+            ledger.flush_wal()?;
+            Ok((change.reply.into_response(ledger.state_merkle_root()), true))
+        }
+    }
+}
 
 fn reject(ledger: &PersistentLedger, id: Hash32, msg: &str) -> NodeRpcResponse {
     NodeRpcResponse::ContractReceipt {

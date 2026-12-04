@@ -54,11 +54,11 @@ Each of these is `pubkey.to_address() == actor && pubkey.verify(digest, sig)`. T
 | `xcr-contracts/src/restricted_keys.rs` | `verify_restricted_key_sig`, `verify_trade_key_bind` |
 | `xcr-contracts/src/cancel_copilot.rs` | `SignedCopilotRegistration::verify` |
 
-### 2.2 `xcr-node/src/contracts/`
+### 2.2 Contract operations: `xcr-ops/src/`, and `xcr-node/src/contracts/` for those not yet moved
 
 | File | Function | What is compared |
 | :--- | :--- | :--- |
-| `htlc.rs` | `handle_lock_htlc` | `sender_pubkey.to_address() != *sender` |
+| `xcr-ops/src/htlc.rs` | `htlc::lock` | `sender_pubkey.to_address() != *sender` |
 | `paychan.rs` | `handle_open_pay_channel` | `payer_pubkey.to_address() != *payer`; the key is then stored on the channel (§3) |
 | `paychan.rs` | `handle_close_pay_channel`, `handle_close_pay_channel_sub_bit` | voucher signature against the stored `ch.payer_pubkey` (no hash comparison; §3) |
 | `checks_and_swaps.rs` | `handle_cash_or_cancel_check` | `DigitalCheck::from_bytes` (drawer key hashes to drawer); cancel: `actor_pubkey.to_address() != chk.drawer`; cash: `actor_pubkey.to_address() != chk.payee` |
@@ -73,7 +73,7 @@ Each of these is `pubkey.to_address() == actor && pubkey.verify(digest, sig)`. T
 | `milestone_pledges.rs` | `handle_create_milestone_pledge` | `creator_pubkey.to_address() != *creator` |
 | `milestone_pledges.rs` | `handle_join_milestone_pledge`, `handle_veto_group_pledge` | `backer_pubkey.to_address() != *backer` |
 
-No account key is checked by `handle_claim_htlc`, `handle_refund_htlc` (a preimage or the expiry decides), `handle_spend_script_vault` (the script's witness decides) or `handle_finalize_group_pledge`.
+No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the expiry decides), `handle_spend_script_vault` (the script's witness decides) or `handle_finalize_group_pledge`.
 
 ### 2.3 `xcr-node/src/exchange_and_polls/`
 

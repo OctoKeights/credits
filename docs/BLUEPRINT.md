@@ -124,6 +124,7 @@ xcr-core/
 │   ├── xcr-wire/                   Every message format: XCR1 framing, peer messages, RPC requests and replies
 │   ├── xcr-kernel/                 Epoch sealing rules: seeds, difficulty, share admission, seal id and seal judgement
 │   ├── xcr-state/                  Ledger state, its records, how a record applies, and the state root
+│   ├── xcr-ops/                    Contract operations: what each request writes to the ledger
 │   │                               Node: how a node talks, stores and updates itself
 │   ├── xcr-net/                    XQ02 UDP transport, Kademlia DHT, NAT traversal, mesh handshake and RPC client
 │   ├── xcr-durable-fs/             Crash-safe file replacement (temporary file, fsync, rename, folder fsync)

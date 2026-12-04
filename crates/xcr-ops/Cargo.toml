@@ -1,0 +1,18 @@
+[package]
+name = "xcr-ops"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The Credits (XCR) contract operations: what each contract request does to the ledger, as the records a node writes."
+
+[dependencies]
+xcr-types = { path = "../xcr-types" }
+xcr-crypto = { path = "../xcr-crypto" }
+xcr-contracts = { path = "../xcr-contracts" }
+xcr-consensus = { path = "../xcr-consensus" }
+xcr-wire = { path = "../xcr-wire" }
+xcr-state = { path = "../xcr-state" }
+
+[lints]
+workspace = true

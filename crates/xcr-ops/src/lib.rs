@@ -1,0 +1,190 @@
+// ============================================================================================== //
+//                          ..::-----::..                                                         //
+//                    ..::--=============--::..                     CREDITS (XCR)                 //
+//              ..::--=========================--::..               ----------------------------- //
+//        ..::--=====================================--::..         PEOPLE * PROGRESS * SECURITY  //
+//  ..::--==================-------------==================--::..                                 //
+// :==================-------------------------==================:  INTEGRITY                     //
+// :==============---------------------------------==============:  INNOVATION                    //
+// :==========-----------------------------------------==========:  OPPORTUNITY FOR ALL           //
+// :=========--------###---------------------###--------=========:                                //
+// :=========-------#####-------------------#####-------=========:  SPDX-License-Identifier:      //
+// :=========--------#####-----------------#####--------=========:  Apache-2.0                    //
+// :=================#####=================#####=================:  Copyright (c) 2026 Credits    //
+// :---------======###############################======---------:                                //
+// :---------======###############################======---------:  ----------------------------- //
+// :---------=======+++++#####+++++++++#####+++++=======---------:  nllv jpap lqxn dwdn uhlr xbci //
+// :---------=============#####=======#####=============---------:  rbcv sxal cupc inxn zczz wjjy //
+//  :---------========#########################========---------:   zlpn jdzq tmkj ggpe rxjt bwoe //
+//  :---------=========#######################=========---------:   lnlk qsyw sbyw jrpd verh sjhs //
+//  :----------=============######+######=============----------:   xgdo xgfu                     //
+//   :----------=============###########=============----------:    ----------------------------- //
+//    :----------=============#########=============----------:                                   //
+//     :-----------============#######============-----------:       VALORES * CONNEXIO * AUCTIO  //
+//      :-----------============#####============-----------:                                     //
+//        :-----------===========###===========-----------:                                       //
+//         :------------==========#==========------------:                                        //
+//           :-------------===============-------------:                                          //
+//             ::---------------=====---------------::                                            //
+//                ::-------------------------------::                                             //
+//                   ::-------------------------::                                                //
+//                       :::---------------:::                                                    //
+//                            :::::::::::                                                         //
+// ============================================================================================== //
+
+//! What each contract request does to the Credits ledger (`xcr-ops`).
+//!
+//! This crate is part of the rules layer (`docs/UPGRADES.md` §10). Every node runs the same
+//! contract operations, in the order and at the time the epoch's seal lists them
+//! (`docs/CONSENSUS_PONC.md` §4.2.1), and must reach the same state: an operation here is a pure
+//! function of the request, the ledger state and the [`Ctx`] it is given. It never reads a clock,
+//! a file or a socket (`crates/xcr-contracts/tests/firewall.rs`).
+//!
+//! An operation returns an [`Outcome`]: either an answer that changes nothing, or the records
+//! to write and the reply to give once they are written. The node writes the records to its
+//! log, which applies them to the state, and fills in the new state root of the reply. A change
+//! to an operation here is a network upgrade.
+//!
+//! Handlers do not change `PocketState::nonce`, so payment nonces never wait on a contract.
+
+#![forbid(unsafe_code)]
+
+pub mod htlc;
+
+use xcr_consensus::ProtocolRules;
+use xcr_state::{LedgerState, WalRecord};
+use xcr_types::{Amount, ChainDomain, FeeSplit, Hash32};
+use xcr_wire::rpc::{NodeRpcRequest, NodeRpcResponse};
+
+/// What an operation may know besides the request and the ledger, computed once per request.
+#[derive(Clone, Copy, Debug)]
+pub struct Ctx {
+    /// The time of the seal that lists the operation.
+    pub now_unix: u64,
+    /// The lowest fee a contract operation may pay.
+    pub min_fee: Amount,
+    pub hybrid_accounts_only: bool,
+    pub demo_fiat_mediator_enabled: bool,
+}
+
+impl Ctx {
+    /// The context under `rules` (the rules in force at the operation's epoch) at `now_unix`.
+    pub const fn new(rules: &ProtocolRules, now_unix: u64) -> Self {
+        Self {
+            now_unix,
+            min_fee: Amount::from_bits(rules.min_base_fee_bits),
+            hybrid_accounts_only: rules.hybrid_accounts_only,
+            demo_fiat_mediator_enabled: rules.demo_fiat_mediator_enabled,
+        }
+    }
+}
+
+/// What an operation does.
+#[derive(Debug)]
+pub enum Outcome {
+    /// Answer without changing the ledger.
+    Answer(NodeRpcResponse),
+    /// Write records, then reply.
+    Write(Change),
+}
+
+/// The records an operation writes, in order, and what follows from them.
+#[derive(Debug)]
+pub struct Change {
+    pub records: Vec<WalRecord>,
+    /// The fees paid. Each is burned in part by the records; the node holds the rest
+    /// ([`FeeSplit::unburned`]) until the seal pays it out.
+    pub fees: Vec<FeeSplit>,
+    pub reply: Reply,
+}
+
+/// The reply to an operation that wrote records.
+#[derive(Debug)]
+pub enum Reply {
+    /// An accepted [`NodeRpcResponse::ContractReceipt`], whose state root is the one after the
+    /// records were written.
+    Receipt {
+        contract_id: Hash32,
+        amount: Amount,
+        message: String,
+    },
+}
+
+impl Change {
+    /// A change that writes `records`, pays `fee` and replies with an accepted receipt.
+    pub fn receipt(
+        records: Vec<WalRecord>,
+        fee: Option<FeeSplit>,
+        contract_id: Hash32,
+        amount: Amount,
+        message: impl Into<String>,
+    ) -> Outcome {
+        Outcome::Write(Self {
+            records,
+            fees: fee.into_iter().collect(),
+            reply: Reply::Receipt {
+                contract_id,
+                amount,
+                message: message.into(),
+            },
+        })
+    }
+}
+
+impl Reply {
+    /// The reply, given the state root after the records were written.
+    pub fn into_response(self, new_state_root: Hash32) -> NodeRpcResponse {
+        match self {
+            Self::Receipt {
+                contract_id,
+                amount,
+                message,
+            } => NodeRpcResponse::ContractReceipt {
+                accepted: true,
+                contract_id,
+                amount,
+                new_state_root,
+                message,
+            },
+        }
+    }
+}
+
+/// A refused operation: a receipt that is not accepted, with the current state root.
+pub fn reject(state: &LedgerState, id: Hash32, msg: &str) -> Outcome {
+    Outcome::Answer(NodeRpcResponse::ContractReceipt {
+        accepted: false,
+        contract_id: id,
+        amount: Amount::ZERO,
+        new_state_root: state.state_merkle_root(),
+        message: format!("rejected: {msg}"),
+    })
+}
+
+/// An accepted receipt that changes nothing (a repeated request), with the current state root.
+pub fn unchanged(state: &LedgerState, id: Hash32, amount: Amount, msg: &str) -> Outcome {
+    Outcome::Answer(NodeRpcResponse::ContractReceipt {
+        accepted: true,
+        contract_id: id,
+        amount,
+        new_state_root: state.state_merkle_root(),
+        message: msg.to_owned(),
+    })
+}
+
+/// What `req` does to `state`, or `None` for a request this crate does not handle yet (the
+/// node then runs its own handler).
+pub fn execute(
+    chain: &ChainDomain,
+    req: &NodeRpcRequest,
+    state: &LedgerState,
+    ctx: &Ctx,
+) -> Option<Outcome> {
+    Some(match req {
+        NodeRpcRequest::LockHtlc { .. } => htlc::lock(chain, req, state, ctx),
+        NodeRpcRequest::ClaimHtlc { .. } => htlc::claim(req, state, ctx),
+        NodeRpcRequest::RefundHtlc { .. } => htlc::refund(req, state, ctx),
+        NodeRpcRequest::GetHtlcs | NodeRpcRequest::GetHtlcById { .. } => htlc::list(req, state),
+        _ => return None,
+    })
+}

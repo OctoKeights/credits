@@ -105,6 +105,7 @@ dependencies = [
  "xcr-gpu-sys",
  "xcr-kernel",
  "xcr-net",
+ "xcr-ops",
  "xcr-ponc",
  "xcr-release",
  "xcr-sdk",
@@ -113,6 +114,18 @@ dependencies = [
  "xcr-storage",
  "xcr-types",
  "xcr-zk",
+]
+
+[[package]]
+name = "xcr-ops"
+version = "0.5.5"
+dependencies = [
+ "xcr-consensus",
+ "xcr-contracts",
+ "xcr-crypto",
+ "xcr-state",
+ "xcr-types",
+ "xcr-wire",
 ]
 
 [[package]]

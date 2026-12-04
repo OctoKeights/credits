@@ -209,3 +209,147 @@ fn a_mistyped_auto_update_setting_is_an_error_not_the_default() {
         );
     }
 }
+
+/// A download in progress for a binary of another platform (so finishing it runs no
+/// `--self-check`), whose swarm has served nothing for over 10 seconds and whose manifest
+/// names `url` as the HTTPS fallback.
+#[cfg(unix)]
+fn stalled_download(dir: &Path, url: &str, payload: &[u8]) -> (NodeSwarmUpdater, PlatformTarget) {
+    let target = if PlatformTarget::current() == Some(PlatformTarget::MacosX86_64) {
+        PlatformTarget::LinuxAarch64
+    } else {
+        PlatformTarget::MacosX86_64
+    };
+    let art = NodeBinaryArtifact::from_binary(target, payload, Some(url.to_owned())).unwrap();
+    let mut updater = NodeSwarmUpdater::open(
+        dir.to_path_buf(),
+        Address([3; 32]),
+        AutoUpdateMode::StageOnly,
+        ReleaseAuthority::single_signer(&[0x79; 32]),
+    );
+    updater.active_download = Some(ActiveSwarmDownload {
+        build_number: 99_998,
+        target,
+        total_chunks: art.total_chunks(),
+        artifact: art,
+        verified_chunks: BTreeMap::new(),
+        in_flight: BTreeMap::new(),
+        started_at: Instant::now() - Duration::from_secs(11),
+        https_attempted: false,
+        https_fetch: None,
+        peer_cursor: 0,
+    });
+    (updater, target)
+}
+
+/// The HTTPS fallback runs `curl` on a worker thread: with a `curl` that takes two seconds,
+/// every poll of the event loop still returns at once, and the binary is staged, after the
+/// same checks as a swarm download, once the download finishes. The URL comes after `--`.
+#[cfg(unix)]
+#[test]
+fn https_fallback_never_blocks_the_event_loop_and_stages_the_binary_when_done() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = env::temp_dir().join(format!("xcr_https_fallback_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let payload = vec![0x6b; 70_000];
+    fs::write(dir.join("binary.src"), &payload).unwrap();
+    let curl = dir.join("slow-curl.sh");
+    fs::write(
+        &curl,
+        format!(
+            "#!/bin/sh\necho \"$@\" > '{args}'\nout=''\nwhile [ $# -gt 0 ]; do\n  \
+             if [ \"$1\" = -o ]; then out=\"$2\"; shift; fi\n  shift\ndone\n\
+             sleep 2\ncp '{src}' \"$out\"\n",
+            args = dir.join("args.txt").display(),
+            src = dir.join("binary.src").display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&curl, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let url = "https://releases.example/xcr-node";
+    let (mut updater, target) = stalled_download(&dir, url, &payload);
+    updater.curl_program = curl.into_os_string();
+
+    let started = Instant::now();
+    let mut polls = 0;
+    while !updater.seeded_binaries.contains_key(&(99_998, target)) {
+        assert!(started.elapsed() < Duration::from_secs(20), "never staged");
+        let before = Instant::now();
+        assert!(updater.poll_swarm_requests(&[]).is_empty());
+        assert!(
+            before.elapsed() < Duration::from_millis(200),
+            "a poll waited {:?} on the download",
+            before.elapsed()
+        );
+        polls += 1;
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(started.elapsed() >= Duration::from_secs(2));
+    assert!(polls > 10, "only {polls} polls in two seconds");
+    assert!(updater.active_download.is_none());
+    let args = fs::read_to_string(dir.join("args.txt")).unwrap();
+    assert!(args.trim_end().ends_with(&format!("-- {url}")), "{args}");
+    assert!(
+        args.contains("--proto =https --proto-redir =https"),
+        "{args}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A download that doesn't match the signed binary is not staged, and a manifest URL that
+/// isn't plain `https://` is never fetched at all.
+#[cfg(unix)]
+#[test]
+fn https_fallback_refuses_wrong_bytes_and_non_https_urls() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = env::temp_dir().join(format!("xcr_https_refuse_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let payload = vec![0x6c; 40_000];
+    let curl = dir.join("bad-curl.sh");
+    fs::write(
+        &curl,
+        format!(
+            "#!/bin/sh\ntouch '{ran}'\nout=''\nwhile [ $# -gt 0 ]; do\n  \
+             if [ \"$1\" = -o ]; then out=\"$2\"; shift; fi\n  shift\ndone\n\
+             head -c 40000 /dev/zero > \"$out\"\n",
+            ran = dir.join("ran").display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&curl, fs::Permissions::from_mode(0o755)).unwrap();
+
+    for url in [
+        "http://releases.example/xcr-node",
+        "file:///etc/passwd",
+        "https://releases.example/a b",
+        "-o/tmp/x",
+        "https://",
+    ] {
+        let (mut updater, _) = stalled_download(&dir, url, &payload);
+        updater.curl_program = curl.clone().into_os_string();
+        updater.poll_swarm_requests(&[]);
+        let dl = updater.active_download.as_ref().unwrap();
+        assert!(dl.https_attempted && dl.https_fetch.is_none(), "{url}");
+    }
+    assert!(!dir.join("ran").exists());
+
+    let (mut updater, target) = stalled_download(&dir, "https://releases.example/z", &payload);
+    updater.curl_program = curl.into_os_string();
+    let started = Instant::now();
+    while updater
+        .active_download
+        .as_ref()
+        .is_some_and(|d| d.https_fetch.is_some() || !d.https_attempted)
+    {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        updater.poll_swarm_requests(&[]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(dir.join("ran").exists());
+    assert!(!updater.seeded_binaries.contains_key(&(99_998, target)));
+    assert!(updater.active_download.is_some(), "the swarm carries on");
+    let _ = fs::remove_dir_all(&dir);
+}

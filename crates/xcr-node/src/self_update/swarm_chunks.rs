@@ -300,39 +300,45 @@ impl NodeSwarmUpdater {
         dl.in_flight
             .retain(|_, (_, sent_at)| now.duration_since(*sent_at) < CHUNK_REQUEST_TIMEOUT);
 
-        // Optional HTTPS fallback if no P2P peer answered after 10 seconds and `https_url` exists:
+        // The HTTPS fallback, if no peer has served a chunk after 10 seconds and the manifest
+        // names a URL. It runs on a worker thread; this only looks whether it has finished.
+        if let Some(fetch) = &dl.https_fetch
+            && let Some(result) = fetch.poll()
+        {
+            dl.https_fetch = None;
+            if let Ok(bytes) = result {
+                let (build, target, art) = (dl.build_number, dl.target, dl.artifact.clone());
+                // A download that doesn't match the signed binary is refused there, and the
+                // swarm carries on.
+                if self
+                    .finalize_assembled_binary(build, target, &art, bytes)
+                    .is_ok()
+                {
+                    return Vec::new();
+                }
+            }
+        }
+        let Some(dl) = self.active_download.as_mut() else {
+            return Vec::new();
+        };
         if dl.verified_chunks.is_empty()
             && !dl.https_attempted
             && now.duration_since(dl.started_at) >= Duration::from_secs(10)
             && let Some(url) = dl.artifact.https_url.clone()
         {
             dl.https_attempted = true;
-            let build = dl.build_number;
-            let target = dl.target;
-            let art = dl.artifact.clone();
-            let tmp = self.releases_dir().join(format!("https-{build}.tmp"));
-            let _ = fs::create_dir_all(self.releases_dir());
-            if let Ok(st) = Command::new("curl")
-                .args([
-                    "--proto",
-                    "=https",
-                    "--tlsv1.2",
-                    "-fsSL",
-                    "--max-time",
-                    "30",
-                    &url,
-                    "-o",
-                ])
-                .arg(&tmp)
-                .status()
-                && st.success()
-                && let Ok(bytes) = fs::read(&tmp)
-            {
-                let _ = fs::remove_file(&tmp);
-                let _ = self.finalize_assembled_binary(build, target, &art, bytes);
-                return Vec::new();
+            if https_fallback::https_url_is_acceptable(&url) {
+                let releases = self.data_dir.join("releases");
+                let _ = fs::create_dir_all(&releases);
+                let tmp = releases.join(format!("https-{}.tmp", dl.build_number));
+                dl.https_fetch = https_fallback::HttpsFetch::start(
+                    self.curl_program.clone(),
+                    url,
+                    tmp,
+                    dl.artifact.byte_len,
+                )
+                .ok();
             }
-            let _ = fs::remove_file(&tmp);
         }
 
         let Some(dl) = self.active_download.as_mut() else {

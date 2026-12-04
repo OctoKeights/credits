@@ -770,7 +770,8 @@ impl NodeReleaseManifest {
                         None
                     } else {
                         let u = parts[4].trim();
-                        if !u.starts_with("https://") && !u.starts_with("file://") {
+                        // Nodes fetch the fallback over HTTPS only.
+                        if !u.starts_with("https://") {
                             return None;
                         }
                         Some(u.to_owned())

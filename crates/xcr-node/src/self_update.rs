@@ -50,6 +50,7 @@ const CHUNK_REQUEST_TIMEOUT: Duration = Duration::from_millis(600);
 const BOOT_GUARD_FILE: &str = "update_boot_guard.txt";
 
 mod binary_swap;
+mod https_fallback;
 mod rollout;
 mod self_check;
 mod settings;

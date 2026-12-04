@@ -21,6 +21,8 @@ pub(super) struct ActiveSwarmDownload {
     pub(super) in_flight: BTreeMap<u32, (SocketAddr, Instant)>,
     pub(super) started_at: Instant,
     pub(super) https_attempted: bool,
+    /// The HTTPS fallback download, while it runs on its worker thread.
+    pub(super) https_fetch: Option<https_fallback::HttpsFetch>,
     pub(super) peer_cursor: usize,
 }
 
@@ -46,6 +48,8 @@ pub struct NodeSwarmUpdater {
     /// Builds that failed `--self-check` on this machine (never retried).
     pub(super) rejected_builds: BTreeSet<u64>,
     pub(super) active_download: Option<ActiveSwarmDownload>,
+    /// The program run for the HTTPS fallback: `curl` (a test puts a stand-in here).
+    pub(super) curl_program: std::ffi::OsString,
 }
 
 impl NodeSwarmUpdater {
@@ -68,6 +72,7 @@ impl NodeSwarmUpdater {
             staged_verified_exes: BTreeMap::new(),
             rejected_builds: BTreeSet::new(),
             active_download: None,
+            curl_program: "curl".into(),
         };
         updater.reload_persisted_releases();
         updater
@@ -196,6 +201,7 @@ impl NodeSwarmUpdater {
                     in_flight: BTreeMap::new(),
                     started_at: Instant::now(),
                     https_attempted: false,
+                    https_fetch: None,
                     peer_cursor: 0,
                 });
             }

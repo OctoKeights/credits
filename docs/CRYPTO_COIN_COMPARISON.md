@@ -33,7 +33,7 @@ For protocols (DeFi, bridges, staking) see [CRYPTO_PROTOCOL_COMPARISON.md](CRYPT
 | **Privacy** | Public Pockets (`xcr1_`) and private stealth addresses (`xcrstealth2_`), which hide the recipient. An optional quantum-safe shielded pool with viewing keys, which hides sender, recipient and amount. |
 | **Quantum status** | Accounts, validator votes, multisig, transport and stealth addresses use hybrid classical + post-quantum cryptography (ML-DSA-65, ML-KEM-768). |
 | **Smart contracts** | A fixed set of built-in contract types (HTLCs, payment channels, vaults, AMM, order book, escrows, metered cheques, milestone pledges, native assets). There's no general-purpose virtual machine. |
-| **Maturity** | Pre-launch. The post-quantum cryptography and the STARK pool are written from scratch, checked against official test vectors, and **not yet externally audited**. The shielded pool has no deposit cap. |
+| **Maturity** | Pre-launch. The post-quantum cryptography and the STARK pool are written from scratch, checked against official test vectors, and **not yet externally audited**. On Mainnet the shielded pool accepts deposits only after an external audit of `xcr-stark`. |
 
 **Where the comparison is honest about Credits.** Every coin below has something Credits doesn't: a live market, liquidity, exchange listings, years of adversarial testing, or an ecosystem of developers and applications. Credits' advantages are design advantages, and they won't count until the network is running, audited and used.
 

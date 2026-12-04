@@ -121,8 +121,9 @@ pub struct Ctx {
     /// The most an offline allowance may lock; zero turns offline allowances off
     /// ([`ProtocolRules::max_offline_allowance_bits`]).
     pub max_offline_allowance: Amount,
-    /// Shielded-pool deposits are accepted ([`ProtocolRules::shielded_pool_deposits`]). Carried
-    /// for the pool's deposit gate, whose place is [`pq_pool::transact`].
+    /// Shielded-pool deposits are accepted ([`ProtocolRules::shielded_pool_deposits`]; on
+    /// Mainnet, after the external audit). [`pq_pool::transact`] refuses a deposit without it;
+    /// spends and withdrawals are never gated.
     pub shielded_pool_deposits: bool,
 }
 

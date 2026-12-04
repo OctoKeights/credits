@@ -192,6 +192,11 @@ pub fn transact(
             "pool transaction already recorded".into(),
         ));
     }
+    // Deposits wait for the rule that opens them (Mainnet: after the external audit); spends
+    // and withdrawals of notes that exist are never gated.
+    if tx.deposit.is_some() && !ctx.shielded_pool_deposits {
+        return no(xcr_consensus::SHIELDED_DEPOSITS_CLOSED);
+    }
     let Some(value_balance) = tx.value_balance() else {
         return no("amounts out of range");
     };

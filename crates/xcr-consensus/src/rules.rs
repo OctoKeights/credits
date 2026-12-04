@@ -1026,8 +1026,8 @@ mod tests {
         assert!(!before.pool_note_eras && after.pool_note_eras);
     }
 
-    /// Shielded-pool deposits are closed on Mainnet at genesis and in every entry this release
-    /// defines for it, and open on the practice network and local devnets. A later entry is
+    /// Proves CLAIM-PRIV-04: shielded-pool deposits are closed on Mainnet at genesis and in
+    /// every entry this release defines for it, and open on the practice network and local devnets. A later entry is
     /// what opens them.
     #[test]
     fn shielded_pool_deposits_are_closed_on_mainnet_until_a_later_entry_opens_them() {

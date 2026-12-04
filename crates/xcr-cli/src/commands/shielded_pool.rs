@@ -173,8 +173,8 @@ mod tests {
     use super::*;
     use xcr_consensus::NetworkProfile;
 
-    /// On Mainnet the wallet says shielded deposits open after the external audit before it
-    /// proves or sends anything; on the practice network and a local devnet it goes ahead.
+    /// Proves CLAIM-PRIV-04: on Mainnet the wallet says shielded deposits open after the
+    /// external audit before it proves or sends anything; on the practice network and a local devnet it goes ahead.
     #[test]
     fn pool_shield_says_deposits_open_after_the_audit_on_mainnet() {
         let said = shield_refusal(NetworkProfile::Mainnet).unwrap();

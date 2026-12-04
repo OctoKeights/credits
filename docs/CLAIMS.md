@@ -111,11 +111,24 @@ The ledger is being filled in document by document. It starts with the long-hori
 
 ## CLAIM-PRIV-04: On Mainnet the shielded pool stays closed from genesis until a signed release activates it at an announced epoch, after an external audit of the zero-knowledge code
 
-- status: planned
+- status: active
 - launch: required
 - proof: wiring
-- doc: docs/ZK_COMPLIANCE.md | "**Closed on Mainnet until audited (decided December 2026).**" | "planned"
-- note: Decided by Sam on 4 December 2026. The rule is `ProtocolRules::shielded_pool_deposits`: false in Mainnet's genesis rules, true on the practice network and local devnets, and `xcr-cli pool-shield` already refuses on Mainnet. The node's check of the rule lands with the private-payments changes to the pool handler. Stealth payments are on from day one. The opening is a signalled entry (UPGRADES.md §3 and §9), which also needs the signalling tally to survive restarts.
+- doc: docs/ZK_COMPLIANCE.md | "**Closed on Mainnet until audited (decided December 2026).**"
+- test: crates/xcr-consensus/src/rules.rs::shielded_pool_deposits_are_closed_on_mainnet_until_a_later_entry_opens_them
+- test: crates/xcr-cli/src/commands/shielded_pool.rs::pool_shield_says_deposits_open_after_the_audit_on_mainnet
+- test: crates/xcr-node/src/pq_pool_turnstile_attack_tests.rs::a_deposit_before_the_pool_opens_is_refused_but_spends_and_withdrawals_are_not
+- note: Decided by Sam on 4 December 2026. The rule is `ProtocolRules::shielded_pool_deposits`: false in Mainnet's genesis rules, true on the practice network and local devnets. Every node checks it in `xcr_ops::pq_pool::transact`, the one path that runs a pool transaction, and `xcr-cli pool-shield` refuses on Mainnet before proving. Spends and withdrawals are never gated. Stealth payments are on from day one. The opening is a signalled entry (UPGRADES.md §3 and §9), which also needs the signalling tally to survive restarts.
+
+## CLAIM-PRIV-05: The shielded pool's turnstile holds on every node: its total is exact and in the state root, no withdrawal it cannot cover is applied whatever the proof, and pool operations conserve money to the bit across restarts
+
+- status: active
+- launch: required
+- proof: attack
+- doc: docs/ZK_COMPLIANCE.md | "**Turnstile.** The pool's public balance limits every withdrawal"
+- test: crates/xcr-node/src/pq_pool_turnstile_attack_tests.rs::a_withdrawal_the_pool_cannot_cover_is_refused_by_every_node
+- test: crates/xcr-node/src/pq_pool_turnstile_attack_tests.rs::pool_operations_conserve_money_and_the_pool_total_survives_restart
+- note: The ledger's own check (`xcr-state/src/pq_pool_check.rs`, E18) refuses a pool record that creates money on append and on WAL replay (`crates/xcr-storage/src/tests.rs::shielded_pool_records_that_create_money_are_refused_on_append_and_replay`). A catching-up node adopts the pool total only inside a certified state root.
 
 # Consensus
 

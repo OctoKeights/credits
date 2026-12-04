@@ -2,7 +2,7 @@
 
 # Quantum readiness
 
-**Status:** items 1–16 are done in code. Desktop and node update manifests (`DesktopUpdateManifest` V3, `NodeReleaseManifest`) require a hybrid Schnorr + ML-DSA-65 signature alongside the pinned classical key; the hybrid release key is not yet pinned (item 15). The quantum-safe pool (item 14) and the `clean_origin` STARK proofs are live in the code, with no deposit cap, and pass cheating-prover tests; `xcr-stark` has not had an external audit. · **Last updated:** 4 December 2026 · **Mainnet launch:** 1 January 2027, 00:00 UTC, or earlier if the network is ready
+**Status:** items 1–16 are done in code. Desktop and node update manifests (`DesktopUpdateManifest` V3, `NodeReleaseManifest`) require a hybrid Schnorr + ML-DSA-65 signature alongside the pinned classical key; the hybrid release key is not yet pinned (item 15). The quantum-safe pool (item 14) and the `clean_origin` STARK proofs are live in the code and pass cheating-prover tests; on Mainnet the pool takes deposits only after an external audit (`shielded_pool_deposits`); `xcr-stark` has not had an external audit. · **Last updated:** 4 December 2026 · **Mainnet launch:** 1 January 2027, 00:00 UTC, or earlier if the network is ready
 
 This document records how quantum computing affects Credits (`XCR`), what we found when we
 checked the claims against the code, and the decisions we made, including *why* each one was
@@ -524,8 +524,9 @@ advance, and still favours those doing more work. Rewards stay with every miner.
   5. **Ledger and wallets (2026-11-30):** the pool runs on the ledger (alongside the old one
      until that was removed), with
      shield, private send and unshield transactions, node verification, WAL persistence,
-     gossip, CLI wallet commands and viewing-key audits. The pool has no deposit cap, and
-     **`xcr-stark` has not had an external audit.**
+     gossip, CLI wallet commands and viewing-key audits. **`xcr-stark` has not had an
+     external audit**, so Mainnet launches with pool deposits closed
+     ([ZK_COMPLIANCE.md](ZK_COMPLIANCE.md) §3).
 
 ### 6.8 Hashing and symmetric encryption
 - SHA-256 and 256-bit symmetric keys keep about 128-bit security against Grover, so neither
@@ -602,7 +603,7 @@ advance, and still favours those doing more work. Rewards stay with every miner.
 | 11 | ~~Label the shielded pool "not quantum-safe" in the wallet and docs (§6.7)~~ | — | Not needed: the original RingCT pool was removed (2026-12-01) |
 | 12 | Guardian key rotation for wallets restored from seed (§3.1, §6.2) | No | Done |
 | 13 | Replace timestamp-derived secrets with OS cryptographic randomness, and move people off keys made before (§3.4) | **Required, urgent** | Done in code. Release key and validators’ mainnet wallets replaced on 30 November 2026 (§3.4) |
-| 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | Built (stages 1-5) and live, with no deposit cap; not yet externally audited |
+| 14 | Quantum-safe STARK shielded pool with viewing keys (§6.7) | No | Built (stages 1-5) and live; not yet externally audited, so Mainnet deposits stay closed until an audit signs off |
 | 15 | Post-quantum (hybrid) desktop release-signing manifest (`XCR.DESKTOP.UPDATE_MANIFEST.V3`, §2) | No | Required by every updater (`xcr_release::ReleaseAuthority`); the release key must be pinned before the next release |
 | 16 | Air-gapped cold signing: hybrid-only `xcrsigned2_` reply carried as QR parts; `xcrsigned1_` retired | No | Done |
 
@@ -1156,8 +1157,9 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     - Note pages hold up to 64 notes or 96 KiB.
     - Trial decryption runs on every core.
   - **Not yet:**
-    - An **external audit** of the STARK, the circuit and the pool. The pool is live with no
-      deposit cap, so until an audit is done it should be used with caution for real value.
+    - An **external audit** of the STARK, the circuit and the pool. Until one signs off,
+      Mainnet accepts no deposits into the pool; a signalled rule entry opens them afterwards
+      ([ZK_COMPLIANCE.md](ZK_COMPLIANCE.md) §3).
     - Mobile, desktop and gateway screens (CLI only so far).
     - Light-wallet scanning: a wallet's first scan downloads every note; later scans download only new ones, from an encrypted scan cache ([CODE_EFFICIENCY_AND_QUALITY.md](CODE_EFFICIENCY_AND_QUALITY.md) §4.3).
 

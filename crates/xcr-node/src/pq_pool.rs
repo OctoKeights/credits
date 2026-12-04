@@ -531,3 +531,7 @@ mod tests {
 #[cfg(test)]
 #[path = "pq_pool_innocence_attack_tests.rs"]
 mod innocence_attack_tests;
+
+#[cfg(test)]
+#[path = "pq_pool_turnstile_attack_tests.rs"]
+mod turnstile_tests;

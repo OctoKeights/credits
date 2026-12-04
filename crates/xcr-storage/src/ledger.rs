@@ -36,7 +36,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -228,6 +228,10 @@ impl PersistentLedger {
             .create(true)
             .truncate(false)
             .open(&wal_path)?;
+
+        // A seal's records are one group. Finish or roll back a group a crash left half
+        // written before any frame of it is replayed.
+        recover_pending_group(&wal_path, &mut file)?;
 
         let file_len = file.metadata()?.len();
         file.seek(SeekFrom::Start(0))?;
@@ -465,6 +469,11 @@ impl PersistentLedger {
     }
 
     /// Writes the open group's records to the WAL and waits for them to reach the disk.
+    ///
+    /// The whole group lands, or none of it does. The bytes are synced into a pending file
+    /// first, naming the log's length before them. A crash while they are appended leaves
+    /// that file, and the next open cuts the log back and writes the group again
+    /// ([`recover_pending_group`]).
     pub fn commit_group(&mut self) -> io::Result<()> {
         let Some(frames) = self.group.take() else {
             return Ok(());
@@ -472,8 +481,16 @@ impl PersistentLedger {
         if frames.is_empty() {
             return Ok(());
         }
+        let len_before = self.wal_file.metadata()?.len();
+        let pending = group_pending_path(&self.wal_path);
+        let mut staged = Vec::with_capacity(8 + frames.len());
+        staged.extend_from_slice(&len_before.to_le_bytes());
+        staged.extend_from_slice(&frames);
+        xcr_durable_fs::replace_file_durably(&pending, &staged)?;
         self.wal_file.write_all(&frames)?;
         self.wal_file.sync_data()?;
+        let _ = fs::remove_file(&pending);
+        let _ = xcr_durable_fs::sync_parent_dir(&self.wal_path);
         self.unflushed_count = 0;
         Ok(())
     }
@@ -594,4 +611,64 @@ impl PersistentLedger {
         self.next_seq = seq;
         Ok(())
     }
+}
+
+/// `<wal>.pending`: the last group commit, kept until that group is synced into the log.
+pub(crate) fn group_pending_path(wal_path: &Path) -> PathBuf {
+    let mut name = wal_path.as_os_str().to_owned();
+    name.push(".pending");
+    wal_path.with_file_name(name)
+}
+
+/// Finishes a group commit a crash interrupted. The pending file holds the log's length
+/// before the group and the group's bytes. When the log already ends with those bytes, the
+/// pending file is only removed. When the log holds a prefix of them, it is cut back and the
+/// whole group is written. A pending file that does not match this log is removed and the
+/// log is left as it is.
+fn recover_pending_group(wal_path: &Path, file: &mut File) -> io::Result<()> {
+    let pending = group_pending_path(wal_path);
+    let raw = match fs::read(&pending) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if raw.len() < 8 {
+        let _ = fs::remove_file(&pending);
+        return Ok(());
+    }
+    let len_before = u64::from_le_bytes(raw[..8].try_into().expect("8 bytes"));
+    let group = &raw[8..];
+    let wal_len = file.metadata()?.len();
+    if group.is_empty() || !pending_group_matches(file, wal_len, len_before, group)? {
+        let _ = fs::remove_file(&pending);
+        return Ok(());
+    }
+    let end = len_before.saturating_add(group.len() as u64);
+    if wal_len < end {
+        file.set_len(len_before)?;
+        file.seek(SeekFrom::Start(len_before))?;
+        file.write_all(group)?;
+        file.sync_data()?;
+    }
+    let _ = fs::remove_file(&pending);
+    let _ = xcr_durable_fs::sync_parent_dir(wal_path);
+    Ok(())
+}
+
+/// `true` when every byte of the log past `len_before`, up to the group's length, is that
+/// group's prefix. A log shorter than `len_before` does not match.
+fn pending_group_matches(
+    file: &mut File,
+    wal_len: u64,
+    len_before: u64,
+    group: &[u8],
+) -> io::Result<bool> {
+    if wal_len < len_before {
+        return Ok(false);
+    }
+    let have = ((wal_len - len_before) as usize).min(group.len());
+    file.seek(SeekFrom::Start(len_before))?;
+    let mut got = vec![0u8; have];
+    file.read_exact(&mut got)?;
+    Ok(got == group[..have])
 }

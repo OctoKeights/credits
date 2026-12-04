@@ -195,6 +195,9 @@ impl PersistentLedger {
             .open(staged_path)?
             .sync_all()?;
         xcr_durable_fs::rename_durably(staged_path, &self.wal_path)?;
+        // The pending file belongs to the log just replaced. Left in place, the next open
+        // would read it as this log's unfinished group.
+        let _ = std::fs::remove_file(crate::ledger::group_pending_path(&self.wal_path));
         let wal_path = self.wal_path.clone();
         *self = Self::open(wal_path)?;
         Ok(())

@@ -488,7 +488,10 @@ impl SealChainStore {
             file.write_all(&SEAL_CHAIN_MAGIC)?;
         }
         file.write_all(record)?;
-        file.sync_data()
+        file.sync_data()?;
+        // The file may have just been created. Sync its folder too, or a power cut can
+        // lose the chain while the log of the seal it names survives.
+        xcr_durable_fs::sync_parent_dir(&self.path)
     }
 
     /// Drops the seals no joiner needs any more (see the module documentation), and the key
@@ -613,7 +616,7 @@ impl SealChainStore {
         file.write_all(&out)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&tmp, &self.path)
+        xcr_durable_fs::rename_durably(&tmp, &self.path)
     }
 }
 
@@ -623,10 +626,7 @@ fn save_last_root(data_dir: &Path, epoch: EpochId, root: Hash32) {
     let mut out = Vec::with_capacity(40);
     out.extend_from_slice(&epoch.0.to_le_bytes());
     out.extend_from_slice(root.as_bytes());
-    let tmp = data_dir.join(format!("{LAST_ROOT_FILE}.tmp"));
-    if fs::write(&tmp, out).is_ok() {
-        let _ = fs::rename(&tmp, data_dir.join(LAST_ROOT_FILE));
-    }
+    let _ = xcr_durable_fs::replace_file_durably(&data_dir.join(LAST_ROOT_FILE), &out);
 }
 
 fn load_last_root(data_dir: &Path) -> Option<(EpochId, Hash32)> {

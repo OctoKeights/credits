@@ -209,6 +209,10 @@ pub(super) fn record_vote(
         ),
     };
     let _ = commit_tracker.apply_or_defer(&commit, ledger, locks, unsettled_fee_bits, rules)?;
+    // The receipt says the payment is final. The log has to be on disk first: the apply
+    // above writes without waiting, and a power cut in the gap would drop a payment the
+    // client was told had finalized.
+    ledger.flush_wal()?;
     broadcast_encrypted(endpoint, sessions, None, &commit.to_message());
     let client_reply = NodeRpcResponse::FastPayReceipt {
         accepted: true,

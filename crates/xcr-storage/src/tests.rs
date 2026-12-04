@@ -1444,6 +1444,64 @@ fn pocket_record(seed: u8, credits: u64) -> (Address, WalRecord) {
 }
 
 #[test]
+fn a_copied_frame_is_cut_and_a_skipped_sequence_stops_the_open() {
+    let dir = env::temp_dir().join(format!("xcr_wal_seq_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let wal = dir.join("credit.wal");
+    let (next_seq, root) = write_small_wal(&wal);
+    let before = fs::read(&wal).unwrap();
+
+    // A second copy of an earlier sequence, with a matching check value.
+    append_raw(&wal, &raw_wal_frame(next_seq - 1, 1, b"again"));
+    let opened = PersistentLedger::open(&wal).unwrap();
+    assert_eq!(opened.state_merkle_root(), root);
+    assert_eq!(opened.next_seq, next_seq);
+    drop(opened);
+    assert_eq!(fs::read(&wal).unwrap(), before, "the copied frame was kept");
+
+    // A frame that skips one sequence number, with another intact frame after it:
+    // damage in the middle, not a torn tail, so the file is left untouched.
+    append_raw(&wal, &raw_wal_frame(next_seq + 1, 1, b"gap"));
+    append_raw(&wal, &raw_wal_frame(next_seq + 2, 1, b"after"));
+    let damaged = fs::read(&wal).unwrap();
+    let err = PersistentLedger::open(&wal).err().expect("open must fail");
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{err}");
+    assert_eq!(fs::read(&wal).unwrap(), damaged);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_torn_group_is_rewritten_whole_from_its_pending_file() {
+    let dir = env::temp_dir().join(format!("xcr_wal_group_pending_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let wal = dir.join("credit.wal");
+    let mut ledger = PersistentLedger::open(&wal).unwrap();
+    let (kept, kept_record) = pocket_record(0xa1, 5);
+    ledger.append(kept_record).unwrap();
+    let len_before = fs::metadata(&wal).unwrap().len();
+    let next = ledger.next_seq;
+    drop(ledger);
+
+    let (b, record_b) = pocket_record(0xa2, 6);
+    let (c, record_c) = pocket_record(0xa3, 7);
+    let mut frames = Vec::new();
+    record_b.encode_frame_into(next, &mut frames).unwrap();
+    record_c.encode_frame_into(next + 1, &mut frames).unwrap();
+    let mut pending = len_before.to_le_bytes().to_vec();
+    pending.extend_from_slice(&frames);
+    fs::write(crate::ledger::group_pending_path(&wal), &pending).unwrap();
+    let mut first = Vec::new();
+    record_b.encode_frame_into(next, &mut first).unwrap();
+    append_raw(&wal, &first);
+
+    let opened = PersistentLedger::open(&wal).unwrap();
+    assert!(opened.pockets.contains_key(&kept));
+    assert!(opened.pockets.contains_key(&b) && opened.pockets.contains_key(&c));
+    assert!(!crate::ledger::group_pending_path(&wal).exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_group_reaches_the_wal_all_at_once_when_it_is_committed() {
     let dir = env::temp_dir().join(format!("xcr_wal_group_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -1466,6 +1524,10 @@ fn a_group_reaches_the_wal_all_at_once_when_it_is_committed() {
     drop(on_disk);
 
     ledger.commit_group().unwrap();
+    assert!(
+        !crate::ledger::group_pending_path(&wal).exists(),
+        "a committed group left its pending file"
+    );
     let root = ledger.state_merkle_root();
     // Records appended after the group follow it in the WAL as usual.
     let (d, record_d) = pocket_record(0x94, 40);

@@ -167,7 +167,10 @@ pub(crate) fn walk_wal(
         let (seq, payload_len, tag) = parse_header(&hdr);
         let fits = payload_len <= MAX_WAL_PAYLOAD_LEN
             && offset.saturating_add(MIN_FRAME_BYTES + payload_len as u64) <= file_len;
-        let verified = fits && {
+        // A frame whose sequence is not the next one is not this log's next record, even
+        // when its check value matches: a copy of an earlier frame, or a frame moved
+        // here, would otherwise be applied again.
+        let verified = fits && seq == next_seq && {
             payload.resize(payload_len, 0);
             read_exact_or_torn(&mut reader, &mut payload)?
                 && read_exact_or_torn(&mut reader, &mut mac)?

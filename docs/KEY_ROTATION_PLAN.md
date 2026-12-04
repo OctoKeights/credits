@@ -61,7 +61,7 @@ Each of these is `pubkey.to_address() == actor && pubkey.verify(digest, sig)`. T
 | `xcr-ops/src/htlc.rs` | `htlc::lock` | `sender_pubkey.to_address() != *sender` |
 | `paychan.rs` | `handle_open_pay_channel` | `payer_pubkey.to_address() != *payer`; the key is then stored on the channel (§3) |
 | `paychan.rs` | `handle_close_pay_channel`, `handle_close_pay_channel_sub_bit` | voucher signature against the stored `ch.payer_pubkey` (no hash comparison; §3) |
-| `checks_and_swaps.rs` | `handle_cash_or_cancel_check` | `DigitalCheck::from_bytes` (drawer key hashes to drawer); cancel: `actor_pubkey.to_address() != chk.drawer`; cash: `actor_pubkey.to_address() != chk.payee` |
+| `xcr-ops/src/checks.rs` | `checks::cash_or_cancel` | `DigitalCheck::from_bytes` (drawer key hashes to drawer); cancel: `actor_pubkey.to_address() != chk.drawer`; cash: `actor_pubkey.to_address() != chk.payee` |
 | `checks_and_swaps.rs` | `handle_post_swap_offer` | `AtomicSwapOffer::from_bytes` (maker key hashes to maker) |
 | `metered_checks.rs` | `handle_cash_or_cancel_metered_check` | `check_metered_cash`, `check_metered_cancel` (§2.1) |
 | `xcr-ops/src/script_vaults.rs` | `script_vaults::lock` | `depositor_pubkey.to_address() != *depositor` |

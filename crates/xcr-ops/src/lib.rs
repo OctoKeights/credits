@@ -50,6 +50,7 @@
 #![forbid(unsafe_code)]
 
 pub mod cancel_copilot;
+pub mod checks;
 pub mod guardian_and_family;
 pub mod htlc;
 pub mod lanes_and_bundles;
@@ -251,6 +252,8 @@ pub fn execute(
         }
         NodeRpcRequest::RegisterCopilot { .. } => cancel_copilot::register(chain, req, state, ctx),
         NodeRpcRequest::ExecuteLimitedKey { .. } => limited_keys::execute(chain, req, state, ctx),
+        NodeRpcRequest::CashOrCancelCheck { .. } => checks::cash_or_cancel(chain, req, state, ctx),
+        NodeRpcRequest::GetCheckStatus { .. } => checks::status(req, state),
         NodeRpcRequest::GetSupplyAndContractsSummary => summary::supply_and_contracts(state),
         NodeRpcRequest::IssueToken { .. } => tokens::issue(chain, req, state, ctx),
         NodeRpcRequest::SendToken { .. } => tokens::send(chain, req, state, ctx),
@@ -277,6 +280,8 @@ pub fn execute(
 
 #[cfg(test)]
 mod cancel_copilot_tests;
+#[cfg(test)]
+mod checks_tests;
 #[cfg(test)]
 mod guardian_and_family_tests;
 #[cfg(test)]

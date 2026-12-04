@@ -46,9 +46,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use xcr_types::ChainDomain;
 
 use xcr_consensus::ProtocolRules;
-use xcr_contracts::checks::{
-    DigitalCheck, check_cancel_digest, check_cancelled_marker, check_cash_digest, check_status,
-};
+#[cfg(test)]
+use xcr_contracts::checks::DigitalCheck;
+use xcr_contracts::checks::check_cancelled_marker;
 use xcr_contracts::group_pledges::{
     group_pledge_create_digest, group_pledge_deadline_ok, group_pledge_join_digest,
     group_pledge_total,
@@ -61,9 +61,9 @@ use xcr_contracts::paychan::{
 use xcr_crypto::Signature;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_storage::{PersistentLedger, StoredGroupPledge, StoredPayChannel, WalRecord};
+use xcr_types::{Amount, Hash32};
 #[cfg(test)]
-use xcr_types::MIN_BASE_FEE_BITS;
-use xcr_types::{Amount, Hash32, PocketState};
+use xcr_types::{MIN_BASE_FEE_BITS, PocketState};
 
 /// Values each request handler may need, computed once per request.
 #[derive(Clone, Copy)]
@@ -203,10 +203,6 @@ fn execute_contract_rpc_unchecked(
             Ok((NodeRpcResponse::PayChannelList { channels }, false))
         }
 
-        req @ NodeRpcRequest::CashOrCancelCheck { .. } => {
-            handle_cash_or_cancel_check(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
-        }
-
         req @ NodeRpcRequest::CashOrCancelMeteredCheck { .. } => {
             handle_cash_or_cancel_metered_check(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
@@ -256,14 +252,6 @@ fn execute_contract_rpc_unchecked(
         req @ NodeRpcRequest::VetoGroupPledge { .. } => {
             handle_veto_group_pledge(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
-
-        NodeRpcRequest::GetCheckStatus { check_id } => Ok((
-            NodeRpcResponse::CheckStatus {
-                check_id: *check_id,
-                status: check_status(|id| ledger.spent_nullifiers.contains(id), check_id),
-            },
-            false,
-        )),
 
         NodeRpcRequest::GetMilestonePledge {
             group_pledge_id,

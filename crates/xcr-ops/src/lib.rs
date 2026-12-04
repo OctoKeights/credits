@@ -57,6 +57,7 @@ pub mod limited_keys;
 pub mod orders;
 pub mod script_vaults;
 mod staged_ledger;
+pub mod summary;
 pub mod token_payments;
 pub mod tokens;
 
@@ -250,6 +251,7 @@ pub fn execute(
         }
         NodeRpcRequest::RegisterCopilot { .. } => cancel_copilot::register(chain, req, state, ctx),
         NodeRpcRequest::ExecuteLimitedKey { .. } => limited_keys::execute(chain, req, state, ctx),
+        NodeRpcRequest::GetSupplyAndContractsSummary => summary::supply_and_contracts(state),
         NodeRpcRequest::IssueToken { .. } => tokens::issue(chain, req, state, ctx),
         NodeRpcRequest::SendToken { .. } => tokens::send(chain, req, state, ctx),
         NodeRpcRequest::GetTokenBalances { .. } => tokens::balances(req, state),

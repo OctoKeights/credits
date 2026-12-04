@@ -285,10 +285,6 @@ fn execute_contract_rpc_unchecked(
             handle_finalize_group_pledge(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
 
-        req @ NodeRpcRequest::GetSupplyAndContractsSummary => {
-            handle_get_supply_and_contracts_summary(req, ledger, swap_offers, unsettled_fee_bits)
-        }
-
         req @ (NodeRpcRequest::OpenOfflineAllowance { .. }
         | NodeRpcRequest::ClaimOfflinePayment { .. }
         | NodeRpcRequest::CloseOfflineAllowance { .. }) => crate::offline_allowance::execute_at(
@@ -336,7 +332,6 @@ mod group_pledges;
 mod metered_checks;
 mod milestone_pledges;
 mod paychan;
-mod summary;
 
 use checks_and_swaps::*;
 use group_pledges::*;
@@ -344,7 +339,6 @@ use metered_checks::*;
 pub use milestone_pledges::settle_milestone_pledges;
 use milestone_pledges::*;
 use paychan::*;
-use summary::*;
 pub use xcr_ops::limited_keys::limited_key_states;
 
 /// Carries out what a sealed operation decided: writes its records to the log (which applies

@@ -94,7 +94,7 @@ All three check the archive against the `.sha256` file published in the same rel
 ## 2. Repository and CI invariants
 
 1. **No external crates in the node or the gateway.**
-   - `xcr-core/Cargo.lock` must contain no `source =` line, and `xcr-gateway/Cargo.lock` no `registry+` entry (its only sources are the `xcr-core` Git tag). No CI step checks this today; it is a release step (§1) and can be checked by hand (`rg "source =" Cargo.lock`).
+   - `xcr-core/Cargo.lock` must contain no `source =` line, and `xcr-gateway/Cargo.lock` no `registry+` entry (its only sources are the `xcr-core` Git tag). For `xcr-core`, the CI job `supply-chain` runs `cargo deny check` with `deny.toml`, which refuses any crate from a registry or a Git repository and any workspace crate not under Apache-2.0. For `xcr-gateway` it is a release step (§1) and can be checked by hand (`rg "registry+" Cargo.lock`).
    - `xcr-core` sets `unsafe_code = "forbid"` for the whole workspace (`[workspace.lints.rust]` in `Cargo.toml`). Two crates opt out to call the operating system: `xcr-os-rng` (`BCryptGenRandom` on Windows, `/dev/urandom` on Unix) and `xcr-gpu-sys` (optional OpenCL through `dlopen` on Linux). `xcr-secrets` sets `unsafe_code = "deny"` and allows it on one module only, `owner_only::windows_acl` (owner-only access-control lists for secret files on Windows); a test checks that no other file in the crate uses `unsafe`. Platform bindings also live in `xcr-ios` (UIKit, Keychain, AVFoundation) and `xcr-android` (JNI, Keystore, NDK Camera2).
 2. **Bundled open-source licence notices (`cargo fetch`, not `cargo update`).**
    - `xcr-mobile`, `xcr-ios` and `xcr-android` each have `tests/licence_notices.rs` (`bundled_notices_match_*`), which checks `assets/licences.txt` against `Cargo.lock` on every `cargo test`.
@@ -107,6 +107,7 @@ All three check the archive against the `.sha256` file published in the same rel
    - A new JSON-RPC method (`jsonrpc.rs`) or HTTP route (`live_wallet.rs`) in `xcr-gateway` needs an entry in `JSONRPC_DOCS` or `HTTP_DOCS`.
    - A new `NodeRpcRequest` or `NodeRpcResponse` variant is picked up automatically, with its tag read from `crates/xcr-wire/src/rpc/request_table.rs` or `response_table.rs`.
 5. **Layers and pinned formats (`xcr-core`).** `crates/xcr-contracts/tests/layers.rs` fails if a crate depends on a lower layer or has no layer, and the vector files under `crates/*/tests/vectors/` pin every wire and storage format ([UPGRADES.md](UPGRADES.md) §10).
+6. **Workflows run pinned code with the least rights.** Every GitHub Action in every repository is named by a full commit SHA, with the release it came from in a comment (`uses: actions/checkout@fbc6…09 # v5.1.0`), so a moved tag can't change what runs. To update one, look up the new release's commit (`git ls-remote https://github.com/<owner>/<action> refs/tags/<tag>`, using the `^{}` line for an annotated tag) and change the SHA and the comment together. A workflow's top-level `permissions` is `contents: read`; only the jobs that publish a release ask for `contents: write`. CodeQL scans each repository's Rust and workflow files. For Rust, `build-mode: none` is the only mode CodeQL supports; it still compiles and runs build scripts and expands macros through rust-analyzer.
 
 ---
 

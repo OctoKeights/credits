@@ -8,6 +8,9 @@ on:
   schedule:
     - cron: '17 3 * * 1'
 
+permissions:
+  contents: read
+
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
@@ -25,17 +28,21 @@ jobs:
             build-mode: none
           - language: python
             build-mode: none
+          # `none` is the only build mode CodeQL offers for Rust. It is not a shortcut: CodeQL
+          # runs rust-analyzer, which compiles and runs the build scripts (so xcr-types'
+          # build.rs generates version_meta.rs) and expands macros, without a full cargo build.
+          # https://docs.github.com/en/code-security/reference/code-scanning/codeql/build-options-for-compiled-languages
           - language: rust
             build-mode: none
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v4
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: "/language:${{ matrix.language }}"

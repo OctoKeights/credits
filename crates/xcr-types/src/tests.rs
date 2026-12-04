@@ -369,3 +369,46 @@ fn supply_floor_burn_guard_and_pocket_self_rescue_to_vault() {
     }
     assert_eq!(StateCommitment::from_bytes(&[99, 0]), None);
 }
+
+/// The byte and hex decoders here read what peers and clients send: random input, every
+/// length and every byte value give `None` or a value, never a panic.
+#[test]
+fn hostile_type_decoders_never_panic() {
+    use std::panic::catch_unwind;
+    let mut state = 0x5459_5045_0001u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    };
+    for round in 0..50_000usize {
+        let len = (next() % 140) as usize;
+        let mut bytes: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+        if round % 3 == 0
+            && let Some(first) = bytes.first_mut()
+        {
+            *first = (round % 5) as u8;
+        }
+        // Text mostly made of hex digits, so the decoders get past the length check.
+        let text: String = (0..len)
+            .map(|_| {
+                let r = next();
+                if r.is_multiple_of(8) {
+                    char::from_u32((r >> 8) as u32 % 0x11_0000).unwrap_or('\u{fffd}')
+                } else {
+                    char::from(b"0123456789abcdefABCDEFgx"[(r >> 8) as usize % 24])
+                }
+            })
+            .collect();
+        let shown = format!("{bytes:?} / {text:?}");
+        let result = catch_unwind(|| {
+            let _ = StateCommitment::from_bytes(&bytes);
+            let _ = decode_hex_vec(&text);
+            let _ = decode_hex_array::<32>(&text);
+            let _ = decode_hex_array::<0>(&text);
+            let _ = decode_hex_array::<65>(&text);
+        });
+        assert!(result.is_ok(), "a decoder panicked on {shown}");
+    }
+}

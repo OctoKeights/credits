@@ -41,7 +41,9 @@
 //!    it (`init-wallet`, `recover`, ...);
 //! 2. a new passphrase, for the commands that set one: `encrypt-wallet` on a wallet that already
 //!    has a passphrase (on an unencrypted wallet the first line is the new one) and
-//!    `move-wallet` (for the `--new-wallet` file).
+//!    `move-wallet` (for the `--new-wallet` file);
+//! 3. the recovery words, for `recover` and `century-recover`. Without `--password-stdin` they
+//!    are typed at a hidden prompt; they are never taken from the command line.
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead};
@@ -91,6 +93,25 @@ impl PassphraseInput {
                     )
                 }),
         }
+    }
+
+    /// Recovery words (`recover`, `century-recover`): the next line with `--password-stdin`
+    /// (after the wallet's passphrase), or typed at a hidden prompt. Never the command line.
+    pub(crate) fn recovery_words(&self, label: &str) -> io::Result<ZeroizingPassphrase> {
+        let words = self.next(label).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => io::Error::new(
+                io::ErrorKind::NotFound,
+                "there is no terminal to type the recovery words at; pipe them in with --password-stdin (the wallet's passphrase on the first line, the words on the second)",
+            ),
+            _ => e,
+        })?;
+        if words.as_str().trim().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "no recovery words were given",
+            ));
+        }
+        Ok(words)
     }
 
     /// A new passphrase: the next line, or typed twice on the terminal.

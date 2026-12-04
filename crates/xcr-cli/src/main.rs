@@ -81,7 +81,6 @@ struct CliOpts {
     viewing_key: String,
     invoice_id: String,
     voucher_uri: String,
-    words_phrase: String,
     handle_arg: String,
     /// Where passphrases come from: the terminal, or `--password-stdin`.
     passphrases: passphrase_input::PassphraseInput,
@@ -269,7 +268,6 @@ fn main() {
     let mut invoice_id = String::new();
     let mut voucher_uri = String::new();
     let mut pico_total: Option<u128> = None;
-    let mut words_phrase = String::new();
     let mut handle_arg = String::new();
     let mut password_stdin = false;
     let mut query_arg = String::new();
@@ -448,10 +446,12 @@ fn main() {
                 }));
                 i += 2;
             }
-            "--words" if i + 1 < args.len() => {
-                words_phrase = args[i + 1].clone();
-                i += 2;
-            }
+            // Recovery words rebuild the whole wallet: they are typed at a hidden prompt or
+            // piped in (`--password-stdin`), never given on the command line, where every user
+            // of the computer can read them in the process list.
+            "--words" => fail(
+                "--words is not accepted: recovery words on the command line can be read by every user of this computer. Run the command without it and type them at the prompt, or pipe them in with --password-stdin (the wallet's passphrase on the first line, the words on the second).",
+            ),
             "--handle" if i + 1 < args.len() => {
                 handle_arg = args[i + 1].clone();
                 i += 2;
@@ -930,7 +930,6 @@ fn main() {
         viewing_key: viewing_key.clone(),
         invoice_id: invoice_id.clone(),
         voucher_uri: voucher_uri.clone(),
-        words_phrase: words_phrase.clone(),
         handle_arg: handle_arg.clone(),
         passphrases: passphrases.clone(),
         query_arg: query_arg.clone(),

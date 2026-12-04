@@ -42,7 +42,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use xcr_cli::{WalletFile, cli_check_seed, load_master_seed, save_wallet_seed};
+use xcr_cli::{
+    WalletFile, cli_check_seed, cli_export_backup_words, load_master_seed, save_wallet_seed,
+};
 use xcr_sdk::{
     PAIRED_WALLET_LEN, SlotRole, ZeroizingPassphrase, is_paired_wallet_bytes, new_master_seed,
     open_paired_wallet, seal_legacy_xcrenc03, set_decoy,
@@ -95,6 +97,37 @@ fn a_password_on_the_command_line_is_refused() {
     let out = cli(&wallet, &["check-seed", "--password", "hunter22"], None);
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("unknown option: --password"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Recovery words rebuild the whole wallet, so like a passphrase they are never taken from the
+/// command line: they come from standard input (after the new wallet's passphrase) or a
+/// hidden prompt.
+#[test]
+fn recovery_words_are_never_taken_from_the_command_line() {
+    let dir = temp_dir("words");
+    let original = dir.join("original.wallet");
+    let seed = new_master_seed();
+    save_wallet_seed(&WalletFile::new(&original), &seed).unwrap();
+    let (phrase, _) = cli_export_backup_words(&WalletFile::new(&original)).unwrap();
+
+    let refused = dir.join("refused.wallet");
+    let out = cli(&refused, &["recover", "--words", &phrase], None);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--words is not accepted"));
+    assert!(!refused.exists());
+
+    // No terminal and nothing piped in: refused, nothing written.
+    let out = cli(&refused, &["recover"], None);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(!refused.exists());
+
+    // Piped in: the new wallet's passphrase, then the words.
+    let restored = dir.join("restored.wallet");
+    let out = cli(&restored, &["recover"], Some(&format!("new pass\n{phrase}\n")));
+    assert!(out.status.success(), "{out:?}");
+    let opened = load_master_seed(&WalletFile::with_passphrase(&restored, pass("new pass")));
+    assert_eq!(opened.unwrap(), seed);
     let _ = fs::remove_dir_all(&dir);
 }
 

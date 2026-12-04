@@ -371,23 +371,17 @@ pub(crate) fn cmd_backup(opts: &CliOpts) {
 
 /// `xcr-cli recover`.
 pub(crate) fn cmd_recover(opts: &CliOpts) {
-    let CliOpts {
-        wallet_path,
-        words_phrase,
-        ..
-    } = opts.clone();
-    {
-        if words_phrase.trim().is_empty() {
-            fail("pass `--words \"word1 word2 ... word24\"`");
+    let words = opts
+        .passphrases
+        .recovery_words("The 24 recovery words: ")
+        .unwrap_or_else(|e| fail(&format!("recover: {e}")));
+    match cli_recover_from_words(&opts.wallet_path, words.as_str()) {
+        Ok((pocket_addr, stealth_uri)) => {
+            println!("Recovered wallet : {}", opts.wallet_path.display());
+            println!("Pocket Address   : {pocket_addr}");
+            println!("Stealth URI      : {stealth_uri}");
         }
-        match cli_recover_from_words(&wallet_path, &words_phrase) {
-            Ok((pocket_addr, stealth_uri)) => {
-                println!("Recovered wallet : {}", wallet_path.display());
-                println!("Pocket Address   : {pocket_addr}");
-                println!("Stealth URI      : {stealth_uri}");
-            }
-            Err(e) => fail(&format!("recover failed: {e}")),
-        }
+        Err(e) => fail(&format!("recover failed: {e}")),
     }
 }
 
@@ -409,19 +403,15 @@ pub(crate) fn cmd_century_backup(opts: &CliOpts) {
 
 /// `xcr-cli century-recover`.
 pub(crate) fn cmd_century_recover(opts: &CliOpts) {
-    let CliOpts {
-        wallet_path,
-        words_phrase,
-        ..
-    } = opts.clone();
-    if words_phrase.trim().is_empty() {
-        fail(
-            "pass `--words \"<44 three-digit groups or xcrcentury1_... (use ??? for unreadable groups)>\"`",
-        );
-    }
-    match cli_recover_from_century_backup(&wallet_path, &words_phrase) {
+    let plate = opts
+        .passphrases
+        .recovery_words(
+            "The century plate (44 three-digit groups, ??? for unreadable ones) or its xcrcentury1_ URI: ",
+        )
+        .unwrap_or_else(|e| fail(&format!("century-recover: {e}")));
+    match cli_recover_from_century_backup(&opts.wallet_path, plate.as_str()) {
         Ok((pocket_addr, stealth_uri)) => {
-            println!("Recovered wallet : {}", wallet_path.display());
+            println!("Recovered wallet : {}", opts.wallet_path.display());
             println!("Pocket Address   : {pocket_addr}");
             println!("Stealth URI      : {stealth_uri}");
         }

@@ -196,12 +196,175 @@ pub(crate) fn claim_message(
     )
 }
 
+/// The scanning secrets a stealth seed derives: the X25519 scan secret and the ML-KEM-768 key
+/// generation seeds `(d, z)`.
+fn scan_key_material(seed: &[u8; 32]) -> ([u8; 32], [u8; 32], [u8; 32]) {
+    (
+        domain_hash("XCR.STEALTH.SCAN_SK.V1", &[seed]).0,
+        domain_hash("XCR.STEALTH.SCAN_KEM_D.V1", &[seed]).0,
+        domain_hash("XCR.STEALTH.SCAN_KEM_Z.V1", &[seed]).0,
+    )
+}
+
+/// The spend key commitment (`spend_pub`) a stealth seed derives.
+fn spend_pub_for_seed(seed: &[u8; 32]) -> [u8; 32] {
+    let mut spend_seed = domain_hash("XCR.STEALTH.SPEND_SEED.V2", &[seed]).0;
+    let spend_pub = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, spend_seed)
+        .public_key()
+        .merkle_root
+        .0;
+    zeroize_bytes(&mut spend_seed);
+    spend_pub
+}
+
+/// Scans one announced output with the scanning keys: recomputes the shared secret from both the
+/// X25519 exchange and ML-KEM decapsulation, filters on the view tag and checks the one-time
+/// address. Returns `(kdf, memo_key)` on a match.
+fn open_output(
+    scan_secret: &[u8; 32],
+    prepared_kem_dk: &PreparedMlKemDecapsKey,
+    spend_pub: &[u8; 32],
+    output: &StealthOutput,
+) -> Option<([u8; 32], [u8; 32])> {
+    let mut shared = x25519(scan_secret, &output.ephemeral_pub);
+    if ct_eq_slice(&shared, &[0u8; 32]) {
+        return None;
+    }
+    let mut kem_shared = ML_KEM_768
+        .decapsulate_prepared(prepared_kem_dk, &output.kem_ciphertext)
+        .ok()?;
+    let kdf = stealth_kdf(
+        &shared,
+        &kem_shared,
+        &output.ephemeral_pub,
+        &output.kem_ciphertext,
+        spend_pub,
+    );
+    if kdf.0[0] != output.view_tag || one_time_address(spend_pub, &kdf.0) != output.one_time_address
+    {
+        zeroize_bytes(&mut shared);
+        zeroize_bytes(&mut kem_shared);
+        return None;
+    }
+    let memo_key = stealth_memo_key(
+        &shared,
+        &kem_shared,
+        &output.ephemeral_pub,
+        &output.kem_ciphertext,
+        spend_pub,
+    );
+    zeroize_bytes(&mut shared);
+    zeroize_bytes(&mut kem_shared);
+    Some((kdf.0, memo_key))
+}
+
+/// Encoded [`StealthViewKey`] length: `scan_secret ‖ kem_d ‖ kem_z ‖ spend_pub` (128 bytes).
+pub const STEALTH_VIEW_KEY_BYTES: usize = 128;
+
+/// **Watch-only stealth keys**: the scanning half of a [`StealthKeypair`], without the spend key.
+///
+/// A device holding it finds the payments sent to the stealth address, reads their memos and
+/// learns each output's claim witness (`kdf`), but can't claim anything: a claim needs a hybrid
+/// signature by the spend key ([`StealthKeypair::sign_claim`]), which stays on the device that
+/// holds the seed. It does reveal which payments are yours, so it is private, not public.
+#[derive(Clone)]
+pub struct StealthViewKey {
+    scan_secret: [u8; 32],
+    kem_d: [u8; 32],
+    kem_z: [u8; 32],
+    prepared_kem_dk: PreparedMlKemDecapsKey,
+    meta: StealthMetaAddress,
+}
+
+impl Drop for StealthViewKey {
+    fn drop(&mut self) {
+        zeroize_bytes(&mut self.scan_secret);
+        zeroize_bytes(&mut self.kem_d);
+        zeroize_bytes(&mut self.kem_z);
+    }
+}
+
+impl StealthViewKey {
+    /// The view key of the [`StealthKeypair`] with the same `seed`.
+    pub fn from_seed(seed: &[u8; 32]) -> Self {
+        let (scan_secret, kem_d, kem_z) = scan_key_material(seed);
+        Self::from_parts(scan_secret, kem_d, kem_z, spend_pub_for_seed(seed))
+    }
+
+    fn from_parts(
+        scan_secret: [u8; 32],
+        kem_d: [u8; 32],
+        kem_z: [u8; 32],
+        spend_pub: [u8; 32],
+    ) -> Self {
+        let (scan_kem_ek, scan_kem_dk) = ML_KEM_768.keygen_internal(&kem_d, &kem_z);
+        let prepared_kem_dk = ML_KEM_768
+            .prepare_decapsulation_key(&scan_kem_dk)
+            .expect("valid ML-KEM-768 decapsulation key");
+        Self {
+            meta: StealthMetaAddress {
+                scan_pub: x25519_basepoint(&scan_secret),
+                scan_kem_ek,
+                spend_pub,
+            },
+            scan_secret,
+            kem_d,
+            kem_z,
+            prepared_kem_dk,
+        }
+    }
+
+    /// `scan_secret ‖ kem_d ‖ kem_z ‖ spend_pub`. Secret: whoever holds it sees your payments.
+    pub fn to_bytes(&self) -> [u8; STEALTH_VIEW_KEY_BYTES] {
+        let mut out = [0u8; STEALTH_VIEW_KEY_BYTES];
+        out[..32].copy_from_slice(&self.scan_secret);
+        out[32..64].copy_from_slice(&self.kem_d);
+        out[64..96].copy_from_slice(&self.kem_z);
+        out[96..].copy_from_slice(&self.meta.spend_pub);
+        out
+    }
+
+    /// Parses [`Self::to_bytes`].
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != STEALTH_VIEW_KEY_BYTES {
+            return None;
+        }
+        let part = |i: usize| -> [u8; 32] {
+            let mut out = [0u8; 32];
+            out.copy_from_slice(&bytes[i * 32..(i + 1) * 32]);
+            out
+        };
+        Some(Self::from_parts(part(0), part(1), part(2), part(3)))
+    }
+
+    /// The stealth address these keys scan for.
+    pub fn meta_address(&self) -> StealthMetaAddress {
+        self.meta.clone()
+    }
+
+    /// Commitment to the spend key that claims what these keys find.
+    pub fn spend_pub(&self) -> [u8; 32] {
+        self.meta.spend_pub
+    }
+
+    /// [`StealthKeypair::scan_and_open_with_memo_key`] with the view key alone.
+    pub fn scan_and_open_with_memo_key(
+        &self,
+        output: &StealthOutput,
+    ) -> Option<([u8; 32], [u8; 32])> {
+        open_output(
+            &self.scan_secret,
+            &self.prepared_kem_dk,
+            &self.meta.spend_pub,
+            output,
+        )
+    }
+}
+
 impl StealthKeypair {
     pub fn from_seed(seed: &[u8; 32]) -> Self {
-        let scan_secret = domain_hash("XCR.STEALTH.SCAN_SK.V1", &[seed]).0;
+        let (scan_secret, mut kem_d, mut kem_z) = scan_key_material(seed);
         let scan_pub = x25519_basepoint(&scan_secret);
-        let mut kem_d = domain_hash("XCR.STEALTH.SCAN_KEM_D.V1", &[seed]).0;
-        let mut kem_z = domain_hash("XCR.STEALTH.SCAN_KEM_Z.V1", &[seed]).0;
         let (scan_kem_ek, scan_kem_dk) = ML_KEM_768.keygen_internal(&kem_d, &kem_z);
         kem_d.fill(0);
         kem_z.fill(0);
@@ -261,37 +424,12 @@ impl StealthKeypair {
         &self,
         output: &StealthOutput,
     ) -> Option<([u8; 32], [u8; 32])> {
-        let mut shared = x25519(&self.scan_secret, &output.ephemeral_pub);
-        if ct_eq_slice(&shared, &[0u8; 32]) {
-            return None;
-        }
-        let mut kem_shared = ML_KEM_768
-            .decapsulate_prepared(&self.prepared_kem_dk, &output.kem_ciphertext)
-            .ok()?;
-        let kdf = stealth_kdf(
-            &shared,
-            &kem_shared,
-            &output.ephemeral_pub,
-            &output.kem_ciphertext,
+        open_output(
+            &self.scan_secret,
+            &self.prepared_kem_dk,
             &self.meta.spend_pub,
-        );
-        if kdf.0[0] != output.view_tag
-            || one_time_address(&self.meta.spend_pub, &kdf.0) != output.one_time_address
-        {
-            zeroize_bytes(&mut shared);
-            zeroize_bytes(&mut kem_shared);
-            return None;
-        }
-        let memo_key = stealth_memo_key(
-            &shared,
-            &kem_shared,
-            &output.ephemeral_pub,
-            &output.kem_ciphertext,
-            &self.meta.spend_pub,
-        );
-        zeroize_bytes(&mut shared);
-        zeroize_bytes(&mut kem_shared);
-        Some((kdf.0, memo_key))
+            output,
+        )
     }
 
     /// Scans an announced output: recomputes the shared secret from both the X25519 exchange

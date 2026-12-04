@@ -5,9 +5,11 @@
 //!
 //! 1. The members exchange their hybrid pocket public keys and build a [`MultisigPolicy`]
 //!    (`xcrmsig1_`). Its account key and address follow from the policy alone.
-//! 2. The online watch-only wallet prepares an `xcrunsigned1_` transfer from that address.
-//! 3. Each member signs it on their own device with [`multisig_sign_cold_transfer`], producing a
-//!    share (`xcrshare1_`), a full hybrid signature of about 5.4 KB.
+//! 2. The online watch-only wallet prepares an `xcrunsigned2_` transfer from that address
+//!    ([`crate::cold_sign::ColdTransferRequest`]).
+//! 3. Each member checks who it pays and signs it on their own device with
+//!    [`multisig_sign_cold_request`] (or [`multisig_sign_cold_transfer`] for the bare transfer),
+//!    producing a share (`xcrshare1_`), a full hybrid signature of about 5.4 KB.
 //! 4. Anyone holding `k` shares runs [`multisig_combine_cold_transfer`] to get the
 //!    `xcrsigned2_` reply, which the watch-only wallet attaches as usual (as QR parts if it
 //!    crosses an air gap: 19 for a 2-of-3 account, see [`crate::cold_sign`]).
@@ -18,7 +20,10 @@
 use xcr_crypto::{MultisigPolicy, Signature};
 use xcr_types::{ChainDomain, Hash32};
 
-use crate::cold_sign::{SignedColdTransfer, UnsignedColdTransfer};
+use crate::cold_sign::{
+    ColdReview, ColdSignError, ColdSignRequest, SignedColdTransfer, UnsignedColdTransfer,
+};
+use crate::handles::LocalHandleBook;
 use crate::hex::{hex_decode, hex_encode};
 
 /// Prefix of a shared multisig policy.
@@ -91,6 +96,26 @@ pub fn multisig_sign_cold_transfer(
         member_index,
         signature,
     })
+}
+
+/// Checks a cold request the way a single-key cold wallet does ([`ColdSignRequest::review`]:
+/// an `xcrunsigned2_` request must pay the recipient it names) and signs its transfer as one
+/// member of `policy`. Returns the review for the member's screen with the share.
+pub fn multisig_sign_cold_request(
+    chain: &ChainDomain,
+    policy: &MultisigPolicy,
+    member_master_seed: &[u8; 32],
+    request: &ColdSignRequest,
+    contacts: Option<&LocalHandleBook>,
+) -> Result<(ColdReview, MultisigShare), &'static str> {
+    let unsigned = request
+        .transfer()
+        .ok_or("a claim request is signed by the wallet that received the payments, not by a multisig member")?;
+    let review = request
+        .review(member_master_seed, contacts)
+        .map_err(ColdSignError::message)?;
+    let share = multisig_sign_cold_transfer(chain, policy, member_master_seed, unsigned)?;
+    Ok((review, share))
 }
 
 /// Combines at least `threshold` members' shares into the `xcrsigned2_` reply for `unsigned`.

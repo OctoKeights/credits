@@ -136,8 +136,12 @@ pub use co_pilot::{
     network_window_limits, undo_token,
 };
 pub use cold_sign::{
-    ColdReplyCollector, ColdReplyProgress, ColdSignError, SignedColdTransfer, UnsignedColdTransfer,
-    require_quantum_safe_account,
+    ColdClaim, ColdClaimReplyCollector, ColdClaimReplyProgress, ColdClaimRequest,
+    ColdPaymentOutput, ColdReplyCollector, ColdReplyProgress, ColdRequestCollector,
+    ColdRequestProgress, ColdReview, ColdReviewRecipient, ColdSignError, ColdSignRequest,
+    ColdSignature, ColdTransferRequest, MAX_COLD_CLAIMS, RECIPIENT_NOT_CHECKED, SignedColdClaims,
+    SignedColdTransfer, UnsignedColdTransfer, VIEW_KEY_PREFIX, VerifiedColdClaim, cold_memo,
+    derive_cold_payment_output, require_quantum_safe_account, view_key_from_uri, view_key_to_uri,
 };
 pub use credscript::{
     CredEvalContext, CredOp, CredScript, CredWitnessItem, decode_witness_stack,
@@ -254,8 +258,8 @@ pub use mnemonic::{
     word_at,
 };
 pub use multisig::{
-    MultisigShare, multisig_combine_cold_transfer, multisig_sign_cold_transfer, policy_from_uri,
-    policy_to_uri,
+    MultisigShare, multisig_combine_cold_transfer, multisig_sign_cold_request,
+    multisig_sign_cold_transfer, policy_from_uri, policy_to_uri,
 };
 pub use node_update::{
     BinaryChunkTree, CanaryWave, ComputeAttestedRelease, FOUNDER_RELEASE_KEY_SUNSET_EPOCHS,
@@ -339,7 +343,7 @@ pub use vault_ledger::{VAULT_LEDGER_FILE, apply_vault_ledger, format_vault_ledge
 pub use wallet_keys::{
     ACCOUNT_SCHEME, NETWORK_SEED_TAG, POCKET_KEY_TAG, STEALTH_KEY_TAG, UnlockedSeed,
     legacy_pocket_keypair, network_seed, pocket_keypair, pocket_secret, random_salt16,
-    sign_fast_transfer, sign_self_contained, stealth_keypair, verify_pocket_sig,
+    sign_fast_transfer, sign_self_contained, stealth_keypair, stealth_view_key, verify_pocket_sig,
 };
 pub use wallet_notebook::{
     AlertSettings, Contact, Envelope, LimitStatus, PaidTo, Spend, WalletNotebook, month_of,
@@ -641,6 +645,10 @@ pub const SDK_UI_MESSAGE_SOURCES: &[(&str, &str)] = &[
         "silent_sos/encoding.rs",
         include_str!("silent_sos/encoding.rs"),
     ),
+    ("cold_sign.rs", include_str!("cold_sign.rs")),
+    ("cold_sign/checked.rs", include_str!("cold_sign/checked.rs")),
+    ("cold_sign/signer.rs", include_str!("cold_sign/signer.rs")),
+    ("cold_sign/claims.rs", include_str!("cold_sign/claims.rs")),
 ];
 
 /// The network the SDK's unit tests sign for.

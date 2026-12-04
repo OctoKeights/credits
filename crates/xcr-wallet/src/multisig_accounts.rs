@@ -6,13 +6,13 @@ use std::io;
 use std::path::Path;
 
 use xcr_sdk::{
-    MultisigShare, UnsignedColdTransfer, hex_encode_into, multisig_combine_cold_transfer,
-    multisig_sign_cold_transfer, policy_from_uri, policy_to_uri,
+    ColdReview, LocalHandleBook, MultisigShare, multisig_combine_cold_transfer,
+    multisig_sign_cold_request, policy_from_uri, policy_to_uri,
 };
 
-use crate::cold_signing::parse_watch_pubkey_hex;
+use crate::cold_signing::{account_key_hex, parse_watch_pubkey_hex, read_cold_request};
 use crate::helpers::{csv_items, invalid_input};
-use crate::wallet_file::load_wallet_seed;
+use crate::wallet_file::{cli_sidecar_path, load_wallet_seed};
 
 /// Builds a k-of-n multisig account from members' 66-hex hybrid pocket keys (from
 /// `export-pubkey`). Returns the `xcrmsig1_` policy, the account's 66-hex watch-only key and
@@ -34,29 +34,53 @@ pub fn cli_multisig_create(
         ))
     })?;
     let account = policy.account_public_key();
-    let mut hex66 = String::with_capacity(66);
-    hex_encode_into(&mut hex66, &[account.scheme as u8]);
-    hex_encode_into(&mut hex66, account.merkle_root.as_bytes());
-    Ok((policy_to_uri(&policy), hex66, account.to_address()))
+    Ok((
+        policy_to_uri(&policy),
+        account_key_hex(&account),
+        account.to_address(),
+    ))
 }
 
-/// Signs an `xcrunsigned1_` transfer from a multisig account as one member (this wallet).
+/// Checks and signs a cold request (`xcrunsigned2_`, or `xcrunsigned1_` with the recipient not
+/// checked; whole or as QR parts) from a multisig account as one member, the wallet with
+/// `seed`. Returns the review for the member's screen and the `xcrshare1_` share.
+pub fn cli_multisig_sign_with_seed(
+    seed: &[u8; 32],
+    policy_uri: &str,
+    request_text: &str,
+    contacts: Option<&LocalHandleBook>,
+) -> io::Result<(ColdReview, String)> {
+    let policy =
+        policy_from_uri(policy_uri).ok_or_else(|| invalid_input("invalid xcrmsig1_ policy"))?;
+    let request = read_cold_request(request_text)?;
+    multisig_sign_cold_request(&crate::cli_chain(), &policy, seed, &request, contacts)
+        .map(|(review, share)| (review, share.to_uri()))
+        .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))
+}
+
+/// [`cli_multisig_sign_with_seed`] for the wallet at `wallet_path`, with its saved contacts.
+pub fn cli_multisig_review_and_sign(
+    wallet_path: &Path,
+    policy_uri: &str,
+    request_text: &str,
+) -> io::Result<(ColdReview, String)> {
+    let seed = load_wallet_seed(wallet_path)?;
+    let contacts = LocalHandleBook::load(&cli_sidecar_path(wallet_path, "aliases"));
+    cli_multisig_sign_with_seed(&seed, policy_uri, request_text, Some(&contacts))
+}
+
+/// Signs a cold request from a multisig account as one member (this wallet) and returns the
+/// `xcrshare1_` share ([`cli_multisig_review_and_sign`] also returns the review).
 pub fn cli_multisig_sign(
     wallet_path: &Path,
     policy_uri: &str,
     unsigned_uri: &str,
 ) -> io::Result<String> {
-    let policy =
-        policy_from_uri(policy_uri).ok_or_else(|| invalid_input("invalid xcrmsig1_ policy"))?;
-    let unsigned = UnsignedColdTransfer::from_uri(unsigned_uri)
-        .ok_or_else(|| invalid_input("invalid xcrunsigned1_ URI"))?;
-    let seed = load_wallet_seed(wallet_path)?;
-    multisig_sign_cold_transfer(&crate::cli_chain(), &policy, &seed, &unsigned)
-        .map(|share| share.to_uri())
-        .map_err(invalid_input)
+    cli_multisig_review_and_sign(wallet_path, policy_uri, unsigned_uri).map(|(_, share)| share)
 }
 
-/// Combines members' `xcrshare1_` signatures into the `xcrsigned2_` reply.
+/// Combines members' `xcrshare1_` signatures into the `xcrsigned2_` reply to a cold request
+/// (`xcrunsigned2_` or `xcrunsigned1_`, whole or as QR parts).
 pub fn cli_multisig_combine(
     policy_uri: &str,
     shares_csv: &str,
@@ -64,15 +88,17 @@ pub fn cli_multisig_combine(
 ) -> io::Result<String> {
     let policy =
         policy_from_uri(policy_uri).ok_or_else(|| invalid_input("invalid xcrmsig1_ policy"))?;
-    let unsigned = UnsignedColdTransfer::from_uri(unsigned_uri)
-        .ok_or_else(|| invalid_input("invalid xcrunsigned1_ URI"))?;
+    let request = read_cold_request(unsigned_uri)?;
+    let unsigned = request
+        .transfer()
+        .ok_or_else(|| invalid_input("not a cold transfer request"))?;
     let shares = csv_items(shares_csv)
         .map(|uri| {
             MultisigShare::from_uri(uri)
                 .ok_or_else(|| invalid_input("invalid xcrshare1_ signature"))
         })
         .collect::<io::Result<Vec<_>>>()?;
-    multisig_combine_cold_transfer(&crate::cli_chain(), &policy, &unsigned, &shares)
+    multisig_combine_cold_transfer(&crate::cli_chain(), &policy, unsigned, &shares)
         .map(|signed| signed.to_uri())
         .map_err(invalid_input)
 }

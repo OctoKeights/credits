@@ -100,6 +100,11 @@ pub const CLI_UI_MESSAGE_SOURCES: &[(&str, &str)] = &[
     ("merchant/reserves.rs", include_str!("merchant/reserves.rs")),
     ("group_tabs.rs", include_str!("group_tabs.rs")),
     ("silent_sos.rs", include_str!("silent_sos.rs")),
+    ("cold_signing.rs", include_str!("cold_signing.rs")),
+    (
+        "cold_signing/claims.rs",
+        include_str!("cold_signing/claims.rs"),
+    ),
 ];
 
 pub use backup::*;

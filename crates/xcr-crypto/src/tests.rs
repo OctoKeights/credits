@@ -9,8 +9,9 @@ use crate::account_keys::{
 use crate::hybrid::HYBRID_SIGNATURE_WITH_KEY_BYTES;
 use crate::sha256::{Sha256, chain_domain_hash, domain_hash, sha256};
 use crate::stealth::{
-    STEALTH_KEM_CT_BYTES, STEALTH_META_ADDRESS_BYTES, StealthKeypair, StealthMetaAddress,
-    StealthOutput, derive_stealth_output, parse_stealth_short_code, stealth_address_id,
+    STEALTH_KEM_CT_BYTES, STEALTH_META_ADDRESS_BYTES, STEALTH_VIEW_KEY_BYTES, StealthKeypair,
+    StealthMetaAddress, StealthOutput, StealthViewKey, derive_stealth_output,
+    derive_stealth_output_with_memo_key, parse_stealth_short_code, stealth_address_id,
     verify_stealth_claim,
 };
 use crate::wots::wots_chain_advance;
@@ -256,6 +257,57 @@ fn parallel_stealth_scan_matches_the_serial_scan() {
     assert_eq!(bob.scan_and_open_many(&outputs), serial);
     assert_eq!(serial.iter().filter(|m| m.is_some()).count(), 14);
     assert!(bob.scan_and_open_many(&[]).is_empty());
+}
+
+#[test]
+fn a_view_key_finds_what_the_full_keys_find_and_claims_nothing() {
+    let seed = [0x11; 32];
+    let bob = StealthKeypair::from_seed(&seed);
+    let view = StealthViewKey::from_seed(&seed);
+    assert_eq!(view.meta_address(), bob.meta_address());
+    assert_eq!(view.spend_pub(), bob.meta_address().spend_pub);
+
+    // It travels as 128 bytes and comes back the same keys.
+    let bytes = view.to_bytes();
+    assert_eq!(bytes.len(), STEALTH_VIEW_KEY_BYTES);
+    let back = StealthViewKey::from_bytes(&bytes).unwrap();
+    assert_eq!(back.meta_address(), bob.meta_address());
+    assert!(StealthViewKey::from_bytes(&bytes[..127]).is_none());
+
+    let carol = StealthKeypair::from_seed(&[0x22; 32]);
+    let chain = crate::TEST_CHAIN;
+    for i in 0..6u8 {
+        let to = if i % 2 == 0 { &bob } else { &carol };
+        let (out, kdf, memo_key) =
+            derive_stealth_output_with_memo_key(&to.meta_address(), &[i; 32]).unwrap();
+        let found = back.scan_and_open_with_memo_key(&out);
+        assert_eq!(found, bob.scan_and_open_with_memo_key(&out));
+        if i % 2 == 0 {
+            assert_eq!(found, Some((kdf, memo_key)));
+            // The witness it learns is not a claim: only the spend key signs one.
+            let pocket = Address([0x44; 32]);
+            let forged = carol.sign_claim(&chain, &out.one_time_address, &pocket);
+            assert!(!verify_stealth_claim(
+                &chain,
+                &out.one_time_address,
+                &pocket,
+                &view.spend_pub(),
+                &kdf,
+                &forged
+            ));
+            let real = bob.sign_claim(&chain, &out.one_time_address, &pocket);
+            assert!(verify_stealth_claim(
+                &chain,
+                &out.one_time_address,
+                &pocket,
+                &view.spend_pub(),
+                &kdf,
+                &real
+            ));
+        } else {
+            assert_eq!(found, None);
+        }
+    }
 }
 
 #[test]

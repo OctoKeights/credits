@@ -2,7 +2,7 @@
 
 //! Multisig account commands.
 
-use xcr_cli::{cli_multisig_combine, cli_multisig_create};
+use xcr_cli::{cli_multisig_combine, cli_multisig_create, cli_multisig_review_and_sign};
 
 use crate::{CliOpts, fail};
 
@@ -23,6 +23,25 @@ pub(crate) fn cmd_multisig_create(opts: &CliOpts) {
             );
         }
         Err(e) => fail(&format!("multisig-create failed: {e}")),
+    };
+}
+
+/// `xcr-cli multisig-sign`.
+pub(crate) fn cmd_multisig_sign(opts: &CliOpts) {
+    let CliOpts {
+        wallet_path,
+        unsigned_uri,
+        multisig_policy_uri,
+        ..
+    } = opts.clone();
+    match cli_multisig_review_and_sign(&wallet_path, &multisig_policy_uri, &unsigned_uri) {
+        Ok((review, share)) => {
+            for line in review.lines() {
+                println!("{line}");
+            }
+            println!("Member signature (send to the combiner): {share}");
+        }
+        Err(e) => fail(&format!("multisig-sign failed: {e}")),
     };
 }
 

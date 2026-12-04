@@ -1,21 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! **Air-gapped cold signing** (`xcrunsigned1_` request, `xcrsigned2_` reply).
+//! **Air-gapped cold signing** (`xcrunsigned2_` request, `xcrsigned2_` reply).
 //!
 //! Turns any offline phone, Raspberry Pi, or spare laptop (with Wi-Fi/Bluetooth permanently off)
 //! into a cold wallet:
-//! 1. **Online watch-only device:** prepares an [`UnsignedColdTransfer`] (121 bytes, a 255-char
-//!    `xcrunsigned1_` code that fits one Version 10 QR code) alongside the public Bulletproof
-//!    bundle. It holds no private key.
-//! 2. **Air-gapped device:** scans the request, shows `From`, `To`, `Amount`, `Fee` and `Nonce`
-//!    for review, and signs the transaction id with its hybrid Schnorr + ML-DSA-65 key
-//!    ([`UnsignedColdTransfer::sign_offline`]). The reply ([`SignedColdTransfer`]) carries the
-//!    whole signature and its key bundle, 5,391 bytes, so it is shown as
-//!    [`SignedColdTransfer::SINGLE_KEY_QR_PARTS`] QR codes one after another
+//! 1. **Online watch-only device:** prepares a [`ColdTransferRequest`] (`xcrunsigned2_`, three
+//!    QR codes) alongside the public Bulletproof bundle. It holds no private key.
+//! 2. **Air-gapped device:** scans the request ([`ColdRequestCollector`]), works out from the
+//!    recipient's private address where the payment really goes and refuses it if that isn't the
+//!    transfer it would sign, shows the owner who it pays, the amount, fee and total
+//!    ([`ColdSignRequest::review`], [`ColdReview`]), and signs the transaction id with its hybrid
+//!    Schnorr + ML-DSA-65 key ([`ColdSignRequest::sign_offline`]). The reply
+//!    ([`SignedColdTransfer`]) carries the whole signature and its key bundle, 5,391 bytes, so it
+//!    is shown as [`SignedColdTransfer::SINGLE_KEY_QR_PARTS`] QR codes one after another
 //!    ([`SignedColdTransfer::to_qr_parts`], [`crate::text_parts`]).
 //! 3. **Online watch-only device:** scans the codes in any order with a [`ColdReplyCollector`],
 //!    which joins them, checks that the reply answers this exact transfer and that both halves
 //!    of the signature verify, and hands back the transaction to broadcast.
+//!
+//! The older request, an [`UnsignedColdTransfer`] (`xcrunsigned1_`, 121 bytes, one QR code),
+//! names only the one-time address the payment goes to. It is still read and signed, for
+//! watch-only wallets that haven't been updated, but the review says
+//! [`RECIPIENT_NOT_CHECKED`]. Both requests sign the same transfer with the same digest.
+//!
+//! Private payments sent to a cold wallet are claimed the same way: see
+//! [`ColdClaimRequest`] (`xcrclaimreq1_`, `xcrclaimsig1_`).
 //!
 //! **Only quantum-safe signatures cross the air gap.** A reply holds a hybrid signature with its
 //! key bundle, or a multisig of such signatures ([`crate::multisig`]), and nothing else: a
@@ -60,11 +69,29 @@ pub enum ColdSignError {
     DifferentTransfer,
     /// The signature does not verify for this account and transfer.
     InvalidSignature,
+    /// Not a cold-signing request this device reads, or one that is cut short or damaged.
+    NotARequest,
+    /// The one-time address or view tag is not the one the named recipient's private address
+    /// makes: the transfer would pay someone else.
+    RecipientMismatch,
+    /// The value commitment is not the one the amount makes.
+    AmountMismatch,
+    /// The amount and fee, or the claimed amounts, add up to more than an amount can hold.
+    AmountOverflow,
+    /// A claim request names a payment this wallet's stealth keys did not receive.
+    NotYourPayment,
+    /// A claim request would sweep payments into a Pocket that isn't this wallet's own.
+    ClaimToAnotherPocket,
+    /// A claim request or reply with no payment, or more than [`MAX_COLD_CLAIMS`].
+    TooManyClaims,
+    /// The claim reply answers a different claim request.
+    DifferentClaimRequest,
 }
 
-impl fmt::Display for ColdSignError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+impl ColdSignError {
+    /// What went wrong, in words for the owner.
+    pub const fn message(self) -> &'static str {
+        match self {
             Self::RetiredReplyFormat => {
                 "`xcrsigned1_` replies are no longer accepted: sign the transfer again with a current wallet to get an `xcrsigned2_` reply"
             }
@@ -79,7 +106,31 @@ impl fmt::Display for ColdSignError {
             Self::WrongAccountKey => "the account key does not match the transfer's `from` Pocket",
             Self::DifferentTransfer => "the reply answers a different transfer",
             Self::InvalidSignature => "the reply's signature does not verify for this account",
-        })
+            Self::NotARequest => {
+                "not a complete cold-signing request (`xcrunsigned2_`, `xcrunsigned1_` or `xcrclaimreq1_`)"
+            }
+            Self::RecipientMismatch => {
+                "the request does not pay the recipient it names: its one-time address isn't the one their private address makes, so it was changed and is refused"
+            }
+            Self::AmountMismatch => {
+                "the request's value commitment doesn't match its amount, so it was changed and is refused"
+            }
+            Self::AmountOverflow => "the amounts add up to more than an amount can hold",
+            Self::NotYourPayment => {
+                "the claim request names a payment that wasn't sent to this wallet"
+            }
+            Self::ClaimToAnotherPocket => {
+                "the claim request would move the payments into a Pocket that isn't this wallet's own, so it is refused"
+            }
+            Self::TooManyClaims => "a claim request holds between 1 and 8 payments",
+            Self::DifferentClaimRequest => "the reply answers a different claim request",
+        }
+    }
+}
+
+impl fmt::Display for ColdSignError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.message())
     }
 }
 
@@ -106,7 +157,22 @@ fn is_self_contained_hybrid(signature: &Signature) -> bool {
     )
 }
 
+mod checked;
+mod claims;
+mod signer;
+
+// In reading order, one group each: the developer site lists the module's items in this order,
+// and rustfmt sorts `use` lines that touch.
+pub use checked::*;
+
+pub use signer::*;
+
+pub use claims::*;
+
 /// Compact `121-byte` unsigned FastTransfer request (`255` ASCII chars as `xcrunsigned1_<242-hex>`).
+///
+/// It names only the one-time address it pays, so an offline device can't check the recipient:
+/// prefer a [`ColdTransferRequest`] (`xcrunsigned2_`), which signs the same transfer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnsignedColdTransfer {
     pub from: Address,
@@ -153,7 +219,8 @@ impl UnsignedColdTransfer {
         tx_signing_digest(chain, &self.to_transaction_kind())
     }
 
-    pub fn to_uri(&self) -> String {
+    /// The 121-byte body of an `xcrunsigned1_` request.
+    pub fn to_bytes(&self) -> [u8; Self::RAW_LEN] {
         let mut raw = [0u8; Self::RAW_LEN];
         raw[0..32].copy_from_slice(self.from.as_bytes());
         raw[32..64].copy_from_slice(self.to_stealth.as_bytes());
@@ -162,12 +229,11 @@ impl UnsignedColdTransfer {
         raw[73..81].copy_from_slice(&self.fee.bits().to_le_bytes());
         raw[81..89].copy_from_slice(&self.nonce.to_le_bytes());
         raw[89..121].copy_from_slice(&self.value_commitment);
-        format!("{}{}", Self::PREFIX, hex_encode(&raw))
+        raw
     }
 
-    pub fn from_uri(uri: &str) -> Option<Self> {
-        let hex_part = uri.trim().strip_prefix(Self::PREFIX)?;
-        let raw = hex_decode(hex_part)?;
+    /// Reads [`Self::to_bytes`].
+    pub fn from_bytes(raw: &[u8]) -> Option<Self> {
         if raw.len() != Self::RAW_LEN {
             return None;
         }
@@ -190,6 +256,15 @@ impl UnsignedColdTransfer {
             nonce,
             value_commitment,
         })
+    }
+
+    pub fn to_uri(&self) -> String {
+        format!("{}{}", Self::PREFIX, hex_encode(&self.to_bytes()))
+    }
+
+    pub fn from_uri(uri: &str) -> Option<Self> {
+        let hex_part = uri.trim().strip_prefix(Self::PREFIX)?;
+        Self::from_bytes(&hex_decode(hex_part)?)
     }
 
     pub fn to_qr_code(&self) -> Result<QrCode, QrError> {
@@ -468,6 +543,9 @@ impl ColdReplyCollector {
         })
     }
 }
+
+#[cfg(test)]
+mod checked_tests;
 
 #[cfg(test)]
 mod tests {

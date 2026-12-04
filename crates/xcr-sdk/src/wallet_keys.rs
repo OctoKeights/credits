@@ -4,7 +4,7 @@
 //! derivation tags appear; every wallet, signer and contract calls these functions.
 
 use xcr_consensus::NetworkProfile;
-use xcr_crypto::{Keypair, StealthKeypair, domain_hash};
+use xcr_crypto::{Keypair, StealthKeypair, StealthViewKey, domain_hash};
 use xcr_types::{ChainDomain, Hash32, TransactionKind};
 
 pub use xcr_contracts::keys::*;
@@ -82,6 +82,12 @@ pub fn sign_fast_transfer(
 /// The wallet's stealth keypair: its private `xcrstealth2_` receiving address.
 pub fn stealth_keypair(master_seed: &[u8; 32]) -> StealthKeypair {
     StealthKeypair::from_seed(&domain_hash(STEALTH_KEY_TAG, &[master_seed]).0)
+}
+
+/// The watch-only half of [`stealth_keypair`]: finds and reads the wallet's private payments but
+/// can't claim them.
+pub fn stealth_view_key(master_seed: &[u8; 32]) -> StealthViewKey {
+    StealthViewKey::from_seed(&domain_hash(STEALTH_KEY_TAG, &[master_seed]).0)
 }
 
 /// Sixteen fresh random bytes for a transaction salt, domain-separated by `tag`. Salts only

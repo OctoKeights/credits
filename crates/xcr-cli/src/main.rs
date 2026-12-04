@@ -41,8 +41,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use xcr_cli::audit_bench::{run_adversarial_attack_suite, run_tps_benchmark};
 use xcr_cli::{
-    cli_multisig_sign, cli_paychan_tick_offline, cli_paychan_tick_subbit_offline,
-    cli_presigned_sign_offline, cli_release_keygen, set_cli_wallet_password,
+    cli_paychan_tick_offline, cli_paychan_tick_subbit_offline, cli_presigned_sign_offline,
+    cli_release_keygen, set_cli_wallet_password,
 };
 use xcr_sdk::parse_decimal_xcr;
 use xcr_types::Amount;
@@ -992,6 +992,8 @@ fn main() {
                 | "verify-address-proof"
                 | "cold-prepare"
                 | "cold-broadcast"
+                | "cold-claim-prepare"
+                | "cold-claim-broadcast"
                 | "presigned-broadcast"
                 | "pool-audit"
                 | "unlock-genesis"
@@ -1023,6 +1025,9 @@ fn main() {
         "cold-prepare" => cmd_cold_prepare(&opts),
         "cold-sign" => cmd_cold_sign(&opts),
         "cold-broadcast" => cmd_cold_broadcast(&opts),
+        "export-view-key" => cmd_export_view_key(&opts),
+        "cold-claim-prepare" => cmd_cold_claim_prepare(&opts),
+        "cold-claim-broadcast" => cmd_cold_claim_broadcast(&opts),
         "pay-multi" => cmd_pay_multi(&opts),
         "split-bill" => cmd_split_bill(&opts),
         "sub-add" => cmd_sub_add(&opts),
@@ -1069,12 +1074,7 @@ fn main() {
         "stealth-address" => cmd_stealth_address(&opts),
         "scan" | "claim-stealth" => cmd_scan(&opts),
         "multisig-create" => cmd_multisig_create(&opts),
-        "multisig-sign" => {
-            match cli_multisig_sign(&wallet_path, &multisig_policy_uri, &unsigned_uri) {
-                Ok(share_uri) => println!("Member signature (send to the combiner): {share_uri}"),
-                Err(e) => fail(&format!("multisig-sign failed: {e}")),
-            }
-        }
+        "multisig-sign" => cmd_multisig_sign(&opts),
         "multisig-combine" => cmd_multisig_combine(&opts),
         "htlc-secret" => cmd_htlc_secret(&opts),
         "htlc-lock" => cmd_htlc_lock(&opts),
@@ -1282,7 +1282,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|cold-prepare|cold-sign|cold-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|estate-seal-split|estate-seal-inspect|estate-seal-combine|estate-seal-claim|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle|shield-set|shield-off|shield-keep|shield-status|shield-trust|shield-untrust|copilot-set|copilot-clear|copilot-watch|copilot-check|copilot-ask-undo|copilot-undo-code|copilot-undo|copilot-key|copilot-register|copilot-unregister|copilot-status|copilot-cancel|sos-enrol|sos-fund|sos-sweep|sos-status|sos-threshold|sos-remove|sos-drill|sos-guard-add|sos-guard-list|sos-guard-remove|sos-watch|metered-check-issue|metered-check-reading|metered-check-cash|metered-check-cancel|milestone-pledge-create|milestone-pledge-show|milestone-pledge-veto|milestone-pledge-unveto> [options]"
+        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|export-view-key|cold-prepare|cold-sign|cold-broadcast|cold-claim-prepare|cold-claim-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|estate-seal-split|estate-seal-inspect|estate-seal-combine|estate-seal-claim|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle|shield-set|shield-off|shield-keep|shield-status|shield-trust|shield-untrust|copilot-set|copilot-clear|copilot-watch|copilot-check|copilot-ask-undo|copilot-undo-code|copilot-undo|copilot-key|copilot-register|copilot-unregister|copilot-status|copilot-cancel|sos-enrol|sos-fund|sos-sweep|sos-status|sos-threshold|sos-remove|sos-drill|sos-guard-add|sos-guard-list|sos-guard-remove|sos-watch|metered-check-issue|metered-check-reading|metered-check-cash|metered-check-cancel|milestone-pledge-create|milestone-pledge-show|milestone-pledge-veto|milestone-pledge-unveto> [options]"
     );
 }
 

@@ -87,6 +87,33 @@ pub(crate) fn scan_stealth_slice(
     (hits, rejected)
 }
 
+/// Every unclaimed stealth output `node_addr` knows, paged, or in one reply from a node that
+/// doesn't page them.
+pub(crate) fn fetch_stealth_outputs(
+    node_addr: SocketAddr,
+) -> io::Result<Vec<StealthOutputRecordV2>> {
+    match xcr_net::fetch_all_stealth_outputs(node_addr, Duration::from_millis(2_500)) {
+        Ok(outputs) => Ok(outputs),
+        Err(_) => {
+            let NodeRpcResponse::StealthOutputs { outputs } = rpc_call(
+                node_addr,
+                &NodeRpcRequest::GetStealthOutputs,
+                DEFAULT_RPC_TIMEOUT,
+            )?
+            else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unexpected GetStealthOutputs reply",
+                ));
+            };
+            Ok(outputs
+                .into_iter()
+                .map(|(a, amt, eph, vt, ct)| (a, amt, eph, vt, Vec::new(), ct))
+                .collect())
+        }
+    }
+}
+
 pub(crate) fn scan_and_claim_stealth_v2_inner(
     master: &[u8; 32],
     wallet_path_opt: Option<&Path>,
@@ -99,27 +126,7 @@ pub(crate) fn scan_and_claim_stealth_v2_inner(
 
     let stealth_kp = xcr_sdk::stealth_keypair(master);
 
-    let outputs: Vec<StealthOutputRecordV2> =
-        match xcr_net::fetch_all_stealth_outputs(node_addr, Duration::from_millis(2_500)) {
-            Ok(outputs) => outputs,
-            Err(_) => {
-                let NodeRpcResponse::StealthOutputs { outputs } = rpc_call(
-                    node_addr,
-                    &NodeRpcRequest::GetStealthOutputs,
-                    DEFAULT_RPC_TIMEOUT,
-                )?
-                else {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "unexpected GetStealthOutputs reply",
-                    ));
-                };
-                outputs
-                    .into_iter()
-                    .map(|(a, amt, eph, vt, ct)| (a, amt, eph, vt, Vec::new(), ct))
-                    .collect()
-            }
-        };
+    let outputs = fetch_stealth_outputs(node_addr)?;
 
     let total_scanned = outputs.len();
     let record_non_mine = skip_non_mine.is_some();

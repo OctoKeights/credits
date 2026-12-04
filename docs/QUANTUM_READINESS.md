@@ -1164,6 +1164,21 @@ nothing else, and it crosses the air gap as QR codes (`xcr-sdk/src/cold_sign.rs`
 - **Wire change:** wallets that show or scan the cold-signing reply must move to `xcrsigned2_`
   and QR parts together; the request (`xcrunsigned1_`) and member shares (`xcrshare1_`) are
   unchanged.
+- **Checked recipient (`xcrunsigned2_`):** an `xcrunsigned1_` request names only a one-time
+  address, so the offline device can't tell who it pays. `cold-prepare` now writes an
+  `xcrunsigned2_` request (three QR codes) that also carries the recipient's private address,
+  the entropy the online device drew, and the note. The offline device works out the one-time
+  address, view tag and value commitment again and refuses the request if any differs; its
+  review names the recipient by a contact saved on the device or by their short code, with the
+  amount, fee and total, and the new-recipient shield judges the payment to that recipient. What
+  is signed, and its digest, is unchanged. An `xcrunsigned1_` request still signs, with the
+  review saying the recipient was not checked. Multisig members check the same way.
+- **Claiming on a cold wallet (`xcrview1_`, `xcrclaimreq1_`, `xcrclaimsig1_`):** the online
+  device finds the cold wallet's private payments with its view key (which can't claim or
+  spend) and asks for their claim; the offline device refuses a claim into any Pocket but its
+  own or of a payment that isn't its own, and signs each claim with its hybrid stealth spend key
+  for the network (`export-view-key`, `cold-claim-prepare`, `cold-sign`,
+  `cold-claim-broadcast`).
 
 
 ---

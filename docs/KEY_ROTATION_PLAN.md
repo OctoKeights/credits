@@ -90,7 +90,7 @@ No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the ex
 | `xcr-ops/src/polls.rs` | `polls::action` | `verify_gov_or_shield_sig` |
 | `xcr-ops/src/deposit_filter.rs` | `deposit_filter::set` | `verify_gov_or_shield_sig` |
 
-### 2.4 Pools and onboarding: `xcr-node/src/pools_and_onboarding/` (paths there are relative to it) and `xcr-ops/src/`
+### 2.4 Pools and onboarding: `xcr-ops/src/`
 
 | File | Function | Helper or comparison |
 | :--- | :--- | :--- |
@@ -102,8 +102,8 @@ No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the ex
 | `xcr-ops/src/drops.rs` | `drops::create` | `verify_gift_or_burn_sig` |
 | `xcr-ops/src/drops.rs` | `drops::claim`, `drops::reclaim` | `actor_pubkey.to_address() != *actor` |
 | `xcr-ops/src/burns.rs` | `burns::burn_with_receipt` | `verify_gift_or_burn_sig` (two accepted forms) |
-| `restricted_keys.rs` | `handle_bind_or_use_restricted_key` | bind: `actor_pubkey.to_address() != *owner` with `verify_restricted_key_sig`. Use: the delegate is looked up by `actor_pubkey.to_address()` in `role_proxies` and compared with the bound key (a delegated key that rotation does not affect, but see §3) |
-| `restricted_keys.rs` | `handle_bind_trade_key` | `verify_trade_key_bind` |
+| `xcr-ops/src/restricted_keys.rs` | `restricted_keys::bind_or_use` | bind: `actor_pubkey.to_address() != *owner` with `verify_restricted_key_sig`. Use: the delegate is looked up by `actor_pubkey.to_address()` in `role_proxies` and compared with the bound key (a delegated key that rotation does not affect, but see §3) |
+| `xcr-ops/src/restricted_keys.rs` | `restricted_keys::bind_trade_key` | `verify_trade_key_bind` |
 
 ### 2.5 Other `xcr-node` files
 

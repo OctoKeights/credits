@@ -73,6 +73,7 @@ pub mod orders;
 pub mod paychan;
 pub mod polls;
 pub mod prices;
+pub mod restricted_keys;
 pub mod script_vaults;
 mod staged_ledger;
 pub mod summary;
@@ -324,6 +325,15 @@ pub fn execute(
             prices::local_currency_payment(chain, req, state, ctx)
         }
         NodeRpcRequest::BestPriceSwap { .. } => best_price_swap::swap(chain, req, state, ctx),
+        NodeRpcRequest::BindOrUseRestrictedKey { .. } => {
+            restricted_keys::bind_or_use(chain, req, state, ctx)
+        }
+        NodeRpcRequest::BindTradeKey { .. } => {
+            restricted_keys::bind_trade_key(chain, req, state, ctx)
+        }
+        NodeRpcRequest::GetRestrictedKey { owner, delegate } => Outcome::Answer(
+            restricted_keys::key_info(state, owner, delegate, ctx.now_unix),
+        ),
         NodeRpcRequest::BurnWithReceipt { .. } => burns::burn_with_receipt(chain, req, state, ctx),
         NodeRpcRequest::RegisterCopilot { .. } => cancel_copilot::register(chain, req, state, ctx),
         NodeRpcRequest::CopilotCancelSend { .. } => cancel_copilot::cancel(chain, req, state, ctx),
@@ -459,6 +469,8 @@ mod paychan_tests;
 mod polls_tests;
 #[cfg(test)]
 mod prices_tests;
+#[cfg(test)]
+mod restricted_keys_tests;
 #[cfg(test)]
 mod script_vaults_tests;
 #[cfg(test)]

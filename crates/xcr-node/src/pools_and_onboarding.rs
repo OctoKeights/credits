@@ -32,13 +32,19 @@
 //                            :::::::::::                                                         //
 // ============================================================================================== //
 
-//! Pool, price and onboarding contracts:
+//! Pool, price and onboarding contracts, whose rules are in `xcr_ops`:
 //! 1. **Liquidity pools** (`x * y = k`) and **best-price swaps** across pools and the order book
+//!    (`xcr_ops::liquidity_pools`, `xcr_ops::best_price_swap`)
 //! 2. **Reference prices** (trimmed median of reports) and **local-currency invoices**
-//! 3. **Free daily transfers** (3 a day per funded Pocket)
+//!    (`xcr_ops::prices`)
+//! 3. **Free daily transfers** (3 a day per funded Pocket, `xcr_ops::free_transfers`)
 //! 4. **Held payments** for recipients not registered yet, **drops** (`xcrdrop1_`) and
-//!    **burn receipts** (`xcr_ops::burns`)
-//! 5. **Restricted keys** that can never withdraw (`PollOnly` / `TradeOnly`)
+//!    **burn receipts** (`xcr_ops::held_payments`, `xcr_ops::drops`, `xcr_ops::burns`)
+//! 5. **Restricted keys** that can never withdraw (`PollOnly` / `TradeOnly`,
+//!    `xcr_ops::restricted_keys`)
+//!
+//! The node runs them here, and refunds expired held payments at each seal
+//! ([`refund_expired_held_payments`]).
 
 #[cfg(test)]
 use std::collections::BTreeMap;
@@ -47,29 +53,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use xcr_types::ChainDomain;
 
 use xcr_consensus::ProtocolRules;
-use xcr_contracts::order_book::LimitOrder;
+use xcr_net::{NodeRpcRequest, NodeRpcResponse};
+use xcr_storage::PersistentLedger;
+
+// For the tests, which `use super::*`.
+#[cfg(test)]
 use xcr_contracts::restricted_keys::{
     KEY_ROLE_POLL_ONLY, KEY_ROLE_TRADE_ONLY, TradeKeyBand, TradeKeyUsage,
-    check_trade_key_order_with_caps, restricted_key_bind_digest, restricted_key_use_digest,
-    verify_restricted_key_sig, verify_trade_key_bind,
 };
-use xcr_net::{NodeRpcRequest, NodeRpcResponse};
-use xcr_storage::{PersistentLedger, StoredOrder, StoredTradeKey, WalRecord};
-use xcr_types::{Address, Amount, Hash32};
 #[cfg(test)]
-use xcr_types::{MIN_BASE_FEE_BITS, PocketState};
-
-/// Values each request handler may need, computed once per request.
-#[derive(Clone, Copy)]
-struct HandlerCtx {
-    /// The supply floor in force ([`ProtocolRules::supply_floor_bps`]), which decides how a fee
-    /// is split when it is charged ([`crate::charge_split`]).
-    supply_floor_bps: u16,
-    min_fee: Amount,
-    now_unix: u64,
-    /// Advisory polls are accepted ([`ProtocolRules::polls_enabled`]).
-    polls_enabled: bool,
-}
+use xcr_storage::WalRecord;
+#[cfg(test)]
+use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS, PocketState};
 
 /// [`execute_pools_and_onboarding_rpc_with_rules`] under the local devnet's genesis rules, for
 /// tests.
@@ -102,6 +97,8 @@ pub fn execute_pools_and_onboarding_rpc_with_rules(
     execute_pools_and_onboarding_rpc_at(chain, req, ledger, unsettled_fee_bits, rules, now_unix)
 }
 
+/// Runs a pool, price or onboarding request at `now_unix` (the rules are in `xcr_ops`), or
+/// hands any other request to the quantum-safe pool.
 pub fn execute_pools_and_onboarding_rpc_at(
     chain: &ChainDomain,
     req: &NodeRpcRequest,
@@ -110,150 +107,46 @@ pub fn execute_pools_and_onboarding_rpc_at(
     rules: &ProtocolRules,
     now_unix: u64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let min_fee = Amount::from_bits(rules.min_base_fee_bits);
+    if is_pools_and_onboarding_request(req)
+        && let Some(outcome) =
+            xcr_ops::execute(chain, req, ledger, &xcr_ops::Ctx::new(rules, now_unix))
+    {
+        return crate::contracts::write_outcome(ledger, unsettled_fee_bits, outcome);
+    }
+    Ok(
+        crate::pq_pool::execute_pq_pool_rpc(chain, req, ledger, unsettled_fee_bits, rules)?
+            .unwrap_or((
+                NodeRpcResponse::Error("unsupported contract RPC".to_owned()),
+                false,
+            )),
+    )
+}
 
-    let ctx = HandlerCtx {
-        supply_floor_bps: rules.supply_floor_bps,
-        min_fee,
-        now_unix,
-        polls_enabled: rules.polls_enabled,
-    };
-    let ops_ctx = xcr_ops::Ctx::new(rules, now_unix);
-    match req {
-        // ====================================================================
+/// Whether `req` is one of this family's requests.
+fn is_pools_and_onboarding_request(req: &NodeRpcRequest) -> bool {
+    matches!(
+        req,
         // 1. Liquidity pools (`x * y = k`) and best-price swaps
-        // ====================================================================
-        req @ NodeRpcRequest::PoolLiquidity { .. } => crate::contracts::write_outcome(
-            ledger,
-            unsettled_fee_bits,
-            xcr_ops::liquidity_pools::pool_liquidity(chain, req, ledger, &ops_ctx),
-        ),
-
-        req @ NodeRpcRequest::BestPriceSwap { .. } => crate::contracts::write_outcome(
-            ledger,
-            unsettled_fee_bits,
-            xcr_ops::best_price_swap::swap(chain, req, ledger, &ops_ctx),
-        ),
-
-        // ====================================================================
-        // 2. Reference prices (trimmed median) and local-currency invoices
-        // ====================================================================
-        req @ NodeRpcRequest::GetPoolsAndPrices => crate::contracts::write_outcome(
-            ledger,
-            unsettled_fee_bits,
-            xcr_ops::prices::pools_and_prices(req, ledger),
-        ),
-
-        req @ NodeRpcRequest::SubmitPriceReport { .. } => crate::contracts::write_outcome(
-            ledger,
-            unsettled_fee_bits,
-            xcr_ops::prices::submit_report(chain, req, ledger),
-        ),
-
-        req @ NodeRpcRequest::LocalCurrencyPayment { .. } => crate::contracts::write_outcome(
-            ledger,
-            unsettled_fee_bits,
-            xcr_ops::prices::local_currency_payment(chain, req, ledger, &ops_ctx),
-        ),
-
-        // ====================================================================
-        // 3. Free daily transfers
-        // ====================================================================
-        req @ NodeRpcRequest::FreeDailyTransfer { .. } => crate::contracts::write_outcome(
-            ledger,
-            unsettled_fee_bits,
-            xcr_ops::free_transfers::transfer(chain, req, ledger, &ops_ctx),
-        ),
-
-        // ====================================================================
-        // 4. Held payments, drops and burn receipts
-        // ====================================================================
-        req @ NodeRpcRequest::CreateHeldPayment { .. } => crate::contracts::write_outcome(
-            ledger,
-            unsettled_fee_bits,
-            xcr_ops::held_payments::create(chain, req, ledger, &ops_ctx),
-        ),
-
-        req @ NodeRpcRequest::ClaimOrReclaimHeldPayment { .. } => crate::contracts::write_outcome(
-            ledger,
-            unsettled_fee_bits,
-            xcr_ops::held_payments::claim_or_reclaim(chain, req, ledger, &ops_ctx),
-        ),
-
-        req @ NodeRpcRequest::CreateDrop { .. } => crate::contracts::write_outcome(
-            ledger,
-            unsettled_fee_bits,
-            xcr_ops::drops::create(chain, req, ledger, &ops_ctx),
-        ),
-
-        req @ NodeRpcRequest::ClaimDrop { .. } => crate::contracts::write_outcome(
-            ledger,
-            unsettled_fee_bits,
-            xcr_ops::drops::claim(chain, req, ledger, &ops_ctx),
-        ),
-
-        req @ NodeRpcRequest::ReclaimDrop { .. } => crate::contracts::write_outcome(
-            ledger,
-            unsettled_fee_bits,
-            xcr_ops::drops::reclaim(chain, req, ledger, &ops_ctx),
-        ),
-
-        req @ NodeRpcRequest::BurnWithReceipt { .. } => crate::contracts::write_outcome(
-            ledger,
-            unsettled_fee_bits,
-            xcr_ops::burns::burn_with_receipt(chain, req, ledger, &ops_ctx),
-        ),
-
-        // ====================================================================
-        // 5. Restricted keys that can never withdraw (`PollOnly` / `TradeOnly`)
-        // ====================================================================
-        req @ NodeRpcRequest::BindOrUseRestrictedKey { .. } => {
-            handle_bind_or_use_restricted_key(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
-
-        req @ NodeRpcRequest::BindTradeKey { .. } => {
-            handle_bind_trade_key(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
-
-        NodeRpcRequest::GetRestrictedKey { owner, delegate } => Ok((
-            restricted_key_info(ledger, owner, delegate, ctx.now_unix),
-            false,
-        )),
-
-        _ => {
-            Ok(
-                crate::pq_pool::execute_pq_pool_rpc(chain, req, ledger, unsettled_fee_bits, rules)?
-                    .unwrap_or((
-                        NodeRpcResponse::Error("unsupported contract RPC".to_owned()),
-                        false,
-                    )),
-            )
-        }
-    }
-}
-
-mod restricted_keys;
-
-use restricted_keys::*;
-
-fn already_ok(ledger: &PersistentLedger, id: Hash32, amt: Amount, msg: &str) -> NodeRpcResponse {
-    NodeRpcResponse::ContractReceipt {
-        accepted: true,
-        contract_id: id,
-        amount: amt,
-        new_state_root: ledger.state_merkle_root(),
-        message: msg.to_owned(),
-    }
-}
-
-fn reject(ledger: &PersistentLedger, id: Hash32, msg: &str) -> NodeRpcResponse {
-    NodeRpcResponse::ContractReceipt {
-        accepted: false,
-        contract_id: id,
-        amount: Amount::ZERO,
-        new_state_root: ledger.state_merkle_root(),
-        message: format!("rejected: {msg}"),
-    }
+        NodeRpcRequest::PoolLiquidity { .. }
+            | NodeRpcRequest::BestPriceSwap { .. }
+            // 2. Reference prices (trimmed median) and local-currency invoices
+            | NodeRpcRequest::GetPoolsAndPrices
+            | NodeRpcRequest::SubmitPriceReport { .. }
+            | NodeRpcRequest::LocalCurrencyPayment { .. }
+            // 3. Free daily transfers
+            | NodeRpcRequest::FreeDailyTransfer { .. }
+            // 4. Held payments, drops and burn receipts
+            | NodeRpcRequest::CreateHeldPayment { .. }
+            | NodeRpcRequest::ClaimOrReclaimHeldPayment { .. }
+            | NodeRpcRequest::CreateDrop { .. }
+            | NodeRpcRequest::ClaimDrop { .. }
+            | NodeRpcRequest::ReclaimDrop { .. }
+            | NodeRpcRequest::BurnWithReceipt { .. }
+            // 5. Restricted keys that can never withdraw (`PollOnly` / `TradeOnly`)
+            | NodeRpcRequest::BindOrUseRestrictedKey { .. }
+            | NodeRpcRequest::BindTradeKey { .. }
+            | NodeRpcRequest::GetRestrictedKey { .. }
+    )
 }
 
 /// Returns every held payment that has expired unclaimed by `time_unix` to its sender

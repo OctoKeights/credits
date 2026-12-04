@@ -175,7 +175,7 @@ pub(super) fn handle_vault_deposit(
         vault.guardian_threshold = 1;
     }
 
-    let fs = FeeSplit::compute(v.fee);
+    let fs = crate::charge_split(rules.supply_floor_bps, v.fee);
     crate::add_unsettled_fee(unsettled_fee_bits, &fs);
     ledger.append_nosync(WalRecord::UpsertVaultState {
         tx_id: Some(v.tx_id),
@@ -323,7 +323,7 @@ pub(super) fn handle_vault_queue_withdrawal(
         }
     };
 
-    let fs = FeeSplit::compute(v.fee);
+    let fs = crate::charge_split(rules.supply_floor_bps, v.fee);
     crate::add_unsettled_fee(unsettled_fee_bits, &fs);
     ledger.append_nosync(WalRecord::UpsertVaultState {
         tx_id: Some(v.tx_id),

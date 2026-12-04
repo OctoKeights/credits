@@ -34,18 +34,18 @@
 
 //! On-chain names: register, transfer, release and resolve an `@name.xcr` handle.
 //!
-//! Handle fees still burn their burned share when charged ([`FeeSplit::compute`]), whatever
-//! the supply floor (`docs/CLAIMS.md`, CLAIM-SAFE-16).
+//! Handle fees are split by [`charge_split`], so on a network with a supply floor they burn
+//! nothing when charged and the seal takes the burn (`docs/CLAIMS.md`, CLAIM-SAFE-16).
 
 use xcr_contracts::onchain_names::{
     format_xcr_handle, handle_register_digest, handle_release_digest, handle_transfer_digest,
     normalize_xcr_handle, registration_fee_for_handle, verify_handle_sig,
 };
 use xcr_state::{LedgerState, StoredOnchainHandle, WalRecord};
-use xcr_types::{Address, Amount, ChainDomain, FeeSplit};
+use xcr_types::{Address, Amount, ChainDomain};
 use xcr_wire::rpc::{NodeRpcRequest, NodeRpcResponse};
 
-use crate::{Change, Ctx, Outcome, reject, unchanged};
+use crate::{Change, Ctx, Outcome, charge_split, reject, unchanged};
 
 /// `RegisterOrTransferHandle`: registers a free handle to the actor for its registration fee,
 /// or moves the actor's handle to another registered Pocket. One `UpsertHandle` record.
@@ -126,7 +126,7 @@ pub fn register_or_transfer(
         return reject(state, *tx_id, "insufficient XCR for handle fee");
     };
 
-    let fs = FeeSplit::compute(*fee);
+    let fs = charge_split(ctx.supply_floor_bps, *fee);
     let now_epoch = state.latest_epoch.0;
     // Once handles can change hands by release and expiry, the epoch marks when the current
     // owner took the handle: an owner who only moves it to a new stealth address keeps it.
@@ -221,7 +221,7 @@ pub fn release(
     else {
         return reject(state, *tx_id, "insufficient XCR for handle fee");
     };
-    let fs = FeeSplit::compute(*fee);
+    let fs = charge_split(ctx.supply_floor_bps, *fee);
     Change::receipt(
         vec![WalRecord::ReleaseHandle {
             tx_id: *tx_id,

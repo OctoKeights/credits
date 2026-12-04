@@ -65,7 +65,7 @@ use xcr_net::{
 };
 use xcr_storage::{PersistentLedger, StoredHeldPayment, StoredLegacyState, WalRecord};
 use xcr_types::{
-    Address, Amount, EpochId, FeeSplit, Hash32, LegacyAllocation, VaultState, split_bits_by_bps,
+    Address, Amount, EpochId, Hash32, LegacyAllocation, VaultState, split_bits_by_bps,
 };
 
 use crate::mesh_node::{StealthAnnouncement, append_stealth_announcement};

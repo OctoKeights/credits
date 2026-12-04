@@ -60,7 +60,7 @@ use xcr_contracts::{
     lanes_and_bundles::BundleOp, onchain_names::registration_fee_for_handle, order_book::LimitOrder,
 };
 #[cfg(test)]
-use xcr_types::{Address, FeeSplit, Hash32, MIN_BASE_FEE_BITS};
+use xcr_types::{Address, Hash32, MIN_BASE_FEE_BITS};
 
 pub use handles::{HANDLE_SWEEP_EVERY_EPOCHS, release_abandoned_handles_at_epoch};
 pub use xcr_ops::polls::POLLS_NOT_ON_THIS_NETWORK;

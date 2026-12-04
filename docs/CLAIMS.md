@@ -390,11 +390,12 @@ One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SU
 
 ## CLAIM-SAFE-16: Below a supply floor, the fee burn goes to the Security Endurance Pool instead
 
-- status: planned
+- status: active
 - launch: required
 - proof: wiring
 - doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **16** | Supply deflation |"
-- note: Four charge paths still burn when charged (Safety Vault deposit and queued withdrawal, inheritance plan, handle registration: `vault_and_legacy/vault.rs`, `vault_and_legacy/legacy_policy.rs`, `xcr-ops/src/handles.rs`); they move to `charge_split` before this claim is active.
+- test: crates/xcr-node/src/mesh_node/supply_floor_tests.rs::the_seal_burns_fees_above_the_supply_floor_and_pools_the_burn_below_it
+- test: crates/xcr-node/src/mesh_node/supply_floor_tests.rs::every_charge_path_leaves_its_whole_fee_for_the_seal_under_a_supply_floor
 
 ## CLAIM-SAFE-17: The shielded pool rolls over to new note-tree eras and skips most decryptions with a view tag
 

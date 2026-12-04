@@ -242,7 +242,7 @@ fn charge_and_seal(name: &str, burned_before: u64) -> Settled {
     }
 }
 
-/// Safeguard 16 on the node: with Mainnet's supply floor (half of everything issued), fees burn
+/// Proves CLAIM-SAFE-16 on the node: with Mainnet's supply floor (half of everything issued), fees burn
 /// nothing when charged; the seal burns their `15%` while supply is above the floor and sends it
 /// to the Security Endurance Pool while supply is below it, paying workers `70%` either way.
 #[test]
@@ -267,4 +267,222 @@ fn the_seal_burns_fees_above_the_supply_floor_and_pools_the_burn_below_it() {
         split.endurance_deposit.bits() + split.burned.bits()
     );
     assert_eq!(below.worker_fees, split.worker_reward.bits());
+}
+
+/// What one charge did: the fee it took, what it burned at once, and what it left for the seal.
+struct Charge {
+    what: &'static str,
+    fee: u64,
+    burned_now: u64,
+    left_for_seal: u64,
+}
+
+/// Runs every operation that used to burn its fee when charged (a Safety Vault deposit and a
+/// queued withdrawal, an inheritance plan, a handle registration and an HTLC lock) through the
+/// node's contract router under `rules`, and reports what each charge burned and left for the
+/// seal. Money is conserved at every step.
+fn charge_every_late_path(name: &str, rules: &ProtocolRules) -> Vec<Charge> {
+    use xcr_contracts::legacy_and_vault::{
+        DEFAULT_SAFETY_VAULT_TIMELOCK_MS, legacy_set_policy_digest, sign_vault_or_legacy_owner,
+        vault_deposit_digest, vault_queue_withdrawal_digest,
+    };
+    use xcr_net::{LegacySetPolicyWire, VaultDepositWire, VaultQueueWire};
+
+    let chain = crate::test_chain();
+    let (mut l, dir) = world(name, 0);
+    let mut owner = xcr_contracts::keys::pocket_keypair(&ALICE);
+    let bob = xcr_contracts::keys::pocket_keypair(&BOB).address();
+    let fee = Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS * 3 + 7);
+
+    let dep_salt = [1u8; 16];
+    let dep_id = vault_deposit_digest(
+        &chain,
+        &owner.address(),
+        xcr(10),
+        DEFAULT_SAFETY_VAULT_TIMELOCK_MS,
+        fee,
+        &dep_salt,
+    );
+    let deposit = NodeRpcRequest::VaultDeposit(VaultDepositWire {
+        tx_id: dep_id,
+        owner: owner.address(),
+        owner_pubkey: owner.public_key(),
+        amount: xcr(10),
+        timelock_ms: DEFAULT_SAFETY_VAULT_TIMELOCK_MS,
+        fee,
+        salt: dep_salt,
+        sig: sign_vault_or_legacy_owner(&mut owner, &dep_id),
+    });
+    let q_salt = [2u8; 16];
+    let q_id = vault_queue_withdrawal_digest(&chain, &owner.address(), &bob, xcr(1), fee, &q_salt);
+    let queue = NodeRpcRequest::VaultQueueWithdrawal(VaultQueueWire {
+        tx_id: q_id,
+        owner: owner.address(),
+        owner_pubkey: owner.public_key(),
+        destination: bob,
+        amount: xcr(1),
+        fee,
+        salt: q_salt,
+        sig: sign_vault_or_legacy_owner(&mut owner, &q_id),
+    });
+    let p_salt = [3u8; 16];
+    let p_id = legacy_set_policy_digest(&chain, &owner.address(), true, None, fee, &p_salt);
+    let plan = NodeRpcRequest::SetLegacySplitPolicy(LegacySetPolicyWire {
+        tx_id: p_id,
+        owner: owner.address(),
+        owner_pubkey: owner.public_key(),
+        clear: true,
+        policy: None,
+        fee,
+        salt: p_salt,
+        sig: sign_vault_or_legacy_owner(&mut owner, &p_id),
+    });
+    let (handle, actor, actor_pk, handle_fee, h_id, h_sig) =
+        xcr_contracts::onchain_names::sign_handle_register(
+            &chain,
+            &ALICE,
+            "@alice.xcr",
+            "xcrstealth2_t",
+        )
+        .unwrap();
+    let register = NodeRpcRequest::RegisterOrTransferHandle {
+        is_transfer: false,
+        tx_id: h_id,
+        normalized_name: handle,
+        actor,
+        actor_pubkey: actor_pk,
+        target_owner: actor,
+        stealth_uri: "xcrstealth2_t".to_owned(),
+        fee: handle_fee,
+        salt: [0u8; 16],
+        sig65: h_sig,
+    };
+    let (_, hashlock) = xcr_contracts::htlc_offers::generate_htlc_secret(&[0x55; 32]);
+    let (snd, snd_pk, escrow_id, lock_sig) = xcr_contracts::htlc_offers::sign_htlc_lock(
+        &chain,
+        &ALICE,
+        &bob,
+        xcr(2),
+        fee,
+        &hashlock,
+        SEAL_TIME + 3_600,
+        [4u8; 16],
+    );
+    let lock = NodeRpcRequest::LockHtlc {
+        escrow_id,
+        sender: snd,
+        sender_pubkey: snd_pk,
+        recipient: bob,
+        amount: xcr(2),
+        fee,
+        hashlock,
+        expiry_unix: SEAL_TIME + 3_600,
+        salt: [4u8; 16],
+        sig65: lock_sig,
+    };
+
+    let mut fees = 0i64;
+    let mut charges = Vec::new();
+    for (what, req, paid) in [
+        ("Safety Vault deposit", deposit, fee),
+        ("Safety Vault queued withdrawal", queue, fee),
+        ("inheritance plan", plan, fee),
+        ("handle registration", register, handle_fee),
+        ("HTLC lock", lock, fee),
+    ] {
+        let (held, burned) = (l.total_live_accounted_bits() + fees as u128, l.total_burned);
+        let fees_before = fees;
+        let (reply, mutated, _) = run_contract_request(
+            &chain,
+            &req,
+            &mut l,
+            &mut BTreeMap::new(),
+            None,
+            &mut fees,
+            &mut BTreeMap::new(),
+            EpochId(0),
+            rules,
+            NetworkProfile::LocalDevnet,
+            None,
+            SEAL_TIME,
+        )
+        .unwrap();
+        assert!(mutated, "{what}: {reply:?}");
+        let burned_now = l.total_burned.bits() - burned.bits();
+        let left_for_seal = (fees - fees_before) as u64;
+        assert_eq!(
+            l.total_live_accounted_bits() + fees as u128 + burned_now as u128,
+            held,
+            "{what}: money conserved"
+        );
+        charges.push(Charge {
+            what,
+            fee: paid.bits(),
+            burned_now,
+            left_for_seal,
+        });
+    }
+    let _ = fs::remove_dir_all(dir);
+    charges
+}
+
+/// Proves CLAIM-SAFE-16: under rules with a supply floor, no charge path burns when it charges:
+/// a Safety Vault deposit and queued withdrawal, an inheritance plan, a handle registration and
+/// an HTLC lock each leave their whole fee for the seal, which alone decides between the burn
+/// and the Endurance Pool. Under rules without a floor the same charges burn their `15%` at once.
+#[test]
+fn every_charge_path_leaves_its_whole_fee_for_the_seal_under_a_supply_floor() {
+    let schedule = floor_rules();
+    for c in charge_every_late_path("late_floor", schedule.rules_at(EpochId(0))) {
+        assert_eq!(c.burned_now, 0, "{} burned when charged", c.what);
+        assert_eq!(c.left_for_seal, c.fee, "{}", c.what);
+    }
+
+    let no_floor = crate::test_genesis_rules();
+    assert_eq!(no_floor.supply_floor_bps, 0);
+    for c in charge_every_late_path("late_no_floor", &no_floor) {
+        let split = FeeSplit::compute(Amount::from_bits(c.fee));
+        assert!(c.burned_now > 0, "{}", c.what);
+        assert_eq!(c.burned_now, split.burned.bits(), "{}", c.what);
+        assert_eq!(c.left_for_seal, split.unburned().bits(), "{}", c.what);
+    }
+}
+
+/// No handler splits a fee by hand: outside the one rule (`xcr_ops::charge_split`), nothing in
+/// the node or the sealed operations calls `FeeSplit::compute`, which would burn at once on a
+/// network with a supply floor.
+#[test]
+fn no_handler_splits_a_fee_outside_charge_split() {
+    fn scan(dir: &std::path::Path, found: &mut Vec<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let file = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                scan(&path, found);
+            } else if file.ends_with(".rs") && file != "tests.rs" && !file.ends_with("_tests.rs") {
+                let text = fs::read_to_string(&path).unwrap();
+                for (n, line) in text.lines().enumerate() {
+                    if line.contains("FeeSplit::compute(") && !line.trim_start().starts_with("//") {
+                        found.push(format!("{}:{}", path.display(), n + 1));
+                    }
+                }
+            }
+        }
+    }
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut found = Vec::new();
+    scan(&crates.join("xcr-node/src"), &mut found);
+    scan(&crates.join("xcr-ops/src"), &mut found);
+    let one_rule = crates.join("xcr-ops/src/lib.rs").display().to_string();
+    found.retain(|f| !f.starts_with(&one_rule));
+    assert!(
+        found.is_empty(),
+        "fees split outside charge_split: {found:?}"
+    );
+    assert!(
+        fs::read_to_string(crates.join("xcr-ops/src/lib.rs"))
+            .unwrap()
+            .contains("FeeSplit::compute(fee)"),
+        "the one rule is still in xcr-ops"
+    );
 }

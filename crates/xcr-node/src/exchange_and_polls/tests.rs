@@ -1073,7 +1073,7 @@ fn a_lane_advance_cancels_lower_payments_and_cannot_go_back_or_be_replayed() {
     );
     assert_eq!(
         fees - fees_before,
-        FeeSplit::compute(fee).unburned().bits() as i64
+        xcr_types::FeeSplit::compute(fee).unburned().bits() as i64
     );
 
     // The two payments below the new number can never be made, however late it is.

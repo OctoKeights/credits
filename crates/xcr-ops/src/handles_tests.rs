@@ -32,8 +32,9 @@
 //                            :::::::::::                                                         //
 // ============================================================================================== //
 
-//! Handles as pure functions: their fees still burn when charged whatever the supply floor, and
-//! release follows the rule table.
+//! Handles as pure functions: their fees are split by `charge_split` (burned when charged
+//! without a supply floor, left whole for the seal with one), and release follows the rule
+//! table.
 
 use xcr_consensus::{HandleExpiryRules, NetworkProfile, RuleSchedule};
 use xcr_contracts::keys::pocket_keypair;
@@ -90,10 +91,11 @@ fn register_request() -> NodeRpcRequest {
     }
 }
 
-/// A registration writes one record whose fee is split by [`FeeSplit::compute`] under every
-/// supply rule: handle fees still burn when charged.
+/// A registration writes one record whose fee is split by [`crate::charge_split`]: without a
+/// supply floor its burned share burns when charged; with one nothing burns and the whole fee
+/// waits for the seal.
 #[test]
-fn handle_fees_burn_when_charged_under_every_supply_rule() {
+fn handle_fees_follow_the_supply_rule_when_charged() {
     let chain = NetworkProfile::LocalDevnet.chain_domain();
     let req = register_request();
     let NodeRpcRequest::RegisterOrTransferHandle { fee, .. } = req else {
@@ -109,13 +111,19 @@ fn handle_fees_burn_when_charged_under_every_supply_rule() {
         ) else {
             panic!("a valid registration writes");
         };
-        let split = FeeSplit::compute(fee);
+        let split = crate::charge_split(floor, fee);
         assert_eq!(change.fees, vec![split]);
         let [WalRecord::UpsertHandle { fee_burned, .. }] = change.records.as_slice() else {
             panic!("one handle record");
         };
         assert_eq!(*fee_burned, split.burned);
-        assert!(!fee_burned.is_zero());
+        if floor == 0 {
+            assert_eq!(split, FeeSplit::compute(fee));
+            assert!(!fee_burned.is_zero());
+        } else {
+            assert!(fee_burned.is_zero());
+            assert_eq!(split.unburned(), fee);
+        }
     }
 }
 

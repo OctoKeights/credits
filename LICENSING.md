@@ -20,7 +20,7 @@ Everything in this repository is free and open-source software, licensed under t
 
 ## Third-party code
 
-This core repository builds with zero external Rust crates (`Cargo.lock` contains only the 19
+This core repository builds with zero external Rust crates (`Cargo.lock` contains only the 27
 workspace crates). Reference files and test vectors copied from other projects keep their own
 licences, as noted beside them (for example the
 [RPO reference files](crates/xcr-stark/tests/vectors/rpo/README.md)). The brand-asset renderer in `assets/brand/render` is a separate workspace that uses the

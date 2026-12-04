@@ -87,7 +87,7 @@ flowchart TD
 
 Credits is organised into seven repositories under [`github.com/xcr-org`](https://github.com/xcr-org) (see [Release and operations](RELEASE_AND_OPERATIONS.md) for the release order and update tiers):
 
-- **`xcr-core`** *(this repository)*: 20 Rust crates with **zero external dependencies**, protocol documentation, and node and CLI installers.
+- **`xcr-core`** *(this repository)*: 27 Rust crates with **zero external dependencies**, protocol documentation, and node and CLI installers.
 - **`xcr-gateway`**: Zero-dependency HTTP/JSON-RPC merchant POS, live browser wallet, explorer snapshotter, HTTP 402 / MCP agent payments, and `swaps/CreditAtomicSwap.sol`.
 - **`xcr-ui`**: Shared `#![forbid(unsafe_code)]` `egui` design system (`xcr-ui`) and platform-independent mobile wallet engine (`xcr-mobile`).
 - **`xcr-desktop`**: Credits Desktop for Windows and Linux; macOS coming soon (`wgpu` prover, embedded background node, Safety Vault, built-in exchange, and signed auto-updater).

@@ -91,8 +91,14 @@ fn the_workspace_has_no_third_party_crates_and_the_documents_count_it_right() {
             "docs/RELEASE_AND_OPERATIONS.md",
             format!("{n} crates, no external"),
         ),
+        ("docs/BLUEPRINT.md", format!("{n} Rust crates with")),
+        // A line break may fall inside the phrase.
+        ("LICENSING.md", format!("only the {n} workspace crates")),
     ] {
-        let text = fs::read_to_string(root().join(doc)).unwrap();
+        let text = fs::read_to_string(root().join(doc))
+            .unwrap()
+            .replace("\r\n", "\n")
+            .replace('\n', " ");
         assert!(text.contains(&phrase), "{doc} must say \"{phrase}\"");
     }
 }

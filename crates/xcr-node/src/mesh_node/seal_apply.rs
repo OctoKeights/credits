@@ -193,6 +193,20 @@ pub(crate) fn apply_verified_seal(
         verified,
         *endurance_pool,
     );
+    // The money rules (`docs/UPGRADES.md` §12): a settlement that would mint more than its
+    // epoch's emission, mint twice for one epoch or, on Mainnet, take supply above the
+    // schedule stops the node before anything is written.
+    xcr_kernel::money::check_settlement_mint(
+        rules.network(),
+        xcr_kernel::money::IssuedBefore {
+            issued_bits: ledger.circulating_supply.bits() as u128
+                + ledger.total_burned.bits() as u128,
+            latest_epoch: ledger.latest_epoch,
+        },
+        sealing_epoch,
+        settlement.minted_emission,
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
     *endurance_pool = endurance_after;
     let reward_pks = &verified.reward_pks;
     *unsettled_fee_bits = unsettled_fee_bits.saturating_sub(settled_fees.bits() as i64);

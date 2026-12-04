@@ -43,6 +43,7 @@
 #![forbid(unsafe_code)]
 
 pub mod epoch;
+pub mod money;
 pub mod seal;
 pub mod seal_chain;
 pub mod seal_shares;

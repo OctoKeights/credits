@@ -454,13 +454,15 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 - doc: docs/UPGRADES.md | "| Upgrades that can't touch the money (§12)" | "being built"
 - note: Sam's decision (4 December 2026), UPGRADES.md §12.
 
-## CLAIM-UPG-06: Issuance never exceeds the emission schedule: a ledger record that mints more, or mints twice for one epoch, stops the node
+## CLAIM-UPG-06: Issuance never exceeds the emission schedule: a seal that mints more than its epoch's emission, or mints for an epoch already settled, is refused, and a Mainnet ledger above the schedule does not start
 
-- status: planned
+- status: active
 - launch: required
 - proof: unit
-- doc: docs/UPGRADES.md | "| Upgrades that can't touch the money (§12)" | "being built"
-- note: Sam's decision (4 December 2026), UPGRADES.md §12.
+- doc: docs/UPGRADES.md | "**Every node guards the money while it runs.**"
+- test: crates/xcr-kernel/src/money.rs::a_settlement_never_mints_more_than_the_schedule_or_twice
+- test: crates/xcr-kernel/src/money.rs::a_restated_ledger_is_held_to_the_schedule
+- note: Sam's decision (4 December 2026), UPGRADES.md §12. Applied in `mesh_node/seal_apply.rs` before a seal's settlement and in `mesh_node/startup.rs` when the log opens.
 
 # Long-horizon safeguards
 

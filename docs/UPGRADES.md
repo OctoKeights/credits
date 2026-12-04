@@ -765,11 +765,14 @@ refuses the release, whoever signed it and however compute signalled, if:
 - a new fixed-epoch entry activates less than 1,440 epochs (one day) after the node first saw
   the release (item 5).
 
-Every node also guards the money while it runs: a ledger record that would mint more than the
-schedule allows, or mint twice for one epoch, stops the node with an error instead of being
-applied, the same way a record that would create money in the shielded pool already does. This
-check is in the rules layer (`xcr-state`), which every release carries, and item 1 makes sure no
-release drops it.
+**Every node guards the money while it runs.** A seal whose settlement would mint more than its
+epoch's emission, or mint for an epoch the ledger has already settled, is refused instead of
+applied, and on Mainnet a node whose ledger holds more than the schedule has issued up to its
+latest epoch will not start (a test network grants new accounts a little money outside seals,
+so there only the per-epoch rules apply). This works the same way as the turnstile that already
+refuses a record that would create money in the shielded pool. The check is in the sealed rules
+layer (`xcr_kernel::money`), which every release carries, and item 1 makes sure no release
+drops it.
 
 **Honest limits.** A node cannot prove what arbitrary code will do in the future. The check
 catches a release that changes the money rules in what it computes today, by mistake or on

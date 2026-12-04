@@ -263,25 +263,25 @@ fn every_fee_is_burned_once_and_the_rest_paid_out_by_the_seal_to_the_bit() {
     // what is held grows by exactly what it minted.
     let schedule = RuleSchedule::for_network(NetworkProfile::LocalDevnet);
     let seed = Hash32::from_bytes([0x7a; 32]);
-    let r0 = schedule.rules_at(EpochId(0));
+    let r1 = schedule.rules_at(EpochId(1));
     let miner = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x71; 32]);
     let share = ComputeShare::mine_cpu_share(
-        EpochId(0),
+        EpochId(1),
         &seed,
         miner.address(),
         None,
         vec![],
         0,
-        r0.min_cpu_zero_bits,
-        &r0.ponc_vm,
+        r1.min_cpu_zero_bits,
+        &r1.ponc_vm,
     );
     let sealed = [(share, miner.public_key(), miner.public_key())];
-    let (mut epoch, mut epoch_seed) = (EpochId(0), seed);
+    let (mut epoch, mut epoch_seed) = (EpochId(1), seed);
     let mut dag = new_share_dag(&schedule, epoch, epoch_seed);
     let settled = Amount::from_bits(fees as u64);
     apply_epoch_seal(
         &schedule,
-        EpochId(0),
+        EpochId(1),
         settled,
         SEAL_TIME,
         &sealed,

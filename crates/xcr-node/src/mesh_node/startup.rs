@@ -72,6 +72,19 @@ pub fn run_mesh_peer_with_reward_pubkey(
 
     let wal_path = cfg.data_dir.join("credit.wal");
     let ledger = PersistentLedger::open(&wal_path)?;
+    // The money rules (`docs/UPGRADES.md` §12): a ledger holding more than the emission
+    // schedule allows is never run on.
+    xcr_kernel::money::check_issued_within_schedule(
+        cfg.network,
+        u128::from(ledger.circulating_supply.bits()) + u128::from(ledger.total_burned.bits()),
+        ledger.latest_epoch,
+    )
+    .map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{}: {e}", wal_path.display()),
+        )
+    })?;
     let mut stealth_announcements = load_stealth_announcements(&cfg.data_dir);
     let mut stealth_memos = load_stealth_memos(&cfg.data_dir);
     prune_spent_stealth_entries(&ledger, &mut stealth_announcements, &mut stealth_memos);

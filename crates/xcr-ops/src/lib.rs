@@ -121,6 +121,9 @@ pub struct Ctx {
     /// The most an offline allowance may lock; zero turns offline allowances off
     /// ([`ProtocolRules::max_offline_allowance_bits`]).
     pub max_offline_allowance: Amount,
+    /// Shielded-pool deposits are accepted ([`ProtocolRules::shielded_pool_deposits`]). Carried
+    /// for the pool's deposit gate, whose place is [`pq_pool::transact`].
+    pub shielded_pool_deposits: bool,
 }
 
 impl Ctx {
@@ -139,6 +142,7 @@ impl Ctx {
             stateless_guardian_keys: rules.stateless_guardian_keys,
             pool_note_eras: rules.pool_note_eras,
             max_offline_allowance: Amount::from_bits(rules.max_offline_allowance_bits),
+            shielded_pool_deposits: rules.shielded_pool_deposits,
         }
     }
 }

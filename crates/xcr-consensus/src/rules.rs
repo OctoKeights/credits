@@ -51,6 +51,18 @@ use xcr_types::{BITS_PER_CREDIT, EpochId, MIN_BASE_FEE_BITS};
 
 use crate::{MAX_COMMITTEE_MEMBERS, NetworkProfile};
 
+/// Signal bits at or above this one are not deployment bits: the top byte of a share's
+/// `signal_bits` carries the highest protocol version its miner's release knows
+/// ([`RuleSchedule::share_signal_bits_at`]). Deployments use bits `0..24`.
+pub const SIGNAL_VERSION_SHIFT: u32 = 24;
+
+/// The protocol version a share's `signal_bits` say its miner runs: the top byte, `0` for a
+/// share from a release that does not say (`EdgeRelay` and proving work, and releases before
+/// stale-version weighting).
+pub const fn signalled_protocol_version(signal_bits: u32) -> u16 {
+    (signal_bits >> SIGNAL_VERSION_SHIFT) as u16
+}
+
 /// Upper bound for decoding committee and validator-bundle lists from peers and disk. Every
 /// rule table keeps `max_committee_members` at or below it ([`RuleSchedule::check`]), so raising
 /// the committee cap past this also means raising this bound in the same release.
@@ -353,7 +365,7 @@ impl RuleSchedule {
         Ok(self)
     }
 
-    /// Adds a signalled test deployment (`bit < 32`) on a local devnet or testnet. Refused on
+    /// Adds a signalled test deployment (`bit < 24`) on a local devnet or testnet. Refused on
     /// mainnet (real mainnet deployments live in `MAINNET_TABLE`).
     pub fn with_local_test_signalled_activation(
         mut self,
@@ -366,8 +378,8 @@ impl RuleSchedule {
         if self.network == NetworkProfile::Mainnet {
             return Err("test activations are refused on mainnet");
         }
-        if bit >= 32 || window_epochs == 0 {
-            return Err("signal bit must be 0..31 and window_epochs >= 1");
+        if u32::from(bit) >= SIGNAL_VERSION_SHIFT || window_epochs == 0 {
+            return Err("signal bit must be 0..23 and window_epochs >= 1");
         }
         let last = self.entries.last().expect("a schedule always has genesis");
         let mut rules = last.rules;
@@ -398,7 +410,7 @@ impl RuleSchedule {
                 window_epochs,
                 ..
             } = entry.activation
-                && bit < 32
+                && u32::from(bit) < SIGNAL_VERSION_SHIFT
                 && epoch >= start_epoch
                 && epoch.0 < start_epoch.0.saturating_add(window_epochs)
             {
@@ -408,8 +420,24 @@ impl RuleSchedule {
         mask
     }
 
+    /// The `signal_bits` this release puts on a share it mines in `epoch`: the deployment bits
+    /// of [`Self::active_signal_bits_at`], with the highest protocol version this release knows
+    /// ([`Self::max_known_version`], at most 255) in the top byte, so the tally can tell a miner
+    /// left on an old release (`docs/LONG_TERM_SUSTAINABILITY.md` #11).
+    pub fn share_signal_bits_at(&self, epoch: EpochId) -> u32 {
+        let version = u32::from(self.max_known_version().min(255));
+        self.active_signal_bits_at(epoch) | (version << SIGNAL_VERSION_SHIFT)
+    }
+
     /// Tallies verified Share-DAG `(weight, signal_bits)` pairs from sealed `epoch` (`Phase B` of
     /// `docs/UPGRADES.md` §3). Idempotent per monotonically advancing `epoch`.
+    ///
+    /// A share whose miner runs a release more than
+    /// [`DEFAULT_ZOMBIE_VERSION_LAG`](crate::governance::DEFAULT_ZOMBIE_VERSION_LAG) protocol
+    /// versions behind the version in force counts with its weight halved for each further
+    /// version ([`effective_governance_weight`](crate::governance::effective_governance_weight)),
+    /// so compute left unattended on an old release cannot veto an upgrade for ever. Its
+    /// rewards are untouched. A share that names no version counts in full.
     pub fn record_epoch_share_signals(
         &mut self,
         epoch: EpochId,
@@ -419,6 +447,22 @@ impl RuleSchedule {
             return;
         }
         self.last_tallied_epoch = Some(epoch);
+        let active_version = self.rules_at(epoch).version;
+        let share_weights_and_bits: Vec<(u64, u32)> = share_weights_and_bits
+            .iter()
+            .map(|&(weight, bits)| match signalled_protocol_version(bits) {
+                0 => (weight, bits),
+                version => (
+                    crate::governance::effective_governance_weight(
+                        weight,
+                        version,
+                        active_version,
+                        crate::governance::DEFAULT_ZOMBIE_VERSION_LAG,
+                    ),
+                    bits,
+                ),
+            })
+            .collect();
         let total_epoch_weight: u128 = share_weights_and_bits
             .iter()
             .map(|(w, _)| u128::from(*w))
@@ -434,7 +478,7 @@ impl RuleSchedule {
             else {
                 continue;
             };
-            if bit >= 32 {
+            if u32::from(bit) >= SIGNAL_VERSION_SHIFT {
                 continue;
             }
             let end_epoch = start_epoch.0.saturating_add(window_epochs);
@@ -623,8 +667,10 @@ impl RuleSchedule {
                 Activation::Signalled {
                     bit, window_epochs, ..
                 } => {
-                    if bit >= 32 {
-                        return Err("signal bit must be less than 32");
+                    if u32::from(bit) >= SIGNAL_VERSION_SHIFT {
+                        return Err(
+                            "signal bit must be less than 24 (the top byte is the version)",
+                        );
                     }
                     if window_epochs == 0 {
                         return Err("a signalling window must be at least one epoch");
@@ -830,6 +876,32 @@ mod tests {
         failed.record_epoch_share_signals(EpochId(2), &[(800, 1 << 2), (200, 0)]);
         assert!(failed.upcoming(EpochId(3)).is_empty());
         assert_eq!(failed.rules_at(EpochId(100)).version, 1);
+    }
+
+    #[test]
+    fn shares_carry_the_release_version_in_the_top_signal_byte() {
+        let s = RuleSchedule::for_network(NetworkProfile::LocalDevnet)
+            .with_local_test_signalled_activation(3, EpochId(5), 4, 3, |_| {})
+            .unwrap();
+        assert_eq!(
+            s.share_signal_bits_at(EpochId(4)),
+            2 << SIGNAL_VERSION_SHIFT
+        );
+        assert_eq!(
+            s.share_signal_bits_at(EpochId(5)),
+            (2 << SIGNAL_VERSION_SHIFT) | 1 << 3
+        );
+        assert_eq!(
+            signalled_protocol_version(s.share_signal_bits_at(EpochId(5))),
+            2
+        );
+        // The top byte is not a deployment bit.
+        let devnet = RuleSchedule::for_network(NetworkProfile::LocalDevnet);
+        assert!(
+            devnet
+                .with_local_test_signalled_activation(24, EpochId(5), 4, 3, |_| {})
+                .is_err()
+        );
     }
 
     #[test]

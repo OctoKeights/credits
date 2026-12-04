@@ -189,6 +189,23 @@ pub fn seal_outcome(
     }
 }
 
+/// Adds the upgrade signals of the shares a seal for `sealed_epoch` paid to the signalling tally
+/// (`docs/UPGRADES.md` §3), each share at its verified weight, discounted when its miner runs a
+/// release more than a few protocol versions old ([`RuleSchedule::record_epoch_share_signals`]).
+/// Every node calls it once a seal is applied, with the seal's own shares, so all of them count
+/// the same compute.
+pub fn record_seal_signals(
+    rules: &mut RuleSchedule,
+    sealed_epoch: EpochId,
+    sealed_shares: &[(ComputeShare, PublicKey, PublicKey)],
+) {
+    let signals: Vec<(u64, u32)> = sealed_shares
+        .iter()
+        .map(|(share, _, _)| (share.verified_weight, share.signal_bits))
+        .collect();
+    rules.record_epoch_share_signals(sealed_epoch, &signals);
+}
+
 /// The header of a seal for `epoch` with these contents and this outcome.
 #[allow(clippy::too_many_arguments)]
 pub fn seal_header(

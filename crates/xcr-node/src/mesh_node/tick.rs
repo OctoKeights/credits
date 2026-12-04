@@ -360,13 +360,11 @@ impl NodeState {
     }
 
     pub(super) fn on_post_epoch_sealed(&mut self, sealed_epoch: EpochId) {
-        let sig_pairs: Vec<(u64, u32)> = self
-            .last_seal_shares
-            .iter()
-            .map(|(s, _, _)| (s.verified_weight, s.signal_bits))
-            .collect();
-        self.rules
-            .record_epoch_share_signals(sealed_epoch, &sig_pairs);
+        xcr_kernel::seal::record_seal_signals(
+            &mut self.rules,
+            sealed_epoch,
+            &self.last_seal_shares,
+        );
         self.swarm_updater.on_epoch_sealed();
     }
 

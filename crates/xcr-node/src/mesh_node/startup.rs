@@ -215,7 +215,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
     // Bootstrap seed node (no `--seed` flags) mines its Genesis Epoch-0 PoNC share immediately:
     if !standby_locked && !awaiting_initial_sync && active_epoch == EpochId(0) {
         let r0 = rules.rules_at(EpochId(0));
-        let sig0 = rules.active_signal_bits_at(EpochId(0));
+        let sig0 = rules.share_signal_bits_at(EpochId(0));
         let own_share = ComputeShare::mine_cpu_share_with_signals(
             EpochId(0),
             &active_epoch_seed,
@@ -240,7 +240,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         active_epoch,
         active_epoch_seed,
         own_share_reward(rules.rules_at(active_epoch), &local_reward_pk),
-        rules.active_signal_bits_at(active_epoch),
+        rules.share_signal_bits_at(active_epoch),
         share_dag.min_difficulty_q8,
         rules.rules_at(active_epoch),
         !standby_locked && !awaiting_initial_sync,

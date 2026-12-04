@@ -88,7 +88,8 @@ The examples in this document count epochs from the genesis time
    it.
 2. **Signalling.** From the start epoch, miners running the release set the deployment's bit in
    their compute shares. The bit is bound into the share itself, so a peer relaying the share
-   can't add or remove it. Releases that don't know the deployment never set the bit, so **only
+   can't add or remove it. Deployments use bits 0 to 23; the top byte of the same field carries
+   the highest protocol version the miner's release knows. Releases that don't know the deployment never set the bit, so **only
    compute from upgraded nodes counts** towards the threshold. A miner who doesn't want the
    change doesn't signal for it.
 3. **Lock-in.** The signalling window is the 43,200 epochs (30 days) that begin at the start
@@ -96,6 +97,9 @@ The examples in this document count epochs from the genesis time
    all verified weight in the window. At **85% or more**, the deployment is *locked in*.
    Otherwise it has *failed*: it never takes effect, and trying again needs a new release with a
    new deployment and a new window.
+   A share from a release more than three protocol versions behind the version in force counts
+   at half its weight for each further version, so compute left unattended on an old release
+   cannot block an upgrade for ever. Its rewards are unchanged.
 4. **Grace.** A locked-in deployment waits another 43,200 epochs (30 days). No rule changes
    during this time. It exists so that every operator, wallet and exchange can upgrade, and so
    that users can read the change before it applies to them. Nodes that are behind warn during
@@ -407,7 +411,7 @@ This table is the authority on what works now.
 | Per-network rule schedule (`RuleSchedule`, `crates/xcr-consensus/src/rules.rs`) | **Built and enforced.** Every check reads the rules of the epoch it concerns. Each network's table holds one entry today, its genesis rules. |
 | Fixed-epoch activation (§4) | **Built and tested** with local test schedules. No release has used one. |
 | Signalled activation: 85% over 30 days, then 30 days of grace (§3) | **Built and tested; not ready for a real deployment.** Miners set `signal_bits` in their shares, and the node adds them up at every seal (`record_epoch_share_signals`), locks in at 8,500 basis points and activates after `grace_epochs`. The tally is kept in memory only: it is not written to disk and is not rebuilt from history, so a node that restarts or joins during a window holds an incomplete tally. This must be fixed before a release defines the first signalled deployment. No release defines one today. |
-| Stale-version weighting (`UpgradeGovernanceEngine`, `effective_governance_weight`, `crates/xcr-consensus/src/governance.rs`) | **Library code with tests.** The node does not use it. |
+| Stale-version weighting (`effective_governance_weight`, `crates/xcr-consensus/src/governance.rs`) | **Built and enforced.** Shares carry their release's highest known protocol version in the top byte of `signal_bits`; the tally counts a share more than three versions behind the version in force at half its weight for each further version (`record_seal_signals`). Shares that name no version (relay and proving work, and releases before this rule) count in full. `UpgradeGovernanceEngine` is library code the node does not use. |
 | Update status (`GetNodeUpdateStatus`, request tag 192; `NodeUpdateStatus`, reply tag 113) and peer version tracking in the `Hello` message | **Built.** |
 | Advisory polls (`poll-create`, `poll-delegate`, `poll-vote`, `poll-list`) | **Practice network and local devnet only.** Mainnet's rules (`polls_enabled: false`) refuse polls, votes, delegation and votes by restricted key, with a message pointing here. Results are never applied on any network. |
 | Check on poll parameters (`check_poll_parameter`) | **Built and enforced.** Refuses polls about changing emission, adding a premine, or adding freeze or clawback powers. |

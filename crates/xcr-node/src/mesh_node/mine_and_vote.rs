@@ -85,7 +85,7 @@ impl NodeState {
             self.active_epoch,
             self.active_epoch_seed,
             own_share_reward(active_rules, &self.local_reward_pk),
-            self.rules.active_signal_bits_at(self.active_epoch),
+            self.rules.share_signal_bits_at(self.active_epoch),
             active_min_q8,
             active_rules,
             mining_active,
@@ -107,7 +107,7 @@ impl NodeState {
                         self.active_epoch.0.wrapping_mul(131).wrapping_add(1);
                 }
                 let r = self.rules.rules_at(self.active_epoch);
-                let sig_bits = self.rules.active_signal_bits_at(self.active_epoch);
+                let sig_bits = self.rules.share_signal_bits_at(self.active_epoch);
                 let (maybe_own_share, next_nonce) = ComputeShare::try_mine_cpu_share_budget(
                     self.active_epoch,
                     &self.active_epoch_seed,

@@ -189,10 +189,11 @@ One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SU
 
 ## CLAIM-SAFE-11: Stale protocol versions are discounted in the upgrade-signalling denominator
 
-- status: planned
+- status: active
 - launch: required
 - proof: wiring
 - doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **11** | Governance |"
+- test: crates/xcr-kernel/tests/signal_tally.rs::stale_releases_are_discounted_in_the_signalling_tally_and_recent_ones_are_not
 
 ## CLAIM-SAFE-12: An epoch is sealed only by its committee's quorum, and absent members drop out at the next seal
 

@@ -171,6 +171,7 @@ impl CommitTracker {
                 &queued.tx,
                 queued.fee_worker,
                 queued.fee_burned,
+                queued.certificate.epoch,
                 day,
                 ledger,
                 locks,

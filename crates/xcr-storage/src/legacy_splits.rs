@@ -90,6 +90,32 @@ impl StoredLegacyState {
         current_epoch >= started.saturating_add(policy.grace_epochs)
     }
 
+    /// Records that the owner spent at `epoch` (a payment certified then, or an operation of a
+    /// seal of that epoch), advancing `last_active_epoch`. A claim in its grace window is
+    /// cancelled only if it could not have started had this spend been known: nodes apply a
+    /// payment at different moments, some before the seal that started the claim and some
+    /// after, and both must end the same. Returns `true` if mutated.
+    pub fn record_activity(&mut self, epoch: u64) -> bool {
+        if self.finalized_epoch.is_some() {
+            return false;
+        }
+        let mut changed = false;
+        if epoch > self.last_active_epoch {
+            self.last_active_epoch = epoch;
+            changed = true;
+        }
+        if let (Some(started), Some(policy)) = (self.claim_started_epoch, &self.policy)
+            && self
+                .last_active_epoch
+                .saturating_add(policy.inactivity_epochs)
+                > started
+        {
+            self.claim_started_epoch = None;
+            changed = true;
+        }
+        changed
+    }
+
     /// Records owner liveness at `epoch`, advancing `last_active_epoch` and cancelling any
     /// in-progress grace-window claim if not yet finalized. Returns `true` if mutated.
     pub fn record_heartbeat(&mut self, epoch: u64) -> bool {
@@ -227,10 +253,16 @@ impl PersistentLedger {
         }
     }
 
-    /// Automatically refreshes `owner`'s `last_active_epoch` (and cancels any pending grace-period
-    /// claim) when `owner` signs an active transaction in a newer epoch while unfinalized.
-    pub(crate) fn touch_legacy_activity_mem(&mut self, owner: &Address, update_tree: bool) {
-        let cur_epoch = self.latest_epoch.0;
+    /// Refreshes `owner`'s `last_active_epoch` when `owner` spends at `cur_epoch` (a payment's
+    /// certified epoch, or the epoch of the seal an operation ran in), and cancels a claim in
+    /// its grace window that this spend shows should not have started
+    /// ([`StoredLegacyState::record_activity`]).
+    pub(crate) fn touch_legacy_activity_mem(
+        &mut self,
+        owner: &Address,
+        cur_epoch: u64,
+        update_tree: bool,
+    ) {
         let Some(existing) = self.legacy_states.get_mut(owner) else {
             return;
         };
@@ -240,7 +272,7 @@ impl PersistentLedger {
             return;
         }
         let old_leaf = update_tree.then(|| legacy_leaf_hash(owner, existing));
-        if existing.record_heartbeat(cur_epoch) && update_tree {
+        if existing.record_activity(cur_epoch) && update_tree {
             let new_leaf = legacy_leaf_hash(owner, existing);
             self.state_tree.replace(old_leaf.as_ref(), Some(new_leaf));
         }
@@ -503,8 +535,8 @@ mod tests {
 
         assert_eq!(ledger.finalized_legacies(), vec![&finalized_state]);
 
-        // Advance epoch to 25 and execute a FastTransfer from `addr_living`:
-        // `last_active_epoch` automatically advances from 10 -> 25!
+        // A payment certified in epoch 25 from `addr_living`: `last_active_epoch` advances
+        // from 10 to 25, the payment's own epoch, whatever epoch the ledger has reached.
         ledger
             .append(WalRecord::RecordEpochSettlement {
                 epoch: EpochId(25),
@@ -527,6 +559,7 @@ mod tests {
                 fee_worker: Amount::ZERO,
                 fee_burned: Amount::ZERO,
                 nullifier: None,
+                epoch: EpochId(25),
             })
             .unwrap();
         assert_eq!(

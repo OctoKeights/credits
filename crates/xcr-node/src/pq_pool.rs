@@ -48,13 +48,13 @@ fn decode_frontier(ledger: &PersistentLedger) -> Option<NoteFrontier> {
     }
 }
 
-/// Handles the pool's RPCs at `now_unix`, for callers that keep no stealth announcements.
+/// Handles the pool's RPCs, for callers that keep no stealth announcements. A deposit is
+/// charged to its Pocket's daily limit by the ledger, on the day of the seal it runs in.
 pub fn execute_pq_pool_rpc(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
     min_fee_bits: u64,
-    now_unix: u64,
 ) -> io::Result<Option<(NodeRpcResponse, bool)>> {
     let mut dummy_anns = BTreeMap::new();
     Ok(execute_pq_pool_rpc_full(
@@ -64,18 +64,15 @@ pub fn execute_pq_pool_rpc(
         None,
         unsettled_fee_bits,
         min_fee_bits,
-        now_unix,
     )?
     .map(|(r, m, _)| (r, m)))
 }
 
-/// Full quantum-safe pool RPC handler supporting Branch-B `LegacyPoolSweep` stealth announcements
-/// and deterministic `now_unix` `PocketState::debit_contract` enforcement.
-#[allow(clippy::too_many_arguments)]
 /// Outcome of an RPC that may mutate ledger state and emit new stealth announcements.
 pub type PoolRpcOutcome = (NodeRpcResponse, bool, Vec<(Address, StealthAnnouncement)>);
 
-#[allow(clippy::too_many_arguments)]
+/// Full quantum-safe pool RPC handler, supporting Branch-B `LegacyPoolSweep` stealth
+/// announcements.
 pub fn execute_pq_pool_rpc_full(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
@@ -83,7 +80,6 @@ pub fn execute_pq_pool_rpc_full(
     data_dir: Option<&Path>,
     unsettled_fee_bits: &mut i64,
     min_fee_bits: u64,
-    now_unix: u64,
 ) -> io::Result<Option<PoolRpcOutcome>> {
     Ok(Some(match req {
         NodeRpcRequest::PqPoolTransact { tx_bytes } => apply_pool_tx(
@@ -93,7 +89,6 @@ pub fn execute_pq_pool_rpc_full(
             data_dir,
             unsettled_fee_bits,
             min_fee_bits,
-            now_unix,
         )?,
         NodeRpcRequest::GetPqPoolNotes { start_index } => {
             let start = (*start_index as usize).min(ledger.pq_pool_notes.len());
@@ -148,7 +143,6 @@ fn apply_pool_tx(
     data_dir: Option<&Path>,
     unsettled_fee_bits: &mut i64,
     min_fee_bits: u64,
-    now_unix: u64,
 ) -> io::Result<PoolRpcOutcome> {
     let Some(tx) = PoolTx::from_bytes(tx_bytes) else {
         return Ok((
@@ -215,7 +209,6 @@ fn apply_pool_tx(
         return no(ledger, "double spend: nullifier already used");
     }
     let mut pocket_updates = Vec::new();
-    let mut deposit_pocket_state = None;
     let deposit = tx.deposit.as_ref().map_or(0, |d| d.amount);
     if let Some(d) = &tx.deposit {
         if !verify_pocket_sig(&d.public_key, &d.from, &id, &d.signature) {
@@ -226,21 +219,17 @@ fn apply_pool_tx(
         if d.amount == 0 {
             return no(ledger, "a deposit must move an amount");
         }
-        let Some(sp) = ledger.pockets.get(&d.from) else {
+        if !ledger.pockets.contains_key(&d.from) {
             return no(ledger, "depositing Pocket not found");
-        };
-        let mut dry = sp.state.clone();
-        if dry
-            .debit_contract(Amount::from_bits(d.amount), now_unix / 86_400)
-            .is_err()
-        {
+        }
+        // The ledger charges the deposit to the Pocket's daily limit on the seal's day.
+        let Ok(dry) = ledger.contract_debit_preview(&d.from, Amount::from_bits(d.amount)) else {
             return no(
                 ledger,
                 "insufficient Pocket balance or exceeds daily spend limit for the deposit",
             );
-        }
+        };
         pocket_updates.push((d.from, dry.balance));
-        deposit_pocket_state = Some((d.from, d.public_key, dry));
     }
 
     let mut legacy_policy = None;
@@ -319,13 +308,6 @@ fn apply_pool_tx(
         pocket_updates,
         fee_burned: fs.burned,
     })?;
-    if let Some((address, public_key, state)) = deposit_pocket_state {
-        ledger.append_nosync(WalRecord::UpsertPocket {
-            address,
-            public_key,
-            state,
-        })?;
-    }
 
     let mut new_announcements = Vec::new();
     if let Some((deceased, sweep_bits, pol)) = legacy_policy

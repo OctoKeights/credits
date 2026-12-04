@@ -63,6 +63,8 @@ pub const TAG_UPSERT_VAULT_STATE: u8 = 46;
 pub(crate) const TAG_KEEP_STEALTH_REMAINDER: u8 = 48;
 /// WAL record tag for [`WalRecord::UpsertTradeKey`] (`trade_keys`).
 pub(crate) const TAG_UPSERT_TRADE_KEY: u8 = 49;
+/// WAL record tag for [`WalRecord::OpenSeal`].
+pub(crate) const TAG_OPEN_SEAL: u8 = 54;
 // A new tag goes after the last one; extend `is_known_wal_tag` to cover it.
 /// Most nullifiers in one `RecordSpentNullifiers` record (64 KiB).
 pub const MAX_NULLIFIERS_PER_RECORD: usize = 2_048;
@@ -98,7 +100,15 @@ pub enum WalRecord {
         fee_worker: Amount,
         fee_burned: Amount,
         nullifier: Option<Hash32>,
+        /// The epoch the payment was certified in. The payment shows its sender alive at
+        /// that epoch, whenever a node applies it.
+        epoch: EpochId,
     },
+    /// Starts applying a seal: the operations and payouts recorded after it, up to the next
+    /// one, run at this seal's epoch and time (`TAG_OPEN_SEAL = 54`). A Pocket an operation
+    /// spends from is charged against its daily limit on the seal's day, and shown alive at the
+    /// seal's epoch, whatever the node's own clock says (`docs/CONSENSUS_PONC.md` §4.2.4).
+    OpenSeal { epoch: EpochId, time_unix: u64 },
     RecordEpochSettlement {
         epoch: EpochId,
         minted_emission: Amount,

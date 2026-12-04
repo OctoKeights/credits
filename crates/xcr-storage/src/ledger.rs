@@ -140,6 +140,10 @@ pub struct PersistentLedger {
     pub(crate) pruned_at_unix: u64,
     /// Set while the Pockets that appended records spend from are watched or limited.
     pub(crate) spend_guard: Option<SpendGuard>,
+    /// The seal whose operations are being applied ([`WalRecord::OpenSeal`]): the day their
+    /// spends are charged to and the epoch they show their owners alive at
+    /// (`pocket_spending`). Not part of the state root: every seal sets it before it is used.
+    pub(crate) seal_clock: Option<crate::pocket_spending::SealClock>,
     pub(crate) state_tree: RadixMerkleSet,
     pub(crate) cached_state_root: OnceLock<(StateRootCacheKey, Hash32)>,
     pub(crate) pockets_total_bits: u128,
@@ -258,6 +262,7 @@ impl PersistentLedger {
             group: None,
             pruned_at_unix: 0,
             spend_guard: None,
+            seal_clock: None,
             state_tree: RadixMerkleSet::new(),
             cached_state_root: OnceLock::new(),
             pockets_total_bits: 0,
@@ -584,6 +589,7 @@ impl PersistentLedger {
     pub fn append(&mut self, record: WalRecord) -> io::Result<u64> {
         self.refuse_unknown_pockets(&record)?;
         self.guard_spending(&record)?;
+        self.refuse_over_daily_limit(&record)?;
         self.stop_if_check_only()?;
         let (seq, grouped) = self.stage_frame(&record)?;
         if !grouped {
@@ -601,6 +607,7 @@ impl PersistentLedger {
     pub fn append_nosync(&mut self, record: WalRecord) -> io::Result<u64> {
         self.refuse_unknown_pockets(&record)?;
         self.guard_spending(&record)?;
+        self.refuse_over_daily_limit(&record)?;
         self.stop_if_check_only()?;
         let (seq, grouped) = self.stage_frame(&record)?;
         if !grouped {
@@ -641,6 +648,7 @@ impl PersistentLedger {
             if let WalRecord::UpsertPocket { address, .. } = rec {
                 opened.insert(*address);
             }
+            self.refuse_over_daily_limit(rec)?;
         }
         self.stop_if_check_only()?;
         self.write_buf.clear();

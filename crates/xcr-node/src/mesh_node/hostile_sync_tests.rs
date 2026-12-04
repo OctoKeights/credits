@@ -25,6 +25,7 @@ fn samples() -> Vec<WalRecord> {
             fee_worker: Amount::from_bits(9),
             fee_burned: Amount::from_bits(10),
             nullifier: Some(Hash32::from_bytes([11; 32])),
+            epoch: xcr_types::EpochId(0),
         },
         WalRecord::RecordEpochSettlement {
             epoch: EpochId(4),

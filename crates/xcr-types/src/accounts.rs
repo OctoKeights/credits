@@ -156,7 +156,9 @@ impl PocketState {
 
     /// Executes a contract or shielded-pool debit from a `Pocket` without incrementing the
     /// fast-path sequence `nonce` (contracts carry their own signed domain IDs), while strictly
-    /// enforcing `daily_limit` and advancing `current_day`.
+    /// enforcing `daily_limit` and advancing `current_day`. The ledger applies this rule to every
+    /// contract record that lowers a Pocket's balance, on the day of the seal it runs in
+    /// (`xcr_storage::pocket_spending`).
     pub fn debit_contract(
         &mut self,
         total_debit: Amount,

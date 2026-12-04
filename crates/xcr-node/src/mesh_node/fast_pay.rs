@@ -100,10 +100,14 @@ pub(super) fn check_fast_transfer_signature(
     .map(|_| ())
 }
 
+/// Writes a certified payment to the log. `epoch` is the epoch it was certified in and `day`
+/// the day that epoch opened, so every node writes the same record whenever it applies it.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_finalized_tx_to_wal(
     tx: &Transaction,
     fee_worker: Amount,
     fee_burned: Amount,
+    epoch: EpochId,
     day: u64,
     ledger: &mut PersistentLedger,
     locks: &mut BTreeMap<(Address, u64), Hash32>,
@@ -153,6 +157,7 @@ pub(super) fn apply_finalized_tx_to_wal(
             fee_worker,
             fee_burned,
             nullifier: *innocence_nullifier,
+            epoch,
         })?;
         return Ok(true);
     }

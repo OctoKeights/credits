@@ -41,6 +41,7 @@ pub fn distribute_amount_to_legacy_allocations(
                 fee_worker: Amount::ZERO,
                 fee_burned: Amount::ZERO,
                 nullifier: None,
+                epoch: xcr_types::EpochId(0),
             })?;
             let ann = (
                 alloc.ephemeral_pub,
@@ -211,8 +212,11 @@ pub(super) fn handle_finalize_legacy_distribution(
     );
 
     // 1. Zero out deceased owner's Pocket and Safety Vault (including any queued withdrawals).
-    if ledger.vaults.contains_key(target_owner) {
-        let tl = ledger.vaults[target_owner].timelock_ms;
+    // Both are cleared in one vault record: clearing an owner's own Pocket together with its
+    // own vault is not a spend against the Pocket's daily limit (`xcr_storage::pocket_spending`),
+    // so an estate larger than one day's limit is still distributed whole.
+    if ledger.vaults.contains_key(target_owner) || !pocket_bal.is_zero() {
+        let tl = ledger.vaults.get(target_owner).map_or(0, |v| v.timelock_ms);
         let cleared_vault = VaultState::new(Amount::ZERO, tl, 0, Hash32::ZERO);
         let pocket_updates = if ledger.pockets.contains_key(target_owner) {
             vec![(*target_owner, Amount::ZERO)]
@@ -224,14 +228,6 @@ pub(super) fn handle_finalize_legacy_distribution(
             owner: *target_owner,
             vault: cleared_vault,
             pocket_updates,
-            fee_burned: Amount::ZERO,
-        })?;
-    } else if !pocket_bal.is_zero() {
-        ledger.append_nosync(WalRecord::UpsertPriceOrFreeTransfer {
-            tx_id: dist_tx_id,
-            oracle_report: None,
-            free_slot: None,
-            pocket_updates: vec![(*target_owner, Amount::ZERO)],
             fee_burned: Amount::ZERO,
         })?;
     }

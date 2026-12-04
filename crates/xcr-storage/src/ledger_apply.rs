@@ -145,7 +145,18 @@ impl PersistentLedger {
 
     pub(crate) fn apply_in_memory(&mut self, record: WalRecord, update_acc: bool) {
         self.mark_state_dirty();
+        let debits = crate::pocket_spending::contract_debits(&self.pockets, &record);
+        self.apply_record_in_memory(record, update_acc);
+        if !debits.is_empty() {
+            self.charge_contract_debits(debits, update_acc);
+        }
+    }
+
+    fn apply_record_in_memory(&mut self, record: WalRecord, update_acc: bool) {
         match record {
+            WalRecord::OpenSeal { epoch, time_unix } => {
+                self.seal_clock = Some(crate::pocket_spending::SealClock::at(epoch, time_unix));
+            }
             WalRecord::UpsertPocket {
                 address,
                 public_key,
@@ -170,6 +181,7 @@ impl PersistentLedger {
                 fee_worker: _,
                 fee_burned,
                 nullifier,
+                epoch,
             } => {
                 if let Some(sp) = self.pockets.get_mut(&sender) {
                     let old_bal = sp.state.balance;
@@ -200,7 +212,9 @@ impl PersistentLedger {
                     self.insert_nullifier_mem(n, update_acc);
                 }
                 if sender != Address::from_bytes([0u8; 32]) {
-                    self.touch_legacy_activity_mem(&sender, update_acc);
+                    // The epoch the payment was certified in, never the epoch this node has
+                    // reached: nodes apply a payment at different moments.
+                    self.touch_legacy_activity_mem(&sender, epoch.0, update_acc);
                 }
                 self.finalized_txs.insert(tx_id);
             }
@@ -285,7 +299,10 @@ impl PersistentLedger {
                     .unwrap_or(Amount::ZERO);
                 self.total_burned = self.total_burned.saturating_add(fee_burned);
                 self.insert_nullifier_mem(claim_nullifier, update_acc);
-                self.touch_legacy_activity_mem(&claimant_pocket, update_acc);
+                // A claim runs only at a seal, so it shows its claimant alive at the seal's epoch.
+                if let Some(clock) = self.seal_clock {
+                    self.touch_legacy_activity_mem(&claimant_pocket, clock.epoch.0, update_acc);
+                }
                 self.finalized_txs.insert(tx_id);
             }
             WalRecord::UpsertHtlc {

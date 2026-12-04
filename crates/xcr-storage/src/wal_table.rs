@@ -38,8 +38,9 @@ payload_table! {
     TAG_RECORD_FAST_FINALITY => RecordFastFinality {
         tx_id: Hash, sender: Addr, new_nonce: U64, new_balance: Amt, new_daily_spent: Amt,
         day_index: U64, recipient_stealth: Addr, stealth_amount: Amt, fee_worker: Amt,
-        fee_burned: Amt, nullifier: Opt(Hash),
+        fee_burned: Amt, nullifier: Opt(Hash), epoch: Epoch,
     },
+    TAG_OPEN_SEAL => OpenSeal { epoch: Epoch, time_unix: U64 },
     TAG_RECORD_EPOCH_SETTLEMENT => RecordEpochSettlement {
         epoch: Epoch, minted_emission: Amt, worker_fees: Amt, burned_fees: Amt,
         payouts: Counted32(ANY, (Addr, Amt)),

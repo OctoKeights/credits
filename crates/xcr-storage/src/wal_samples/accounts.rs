@@ -52,6 +52,14 @@ pub(super) fn fast_finality(m: &mut Maker) -> WalRecord {
         fee_worker: m.amt(),
         fee_burned: m.amt(),
         nullifier: m.opt(Maker::hash),
+        epoch: EpochId(m.u64()),
+    }
+}
+
+pub(super) fn open_seal(m: &mut Maker) -> WalRecord {
+    WalRecord::OpenSeal {
+        epoch: EpochId(m.u64()),
+        time_unix: m.u64(),
     }
 }
 

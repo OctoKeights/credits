@@ -213,28 +213,38 @@ impl NodeState {
         let mut swap_offers = self.swap_offers.clone();
         let mut announcements = BTreeMap::new();
         self.ledger.watch_spenders();
-        let (outcome, stopped) = self.ledger.check_only(|ledger| {
-            run_contract_request(
-                &self.chain,
-                req,
-                ledger,
-                &mut announcements,
-                None,
-                &mut fee_bits,
-                &mut swap_offers,
-                active_epoch,
-                &rules_now,
-                network,
-                None,
-                now_unix,
-            )
-        });
+        // As if the next seal were opened now: spends are charged to its day.
+        let (outcome, stopped) = self
+            .ledger
+            .with_seal_clock(active_epoch, now_unix, |ledger| {
+                ledger.check_only(|ledger| {
+                    run_contract_request(
+                        &self.chain,
+                        req,
+                        ledger,
+                        &mut announcements,
+                        None,
+                        &mut fee_bits,
+                        &mut swap_offers,
+                        active_epoch,
+                        &rules_now,
+                        network,
+                        None,
+                        now_unix,
+                    )
+                })
+            });
         let spenders = self.ledger.end_spend_guard();
         match outcome {
             // The handler stopped at the first thing it tried to write.
             Err(e) if stopped && xcr_storage::is_check_only_stop(&e) => {
                 Ok(OpCheck::WouldRun { spenders })
             }
+            // The ledger refused its first record: it would take more than a Pocket may
+            // still spend today.
+            Err(e) if xcr_storage::over_daily_limit(&e).is_some() => Ok(OpCheck::Answer(
+                NodeRpcResponse::Error(format!("this operation cannot run: {e}")),
+            )),
             Err(e) => Err(e),
             Ok((_, mutated, _)) if mutated || stopped => Ok(OpCheck::WouldRun { spenders }),
             Ok((resp, _, _)) => Ok(OpCheck::Answer(resp)),
@@ -499,6 +509,9 @@ impl NodeState {
         ops: &[Hash32],
         reserves: &xcr_net::SealReserves,
     ) -> io::Result<()> {
+        // Everything the seal does from here runs at its epoch and time (`pocket_spending`).
+        self.ledger
+            .append_nosync(WalRecord::OpenSeal { epoch, time_unix })?;
         self.ledger
             .allow_spenders(reserves.pockets.iter().map(|(pocket, _)| *pocket).collect());
         self.sealed_stealth = Some(reserves.stealth.iter().copied().collect());
@@ -566,11 +579,13 @@ impl NodeState {
                 ))
             }
             Err(e)
-                if xcr_storage::unknown_pocket(&e).is_some()
+                if (xcr_storage::unknown_pocket(&e).is_some()
+                    || xcr_storage::over_daily_limit(&e).is_some())
                     && self.ledger.record_count() == records_before =>
             {
                 // The ledger refused the operation's first record because it would pay an
-                // address that has no Pocket. Nothing was written, so the refusal is the
+                // address that has no Pocket, or take more from a Pocket than its daily limit
+                // still allows on the seal's day. Nothing was written, so the refusal is the
                 // operation's result on every node, and nothing is lost.
                 self.unsettled_fee_bits = fee_bits;
                 self.swap_offers = swap_offers;

@@ -98,7 +98,7 @@ fn quantum_safe_pool_state_survives_replay_and_compaction() {
             .append(WalRecord::UpsertPocket {
                 address: kp.address(),
                 public_key: kp.public_key(),
-                state: PocketState::new(Amount::from_credits(50).unwrap(), Amount::ZERO),
+                state: PocketState::new(Amount::from_credits(50).unwrap(), NO_LIMIT),
             })
             .unwrap();
         let root0 = ledger.state_merkle_root();
@@ -161,7 +161,7 @@ fn hybrid_key_bundles_persist_survive_compaction_and_reject_mismatches() {
     let pocket = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x63; 32]);
     let alice_bundle = alice.hybrid_key_bundle().unwrap().clone();
     let bob_bundle = bob.hybrid_key_bundle().unwrap().clone();
-    let state = PocketState::new(Amount::from_credits(5).unwrap(), Amount::ZERO);
+    let state = PocketState::new(Amount::from_credits(5).unwrap(), NO_LIMIT);
 
     let root_before;
     {
@@ -292,6 +292,7 @@ fn wal_persists_replays_and_recovers_from_torn_crash_write() {
                 fee_worker: Amount::from_bits(350),
                 fee_burned: Amount::from_bits(150),
                 nullifier: Some(Hash32::from_bytes([0x77; 32])),
+                epoch: xcr_types::EpochId(0),
             })
             .unwrap();
         expected_root = ledger.state_merkle_root();
@@ -689,6 +690,7 @@ fn wal_compact_checkpoint_preserves_exact_state_root_and_shrinks_file() {
                 fee_worker: Amount::from_bits(350),
                 fee_burned: Amount::from_bits(150),
                 nullifier,
+                epoch: xcr_types::EpochId(0),
             })
             .unwrap();
     }
@@ -1015,6 +1017,7 @@ fn incremental_o1_totals_and_cached_root_match_full_scans_across_mutations() {
                 fee_worker: Amount::from_bits(350),
                 fee_burned: Amount::from_bits(150),
                 nullifier: None,
+                epoch: xcr_types::EpochId(0),
             })
             .unwrap();
         assert_incremental_matches_full_scan(&ledger);
@@ -1331,6 +1334,7 @@ fn compact_checkpoint_preserves_exact_finalized_txs_with_3000_extra_nullifiers()
                 fee_worker: Amount::ZERO,
                 fee_burned: Amount::ZERO,
                 nullifier: Some(nf),
+                epoch: xcr_types::EpochId(0),
             })
             .unwrap();
     }
@@ -1402,7 +1406,7 @@ fn pocket_record(seed: u8, credits: u64) -> (Address, WalRecord) {
         WalRecord::UpsertPocket {
             address: kp.address(),
             public_key: kp.public_key(),
-            state: PocketState::new(Amount::from_credits(credits).unwrap(), Amount::ZERO),
+            state: PocketState::new(Amount::from_credits(credits).unwrap(), NO_LIMIT),
         },
     )
 }
@@ -1484,6 +1488,9 @@ fn checking_an_operation_changes_nothing_and_stops_it_at_its_first_write() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A daily limit no test here reaches: these tests are not about limits.
+const NO_LIMIT: Amount = Amount::from_bits(u64::MAX);
 
 fn set_balances(n: u8, updates: &[(Address, u64)]) -> WalRecord {
     WalRecord::UpsertPriceOrFreeTransfer {
@@ -1658,17 +1665,17 @@ fn ledger_state_merkle_root_is_order_independent_across_record_permutations() {
         WalRecord::UpsertPocket {
             address: kp1.address(),
             public_key: kp1.public_key(),
-            state: PocketState::new(Amount::from_credits(10).unwrap(), Amount::ZERO),
+            state: PocketState::new(Amount::from_credits(10).unwrap(), NO_LIMIT),
         },
         WalRecord::UpsertPocket {
             address: kp2.address(),
             public_key: kp2.public_key(),
-            state: PocketState::new(Amount::from_credits(20).unwrap(), Amount::ZERO),
+            state: PocketState::new(Amount::from_credits(20).unwrap(), NO_LIMIT),
         },
         WalRecord::UpsertPocket {
             address: kp3.address(),
             public_key: kp3.public_key(),
-            state: PocketState::new(Amount::from_credits(30).unwrap(), Amount::ZERO),
+            state: PocketState::new(Amount::from_credits(30).unwrap(), NO_LIMIT),
         },
         WalRecord::UpsertVault {
             owner: kp1.address(),

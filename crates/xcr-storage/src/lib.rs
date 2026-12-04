@@ -48,6 +48,7 @@ pub mod ledger_sync;
 pub mod legacy_splits;
 pub mod milestone_pledges;
 pub mod offline_allowances;
+pub mod pocket_spending;
 pub mod radix_merkle;
 pub mod records;
 pub mod state_leaves;
@@ -83,6 +84,7 @@ pub use milestone_pledges::{
 pub use offline_allowances::{
     StoredOfflineAllowance, StoredOfflineClaim, merge_partitioned_allowances,
 };
+pub use pocket_spending::{SealClock, over_daily_limit};
 pub use radix_merkle::{
     RadixInclusionProof, RadixMerkleSet, RadixProofStep, smt_branch_hash, smt_leaf_hash,
 };

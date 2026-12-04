@@ -392,6 +392,12 @@ pub(crate) fn pocket_leaf_hash(
     )
 }
 
+/// A Pocket's leaf, from its whole state.
+#[inline]
+pub(crate) fn pocket_state_leaf_hash(addr: &Address, state: &xcr_types::PocketState) -> Hash32 {
+    pocket_leaf_hash(addr, state.balance, state.nonce, &state.aux_commitment)
+}
+
 #[inline]
 pub(crate) fn utxo_leaf_hash(addr: &Address, amount: Amount) -> Hash32 {
     domain_hash(

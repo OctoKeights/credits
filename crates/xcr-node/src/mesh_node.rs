@@ -275,6 +275,8 @@ mod payment_rejection_tests;
 #[cfg(test)]
 mod reward_binding_tests;
 #[cfg(test)]
+mod seal_clock_tests;
+#[cfg(test)]
 mod share_work_tests;
 #[cfg(test)]
 mod stealth_page_tests;

@@ -173,7 +173,6 @@ pub fn execute_pools_and_onboarding_rpc_at(
             ledger,
             unsettled_fee_bits,
             rules.min_base_fee_bits,
-            now_unix,
         )?
         .unwrap_or((
             NodeRpcResponse::Error("unsupported contract RPC".to_owned()),

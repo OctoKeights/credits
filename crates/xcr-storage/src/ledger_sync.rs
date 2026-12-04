@@ -105,6 +105,7 @@ impl PersistentLedger {
                     fee_worker: Amount::ZERO,
                     fee_burned: Amount::ZERO,
                     nullifier: null_iter.next(),
+                    epoch: xcr_types::EpochId(0),
                 };
                 write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
@@ -122,6 +123,7 @@ impl PersistentLedger {
                     fee_worker: Amount::ZERO,
                     fee_burned: Amount::ZERO,
                     nullifier: null_iter.next(),
+                    epoch: xcr_types::EpochId(0),
                 };
                 write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
@@ -645,6 +647,7 @@ impl PersistentLedger {
                     fee_worker: Amount::ZERO,
                     fee_burned: Amount::ZERO,
                     nullifier: null_iter.next(),
+                    epoch: xcr_types::EpochId(0),
                 };
                 write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;

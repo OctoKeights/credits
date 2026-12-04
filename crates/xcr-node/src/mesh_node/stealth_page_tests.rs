@@ -27,6 +27,7 @@ fn stealth_pages_cover_every_unclaimed_output() {
                 fee_worker: Amount::ZERO,
                 fee_burned: Amount::ZERO,
                 nullifier: None,
+                epoch: xcr_types::EpochId(0),
             })
             .unwrap();
         announcements.insert(addr, ([1u8; 32], 7u8, vec![2u8; 4]));
@@ -73,6 +74,7 @@ fn start_up_drops_announcements_and_memos_of_claimed_stealth_outputs() {
                 fee_worker: Amount::ZERO,
                 fee_burned: Amount::ZERO,
                 nullifier: None,
+                epoch: xcr_types::EpochId(0),
             })
             .unwrap();
     }

@@ -1,8 +1,8 @@
 <p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
 
-# Credits (`XCR`) Privacy and Compliance Specification
+# Credits (`XCR`) privacy and compliance specification
 
-**Version:** 0.4 (November 2026) · **Crates:** `xcr-crypto`, `xcr-zk`, `xcr-stark`, `xcr-sdk`
+**Version:** 0.4 (December 2026) · **Crates:** `xcr-crypto`, `xcr-zk`, `xcr-stark`, `xcr-sdk`, `xcr-wallet`
 
 This specification describes how Credits keeps everyday payments private, and how users can still show a regulated merchant or institution what it needs to know without giving anyone standing access to their finances.
 
@@ -17,8 +17,8 @@ Cash has two qualities people value:
 
 Regulated merchants, employers and institutions, for their part, often need assurance that a payment isn't from stolen or sanctioned funds. Credits serves both:
 
-- **The base layer is private by default** and has no `freeze()` or `blacklist()` keys.
-- **Users prove what's needed, when it's needed.** A zero-knowledge Proof of Innocence shows that funds didn't come from flagged sources, without revealing balances, counterparties or identity. Viewing keys let a user show an auditor their history, by choice.
+- **The base layer offers private payments** (stealth addresses, section 2, and a shielded pool, section 3) and has no `freeze()` or `blacklist()` keys.
+- **Users prove what's needed, when it's needed.** A Proof of Innocence (section 4) shows that funds come from a published set of clean deposits, without revealing balances, counterparties or identity. Viewing keys let a user show an auditor their history, by choice.
 
 The regulatory side of this is covered in [FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md).
 
@@ -50,7 +50,7 @@ Here $H = 8 \cdot \text{HashToCurve}(\text{"XCR.PEDERSEN.H.V1"})$, which has no 
 
 $$\sum C_{\text{in}} - \sum C_{\text{out}} - \text{fee} \cdot B = r_{\text{excess}} \cdot H$$
 
-Ordinary fast-path payments also show their amount in clear. Hiding sender, recipient and amount together is what the shielded pool is for.
+An ordinary fast-path payment (`FastTransfer`) names its sender and shows its amount in clear; its stealth address hides the recipient. Hiding sender, recipient and amount together is what the shielded pool is for.
 
 ---
 
@@ -73,7 +73,7 @@ For users who want sender, recipient and amount all hidden, with protection that
 - **Scanning.** A wallet trial-decrypts each note with its incoming viewing key, on every core, so no node learns which notes are the wallet's. It keeps an encrypted cache of what it has scanned, so later scans fetch only new notes.
 - **Turnstile.** The pool's public balance limits every withdrawal, so even a forged proof couldn't take out more than went in.
 
-This pool has **not yet been externally audited**.
+The pool is live in the code and has no deposit cap. `xcr-stark` has **not yet been externally audited**.
 
 ---
 
@@ -82,10 +82,9 @@ This pool has **not yet been externally audited**.
 When paying a regulated merchant, payroll provider or institution:
 
 1. **Clean-deposit sets, published at the edge.** Compliance groups, security researchers or regional institutions publish Merkle roots $R_{\text{clean}}$ of deposits they consider clean, excluding known theft or ransomware proceeds. Validators stay neutral: only the receiving party checks the root.
-2. **The proof** (`ProofOfInnocence`).
-   - The sender's wallet proves, on the device, that its funds come from a commitment in $R_{\text{clean}}$. It also produces a domain-separated nullifier so the proof can't be reused.
-   - **Shared with the recipient:** the clean-set root, the nullifier, a tag binding the proof to the transaction, and the proof $\pi$.
-   - **Kept private:** which deposit in the set was used, the wallet's balances and its history.
+2. **The proof.** The code has two forms.
+   - **Membership proof** (`xcr_zk::ProofOfInnocence`), which the SDK attaches to a fast-path payment (`build_fast_payment`). The sender's wallet shows, on the device, that a blinded commitment is a leaf of $R_{\text{clean}}$, and produces a domain-separated nullifier and a tag binding the proof to the transaction, so the proof can't be reused. The recipient receives the clean-set root, the nullifier, the binding tag, the blinded commitment and its Merkle path. The path shows which leaf of the set was used; the commitment hides the amount, and the wallet's balances and history stay private.
+   - **Zero-knowledge proof** (`xcr_stark::CleanOriginProof`), for shielded-pool notes. A STARK shows that the prover holds a note whose commitment is in $R_{\text{clean}}$ and binds an exclusion nullifier to the transaction, without revealing the note, its position, its value or its owner. The recipient receives only the root, the exclusion nullifier and the binding tag. This proof is implemented and tested in `xcr-stark`; the wallet and CLI do not yet produce it.
 
 ---
 

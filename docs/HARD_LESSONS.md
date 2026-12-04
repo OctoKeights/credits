@@ -1,6 +1,6 @@
 <p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
 
-# Hard Lessons: Crypto's Hacks, Frauds and Failures, and the Laws They Produced
+# Hard lessons: crypto's hacks, frauds and failures, and the laws they produced
 
 **Covers:** 1983 to 30 November 2026 · **Status:** research notes, not legal or investment advice
 
@@ -427,15 +427,15 @@ Each pattern above, with the part of Credits that answers it, or the gap that re
 | Give victims time to react | The **24-hour Safety Vault** with `emergency_cancel`: a stolen key can't empty savings at once. Drift and Binance both had minutes to hours, with no way to stop the transfer | Built |
 | Never sign blind | **Review screens before every money action** show what will actually happen. Keep them on the device, not in a web page an attacker could change | Built |
 | Keys need real randomness | Every secret now comes from the operating system's random number generator ([QUANTUM_READINESS.md §3](QUANTUM_READINESS.md)). Seeds now carry a version mark, so the wallets spot ones made by earlier, guessable builds (even restored from words), block mainnet for them, and walk the user through moving to a new wallet: the Coldcard lesson exactly. The release key and the validators’ mainnet wallets were replaced on 30 November 2026 | Built |
-| Avoid bridges and lone verifiers | Atomic **swaps** instead of wrapped coins, so no pool of locked funds waits to be stolen ([CRYPTO_PROTOCOL_COMPARISON.md](CRYPTO_PROTOCOL_COMPARISON.md)) | Built in design |
+| Avoid bridges and lone verifiers | Atomic **swaps** instead of wrapped coins, so no pool of locked funds waits to be stolen ([CRYPTO_PROTOCOL_COMPARISON.md](CRYPTO_PROTOCOL_COMPARISON.md)) | Built (Bitcoin, Lightning and EVM swaps; the EVM contract is not yet audited) |
 | No pegs held up by belief | No algorithmic stablecoin. Phase 2 uses over-collateralised vaults that users open themselves | Built in design |
 | No insider supply | Fair launch: no premine, no venture allocation, no token sale. Every Credit is earned | Built |
 | Be ready for quantum computers before they arrive | Mainnet accepts only **hybrid Schnorr + ML-DSA-65** accounts from genesis, so Credits never has to choose between freezing old coins and letting them be stolen, as Bitcoin now does | Built |
-| Votes can be bought | No coin-weighted voting on mainnet. Rules change only through releases that 85% of compute signals for, then a 30-day grace period, and emission, the 0% premine and the absence of freeze or clawback can never change ([UPGRADES.md](UPGRADES.md)). Beanstalk is the warning | Policy; switching off coin voting on mainnet is being built, and signalling ships with the first upgrade |
+| Votes can be bought | No coin-weighted voting on mainnet. Rules change only through releases that 85% of compute signals for, then a 30-day grace period, and emission, the 0% premine and the absence of freeze or clawback can never change ([UPGRADES.md](UPGRADES.md)). Beanstalk is the warning | Built: mainnet's rules refuse polls (`polls_enabled: false`), and the 85% compute-signal tally is built and tested ([UPGRADES.md §9](UPGRADES.md)) |
 | Don't keep a freeze switch | No freeze, blacklist or seizure keys in the protocol. Cetus and BNB Chain show such a switch gets used, and once it exists, regulators can demand it | Built, Policy |
-| Protect the software supply chain | Signed updates today. **Gap:** release signing by a k-of-n multisig, reproducible builds and a public log of release hashes ([FINANCIAL_REGULATION.md §2.9](FINANCIAL_REGULATION.md)). Ledger 2023 and Safe{Wallet} 2025 are the warning | Planned |
+| Protect the software supply chain | Every desktop and node updater requires a classical signature and a hybrid Schnorr + ML-DSA-65 signature under one pinned key, which may be a k-of-n policy. **Gap:** that key is not yet pinned, and reproducible builds and a public log of release hashes are not built ([FINANCIAL_REGULATION.md §2.9](FINANCIAL_REGULATION.md)). Ledger 2023 and Safe{Wallet} 2025 are the warning | Built in part |
 | Operators are targets too | **Gap:** the project's validators, gateway and release machines are exactly what North Korea goes after. Before mainnet: hardware keys, separate signing machines, no single admin and no development tools on signing hosts, and a widened validator set | Policy, to do |
-| Physical coercion | Safety Vault delays and the option of a multisig vault limit what a coerced user can hand over at once. Never publish who holds large amounts | Built in part |
+| Physical coercion | Safety Vault delays and the option of a multisig account limit what a coerced user can hand over at once. A duress PIN opens a separate decoy wallet, and a silent SOS from that wallet lets guardians the owner chose cancel a queued vault withdrawal ([GETTING_STARTED.md](GETTING_STARTED.md)). Never publish who holds large amounts | Built in part |
 | Users need records | Encrypted on-device history and tax export ([FINANCIAL_REGULATION.md §2.7](FINANCIAL_REGULATION.md)) | Built |
 | Ownership proofs for exchanges | `xcrown1_` ownership proofs for the EU travel rule | Built |
 

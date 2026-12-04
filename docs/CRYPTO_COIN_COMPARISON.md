@@ -1,8 +1,8 @@
 <p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
 
-# Credits and the 50 Largest Cryptocurrencies
+# Credits and the 50 largest cryptocurrencies
 
-**Snapshot:** late November 2026 · **Status:** research notes, not investment advice
+**Snapshot:** late November 2026 (market data); Credits column checked against the code on 4 December 2026 · **Status:** research notes, not investment advice
 
 This document compares Credits (`XCR`) with the 50 largest cryptocurrencies by market capitalisation: what each one does well, where it falls short, and how big it is next to Credits. It is meant for planning and positioning, not for deciding what to buy. Prices move daily, so treat every number as a snapshot.
 
@@ -14,7 +14,7 @@ For protocols (DeFi, bridges, staking) see [CRYPTO_PROTOCOL_COMPARISON.md](CRYPT
 
 - **Sources.** Ranks 1–20 come from CoinMarketCap's historical snapshot for 20 November 2026, which includes circulating supply. Ranks 21–50 come from cv.cm's top-100 ranking for 29 November 2026, which gives price and market cap but no supply. For those rows, supply is **derived as market cap ÷ price** and marked `≈`. The two dates differ by nine days, so some ranks near the boundary may have swapped.
 - **Market share** is each coin's market cap as a share of the whole crypto market, about **$2.06 trillion** on 28 November 2026. Bitcoin's share was about 58.5–58.7%.
-- **"Size vs Credits."** Credits has no market cap: mainnet starts on **1 January 2027**, nothing has been issued, and XCR is not traded anywhere. So size is compared on **supply** instead. The table shows each coin's circulating supply as a multiple of Credits' **first-year issuance, 52.56 million XCR**. A figure below 1× means fewer coins than Credits will have after its first year.
+- **"Size vs Credits."** Credits has no market cap: Mainnet has not launched (the date will be set when the network is ready), nothing has been issued, and XCR is not traded anywhere. So size is compared on **supply** instead. The table shows each coin's circulating supply as a multiple of Credits' **first-year issuance, 52.56 million XCR**. A figure below 1× means fewer coins than Credits will have after its first year.
 - **Quantum status** refers to the signatures that protect ordinary accounts. See [QUANTUM_READINESS.md](QUANTUM_READINESS.md) for why that matters.
 
 ---
@@ -23,17 +23,17 @@ For protocols (DeFi, bridges, staking) see [CRYPTO_PROTOCOL_COMPARISON.md](CRYPT
 
 | Property | Credits (`XCR`) |
 | :--- | :--- |
-| **Launch** | Mainnet genesis 1 January 2027. Not yet trading, so no price or market cap. |
+| **Launch** | Pre-launch. The Mainnet launch date will be set when the network is ready (chain ID `xcr-mainnet-2027`). Not yet trading, so no price or market cap. |
 | **Initial allocation** | Zero. No premine, venture allocation or token sale. Every XCR is earned. |
 | **Issuance** | 100 XCR per 60-second epoch in year 1. The bonus above a 5 XCR tail halves each year. |
 | **Supply over time** | 52.56 M after year 1 · 80.15 M after year 2 · 109.9 M after year 5 · 126.1 M after year 10. Then a permanent tail of 2.628 M a year (about 2.1% in year 10, falling slowly), less the 15% of fees that are burned. |
 | **Consensus** | Proof of Network Compute (memory-hard CPU work, GPU proving and relaying) elects committees. Batched hybrid-signed BFT votes. |
-| **Finality** | About 150–250 ms for single-owner payments, about 450 ms for shared-state transitions. |
+| **Finality** | About 150–250 ms for single-owner payments. Contract operations, new accounts and stealth claims confirm at the next epoch seal, within a minute. |
 | **Fees** | Sub-tenth-cent target. 70% to workers, 15% to an endurance pool, 15% burned. Three free transfers a day per Pocket. |
-| **Privacy** | Public Pockets plus private stealth addresses by default. An optional quantum-safe shielded pool with viewing keys. |
+| **Privacy** | Public Pockets (`xcr1_`) and private stealth addresses (`xcrstealth2_`), which hide the recipient. An optional quantum-safe shielded pool with viewing keys, which hides sender, recipient and amount. |
 | **Quantum status** | Accounts, validator votes, multisig, transport and stealth addresses use hybrid classical + post-quantum cryptography (ML-DSA-65, ML-KEM-768). |
-| **Smart contracts** | A fixed set of built-in contract types (HTLCs, vaults, AMM, orderbook, escrows, native assets). There's no general-purpose virtual machine. |
-| **Maturity** | Pre-launch. The post-quantum cryptography and the STARK pool are written from scratch, checked against official test vectors, and **not yet externally audited**. |
+| **Smart contracts** | A fixed set of built-in contract types (HTLCs, payment channels, vaults, AMM, order book, escrows, metered cheques, milestone pledges, native assets). There's no general-purpose virtual machine. |
+| **Maturity** | Pre-launch. The post-quantum cryptography and the STARK pool are written from scratch, checked against official test vectors, and **not yet externally audited**. The shielded pool has no deposit cap. |
 
 **Where the comparison is honest about Credits.** Every coin below has something Credits doesn't: a live market, liquidity, exchange listings, years of adversarial testing, or an ecosystem of developers and applications. Credits' advantages are design advantages, and they won't count until the network is running, audited and used.
 
@@ -112,7 +112,7 @@ Each entry gives the main advantages, the main disadvantages, and how Credits co
 ### 1. Bitcoin (`BTC`)
 - **Advantages:** The most secure and most decentralised network, with 17 years of uptime. Fixed 21 M supply, the deepest liquidity, spot ETFs and institutional custody. The Lightning Network handles fast small payments.
 - **Disadvantages:** 10-minute blocks, and an hour for strong confirmation. Fees spike when it's busy. A fully public ledger. Limited scripting. Energy-intensive proof of work. ECDSA and Schnorr keys are vulnerable to quantum attack, and about 7 M BTC already have exposed public keys; BIP-360 is only a draft.
-- **vs Credits:** Credits settles in under a second, is private by default and has post-quantum accounts. Bitcoin has an unmatched security budget, track record and brand. See the [deep dive](BITCOIN_ETHEREUM_XRP.md).
+- **vs Credits:** Credits settles payments in under a second, offers private payments and has post-quantum accounts. Bitcoin has an unmatched security budget, track record and brand. See the [deep dive](BITCOIN_ETHEREUM_XRP.md).
 
 ### 2. Ethereum (`ETH`)
 - **Advantages:** The largest smart-contract platform, home to most DeFi, stablecoins and tokenisation. A large developer base and a rollup ecosystem. Proof of stake, and a fee burn.
@@ -137,7 +137,7 @@ Each entry gives the main advantages, the main disadvantages, and how Credits co
 ### 6. XRP (`XRP`)
 - **Advantages:** 3–5 second settlement, tiny fees, a built-in decentralised exchange, escrow and AMM. Legal clarity in the US after the SEC case ended in 2025, and spot ETFs since November 2025. Ripple now holds a national trust bank charter (October 2026).
 - **Disadvantages:** Ripple holds a large share of supply in escrow. Validators rely on recommended lists, which concentrates trust. The token's role in Ripple's bank and stablecoin products is unclear. ECDSA and Ed25519 keys are quantum-vulnerable.
-- **vs Credits:** XRP is the closest match in speed and payments focus. Credits is faster, private by default and quantum-resistant, and has no company holding supply. See the [deep dive](BITCOIN_ETHEREUM_XRP.md).
+- **vs Credits:** XRP is the closest match in speed and payments focus. Credits settles payments faster, offers private payments, is quantum-resistant, and has no company holding supply. See the [deep dive](BITCOIN_ETHEREUM_XRP.md).
 
 ### 7. Solana (`SOL`)
 - **Advantages:** High throughput, low fees, a fast consumer and trading ecosystem, and strong developer tooling.
@@ -212,7 +212,7 @@ Each entry gives the main advantages, the main disadvantages, and how Credits co
 ### 21. Litecoin (`LTC`)
 - **Advantages:** A long-running proof-of-work coin, with 2.5-minute blocks, optional privacy (MWEB) and wide exchange support.
 - **Disadvantages:** Little differentiation from Bitcoin. Privacy is opt-in and rarely used.
-- **vs Credits:** A useful precedent: Litecoin's optional privacy kept its listings, which supports Credits' "private by default, transparent public Pockets" approach.
+- **vs Credits:** A useful precedent: Litecoin's optional privacy kept its listings, which supports Credits' approach of private payments alongside transparent public Pockets.
 
 ### 22. Canton (`CC`)
 - **Advantages:** A privacy-preserving network for regulated institutions (built by Digital Asset), used for tokenised assets and settlement by large financial firms.
@@ -357,7 +357,7 @@ Each entry gives the main advantages, the main disadvantages, and how Credits co
 ### 50. Pieverse (`PIEVERSE`)
 - **Advantages:** Payments and "agentic neobank" infrastructure for AI agents; it raised $10 M in 2025.
 - **Disadvantages:** Very new, with limited independent information. We couldn't confirm details beyond press coverage.
-- **vs Credits:** Included by market cap. Machine-to-machine payments are a use case Credits' sub-second, low-fee transfers suit.
+- **vs Credits:** Included by market cap. Machine-to-machine payments are a use case Credits' sub-second, low-fee transfers suit; `xcr-gateway` has HTTP 402 payments for agents, including metered payments for streamed responses.
 
 ---
 
@@ -367,7 +367,7 @@ Each entry gives the main advantages, the main disadvantages, and how Credits co
 
 1. **Post-quantum accounts from day one.** None of the top 50 has this for ordinary accounts by default. Bitcoin and Ethereum need multi-year migrations, and coins with exposed public keys may never fully migrate.
 2. **Speed with participation open to laptops.** Solana, Sui, Avalanche and Hedera are as fast but need servers or permissioned nodes. Credits aims for sub-second finality with ordinary computers taking part.
-3. **Privacy that stays listable.** Monero and Zcash show the demand for privacy, and their delistings show the cost. Credits' private-by-default stealth addresses, plus transparent public Pockets for exchanges, are its answer. A lawyer has to confirm it works under AMLR (see [FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md)).
+3. **Privacy that stays listable.** Monero and Zcash show the demand for privacy, and their delistings show the cost. Credits' private stealth addresses and shielded pool, plus transparent public Pockets for exchanges, are its answer. A lawyer has to confirm it works under AMLR (see [FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md)).
 4. **A fair launch and no issuer.** Most of the top 50 have a company, foundation or insiders holding large supply.
 
 **Where Credits is behind, honestly:**
@@ -393,6 +393,6 @@ Each entry gives the main advantages, the main disadvantages, and how Credits co
 - FATF 2026 targeted update on stablecoins and illicit use: <https://www.fatf-gafi.org/en/publications/Fatfrecommendations/targeted-updated-virtualassets-vasps-2026.html>
 - Bitcoin BIP-360 status: <https://www.quanchain.ai/guides/bitcoin-bip-360-p2qrh-quantum-resistance>, <https://shattered.io/bitcoin-quantum-risk-bip-360-2026/>
 - Ethereum post-quantum roadmap: <https://pq.ethereum.org/>, <https://www.coindesk.com/tech/2026/03/25/ethereum-foundation-prepares-for-quantum-threat-with-new-cryptography-roadmap>
-- Credits' issuance: `crates/xcr-ponc/src/lib.rs` (`INITIAL_EPOCH_EMISSION_BITS`, `TAIL_EPOCH_EMISSION_BITS`, `phase1_epoch_emission`)
+- Credits' issuance: `crates/xcr-ponc/src/lib.rs` (`INITIAL_EPOCH_EMISSION_BITS`, `TAIL_EPOCH_EMISSION_BITS`) and `crates/xcr-ponc/src/epoch_dag.rs` (`phase1_epoch_emission`)
 
 Descriptions of individual coins draw on public project documentation and general knowledge as of 2026, checked against the sources above where they apply. Verify current details before relying on them.

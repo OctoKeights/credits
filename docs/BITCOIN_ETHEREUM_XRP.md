@@ -2,7 +2,7 @@
 
 # Bitcoin, Ethereum, XRP and Credits
 
-**Snapshot:** late November 2026 · **Status:** research and planning notes, not legal or investment advice
+**Snapshot:** late November 2026 (market and regulatory data); Credits column checked against the code on 4 December 2026 · **Status:** research and planning notes, not legal or investment advice
 
 This document looks closely at the three cryptocurrencies Credits is most often compared with: **Bitcoin** (the store of value), **Ethereum** (the programmable platform) and **XRP** (the payments network). For each it sets out the strengths and weaknesses, what Credits does better, and what Credits doesn't do as well. Section 5 then covers **how Credits can work with all three without becoming an exchange or a custodian**, and without falling foul of current or likely future rules.
 
@@ -14,16 +14,16 @@ It builds on [FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md) (the regulatory 
 
 | | Bitcoin (`BTC`) | Ethereum (`ETH`) | XRP (`XRP`) | Credits (`XCR`) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Price (late Nov 2026)** | about $59,000 | about $1,650 | about $0.94 | Not trading (genesis 1 Jan 2027) |
+| **Price (late Nov 2026)** | about $59,000 | about $1,650 | about $0.94 | Not trading (pre-launch; the launch date will be set when the network is ready) |
 | **Market cap** | about $1.18 T (57% of crypto) | about $198 B (10%) | about $58 B (3%) | None yet |
 | **Circulating supply** | 20.1 M | 122.2 M | 63.5 B | 0 today; 52.56 M after year 1 |
 | **Maximum supply** | 21 M, fixed | No cap (issuance offset by fee burn) | 100 B, all created at launch | No cap: 126 M after 10 years, then 2.628 M a year, less burns |
 | **Launch and distribution** | Mined from 2009, no premine | 2014 presale and foundation allocation | All 100 B created in 2012; most given to Ripple and its founders | No premine, no sale: every coin earned |
 | **Consensus** | Proof of work (SHA-256, specialised mining hardware) | Proof of stake (about 1 M validators, concentrated in large staking providers) | Federated consensus: validators trust recommended lists (UNLs) | Proof of Network Compute elects committees; batched hybrid-signed BFT votes |
-| **Time to finality** | About 60 min for 6 confirmations (probabilistic) | About 13 min (2 epochs) | 3–5 s | About 150–250 ms (single-owner), about 450 ms (shared state) |
+| **Time to finality** | About 60 min for 6 confirmations (probabilistic) | About 13 min (2 epochs) | 3–5 s | About 150–250 ms for payments; contract operations (swaps, escrows, orders, new accounts) confirm at the next epoch seal, within a minute |
 | **Typical fee** | Variable, from cents to several dollars | Base layer variable; layer 2s cost cents | 0.00001 XRP (burned) | Sub-tenth-cent target; 3 free transfers a day |
-| **Privacy** | Public ledger | Public ledger | Public ledger | Stealth addresses by default; optional quantum-safe shielded pool |
-| **Programmability** | Limited script | General-purpose virtual machine (EVM) | Built-in features (DEX, AMM, escrow, payment channels, tokens) plus an EVM sidechain | Built-in contract types (HTLCs, vaults, AMM, orderbook, escrows, native assets) |
+| **Privacy** | Public ledger | Public ledger | Public ledger | Public Pockets and private stealth addresses; optional quantum-safe shielded pool (not yet audited) |
+| **Programmability** | Limited script | General-purpose virtual machine (EVM) | Built-in features (DEX, AMM, escrow, payment channels, tokens) plus an EVM sidechain | Built-in contract types (HTLCs, payment channels, vaults, AMM, order book, escrows, metered cheques, milestone pledges, native assets) |
 | **Account signatures** | ECDSA and Schnorr (secp256k1) | ECDSA (secp256k1) | ECDSA or Ed25519 | Hybrid Schnorr + ML-DSA-65 |
 | **Quantum readiness** | BIP-360 draft, no activation date; about 7 M BTC have exposed public keys | Roadmap targets full post-quantum protection around 2029 | No published migration plan found | Post-quantum hybrid accounts, votes, transport and stealth addresses from genesis |
 | **US status** | Treated as a commodity; spot ETFs since 2024 | Commodity-like; spot ETFs since 2024 | SEC case ended 2025; spot ETFs since November 2025 | Fair launch; no sale. The SEC said in 2025 that protocol mining rewards aren't securities transactions |
@@ -52,8 +52,8 @@ Miners race to solve a SHA-256 puzzle about every 10 minutes. The winner adds a 
 - **The security budget.** As block rewards halve, security must come increasingly from fees, which have been low outside busy periods.
 
 ### What Credits does better (by design)
-- Settles in **under a second**, rather than in about an hour.
-- **Private by default**, with transparent public Pockets kept for exchanges.
+- Payments settle in **under a second**, rather than in about an hour.
+- **Private payments** through stealth addresses and a shielded pool, with transparent public Pockets kept for exchanges.
 - **Quantum-resistant accounts from day one**, so no migration and no stranded coins.
 - **Participation on ordinary computers** (memory-hard CPU work, proving, relaying) rather than specialised mining farms.
 - **Consumer safety built in:** a 24-hour Safety Vault with emergency cancel, k-of-n multisig, and daily Pocket limits.
@@ -88,9 +88,9 @@ Validators lock 32 ETH each to propose and attest to blocks every 12 seconds, an
 - **Quantum exposure until about 2029,** and longer for accounts that never migrate.
 
 ### What Credits does better (by design)
-- **Sub-second finality on one layer,** with no rollups or bridges to choose between.
-- **No public mempool on the fast path,** so no front-running of payments or swaps.
-- **Private by default.**
+- **Sub-second payment finality on one layer,** with no rollups or bridges to choose between. Contract operations confirm at the next epoch seal, within a minute.
+- **No public mempool on the payment fast path.** Contract operations such as pool swaps run in the one order the epoch's seal lists them, which its proposer takes from the order they arrived ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §4.2.1).
+- **Private payment options** built into the base layer.
 - **Post-quantum now,** not in 2029.
 - **No staking concentration.** Validators come from compute work, not locked coins.
 - **Fewer moving parts.** Built-in contract types are far smaller attack surfaces than arbitrary user code.
@@ -127,10 +127,10 @@ In the US, the SEC's case against Ripple ended in 2025, and spot XRP ETFs launch
 - **Issued tokens can be frozen and clawed back** by their issuers, which compliance requires but which differs from bearer money.
 
 ### What Credits does better (by design)
-- **Faster:** about 0.2 s against 3–5 s.
+- **Faster payments:** about 0.2 s against 3–5 s. (Credits' exchange and escrow operations confirm at the next epoch seal, within a minute, which is slower than XRPL.)
 - **Fair launch:** no company created or holds the supply.
 - **Open participation:** validators are elected from compute work, not trusted lists.
-- **Private by default.**
+- **Private payment options.**
 - **Post-quantum now.**
 
 ### What XRP does better
@@ -173,7 +173,7 @@ An atomic swap trades XCR for another coin using a **hash time-locked contract (
 | :--- | :--- | :--- |
 | **XCR ↔ BTC (on-chain)** | Credits HTLC plus a Bitcoin P2WSH HTLC script (`OP_SHA256`), built by `xcr_sdk::build_bitcoin_p2wsh_htlc` | **Built** |
 | **XCR ↔ BTC (Lightning)** | A Lightning BOLT-11 invoice whose payment hash is the Credits hashlock | **Built** |
-| **XCR ↔ ETH and ERC-20s (USDC, USDT, WBTC)** | `swaps/CreditAtomicSwap.sol` on any EVM chain, using the SHA-256 precompile so the same secret unlocks both sides | **Built**. Needs an independent audit before mainnet. |
+| **XCR ↔ ETH and ERC-20s (USDC, USDT, WBTC)** | `swaps/CreditAtomicSwap.sol` (in the `xcr-gateway` repository) on any EVM chain, using the SHA-256 precompile so the same secret unlocks both sides | **Built**. It has not had an independent audit. |
 | **XCR ↔ XRP and XRPL tokens (RLUSD)** | XRPL's native `EscrowCreate` with a `PREIMAGE-SHA-256` crypto-condition equal to the Credits hashlock, and `CancelAfter` set later than the Credits HTLC's expiry. The taker claims XCR with the secret; the maker finishes the XRPL escrow with the same secret. No XRPL changes are needed, since Credits hashlocks are already SHA-256 of a 32-byte secret. | **Proposed** |
 
 **Safety rules the software must enforce** (in both wallets): the party who generates the secret locks first, with the **longer** timeout. The other side locks with a shorter one. Neither side reveals the secret before the counterparty's lock is confirmed. Wallets warn when timeouts are too close together.
@@ -183,8 +183,8 @@ An atomic swap trades XCR for another coin using a **hash time-locked contract (
 #### 2. A self-custodial multi-chain wallet
 Let users hold **their own** BTC, ETH and XRP keys in Credits Desktop and Credits Mobile, derived from the same backup, never sent anywhere. Wallet software that never holds users' keys on a server is generally outside custody rules.
 
-- **Status:** **Built** in part. Credits Desktop has multi-currency and atomic-swap screens. A full non-custodial BTC, ETH and XRP wallet is **Proposed**.
-- **Care needed:** to show balances, the app talks to public BTC, ETH and XRP nodes. It should let users choose those nodes, and never route through a project server that could become a chokepoint.
+- **Status:** **Built**, opt-in and off by default. Credits Desktop and Credits Mobile have an "Other assets" wallet (the `xcr-multichain` crate in the `xcr-ui` repository) that derives keys for Bitcoin, Litecoin, Ethereum and its rollups (including USDC and USDT), Solana and the XRP Ledger from the wallet's own seed and signs on the device. Credits Desktop also has atomic-swap screens.
+- **Care needed:** to show balances, the app talks to public servers for each chain. Users can replace each one with their own node in Settings, and nothing routes through a project server.
 
 #### 3. Accepting other coins as a merchant
 `xcr-gateway`, run by the merchant, could show BTC, ETH or XRP invoices next to XCR ones, paid straight to the **merchant's own** wallets. The project converts nothing and holds nothing. **Status: Proposed.**
@@ -195,7 +195,7 @@ This is the most sensitive part. A swap needs someone on the other side, and an 
 - **Do:** let users publish **signed swap offers** peer to peer through the Credits network (the protocol's native assets and orderbook already work this way, with no operator). Let wallets import offers from links or QR codes. Show offers without ranking or recommending any.
 - **Don't:** run a matching engine, a featured-offers list, market making, or any service that takes a spread or fee.
 - Market makers who provide liquidity at scale may themselves need licences. That's **their** responsibility, and the software shouldn't steer users to any of them.
-- **Status:** **Built** for XCR-native assets (on-chain orderbook). **Proposed** for cross-chain offers.
+- **Status:** **Built** for XCR-native assets (on-chain order book) and for signed cross-chain offers that users pass to each other as text or QR codes (`xcroffer1_`, `xcr-contracts/src/htlc_offers.rs`). **Proposed** for publishing cross-chain offers through the network.
 
 #### 5. Stablecoins: swap, don't host
 Users will want dollars. Under the GENIUS Act a regulated issuer must be able to freeze tokens, and Credits deliberately can't. So the route is **atomic swaps with USDC, USDT or RLUSD on their own chains** (Ethereum and its rollups through `CreditAtomicSwap.sol`, XRPL through escrow; Tron's EVM-compatible machine should run the same contract but is untested), rather than issuing them on Credits.
@@ -204,7 +204,7 @@ Users will want dollars. Under the GENIUS Act a regulated issuer must be able to
 - A stablecoin issuer is free to issue on Credits as a native asset, but it would bear its own compliance obligations, and Credits' no-freeze base layer likely rules out regulated issuers.
 
 #### 6. Tax records for swaps
-In most countries a swap is a disposal for tax. The wallet's local tax export ([FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md), 2.7) should record both legs of each atomic swap, with the date and the amounts given and received, so users can work out gains. **Status: Proposed.**
+In most countries a swap is a disposal for tax. The wallet's local tax export ([FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md), 2.7) should record both legs of each atomic swap, with the date and the amounts given and received, so users can work out gains. **Status: Proposed** for the XCR export. The "Other assets" wallet has its own on-device tax export, which groups the legs of a swap.
 
 #### 7. Ownership proofs at exchanges
 When a user withdraws BTC, ETH or XRP from an exchange to their Credits wallet, the exchange may need to check that they own it (the EU travel rule, for transfers over €1,000). Credits already has `xcrown1_` proofs for XCR addresses. Each chain also has its own message-signing standard (BIP-322 for Bitcoin, EIP-191 for Ethereum, and XRPL's signing), which the wallet could use. **Status:** **Built** for XCR. **Proposed** for BTC, ETH and XRP.
@@ -258,6 +258,6 @@ These extend section 4 of [FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md):
 - FATF 2026 targeted update and DeFi report: <https://www.fatf-gafi.org/en/publications/Fatfrecommendations/targeted-updated-virtualassets-vasps-2026.html>, <https://www.fatf-gafi.org/en/publications/Virtualassets/targeted-report-decentralised-finance-2026.html>
 - EU AMLR and the MiCA review: <https://cryptoticker.io/en/privacy-coins-eu-amlr-delisting/>, <https://financialcrime.lu/2026/10/07/AMLA-AMLAs-Response-to-ECs-Targeted-Consultation-on-the-Review-of-MiCA/>, <https://www.lw.com/en/markets-in-crypto-assets-regulation-tracker>
 - UK regime: <https://www.mayerbrown.com/en/insights/publications/2026/11/uk-cryptoasset-regime-the-fca-authorisation-gateway-is-now-open>, <https://www.fca.org.uk/news/press-releases/fca-sets-landmark-crypto-rules-cement-uks-place-global-hub>
-- Credits' swap code: `crates/xcr-sdk/src/htlc_offers.rs` (SHA-256 hashlocks), `crates/xcr-sdk/src/bolt11_swap.rs`, `swaps/CreditAtomicSwap.sol`
+- Credits' swap code: `crates/xcr-contracts/src/htlc_offers.rs` (SHA-256 hashlocks, re-exported by `xcr-sdk`), `crates/xcr-sdk/src/bolt11_swap.rs`, and `swaps/CreditAtomicSwap.sol` in the `xcr-gateway` repository
 
 Several regulatory points rest on secondary reporting and were still moving at the time of writing. Check the primary texts and get legal advice before relying on any of them.

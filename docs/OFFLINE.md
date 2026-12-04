@@ -3,7 +3,7 @@
 # Paying without a connection
 
 **Status:** built and tested on a local network, not yet on the practice network or audited ·
-**Last updated:** 1 December 2026
+**Last updated:** 4 December 2026
 
 Two features for people with little or no internet:
 
@@ -13,8 +13,8 @@ Two features for people with little or no internet:
    to anyone who can reach the network: a nearby phone running Credits, or a Credits gateway
    reached by text message or any other store-and-forward channel.
 
-This page says exactly what each one guarantees, and what it doesn't. How to use them is in
-[Getting started](GETTING_STARTED.md#12-paying-without-a-connection).
+This page states what each feature guarantees and what it does not. For how to use them, see
+[Getting started, section 18](GETTING_STARTED.md#18-paying-without-a-connection).
 
 ---
 
@@ -36,14 +36,17 @@ This page says exactly what each one guarantees, and what it doesn't. How to use
    payment.
 4. **Settle (online).** The next time either phone is online, the payment is handed in. Anyone
    may hand it in; it can only ever pay the recipient it names. A recipient with no account yet
-   gets one.
+   gets one. Like every contract operation, the claim is paid when the epoch it was handed in
+   during is sealed: within a minute on the public networks
+   ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §4.2.1).
 5. **Leftover returns.** Seven days after the allowance's last day (the claim window), plus an
    hour, anyone may close it. Whatever wasn't paid out goes back to the owner. The payer's
    wallet does this by itself the next time it's online.
 
 ### What the receiver checks offline
 
-`xcr_sdk::offline_allowance::check_offline_payment`, with no network:
+`check_offline_payment` runs with no network. The rules live in
+`xcr_contracts::offline_allowance` and are re-exported as `xcr_sdk::offline_allowance`:
 
 | Check | What it rules out |
 | :--- | :--- |
@@ -75,8 +78,8 @@ The apps say both of these on the review screen, every time, before the receiver
 - **Each payment is paid at most once.** Handing the same payment in again changes nothing.
 - **Nobody can redirect a payment.** It pays only the recipient it names, whoever hands it in.
 - **Honest payments all settle, in any order.** A wallet that pays honestly gives every payment
-  its own counter and slice. Those never conflict, so each is paid in full as soon as it's
-  handed in, whatever order they arrive in at whichever node.
+  its own counter and slice. Those never conflict, so each is paid in full at the seal that
+  follows its hand-in, whatever order they arrive in at whichever node.
 - **Every receiver is paid in full as long as the payer signed no more than the allowance in
   total**, even if slices were reused by mistake (a phone restored from a backup, say).
 - **Nobody can take the allowance back while a receiver may still be on the way.** It stays
@@ -124,9 +127,9 @@ Claims are contract operations, so every node runs them in the one order the epo
 gives them ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §4.2.1). While the payer signs nothing
 twice, every payment is paid, whatever that order is. When the payer has signed two
 **conflicting** payments, the one the seal lists first is paid and the other is held, and
-every node agrees which is which. A claim handed in
-at the very end of the claim window has an hour to spread before anyone can close the
-allowance, so the close itself doesn't race.
+every node agrees which is which. A claim counts if the seal that lists it is dated inside the
+claim window, so the window ends at the same moment on every node. The allowance cannot close
+for another hour after that, so the close itself doesn't race.
 
 ### Several devices, one wallet
 
@@ -145,8 +148,8 @@ keeps reading until it has them all, in any order.
 
 ### Bluetooth and NFC
 
-Not in this release. The phone platform layer (`xcr-mobile-platform`) has the camera and the
-secure keystore, but no Bluetooth or NFC access yet. Adding them safely means new Android and
+Not in this release. The shared phone layer (`xcr-mobile`, in the `xcr-ui` repository) has the
+camera and the secure keystore, but no Bluetooth or NFC access yet. Adding them safely means new Android and
 iOS permission prompts, pairing that can't be spoofed by a nearby attacker, and testing on real
 devices; none of that is done. Nothing in the payment format depends on QR codes: the same
 `xcroffline1_…` text can later go over any link, and it is safe over an untrusted one, because
@@ -201,7 +204,7 @@ the signature covers everything.
 
 ## 3. The consensus change
 
-Added before genesis, and additive (`docs/UPGRADES.md` §8): new tags only, one new rule-table
+Added before genesis, and additive ([UPGRADES.md](UPGRADES.md) §8): new tags only, one new rule-table
 field, and no existing message, record or rule changes meaning. A node without it refuses the
 new messages as malformed.
 
@@ -227,12 +230,12 @@ payments need no consensus change: they are ordinary lane payments.
 
 ### Tests
 
-- `xcr-node`, `offline_allowance::tests`: honest payments settle in any order and two nodes
-  reach the same state root; replaying the log gives the same root; nobody can close early;
-  late payments are refused; **a double spend never pays out more than the allowance** (held,
-  then shared in proportion at close, nothing back to the cheat); a partial reuse is made whole
-  from what's left; bad opens and tampered payments are refused; gossip after the claim window
-  still converges.
+- `xcr-node`, `offline_allowance::tests`: honest payments settle in any order; replaying the
+  log gives the same state root; nobody can close early; late payments are refused; **a double
+  spend never pays out more than the allowance** (held, then shared in proportion at close,
+  nothing back to the cheat); a partial reuse is made whole from what's left; bad opens and
+  tampered payments are refused; a claim counts only if its seal is dated inside the claim
+  window.
 - `xcr-storage`: the record round-trips, and compaction and replay keep open allowances and
   the state root.
 - `xcr-cli/tests/offline_daemon.rs` (real daemon): payments made and accepted with no network
@@ -240,8 +243,8 @@ payments need no consensus change: they are ordinary lane payments.
   allowance is held and never paid twice; a payment against an allowance never set aside isn't
   paid; a payment signed offline is passed on by a nearby phone, a changed copy is refused, and
   a cancelled one can never settle.
-- `xcr-gateway/tests/relay_daemon.rs` (real daemon): a payment texted to a relay in 57 parts,
-  out of order, settles; a relay whose node is down queues it on disk and sends it later.
+- `crates/xcr-gateway/tests/relay_daemon.rs` in the `xcr-gateway` repository (real daemon): a
+  payment texted to a relay in SMS-sized parts, out of order, settles; a relay whose node is down queues it on disk and sends it later.
 - App tests: the receiver's review shows what can't be checked offline; a code that doesn't
   check out can't be passed on.
 
@@ -250,5 +253,4 @@ payments need no consensus change: they are ordinary lane payments.
 - Not run on the practice network, and not audited. The practice network's nodes must upgrade
   before wallets use it (they refuse the new tags until then).
 - Bluetooth and NFC (above).
-- Ordering contract operations through committee finality (the race in "Order of arrival").
-- No CLI commands; the apps and the shared `xcr_cli::offline` module are the interface.
+- No CLI commands; the apps and the shared `xcr_wallet::offline` module are the interface.

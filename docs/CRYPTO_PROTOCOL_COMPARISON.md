@@ -1,8 +1,8 @@
 <p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
 
-# Credits and the 50 Largest Crypto Protocols
+# Credits and the 50 largest crypto protocols
 
-**Snapshot:** 30 November 2026 (DefiLlama live data) · **Status:** research notes, not investment advice
+**Snapshot:** 30 November 2026 (DefiLlama live data); Credits column checked against the code on 4 December 2026 · **Status:** research notes, not investment advice
 
 This document compares Credits (`XCR`) with the 50 largest DeFi and infrastructure protocols by **total value locked (TVL)**: lending markets, liquid staking, bridges, exchanges and the rest. For each one it covers what it does, its advantages and disadvantages, how big it is, and whether Credits has an equivalent. The companion documents are [CRYPTO_COIN_COMPARISON.md](CRYPTO_COIN_COMPARISON.md) (the coins themselves) and [BITCOIN_ETHEREUM_XRP.md](BITCOIN_ETHEREUM_XRP.md).
 
@@ -12,7 +12,7 @@ This document compares Credits (`XCR`) with the 50 largest DeFi and infrastructu
 
 - **Source.** DefiLlama's protocol list (`api.llama.fi/protocols`), sorted by TVL, read on 30 November 2026. Centralised exchanges and whole chains are excluded. **Ranks 1–9 were read exactly from the data. Ranks 10–50 came from an automated summary of a very large file and weren't checked row by row**, so a few may be slightly out of order or off in value. DefiLlama's own site gives the current figures.
 - **Context.** DefiLlama put total DeFi TVL across all chains at about **$67.4 billion** on 28 November 2026 (Ethereum $36.2 B, Base $4.6 B, Solana $4.6 B). Protocol totals below can't simply be added to that: bridges, staking and restaking are counted differently, and some value is counted in more than one protocol.
-- **"Size vs Credits."** Credits has no TVL. Mainnet starts on 1 January 2027 and nothing is locked yet. The useful comparison is instead **whether Credits has the same function**: built in, planned, or deliberately not offered.
+- **"Size vs Credits."** Credits has no TVL. Mainnet has not launched (the date will be set when the network is ready), and nothing is locked yet. The useful comparison is instead **whether Credits has the same function**: built in, planned, or deliberately not offered.
 - **Credits' column** uses: **Built** (in the protocol today), **Design** (specified but not active), **Swap** (reachable by atomic swap, not hosted), **None** (no equivalent), **By design: no** (deliberately left out).
 
 ---
@@ -54,7 +54,7 @@ This document compares Credits (`XCR`) with the 50 largest DeFi and infrastructu
 | 31 | Babylon | Bitcoin restaking | Bitcoin | $1.52B | None |
 | 32 | Veda | Capital allocator | Many | $1.46B | None |
 | 33 | Sanctum Validator LSTs | Liquid staking | Solana | $1.28B | None: no staking |
-| 34 | Uniswap V3 | DEX | Ethereum, Base (+46) | $1.25B | **Built**: AMM + orderbook |
+| 34 | Uniswap V3 | DEX | Ethereum, Base (+46) | $1.25B | **Built**: AMM + order book |
 | 35 | PancakeSwap AMM | DEX | BNB Chain (+10) | $1.19B | **Built** |
 | 36 | Kamino Lend | Lending | Solana | $1.14B | None |
 | 37 | Portal (Wormhole) | Bridge | Many | $1.12B | By design: no. Swap instead |
@@ -111,7 +111,7 @@ This document compares Credits (`XCR`) with the 50 largest DeFi and infrastructu
 - **Disadvantages:** Bridges are the largest single source of crypto hacks. A custodial wrapper is exactly as trustworthy as its custodian, which can freeze or lose the reserves. Messaging bridges depend on the honesty of their verifiers. Operating a custodial bridge is a regulated custody and transfer business.
 - **WBTC (#5):** **Advantage:** the original and largest Bitcoin-on-Ethereum token. **Disadvantage:** custody changes since 2024 raised trust questions.
 - **Coinbase Bridge (#7):** **Advantage:** backed by a listed, regulated firm. **Disadvantage:** fully custodial.
-- **Credits.** **By design: no custodial bridges or wrapped tokens.** Running one would make the project a custodian. Credits instead offers **atomic swaps**: hash time-locked contracts (HTLCs) that trade XCR for BTC (on-chain or Lightning), ETH or ERC-20 tokens, and potentially XRP. The trade settles on both chains or on neither, and nobody holds anyone's coins in between. **Built:** Credits HTLCs, Bitcoin P2WSH HTLC scripts, Lightning BOLT-11 swaps and the `CreditAtomicSwap.sol` EVM contract. **Trade-off:** swaps need a counterparty willing to take the other side, and BTC can't sit on Credits to be used in contracts. See [BITCOIN_ETHEREUM_XRP.md](BITCOIN_ETHEREUM_XRP.md).
+- **Credits.** **By design: no custodial bridges or wrapped tokens.** Running one would make the project a custodian. Credits instead offers **atomic swaps**: hash time-locked contracts (HTLCs) that trade XCR for BTC (on-chain or Lightning), ETH or ERC-20 tokens, and potentially XRP. The trade settles on both chains or on neither, and nobody holds anyone's coins in between. **Built:** Credits HTLCs, Bitcoin P2WSH HTLC scripts, Lightning BOLT-11 swaps and the `CreditAtomicSwap.sol` EVM contract (in the `xcr-gateway` repository; not yet independently audited). **Trade-off:** swaps need a counterparty willing to take the other side, and BTC can't sit on Credits to be used in contracts. See [BITCOIN_ETHEREUM_XRP.md](BITCOIN_ETHEREUM_XRP.md).
 
 ### 3.4 Restaking
 **EigenCloud, Babylon**
@@ -137,7 +137,7 @@ This document compares Credits (`XCR`) with the 50 largest DeFi and infrastructu
 - **Disadvantages:** Liquidity providers lose money when prices move ("impermanent loss"). Front-running and sandwich attacks by bots. Regulatory pressure on the websites that front these protocols.
 - **Uniswap (#34 and #44):** **Advantage:** the dominant DEX by volume. **Disadvantage:** splitting liquidity across versions and chains.
 - **Curve (#42):** **Advantage:** best pricing for stablecoin swaps. **Disadvantage:** complex token incentives.
-- **Credits.** **Built.** Credits has a native constant-product AMM, an on-chain limit orderbook, a hybrid smart router across both, and trade-only market-making proxies, all in the base protocol with no separate token. Credits' single-owner fast path has no public mempool to front-run, which is a structural advantage over Ethereum DEXs. Credits has no Curve-style stable-swap curve yet. **Regulatory note:** MiCA's exemption for "fully decentralised" services and FATF's "control or sufficient influence" test mean the project must never run a matching service, take a cut of trades, or control listings (see [BITCOIN_ETHEREUM_XRP.md](BITCOIN_ETHEREUM_XRP.md), section 5).
+- **Credits.** **Built.** Credits has a native constant-product AMM (0.30% pool fee), an on-chain limit order book, a best-price swap that routes across both (`BestPriceSwap`), and trade-only restricted keys for market making, all in the base protocol with no separate token. Swaps and orders are contract operations: they confirm at the next epoch seal (within a minute), and every node runs them in the one order that seal lists, which its proposer takes from the order they arrived ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §4.2.1). Credits has no Curve-style stable-swap curve yet. **Regulatory note:** MiCA's exemption for "fully decentralised" services and FATF's "control or sufficient influence" test mean the project must never run a matching service, take a cut of trades, or control listings (see [BITCOIN_ETHEREUM_XRP.md](BITCOIN_ETHEREUM_XRP.md), section 5).
 
 ### 3.7 Risk curators, capital allocators and yield
 **Sentora, Steakhouse Financial, Gauntlet, Veda, Concrete, Grove, Spark Liquidity Layer, Spark Savings**
@@ -162,16 +162,17 @@ This document compares Credits (`XCR`) with the 50 largest DeFi and infrastructu
 
 **What Credits already has:**
 
-- A **native exchange** (AMM, orderbook and router) with no front-running mempool and no extra token.
+- A **native exchange** (AMM, order book and best-price swap) with no extra token.
 - **Atomic swaps** with Bitcoin, Lightning and EVM chains.
 - **Escrows** (`CredScript` 2-of-3, with arbiters the two traders choose).
-- **Native assets** with optional "Babel" fee payment in the asset.
+- **Native assets**, with the option to pay a transfer's fee in the asset (`sign_token_fee_transfer`).
+- **Payment instruments in the protocol and wallets:** payment channels, metered cheques, milestone crowdfunding pledges, PIN-protected cash links and group tabs.
 
 **Gaps worth considering (each needs the legal checks in section 5 of the deep dive):**
 
 - An **XRPL atomic swap**, using XRPL's native escrow with SHA-256 conditions, which matches Credits' hashlocks.
 - A **stable-swap curve** for native assets meant to trade at par.
-- **Swap discovery** that keeps the project out of the middle: offers published peer to peer, never matched or ranked by a project-run service.
+- **Swap discovery** that keeps the project out of the middle. Signed offers (`xcroffer1_`) already pass between users as text or QR codes; publishing them peer to peer through the network, never matched or ranked by a project-run service, is not built.
 
 ---
 
@@ -181,6 +182,6 @@ This document compares Credits (`XCR`) with the 50 largest DeFi and infrastructu
 - Chain TVL totals and lending rankings, late November 2026: <https://defillama.com/chains>, <https://defillama.com/protocols/lending>, <https://coinpaprika.com/education/top-defi-protocols>
 - FATF targeted report on decentralised finance, 2026: <https://www.fatf-gafi.org/en/publications/Virtualassets/targeted-report-decentralised-finance-2026.html>
 - AMLA response to the MiCA review, October 2026: <https://financialcrime.lu/2026/10/07/AMLA-AMLAs-Response-to-ECs-Targeted-Consultation-on-the-Review-of-MiCA/>
-- Credits' swap code: `crates/xcr-sdk/src/htlc_offers.rs`, `crates/xcr-sdk/src/bolt11_swap.rs`, `swaps/CreditAtomicSwap.sol`
+- Credits' swap code: `crates/xcr-contracts/src/htlc_offers.rs` (re-exported by `xcr-sdk`), `crates/xcr-sdk/src/bolt11_swap.rs`, and `swaps/CreditAtomicSwap.sol` in the `xcr-gateway` repository
 
 Protocol descriptions draw on public documentation and general knowledge as of 2026. Verify current details before relying on them.

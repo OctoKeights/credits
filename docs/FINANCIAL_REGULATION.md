@@ -1,8 +1,8 @@
 <p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
 
-# Credits (`XCR`) and Financial Regulation
+# Credits (`XCR`) and financial regulation
 
-**Version:** 0.2 (November 2026) · **Status:** working notes, not legal advice
+**Version:** 0.2 (November 2026; Credits status checked against the code on 4 December 2026) · **Status:** working notes, not legal advice
 
 This document looks at the financial rules a payment network like Credits is likely to meet, and at how to work with them without giving up what Credits is for: bearer ownership, everyday privacy, a fair launch, and no one who can freeze or take a user's money.
 
@@ -41,9 +41,9 @@ Each item lists the rule, why it matters to Credits, and the response. Status is
 ### 2.1 EU ban on "anonymity-enhancing" coins
 
 - **The rule.** The EU Anti-Money Laundering Regulation (AMLR) applies from **10 July 2027**. It bars regulated exchanges and custodians (crypto-asset service providers, CASPs) from handling anonymity-enhancing coins. Exchanges began delisting Monero and Zcash in Europe well before that date.
-- **Why it matters.** Mainnet starts on 1 January 2027, six months earlier. If Credits is classed as an anonymity-enhancing coin, EU users lose regulated ways to buy and sell it.
+- **Why it matters.** The Mainnet launch date will be set when the network is ready, and may fall before or after this rule applies. If Credits is classed as an anonymity-enhancing coin, EU users lose regulated ways to buy and sell it.
 - **Response.**
-  - Credits has **public pocket addresses** (`xcr1_…`) alongside private stealth addresses (`xcrstealth2_…`). Exchanges only ever need to deposit to, and withdraw from, public pockets. Ordinary users stay private by default. *(Built)*
+  - Credits has **public pocket addresses** (`xcr1_…`) alongside private stealth addresses (`xcrstealth2_…`). Exchanges only ever need to deposit to, and withdraw from, public pockets. Other users can keep paying to stealth addresses or through the shielded pool. *(Built)*
   - Publish an **exchange integration guide** that sets out a public-pockets-only deposit and withdrawal flow, the ownership proof (2.2) and the travel-rule data (2.2). *(Planned)*
   - Whether "privacy by default, transparent at regulated exchanges" is enough under AMLR was not settled in mid-2026. It depends on how the EU's new AML authority (AMLA) and national regulators read the rule. **This is the first question for a lawyer.**
 
@@ -77,7 +77,7 @@ Each item lists the rule, why it matters to Credits, and the response. Status is
 - **Why it matters.** Credits has no freeze keys, so the protocol cannot block an address, and it should not try.
 - **Response.**
   - **Optional screening at the edge.** Off-by-default screening in `xcr-gateway` against a list the merchant chooses. *(Planned)*
-  - **Proofs of Innocence.** A payer proves their funds did not come from flagged sources without revealing their history (the Privacy Pools approach, which launched on Ethereum in 2025). See [ZK_COMPLIANCE.md](ZK_COMPLIANCE.md). *(Built)*
+  - **Proofs of Innocence.** A payer proves their funds come from a published set of clean deposits without revealing their history (the Privacy Pools approach, which launched on Ethereum in 2025). The membership proof that the SDK attaches to a payment is built; the zero-knowledge STARK form for shielded-pool notes is implemented in `xcr-stark` but wallets do not produce it yet. See [ZK_COMPLIANCE.md](ZK_COMPLIANCE.md), section 4. *(Built in part)*
 
 ### 2.6 Phase 2 purchasing-power stability
 
@@ -97,13 +97,17 @@ Each item lists the rule, why it matters to Credits, and the response. Status is
 
 - **The rule.** The EU and UK GDPR, and similar laws elsewhere, give people a right to have personal data erased. Public blockchains cannot erase anything.
 - **Why it matters.** Credits is in good shape: stealth addresses break the link between payments and identity, and receipts stay off-chain and encrypted. The weak spot is **`@name.xcr` handles**, which can hold a real name permanently on-chain.
-- **Response.** Let handles expire or be released, and store only the name-to-address link with nothing else about the person. *(Planned)*
+- **Response.** Let handles expire or be released, and store only the name-to-address link with nothing else about the person. A handle record holds the name, its owner's address and key, a stealth address and the epoch it was registered. The five-year lease and renewal rules are written (`xcr-contracts/src/onchain_names.rs`, `StoredOnchainHandle::is_lease_expired`), but no node code applies them yet, so a handle does not expire today. *(Planned)*
 
 ### 2.9 Pressure through software updates
 
 - **The rule.** Few rules address this directly, but authorities anywhere can push a developer to ship a change.
 - **Why it matters.** If one key signs desktop and mobile releases, that key is the obvious place to apply pressure for a backdoor.
-- **Response.** Sign releases with the existing k-of-n hybrid multisig. Make builds reproducible, so anyone can check that a binary matches the source. Publish release hashes in a public, append-only log. This turns "trust the developer" into "check it yourself", which protects both users and developers. *(Planned)*
+- **Response.**
+  - Sign releases with a k-of-n hybrid multisig. Every desktop and node updater already refuses a release without a signature under one pinned quantum-safe key, and that key may be a `k`-of-`n` policy requiring up to six signatures (`xcr-release/src/release_authority.rs`, `xcr-cli release-policy`). The key is not yet pinned, and whether it will be a single signer or a policy is still to be decided. *(Built in code; pinning is an operator step, see [RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md))*
+  - Make builds reproducible, so anyone can check that a binary matches the source, and publish release hashes in a public, append-only log. *(Planned)*
+
+  Together these turn "trust the developer" into "check it yourself", which protects both users and developers.
 
 ---
 
@@ -138,7 +142,7 @@ Four more questions about cross-chain swaps with Bitcoin, Ethereum and XRP are i
 | 16 Jul 2026 | FATF's targeted update brings DeFi into scope where a person has "control or sufficient influence" |
 | 15 Sep 2026 | The US CLARITY Act fails a Senate procedural vote (49–50) |
 | 30 Sep 2026 – 28 Feb 2027 | The UK FCA's authorisation window for crypto firms |
-| **1 Jan 2027** | **Credits mainnet genesis** |
+| 1 Jan 2027 | Earliest moment Credits Mainnet can start (the genesis lock in the code). The launch date itself will be set when the network is ready |
 | 18 Jan 2027 | GENIUS Act standards apply to US payment stablecoin issuers |
 | 2027 | First CARF exchanges of 2026 data between tax authorities |
 | **10 Jul 2027** | **EU AMLR applies, including the ban on anonymity-enhancing coins** |

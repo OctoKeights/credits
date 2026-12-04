@@ -56,12 +56,14 @@ pub mod cancellable_sends;
 pub mod checks;
 pub mod deeds_and_endorsements;
 pub mod deposit_filter;
+pub mod free_transfers;
 pub mod group_pledges;
 pub mod guardian_and_family;
 pub mod handles;
 pub mod htlc;
 pub mod lanes_and_bundles;
 pub mod limited_keys;
+pub mod liquidity_pools;
 pub mod metered_checks;
 pub mod milestone_pledges;
 pub mod orders;
@@ -299,6 +301,12 @@ pub fn execute(
         | NodeRpcRequest::GetFamilyPocket { .. } => {
             guardian_and_family::execute(chain, req, state, ctx)
         }
+        NodeRpcRequest::FreeDailyTransfer { .. } => {
+            free_transfers::transfer(chain, req, state, ctx)
+        }
+        NodeRpcRequest::PoolLiquidity { .. } => {
+            liquidity_pools::pool_liquidity(chain, req, state, ctx)
+        }
         NodeRpcRequest::BurnWithReceipt { .. } => burns::burn_with_receipt(chain, req, state, ctx),
         NodeRpcRequest::RegisterCopilot { .. } => cancel_copilot::register(chain, req, state, ctx),
         NodeRpcRequest::CopilotCancelSend { .. } => cancel_copilot::cancel(chain, req, state, ctx),
@@ -401,6 +409,8 @@ mod checks_tests;
 #[cfg(test)]
 mod deeds_and_endorsements_tests;
 #[cfg(test)]
+mod free_transfers_tests;
+#[cfg(test)]
 mod group_pledges_tests;
 #[cfg(test)]
 mod guardian_and_family_tests;
@@ -412,6 +422,8 @@ mod htlc_tests;
 mod lanes_and_bundles_tests;
 #[cfg(test)]
 mod limited_keys_tests;
+#[cfg(test)]
+mod liquidity_pools_tests;
 #[cfg(test)]
 mod metered_checks_tests;
 #[cfg(test)]

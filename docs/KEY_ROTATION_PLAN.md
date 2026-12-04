@@ -94,10 +94,10 @@ No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the ex
 
 | File | Function | Helper or comparison |
 | :--- | :--- | :--- |
-| `liquidity_pools.rs` | `handle_pool_liquidity` | `verify_pool_sig` |
+| `xcr-ops/src/liquidity_pools.rs` | `liquidity_pools::pool_liquidity` | `verify_pool_sig` |
 | `best_price_swap.rs` | `handle_best_price_swap` | `verify_pool_sig` |
 | `prices.rs` | `handle_submit_price_report`, `handle_local_currency_payment` | `verify_price_sig` |
-| `free_transfers.rs` | `handle_free_transfer` | `verify_free_transfer_sig` |
+| `xcr-ops/src/free_transfers.rs` | `free_transfers::transfer` | `verify_free_transfer_sig` |
 | `held_payments.rs` | `handle_create_held_payment`, `handle_claim_or_reclaim_held_payment` | `verify_gift_or_burn_sig` |
 | `drops.rs` | `handle_create_drop` | `verify_gift_or_burn_sig` |
 | `drops.rs` | `handle_claim_or_reclaim_drop` | `actor_pubkey.to_address() != *actor` |

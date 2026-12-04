@@ -46,17 +46,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use xcr_types::ChainDomain;
 
 use xcr_consensus::ProtocolRules;
-use xcr_contracts::free_transfers::{
-    FREE_TRANSFER_MIN_BALANCE_BITS, FREE_TRANSFERS_PER_DAY, free_transfer_digest,
-    verify_free_transfer_sig,
-};
+use xcr_contracts::free_transfers::FREE_TRANSFER_MIN_BALANCE_BITS;
 use xcr_contracts::held_payments_and_drops::{
     drop_create_digest, drop_reclaim_digest, held_payment_claim_digest, held_payment_create_digest,
     verify_drop_claim, verify_gift_or_burn_sig,
 };
-use xcr_contracts::liquidity_pools::{
-    best_price_swap_digest, isqrt_u128, pool_liquidity_digest, pool_swap_out, verify_pool_sig,
-};
+use xcr_contracts::liquidity_pools::{best_price_swap_digest, pool_swap_out, verify_pool_sig};
 use xcr_contracts::order_book::LimitOrder;
 use xcr_contracts::price_feeds::{
     compute_trimmed_median_micros, fiat_cents_to_xcr, is_valid_feed_id, local_currency_pay_digest,
@@ -70,8 +65,7 @@ use xcr_contracts::restricted_keys::{
 use xcr_crypto::domain_hash;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_storage::{
-    PersistentLedger, StoredDrop, StoredHeldPayment, StoredLiquidityPool, StoredOrder,
-    StoredTradeKey, WalRecord,
+    PersistentLedger, StoredDrop, StoredHeldPayment, StoredOrder, StoredTradeKey, WalRecord,
 };
 #[cfg(test)]
 use xcr_types::MIN_BASE_FEE_BITS;
@@ -141,9 +135,11 @@ pub fn execute_pools_and_onboarding_rpc_at(
         // ====================================================================
         // 1. Liquidity pools (`x * y = k`) and best-price swaps
         // ====================================================================
-        req @ NodeRpcRequest::PoolLiquidity { .. } => {
-            handle_pool_liquidity(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
+        req @ NodeRpcRequest::PoolLiquidity { .. } => crate::contracts::write_outcome(
+            ledger,
+            unsettled_fee_bits,
+            xcr_ops::liquidity_pools::pool_liquidity(chain, req, ledger, &ops_ctx),
+        ),
 
         req @ NodeRpcRequest::BestPriceSwap { .. } => {
             handle_best_price_swap(chain, req, ledger, unsettled_fee_bits, &ctx)
@@ -167,9 +163,11 @@ pub fn execute_pools_and_onboarding_rpc_at(
         // ====================================================================
         // 3. Free daily transfers
         // ====================================================================
-        req @ NodeRpcRequest::FreeDailyTransfer { .. } => {
-            handle_free_transfer(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
+        req @ NodeRpcRequest::FreeDailyTransfer { .. } => crate::contracts::write_outcome(
+            ledger,
+            unsettled_fee_bits,
+            xcr_ops::free_transfers::transfer(chain, req, ledger, &ops_ctx),
+        ),
 
         // ====================================================================
         // 4. Held payments, drops and burn receipts
@@ -230,18 +228,14 @@ pub fn execute_pools_and_onboarding_rpc_at(
 
 mod best_price_swap;
 mod drops;
-mod free_transfers;
 mod held_payments;
-mod liquidity_pools;
 mod orderbook_quotes;
 mod prices;
 mod restricted_keys;
 
 use best_price_swap::*;
 use drops::*;
-use free_transfers::*;
 pub use held_payments::*;
-use liquidity_pools::*;
 use orderbook_quotes::*;
 use prices::*;
 use restricted_keys::*;

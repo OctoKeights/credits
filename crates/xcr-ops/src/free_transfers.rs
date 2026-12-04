@@ -32,19 +32,30 @@
 //                            :::::::::::                                                         //
 // ============================================================================================== //
 
-//! The free daily transfer.
+//! **Free daily transfers**: [`NodeRpcRequest::FreeDailyTransfer`] moves coins between
+//! Pockets with no fee, up to [`FREE_TRANSFERS_PER_DAY`] a day for each sender, taken in slot
+//! order, and never below the balance a Pocket must keep. The day it was signed for must be
+//! within one day of the seal's.
 
-use super::*;
-use xcr_types::ChainDomain;
+use xcr_contracts::free_transfers::{
+    FREE_TRANSFER_MIN_BALANCE_BITS, FREE_TRANSFERS_PER_DAY, free_transfer_digest,
+    verify_free_transfer_sig,
+};
+use xcr_state::{LedgerState, WalRecord};
+use xcr_types::{Amount, ChainDomain};
+use xcr_wire::rpc::NodeRpcRequest;
 
-pub(super) fn handle_free_transfer(
+use crate::{Change, Ctx, Outcome, reject, unchanged};
+
+/// Runs a [`NodeRpcRequest::FreeDailyTransfer`] at the seal's time.
+pub fn transfer(
     chain: &ChainDomain,
     req: &NodeRpcRequest,
-    ledger: &mut PersistentLedger,
-    _unsettled_fee_bits: &mut i64,
-    ctx: &HandlerCtx,
-) -> io::Result<(NodeRpcResponse, bool)> {
-    let HandlerCtx { now_unix, .. } = *ctx;
+    state: &LedgerState,
+    ctx: &Ctx,
+) -> Outcome {
+    let mut records: Vec<WalRecord> = Vec::new();
+    let now_unix = ctx.now_unix;
     let NodeRpcRequest::FreeDailyTransfer {
         tx_id,
         sender,
@@ -59,11 +70,8 @@ pub(super) fn handle_free_transfer(
         unreachable!("dispatched by request type")
     };
     {
-        if ledger.spent_nullifiers.contains(tx_id) {
-            return Ok((
-                already_ok(ledger, *tx_id, *amount, "free transfer settled"),
-                false,
-            ));
+        if state.spent_nullifiers.contains(tx_id) {
+            return unchanged(state, *tx_id, *amount, "free transfer settled");
         }
         let expected =
             free_transfer_digest(chain, sender, recipient, *utc_day, *slot_index, *amount);
@@ -72,87 +80,71 @@ pub(super) fn handle_free_transfer(
             || *slot_index >= FREE_TRANSFERS_PER_DAY
             || amount.is_zero()
         {
-            return Ok((
-                reject(ledger, *tx_id, "invalid FreeDailyTransfer signature"),
-                false,
-            ));
+            return reject(state, *tx_id, "invalid FreeDailyTransfer signature");
         }
         let cur_day = now_unix / 86_400;
         if utc_day.abs_diff(cur_day) > 1 {
-            return Ok((
-                reject(ledger, *tx_id, "utc_day outside active window"),
-                false,
-            ));
+            return reject(state, *tx_id, "utc_day outside active window");
         }
-        let used = ledger
+        let used = state
             .free_transfers_used_today
             .get(&(*sender, *utc_day))
             .copied()
             .unwrap_or(0);
         if *slot_index != used || used >= FREE_TRANSFERS_PER_DAY {
-            return Ok((
-                reject(
-                    ledger,
-                    *tx_id,
-                    "all 3 free transfers used today; pay the normal fee",
-                ),
-                false,
-            ));
+            return reject(
+                state,
+                *tx_id,
+                "all 3 free transfers used today; pay the normal fee",
+            );
         }
-        if let Err(reason) = ledger.check_deposit_filter_allowed(sender, recipient, *amount) {
-            return Ok((reject(ledger, *tx_id, reason), false));
+        if let Err(reason) = state.check_deposit_filter_allowed(sender, recipient, *amount) {
+            return reject(state, *tx_id, reason);
         }
-        let Some(s_cur) = ledger.pockets.get(sender).map(|p| p.state.balance) else {
-            return Ok((reject(ledger, *tx_id, "sender Pocket not found"), false));
+        let Some(s_cur) = state.pockets.get(sender).map(|p| p.state.balance) else {
+            return reject(state, *tx_id, "sender Pocket not found");
         };
         let Some(s_new) = s_cur.checked_sub(*amount) else {
-            return Ok((reject(ledger, *tx_id, "insufficient sender balance"), false));
+            return reject(state, *tx_id, "insufficient sender balance");
         };
         // The minimum is what the Pocket keeps, not what it had: a Pocket cannot spend its way
         // below it with fee-free transfers.
         if s_new.bits() < FREE_TRANSFER_MIN_BALANCE_BITS {
-            return Ok((
-                reject(
-                    ledger,
-                    *tx_id,
-                    "a free transfer must leave at least 1.000000 XCR in the Pocket; \
+            return reject(
+                state,
+                *tx_id,
+                "a free transfer must leave at least 1.000000 XCR in the Pocket; \
                      pay the normal fee to send more",
-                ),
-                false,
-            ));
+            );
         }
         let pocket_updates = if sender == recipient {
             vec![(*sender, s_cur)]
         } else {
-            let Some(r_cur) = ledger.pockets.get(recipient).map(|p| p.state.balance) else {
-                return Ok((reject(ledger, *tx_id, "recipient Pocket not found"), false));
+            let Some(r_cur) = state.pockets.get(recipient).map(|p| p.state.balance) else {
+                return reject(state, *tx_id, "recipient Pocket not found");
             };
             let Some(r_new) = r_cur.checked_add(*amount) else {
-                return Ok((reject(ledger, *tx_id, "recipient overflow"), false));
+                return reject(state, *tx_id, "recipient overflow");
             };
             vec![(*sender, s_new), (*recipient, r_new)]
         };
-        ledger.append_nosync(WalRecord::UpsertPriceOrFreeTransfer {
+        records.push(WalRecord::UpsertPriceOrFreeTransfer {
             tx_id: *tx_id,
             oracle_report: None,
             free_slot: Some((*sender, *utc_day, used + 1)),
             pocket_updates,
             fee_burned: Amount::ZERO,
-        })?;
-        ledger.flush_wal()?;
-        Ok((
-            NodeRpcResponse::ContractReceipt {
-                accepted: true,
-                contract_id: *tx_id,
-                amount: *amount,
-                new_state_root: ledger.state_merkle_root(),
-                message: format!(
-                    "settled {} with ∀ 0.000000 XCR fee (free transfer {}/{FREE_TRANSFERS_PER_DAY})",
-                    amount.format_symbolic(),
-                    used + 1
-                ),
-            },
-            true,
-        ))
+        });
+        Change::receipt(
+            records,
+            None,
+            *tx_id,
+            *amount,
+            format!(
+                "settled {} with ∀ 0.000000 XCR fee (free transfer {}/{FREE_TRANSFERS_PER_DAY})",
+                amount.format_symbolic(),
+                used + 1
+            ),
+        )
     }
 }

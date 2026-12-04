@@ -42,6 +42,7 @@ use xcr_wire::rpc::NodeRpcRequest;
 
 use crate::{Change, Ctx, Outcome, charge_split, reject, unchanged};
 
+/// Runs a [`NodeRpcRequest::BurnWithReceipt`] of coins, or of a token's units when `asset_id` is set.
 pub fn burn_with_receipt(
     chain: &ChainDomain,
     req: &NodeRpcRequest,

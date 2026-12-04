@@ -196,6 +196,9 @@ These are constitutional. Neither a signalled deployment nor an emergency fix ma
    traffic is set, including its self-adjusting target, floor and ceiling and the rule that it
    never exceeds one half ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §2.3). The formula is not
    active yet; when the release that activates it ships, it joins this list permanently.
+5. **The handover of releases to the network, once active.** The rule that retires the release
+   keys when Phase 2 starts and from then on accepts only releases backed by 85% of compute, and
+   the fact that the keys can never return (§11).
 
 **How this is enforced, honestly.** No protocol can stop people from running different software.
 What this section means is: no Credits release will ever define a deployment that changes these
@@ -441,3 +444,53 @@ Every byte that nodes exchange or store is written as one table line per message
 4. **Bugs that split consensus or create coins (§4, fixed epoch).** Gate the smallest rule repair at an epoch *N* in `RuleSchedule`, set `required_by_epoch = N` in the `XCR_NODE_RELEASE_V1` and `XCR_UPDATE_V1` manifests, and withhold the details of the exploit until after epoch *N*. All upgraded nodes switch at epoch *N*.
 
 [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md) covers the long-horizon risks, including miners that never upgrade and releases after the founding signers are gone.
+
+---
+
+## 11. Who can publish releases: from keyholders to the network
+
+**Status:** specified, being built. Today every updater accepts only releases signed under the
+pinned release authority (§7), and nothing retires it. This section is the agreed design for
+how that authority passes to the network. It is not active yet.
+
+The network itself does not depend on a release key: payments, mining, seals and rewards keep
+working without one. The key decides only which new versions nodes and apps install by
+themselves. Over the life of the network that decision moves from a small group of people to
+the network as a whole, in step with the economic phases in
+[WHITEPAPER.md](WHITEPAPER.md) §5.3.
+
+### Phase 1: a group of keyholders
+
+1. The release authority is a `k`-of-`n` policy (`xcr-cli release-policy`), not a single key:
+   for example 3 of 5 signers, held by different people on separate offline machines in
+   different places. A release installs only with `k` valid hybrid signatures.
+2. Each founding signer's key is also split into Shamir shares held by people they trust, so a
+   signer's place can be taken over if they die or become unable to act, without anyone holding
+   the key whole in the meantime.
+3. If a signer is lost or a key is suspected stolen, the remaining signers publish a signed
+   replacement policy. No single person or machine can publish an update or block one.
+
+### Phase 2: the network decides
+
+4. **When it starts.** Automatically, at the same objective thresholds that start the economic
+   Phase 2: at least 10,000 independent compute nodes across 500 autonomous systems, and 43,200
+   epochs of deep liquidity. Nobody switches it on by hand.
+5. **What changes.** The release keys retire. From then on a node or app installs a new release
+   only when 85% or more of the network's verified compute has signalled for that exact release,
+   identified by the hash of its reproducible build, through the signalling of §3.
+6. **Safeguards.** A release must be reproducible from its published source, so anyone can
+   check that the binary matches the code. After it reaches 85%, nodes wait a grace period
+   before installing it, so operators and users can inspect it first. Operators can still turn
+   automatic installation off and install by hand.
+7. **One way only.** The handover cannot be reversed. If the network later shrinks below the
+   thresholds, the keys do not come back: releases still need 85% of compute.
+
+The handover rule, its thresholds and its one-way nature are permanent rules (§5) once the
+release that activates them ships.
+
+### Why two phases are enough
+
+A third phase would add rules without solving a new problem. Before launch, the practice
+network already acts as the trial stage. After Phase 2 the network governs both its rules (§3)
+and its software (above) by compute, which is the end state. Later changes to specific
+parameters go through signalled upgrades, not new phases.

@@ -139,6 +139,7 @@ Every fee is divided by `FeeSplit` and `SecurityEndurancePool`:
   - **When it starts:** once the network passes objective thresholds of at least 10,000 independent compute nodes, 500 autonomous systems and 43,200 epochs of deep liquidity.
   - **What it adds:** `EpochLifecycleEngine` enables over-collateralised `ReserveVault`s, minted at no less than 200% collateral and liquidated at 150%. These rules are implemented and tested in `xcr-consensus`; the node does not enable them today.
   - **How it's steered:** an integer `PidRateController` tracks a trimmed-median price index of nine pillars.
+  - **Software releases:** at the same thresholds the release keyholders retire, and new releases install only when 85% of the network's compute signals for them ([UPGRADES.md](UPGRADES.md) §11; specified, not yet active).
 
 | Pillar | Weight | Scope |
 | :--- | :---: | :--- |

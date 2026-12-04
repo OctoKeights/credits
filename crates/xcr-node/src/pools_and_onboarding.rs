@@ -47,10 +47,6 @@ use xcr_types::ChainDomain;
 
 use xcr_consensus::ProtocolRules;
 use xcr_contracts::free_transfers::FREE_TRANSFER_MIN_BALANCE_BITS;
-use xcr_contracts::held_payments_and_drops::{
-    drop_create_digest, drop_reclaim_digest, held_payment_claim_digest, held_payment_create_digest,
-    verify_drop_claim, verify_gift_or_burn_sig,
-};
 use xcr_contracts::liquidity_pools::{best_price_swap_digest, pool_swap_out, verify_pool_sig};
 use xcr_contracts::order_book::LimitOrder;
 use xcr_contracts::price_feeds::{
@@ -62,14 +58,11 @@ use xcr_contracts::restricted_keys::{
     check_trade_key_order_with_caps, restricted_key_bind_digest, restricted_key_use_digest,
     verify_restricted_key_sig, verify_trade_key_bind,
 };
-use xcr_crypto::domain_hash;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
-use xcr_storage::{
-    PersistentLedger, StoredDrop, StoredHeldPayment, StoredOrder, StoredTradeKey, WalRecord,
-};
+use xcr_storage::{PersistentLedger, StoredOrder, StoredTradeKey, WalRecord};
+use xcr_types::{Address, Amount, Hash32};
 #[cfg(test)]
-use xcr_types::MIN_BASE_FEE_BITS;
-use xcr_types::{Address, Amount, Hash32, PocketState};
+use xcr_types::{MIN_BASE_FEE_BITS, PocketState};
 
 /// Values each request handler may need, computed once per request.
 #[derive(Clone, Copy)]
@@ -172,25 +165,35 @@ pub fn execute_pools_and_onboarding_rpc_at(
         // ====================================================================
         // 4. Held payments, drops and burn receipts
         // ====================================================================
-        req @ NodeRpcRequest::CreateHeldPayment { .. } => {
-            handle_create_held_payment(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
+        req @ NodeRpcRequest::CreateHeldPayment { .. } => crate::contracts::write_outcome(
+            ledger,
+            unsettled_fee_bits,
+            xcr_ops::held_payments::create(chain, req, ledger, &ops_ctx),
+        ),
 
-        req @ NodeRpcRequest::ClaimOrReclaimHeldPayment { .. } => {
-            handle_claim_or_reclaim_held_payment(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
+        req @ NodeRpcRequest::ClaimOrReclaimHeldPayment { .. } => crate::contracts::write_outcome(
+            ledger,
+            unsettled_fee_bits,
+            xcr_ops::held_payments::claim_or_reclaim(chain, req, ledger, &ops_ctx),
+        ),
 
-        req @ NodeRpcRequest::CreateDrop { .. } => {
-            handle_create_drop(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
+        req @ NodeRpcRequest::CreateDrop { .. } => crate::contracts::write_outcome(
+            ledger,
+            unsettled_fee_bits,
+            xcr_ops::drops::create(chain, req, ledger, &ops_ctx),
+        ),
 
-        req @ NodeRpcRequest::ClaimDrop { .. } => {
-            handle_claim_drop(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
+        req @ NodeRpcRequest::ClaimDrop { .. } => crate::contracts::write_outcome(
+            ledger,
+            unsettled_fee_bits,
+            xcr_ops::drops::claim(chain, req, ledger, &ops_ctx),
+        ),
 
-        req @ NodeRpcRequest::ReclaimDrop { .. } => {
-            handle_reclaim_drop(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
+        req @ NodeRpcRequest::ReclaimDrop { .. } => crate::contracts::write_outcome(
+            ledger,
+            unsettled_fee_bits,
+            xcr_ops::drops::reclaim(chain, req, ledger, &ops_ctx),
+        ),
 
         req @ NodeRpcRequest::BurnWithReceipt { .. } => crate::contracts::write_outcome(
             ledger,
@@ -227,15 +230,11 @@ pub fn execute_pools_and_onboarding_rpc_at(
 }
 
 mod best_price_swap;
-mod drops;
-mod held_payments;
 mod orderbook_quotes;
 mod prices;
 mod restricted_keys;
 
 use best_price_swap::*;
-use drops::*;
-pub use held_payments::*;
 use orderbook_quotes::*;
 use prices::*;
 use restricted_keys::*;
@@ -258,6 +257,24 @@ fn reject(ledger: &PersistentLedger, id: Hash32, msg: &str) -> NodeRpcResponse {
         new_state_root: ledger.state_merkle_root(),
         message: format!("rejected: {msg}"),
     }
+}
+
+/// Returns every held payment that has expired unclaimed by `time_unix` to its sender
+/// (`xcr_ops::held_payments::refund_expired`), and returns how many it refunded.
+pub fn refund_expired_held_payments(
+    chain: &ChainDomain,
+    ledger: &mut PersistentLedger,
+    time_unix: u64,
+) -> io::Result<usize> {
+    let records = xcr_ops::held_payments::refund_expired(chain, ledger, time_unix);
+    let refunded = records.len();
+    for record in records {
+        ledger.append_nosync(record)?;
+    }
+    if refunded > 0 {
+        ledger.flush_wal()?;
+    }
+    Ok(refunded)
 }
 
 #[cfg(test)]

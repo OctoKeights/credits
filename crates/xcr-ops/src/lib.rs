@@ -56,10 +56,12 @@ pub mod cancellable_sends;
 pub mod checks;
 pub mod deeds_and_endorsements;
 pub mod deposit_filter;
+pub mod drops;
 pub mod free_transfers;
 pub mod group_pledges;
 pub mod guardian_and_family;
 pub mod handles;
+pub mod held_payments;
 pub mod htlc;
 pub mod lanes_and_bundles;
 pub mod limited_keys;
@@ -307,6 +309,13 @@ pub fn execute(
         NodeRpcRequest::PoolLiquidity { .. } => {
             liquidity_pools::pool_liquidity(chain, req, state, ctx)
         }
+        NodeRpcRequest::CreateHeldPayment { .. } => held_payments::create(chain, req, state, ctx),
+        NodeRpcRequest::ClaimOrReclaimHeldPayment { .. } => {
+            held_payments::claim_or_reclaim(chain, req, state, ctx)
+        }
+        NodeRpcRequest::CreateDrop { .. } => drops::create(chain, req, state, ctx),
+        NodeRpcRequest::ClaimDrop { .. } => drops::claim(chain, req, state, ctx),
+        NodeRpcRequest::ReclaimDrop { .. } => drops::reclaim(chain, req, state, ctx),
         NodeRpcRequest::BurnWithReceipt { .. } => burns::burn_with_receipt(chain, req, state, ctx),
         NodeRpcRequest::RegisterCopilot { .. } => cancel_copilot::register(chain, req, state, ctx),
         NodeRpcRequest::CopilotCancelSend { .. } => cancel_copilot::cancel(chain, req, state, ctx),
@@ -409,6 +418,8 @@ mod checks_tests;
 #[cfg(test)]
 mod deeds_and_endorsements_tests;
 #[cfg(test)]
+mod drops_tests;
+#[cfg(test)]
 mod free_transfers_tests;
 #[cfg(test)]
 mod group_pledges_tests;
@@ -416,6 +427,8 @@ mod group_pledges_tests;
 mod guardian_and_family_tests;
 #[cfg(test)]
 mod handles_tests;
+#[cfg(test)]
+mod held_payments_tests;
 #[cfg(test)]
 mod htlc_tests;
 #[cfg(test)]

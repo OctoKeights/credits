@@ -98,9 +98,9 @@ No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the ex
 | `best_price_swap.rs` | `handle_best_price_swap` | `verify_pool_sig` |
 | `prices.rs` | `handle_submit_price_report`, `handle_local_currency_payment` | `verify_price_sig` |
 | `xcr-ops/src/free_transfers.rs` | `free_transfers::transfer` | `verify_free_transfer_sig` |
-| `held_payments.rs` | `handle_create_held_payment`, `handle_claim_or_reclaim_held_payment` | `verify_gift_or_burn_sig` |
-| `drops.rs` | `handle_create_drop` | `verify_gift_or_burn_sig` |
-| `drops.rs` | `handle_claim_or_reclaim_drop` | `actor_pubkey.to_address() != *actor` |
+| `xcr-ops/src/held_payments.rs` | `held_payments::create`, `held_payments::claim_or_reclaim` | `verify_gift_or_burn_sig` |
+| `xcr-ops/src/drops.rs` | `drops::create` | `verify_gift_or_burn_sig` |
+| `xcr-ops/src/drops.rs` | `drops::claim`, `drops::reclaim` | `actor_pubkey.to_address() != *actor` |
 | `xcr-ops/src/burns.rs` | `burns::burn_with_receipt` | `verify_gift_or_burn_sig` (two accepted forms) |
 | `restricted_keys.rs` | `handle_bind_or_use_restricted_key` | bind: `actor_pubkey.to_address() != *owner` with `verify_restricted_key_sig`. Use: the delegate is looked up by `actor_pubkey.to_address()` in `role_proxies` and compared with the bound key (a delegated key that rotation does not affect, but see §3) |
 | `restricted_keys.rs` | `handle_bind_trade_key` | `verify_trade_key_bind` |

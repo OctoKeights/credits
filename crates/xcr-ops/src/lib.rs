@@ -53,6 +53,7 @@ pub mod cancel_copilot;
 pub mod checks;
 pub mod deeds_and_endorsements;
 pub mod deposit_filter;
+pub mod group_pledges;
 pub mod guardian_and_family;
 pub mod handles;
 pub mod htlc;
@@ -268,6 +269,19 @@ pub fn execute(
         }
         NodeRpcRequest::ReclaimPayChannel { .. } => paychan::reclaim(chain, req, state, ctx),
         NodeRpcRequest::GetPayChannels => paychan::list(state),
+        NodeRpcRequest::CreateGroupPledge { .. } => group_pledges::create(chain, req, state, ctx),
+        // A milestone pledge takes the plain pledge's join and finalize requests too; those
+        // still run in the node.
+        NodeRpcRequest::JoinGroupPledge {
+            group_pledge_id, ..
+        } if !state.milestone_pledges.contains_key(group_pledge_id) => {
+            group_pledges::join(chain, req, state, ctx)
+        }
+        NodeRpcRequest::FinalizeGroupPledge { group_pledge_id }
+            if !state.milestone_pledges.contains_key(group_pledge_id) =>
+        {
+            group_pledges::finalize(req, state, ctx)
+        }
         NodeRpcRequest::CashOrCancelCheck { .. } => checks::cash_or_cancel(chain, req, state, ctx),
         NodeRpcRequest::CashOrCancelMeteredCheck { .. } => {
             metered_checks::cash_or_cancel(chain, req, state, ctx)
@@ -322,6 +336,8 @@ mod cancel_copilot_tests;
 mod checks_tests;
 #[cfg(test)]
 mod deeds_and_endorsements_tests;
+#[cfg(test)]
+mod group_pledges_tests;
 #[cfg(test)]
 mod guardian_and_family_tests;
 #[cfg(test)]

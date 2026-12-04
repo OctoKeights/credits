@@ -48,16 +48,13 @@ use xcr_types::ChainDomain;
 use xcr_consensus::ProtocolRules;
 #[cfg(test)]
 use xcr_contracts::checks::DigitalCheck;
-use xcr_contracts::group_pledges::{
-    group_pledge_create_digest, group_pledge_deadline_ok, group_pledge_join_digest,
-    group_pledge_total,
-};
+use xcr_contracts::group_pledges::group_pledge_join_digest;
 use xcr_contracts::htlc_offers::AtomicSwapOffer;
 #[cfg(test)]
 use xcr_contracts::paychan::{PayChanVoucher, SubBitPayChanVoucher};
 use xcr_crypto::Signature;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
-use xcr_storage::{PersistentLedger, StoredGroupPledge, WalRecord};
+use xcr_storage::{PersistentLedger, WalRecord};
 use xcr_types::{Amount, Hash32};
 #[cfg(test)]
 use xcr_types::{MIN_BASE_FEE_BITS, PocketState};
@@ -174,10 +171,6 @@ fn execute_contract_rpc_unchecked(
             Ok((NodeRpcResponse::SwapOfferList { offers }, false))
         }
 
-        req @ NodeRpcRequest::CreateGroupPledge { .. } => {
-            handle_create_group_pledge(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
-        }
-
         req @ NodeRpcRequest::CreateMilestonePledge { .. } => {
             handle_create_milestone_pledge(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
@@ -216,14 +209,6 @@ fn execute_contract_rpc_unchecked(
 
         NodeRpcRequest::ListMilestonePledges { address } => {
             Ok((milestone_pledge_list(ledger, address), false))
-        }
-
-        req @ NodeRpcRequest::JoinGroupPledge { .. } => {
-            handle_join_group_pledge(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
-        }
-
-        req @ NodeRpcRequest::FinalizeGroupPledge { .. } => {
-            handle_finalize_group_pledge(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
 
         req @ (NodeRpcRequest::OpenOfflineAllowance { .. }
@@ -269,11 +254,9 @@ fn execute_contract_rpc_unchecked(
 }
 
 mod checks_and_swaps;
-mod group_pledges;
 mod milestone_pledges;
 
 use checks_and_swaps::*;
-use group_pledges::*;
 pub use milestone_pledges::settle_milestone_pledges;
 use milestone_pledges::*;
 pub use xcr_ops::limited_keys::limited_key_states;

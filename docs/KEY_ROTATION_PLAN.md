@@ -68,12 +68,12 @@ Each of these is `pubkey.to_address() == actor && pubkey.verify(digest, sig)`. T
 | `xcr-ops/src/limited_keys.rs` | `limited_keys::execute` | `LimitedKeyGrant::from_bytes` (owner key hashes to owner, and the owner key is inside the grant id); revoke: `actor_pubkey.to_address() != grant.owner`; fee sponsor: `sp_pk.to_address() != *sp_addr`. The spend itself compares `*actor_pubkey != grant.session_pubkey`, a delegated key that rotation does not affect |
 | `xcr-ops/src/tokens.rs` | `tokens::issue` | `TokenIssue::verify` |
 | `xcr-ops/src/tokens.rs` | `tokens::send` | `sender_pubkey.to_address() != *sender` |
-| `group_pledges.rs` | `handle_create_group_pledge` | `creator_pubkey.to_address() != *creator` |
-| `group_pledges.rs` | `handle_join_group_pledge` | `backer_pubkey.to_address() != *backer` |
+| `xcr-ops/src/group_pledges.rs` | `group_pledges::create` | `creator_pubkey.to_address() != *creator` |
+| `xcr-ops/src/group_pledges.rs` | `group_pledges::join` | `backer_pubkey.to_address() != *backer` |
 | `milestone_pledges.rs` | `handle_create_milestone_pledge` | `creator_pubkey.to_address() != *creator` |
 | `milestone_pledges.rs` | `handle_join_milestone_pledge`, `handle_veto_group_pledge` | `backer_pubkey.to_address() != *backer` |
 
-No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the expiry decides), `script_vaults::spend` (the script's witness decides) or `handle_finalize_group_pledge`.
+No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the expiry decides), `script_vaults::spend` (the script's witness decides) or `group_pledges::finalize`.
 
 ### 2.3 Exchange, identity and polls: `xcr-ops/src/`
 

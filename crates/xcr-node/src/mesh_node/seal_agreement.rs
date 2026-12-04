@@ -135,6 +135,10 @@ struct SealRound {
     /// Proposals (round and seal) already checked and passed on to peers.
     relayed: BTreeSet<(u32, Hash32)>,
     timers: Vec<(Instant, u32, SealStep)>,
+    /// While datagrams are waiting unread, a due timer is held until this instant instead of
+    /// firing. The packet read happens after this pass, so firing immediately would time out a
+    /// round whose votes are already in the socket (`CLAIM-NET-07`).
+    timeout_hold_until: Option<Instant>,
     last_gossip: Instant,
     /// The committee's decision, held until the seal it names, and every contract operation
     /// that seal lists, has arrived.

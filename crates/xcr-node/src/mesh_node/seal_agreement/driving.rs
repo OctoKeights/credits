@@ -82,19 +82,41 @@ impl NodeState {
         if let Some(round) = self.seal.round.as_mut() {
             round.timers.retain(|&(at, timer_round, step)| {
                 if at <= now {
-                    due.push((timer_round, step));
+                    due.push((at, timer_round, step));
                     false
                 } else {
                     true
                 }
             });
         }
-        for (timer_round, step) in due {
-            let Some(round) = self.seal.round.as_mut() else {
-                break;
-            };
-            let actions = round.engine.on_timeout(timer_round, step);
-            self.run_seal_actions(actions, None)?;
+        // One vote interval of grace, and only while a datagram is already waiting. A socket
+        // that stays full past that still times out, so a silent proposer is replaced.
+        let hold_ms = seal_timeouts(self.cfg.epoch_interval).prevote_ms;
+        let defer = !due.is_empty()
+            && self.endpoint.has_pending_datagram()
+            && self.seal.round.as_ref().is_some_and(|round| {
+                round
+                    .timeout_hold_until
+                    .is_none_or(|until| now < until)
+            });
+        if defer {
+            if let Some(round) = self.seal.round.as_mut() {
+                round
+                    .timeout_hold_until
+                    .get_or_insert_with(|| now + Duration::from_millis(hold_ms));
+                round.timers.extend(due);
+            }
+        } else {
+            if let Some(round) = self.seal.round.as_mut() {
+                round.timeout_hold_until = None;
+            }
+            for (_, timer_round, step) in due {
+                let Some(round) = self.seal.round.as_mut() else {
+                    break;
+                };
+                let actions = round.engine.on_timeout(timer_round, step);
+                self.run_seal_actions(actions, None)?;
+            }
         }
 
         // Proposals held until the fees they settle were seen here.
@@ -202,7 +224,7 @@ impl NodeState {
         self.apply_sealed_pool_spends(epoch, reserves)?;
         self.run_sealed_contract_ops(epoch, time_unix, ops, reserves)?;
         apply_verified_seal(
-            &self.rules,
+            &mut self.rules,
             epoch,
             settled_fees,
             supply,
@@ -302,6 +324,7 @@ impl NodeState {
                 awaiting_fees: Vec::new(),
                 relayed: BTreeSet::new(),
                 timers: Vec::new(),
+                timeout_hold_until: None,
                 last_gossip: Instant::now(),
                 certificate: None,
                 complained: BTreeSet::new(),

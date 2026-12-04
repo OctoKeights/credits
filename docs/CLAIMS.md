@@ -81,7 +81,7 @@ The ledger is being filled in document by document. It starts with the long-hori
 ## CLAIM-PRIV-01: Ordinary payments are private by default: they hide sender, recipient and amount, and only the user can open their own payments to an auditor through viewing keys and receipts
 
 - status: planned
-- launch: required
+- launch: not required
 - proof: network
 - doc: docs/ZK_COMPLIANCE.md | "**Private by default (planned).**"
 
@@ -108,6 +108,13 @@ The ledger is being filled in document by document. It starts with the long-hori
 - test: crates/xcr-node/src/pq_pool_innocence_attack_tests.rs::a_publisher_refuses_foreign_partial_replayed_and_duplicated_proofs
 - test: crates/xcr-stark/src/clean_origin.rs::a_clean_leaf_names_a_note_at_its_pool_position
 - note: ZK_COMPLIANCE.md §4 items 1 and 6: leaves are a note at its pool position, H(cm, position); the publisher checks proofs against its own roots, the network's acceptance of the payment, and unambiguous output positions. No consensus change.
+
+## CLAIM-PRIV-04: On Mainnet the shielded pool stays closed from genesis until a signed release activates it at an announced epoch, after an external audit of the zero-knowledge code
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/ZK_COMPLIANCE.md | "**Closed on Mainnet until audited (decided December 2026).**" | "planned"
 
 # Consensus
 

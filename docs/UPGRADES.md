@@ -405,6 +405,24 @@ ones.
    *N*, and an old-format message means the same thing throughout. If an existing format changed
    meaning at *N*, the same bytes could mean two things in that minute.
 
+### The same rule for wallets: keys and wallet files
+
+A client update must never change which keys a recovery phrase gives, or how a wallet file
+already on someone's disk is read. Most funds lost to wallet updates in other projects were lost
+this way: a patch changed a derivation string, or rewrote an unversioned file format, and people
+who had not kept their recovery words could not get back in. Decided December 2026:
+
+- **Derivation is frozen.** The domain strings and paths that turn the 24 words into the XCR keys
+  and the keys for the seven other chains (Bitcoin, Litecoin, Ethereum, Base, Arbitrum, Solana and
+  XRPL, in `xcr-multichain`) never change. A new key type gets a new domain string.
+- **Golden vectors guard it.** A fixed test phrase must give the same addresses on all eight
+  chains in every release, and a release whose tests give anything else does not ship. These
+  tests are being built.
+- **Every wallet file says its format.** Each `.wallet` format starts with its own 8-byte header
+  (`XCRSEED1` for a plain file, `XCRENC01` to `XCRENC06` for the encrypted ones), and a new format
+  gets a new header instead of changing an old one. An app keeps reading every format it ever
+  wrote, and never rewrites a file in an older app's format.
+
 **Checklist for a consensus change:**
 
 - [ ] Uses new tags and new rule-table entries only, and changes no existing meaning.
@@ -514,6 +532,31 @@ the network as a whole, in step with the economic phases in
    block one. A single founder key, if one was pinned, is refused for releases and for handing
    over after ten years (`FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`).
 
+### Making the Phase 1 keys: the key ceremony
+
+The Phase 1 keys are made once, in a short session on a computer that has never been online, so
+that no private key ever touches a networked machine. Decided December 2026: the policy is 3 of
+5 hybrid keys (classical and post-quantum).
+
+1. **Prepare.** Boot a spare computer from a freshly written Linux USB stick, with networking
+   off, and copy in an `xcr-cli` binary whose hash matches the release.
+2. **Make each key.** For each of the five keys, run `xcr-cli release-keygen` with a new
+   encrypted release wallet saved to its own USB stick, and back that wallet up as Shamir shares
+   (`xcr-cli split-backup`, item 2 above). Write down the public key it prints.
+3. **Make the policy.** Run `xcr-cli release-policy --threshold 3 --members <the five public
+   keys>`. Only its public commitment leaves the room.
+4. **Store the keys apart.** Each USB stick goes to a different place, and some to people the
+   founder trusts. No one place or person holds three.
+5. **Wipe the computer.** Then pin the public policy in `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX`
+   ([RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) §5), so the node and Credits Desktop
+   updaters accept nothing without three signatures.
+
+Until the real policy is pinned, the key in the code is an all-zero placeholder, which no
+signature matches: no update installs, and the release workflow refuses to publish a Mainnet
+release (`official_release_authority_is_pinned`). For each release, three keyholders each sign
+on their own offline machine (`release-cosign`), after the reproducible-build hashes agree
+([GOVERNANCE.md](GOVERNANCE.md) §7). The ceremony has not been held yet.
+
 ### Phase 2: the network decides
 
 4. **When it starts.** Automatically, at the same objective thresholds that start the economic
@@ -550,6 +593,25 @@ the network as a whole, in step with the economic phases in
 
 The handover rule, its thresholds and its one-way nature are permanent rules (§5) once the
 release that activates them ships.
+
+### Why not do it Bitcoin's way
+
+Bitcoin Core has no self-updater and no release key in its software: each operator downloads a
+new version by hand and decides whether to run it. Several developers rebuild every release from
+the same source (with Gitian, and now Guix), check that they get identical files, and each signs
+the list of hashes, so users can check a release against several known keys. The one master key
+Bitcoin did have, the alert key that could send a message to every node, was a single point of
+failure: it was retired in 2016 and later published.
+
+Credits keeps what works there and avoids what doesn't:
+
+- **No single key.** The release authority is 3 of 5 keys held apart (above), never one key like
+  the alert key, and in Phase 2 no key at all.
+- **Many builders.** Releases are built reproducibly and checked by several builders before
+  anyone signs ([GOVERNANCE.md](GOVERNANCE.md) §7). This is adopted and being built.
+- **Automatic updates for nodes.** Credits nodes update themselves, so that ordinary people who
+  connect a computer and leave it running are not left on old software. That is only safe
+  because no single stolen key or account can publish a release.
 
 ### Why two phases are enough
 

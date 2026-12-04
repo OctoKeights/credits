@@ -26,7 +26,7 @@ The regulatory side of this is covered in [FINANCIAL_REGULATION.md](FINANCIAL_RE
 
 ## 2. Base-layer privacy
 
-**Private by default (planned).** The agreed design is that every ordinary payment hides its sender, recipient and amount by default, and that only the user can open their own payments to an auditor, tax agent or authority, through viewing keys and per-payment receipts they choose to share. Today an ordinary payment (`FastTransfer`) shows its sender and amount, a stealth address hides only the recipient, and the shielded pool (section 3) hides all three. The design, being built:
+**Private by default (planned).** Private-by-default payments start when the shielded pool opens on Mainnet (section 3), not at launch, and they do not hold the launch back. The agreed design is that every ordinary payment hides its sender, recipient and amount by default, and that only the user can open their own payments to an auditor, tax agent or authority, through viewing keys and per-payment receipts they choose to share. Today an ordinary payment (`FastTransfer`) shows its sender and amount, a stealth address hides only the recipient, and the shielded pool (section 3) hides all three. The design, being built:
 
 - **Every ordinary payment is a pool spend.** The wallet pays from its shielded notes (section 3). The spend is final in one round trip, about 150–250 ms after it is sent, when the committee certifies its nullifiers, and settles into the note tree when the epoch is sealed ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §4.3.1). Making the proof comes first, on the device (below).
 - **Public Pockets stay** for mining rewards, exchanges and anyone who chooses public payments. A public send is an explicit choice in the wallet and the CLI (`--public`), never a silent fallback: a wallet whose shielded notes cannot cover a payment says so and offers to shield first.
@@ -85,7 +85,7 @@ For users who want sender, recipient and amount all hidden, with protection that
 
 - **Fast confirmation (being built).** A spend that moves money only inside the pool, or out of it to a Pocket, is final when the committee certifies its nullifiers in one round trip, and settles at the epoch's seal, which must list every spend the committee voted for ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §4.3.1). Deposits into the pool stay contract operations, confirmed at the seal.
 
-The pool is live in the code and has no deposit cap. `xcr-stark` has **not yet been externally audited**, and an external audit should come before private payments become the default on Mainnet.
+**Closed on Mainnet until audited (decided December 2026).** The pool works on the practice network and has no deposit cap there. `xcr-stark` was written from scratch and has **not yet been externally audited**, so on Mainnet the pool stays closed at launch: it accepts no deposits and no spends until a signed release activates it at an announced epoch, after an external audit of the zero-knowledge code ([UPGRADES.md](UPGRADES.md) §3). Until then no Mainnet savings depend on it, and a fix to it puts no user's money at risk. Closing the pool on Mainnet is planned: the code does not have this gate yet.
 
 ---
 

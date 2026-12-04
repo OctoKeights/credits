@@ -225,7 +225,9 @@ independent audit before Mainnet carries significant value ([SECURITY.md](SECURI
 
 **Reproducible builds.** For every node and desktop release, at least three builders on
 separate machines rebuild the tagged source and publish the SHA-256 of each binary. Keyholders
-sign only when all published hashes match. This step is being built: today CI builds the
+sign only when all published hashes match. This was adopted in December 2026, following
+Bitcoin's practice ([UPGRADES.md](UPGRADES.md) §11, *Why not do it Bitcoin's way*), and is
+being built: today CI builds the
 binaries and records a build-provenance attestation, which shows where a binary was built but not
 that anyone else gets the same bytes. Reproducible builds are a condition of Phase 2
 ([UPGRADES.md](UPGRADES.md) §11).
@@ -236,7 +238,10 @@ that anyone else gets the same bytes. Reproducible builds are a condition of Pha
 
 **Phase 1 (from launch).** A release installs by itself only with `k` valid signatures from the
 `k`-of-`n` release policy ([UPGRADES.md](UPGRADES.md) §11). Keyholders sign after the builders'
-hashes agree, each on their own offline machine. The release authority key is not pinned yet
+hashes agree, each on their own offline machine. The keys are 3 of 5 hybrid keys, made once in
+an offline key ceremony and stored apart, with Shamir backups ([UPGRADES.md](UPGRADES.md) §11,
+*Making the Phase 1 keys*). The ceremony has not been held yet, so the release authority is
+still a placeholder that no update can match
 ([RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) §5).
 
 **Phase 2 (automatic, at the economic Phase 2 thresholds).** The keys retire. A release installs

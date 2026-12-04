@@ -48,7 +48,9 @@ pub(super) const WALLET_FILE_MAGIC: [u8; 8] = *b"XCRSEED1";
 ///
 /// The magic is the format's version ([`xcr_secrets::key_file::NODE_IDENTITY`]). A file a newer
 /// version wrote is refused and left as it is (the node does not start); a file that is not an
-/// identity at all is moved aside to `node_identity.unreadable.bin`, never overwritten.
+/// identity at all is moved aside to `node_identity.unreadable.bin`, never overwritten. The key
+/// is written so only this user can read it ([`xcr_secrets::write_owner_only_file`]). A key an
+/// older build left readable by others is rewritten the same way the next time it loads.
 pub(super) fn load_or_create_node_identity(data_dir: &Path) -> io::Result<PeerIdentity> {
     let key_path = data_dir.join("node_identity.bin");
     if key_path.exists() {
@@ -66,6 +68,12 @@ pub(super) fn load_or_create_node_identity(data_dir: &Path) -> io::Result<PeerId
             let mut seed = [0u8; 32];
             seed.copy_from_slice(&raw[8..40]);
             if xcr_secrets::is_current_seed(&seed) {
+                // An identity from before this write was a normal file (readable by every
+                // user on the machine). Replace it with the same bytes, owner-only. One that
+                // is already private is left where it is.
+                if !xcr_secrets::is_owner_only(&key_path) {
+                    xcr_secrets::write_owner_only_file(&key_path, &raw)?;
+                }
                 return Ok(PeerIdentity::from_seed(seed));
             }
             let old = data_dir.join("node_identity.earlier-build.bin");
@@ -80,9 +88,10 @@ pub(super) fn load_or_create_node_identity(data_dir: &Path) -> io::Result<PeerId
     let mut out = Vec::with_capacity(40);
     out.extend_from_slice(&NODE_KEY_MAGIC);
     out.extend_from_slice(&seed);
-    // Crash-safe, and the folder is synced, so the move of an old key aside above is durable
-    // too: a power cut never leaves the node without a key file it already announced.
-    xcr_durable_fs::replace_file_durably(&key_path, &out)?;
+    // Owner-only from the moment the file exists, and the folder is synced, so the move of
+    // an old key aside above is durable too: a power cut never leaves the node without a
+    // key file it already announced, and never leaves the seed readable by another user.
+    xcr_secrets::write_owner_only_file(&key_path, &out)?;
     Ok(PeerIdentity::from_seed(seed))
 }
 

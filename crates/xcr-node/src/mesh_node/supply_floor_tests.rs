@@ -473,8 +473,12 @@ fn no_handler_splits_a_fee_outside_charge_split() {
     let mut found = Vec::new();
     scan(&crates.join("xcr-node/src"), &mut found);
     scan(&crates.join("xcr-ops/src"), &mut found);
-    let one_rule = crates.join("xcr-ops/src/lib.rs").display().to_string();
-    found.retain(|f| !f.starts_with(&one_rule));
+    // `lib.rs` is the one allowed call. Compare the path with one slash direction:
+    // `read_dir` on Windows keeps a `/` from the joined prefix and a `\` after it.
+    found.retain(|f| {
+        let path = f.rsplit_once(':').map(|(p, _)| p).unwrap_or(f.as_str());
+        !path.replace('\\', "/").ends_with("xcr-ops/src/lib.rs")
+    });
     assert!(
         found.is_empty(),
         "fees split outside charge_split: {found:?}"

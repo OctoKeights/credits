@@ -62,10 +62,25 @@ fn an_old_node_identity_is_replaced_and_kept() {
         fs::read(dir.join("node_identity.earlier-build.bin")).unwrap(),
         file(NODE_KEY_MAGIC, old_seed)
     );
-    // A current identity is kept as it is.
+    // A current identity is kept as it is, and only this user can read it.
     assert_eq!(
         load_or_create_node_identity(&dir).unwrap().address(),
         id.address()
+    );
+    assert!(
+        xcr_secrets::is_owner_only(&dir.join("node_identity.bin")),
+        "the node identity is readable by other users"
+    );
+    // A current key left as a normal file is rewritten private, with the same identity.
+    let raw = fs::read(dir.join("node_identity.bin")).unwrap();
+    fs::write(dir.join("node_identity.bin"), &raw).unwrap();
+    assert_eq!(
+        load_or_create_node_identity(&dir).unwrap().address(),
+        id.address()
+    );
+    assert!(
+        xcr_secrets::is_owner_only(&dir.join("node_identity.bin")),
+        "a world-readable identity was left as it was"
     );
     let _ = fs::remove_dir_all(&dir);
 }

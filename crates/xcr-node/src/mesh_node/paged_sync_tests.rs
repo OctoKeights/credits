@@ -206,6 +206,49 @@ fn a_new_snapshot_starts_the_sync_again() {
     assert_eq!(s.finalized_txs.len(), 2);
 }
 
+/// Page 0 of a different snapshot drops what was gathered, and it must not reset the stall
+/// timer. A peer that sends a new snapshot every couple of seconds would otherwise keep the
+/// joiner catching up forever. An empty page does not restart anything.
+#[test]
+fn a_replacement_snapshot_does_not_reset_the_stall_timer() {
+    let mut s = joiner();
+    let t0 = Instant::now();
+    assert_eq!(
+        s.accept(5, 0, 4, vec![tx_item(0)], t0),
+        SyncProgress::Progress
+    );
+    assert_eq!(s.last_progress_at, Some(t0));
+
+    let t1 = t0 + Duration::from_secs(1);
+    assert_eq!(
+        s.accept(6, 0, 4, vec![], t1),
+        SyncProgress::Ignored,
+        "an empty page restarted the sync"
+    );
+    assert_eq!(s.snapshot_id, 5);
+    assert_eq!(s.finalized_txs.len(), 1);
+
+    assert_eq!(
+        s.accept(6, 0, 4, vec![tx_item(1)], t1),
+        SyncProgress::Progress
+    );
+    assert_eq!(s.snapshot_id, 6);
+    assert_eq!(s.finalized_txs.len(), 1);
+    assert_eq!(
+        s.last_progress_at,
+        Some(t0),
+        "the new snapshot postponed the stall"
+    );
+
+    // The next page of that same snapshot is real progress.
+    let t2 = t0 + Duration::from_secs(2);
+    assert_eq!(
+        s.accept(6, 1, 4, vec![tx_item(2)], t2),
+        SyncProgress::Progress
+    );
+    assert_eq!(s.last_progress_at, Some(t2));
+}
+
 #[test]
 fn served_pages_cover_the_snapshot_exactly() {
     let items: Vec<SyncItem> = (0..5_000).map(tx_item).collect();

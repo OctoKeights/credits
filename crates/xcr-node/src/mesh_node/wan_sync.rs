@@ -204,7 +204,9 @@ impl InFlightWanSync {
     /// that names more than [`MAX_SYNC_PAGES`] pages, or whose items pass
     /// [`MAX_UNCERTIFIED_SYNC_BYTES`] before the last page, is [`SyncProgress::OverLimit`]:
     /// the certificate check runs only when the snapshot is complete, and until then this is
-    /// the peer's word.
+    /// the peer's word. An empty page is ignored. Page 0 of a different snapshot replaces
+    /// what was gathered, but it does not count as progress: the stall timer stays where the
+    /// previous snapshot left it, so a peer cannot postpone the stall by restarting forever.
     pub(super) fn accept(
         &mut self,
         snapshot_id: u64,
@@ -236,9 +238,17 @@ impl InFlightWanSync {
         max_pages: u32,
         max_bytes: usize,
     ) -> SyncProgress {
+        // A page with nothing in it is not a snapshot. Honest pages always carry at least
+        // one item (`paginate_sync_items` only opens a page for an item).
+        if items.is_empty() {
+            return SyncProgress::Ignored;
+        }
         let page_bytes = items
             .iter()
             .fold(0usize, |n, item| n.saturating_add(item.framed_len()));
+        // A snapshot already under way is being replaced. `restart_on_snapshot` keeps the
+        // stall time; this page must not move it forward either.
+        let replacing = self.snapshot_id != 0 && snapshot_id != self.snapshot_id;
         if snapshot_id != self.snapshot_id {
             // The first page, or the peer no longer has our snapshot and sent page 0 of a
             // new one. Either way, start again from it — unless the new snapshot is already
@@ -267,7 +277,9 @@ impl InFlightWanSync {
             self.absorb(items);
             self.next_apply += 1;
         }
-        self.last_progress_at = Some(now);
+        if !replacing {
+            self.last_progress_at = Some(now);
+        }
         if self.next_apply >= self.total_pages {
             if let Some(digest) = self.items_digest.take() {
                 self.digest = digest.finish();

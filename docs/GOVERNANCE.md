@@ -161,13 +161,17 @@ file unchanged.
 | :--- | :--- | :--- | :--- |
 | `main` | All seven | The next release. Every change lands here first. | Pull requests (today: the maintainer directly) |
 | `release/X.Y` | `xcr-core`, `xcr-gateway`, `xcr-ui`, `xcr-desktop`, `xcr-ios`, `xcr-android` | One release series (`0.5`, `0.6`, …): its release candidates, its point releases and fixes copied from `main`. Never merged back. | Maintainers, by copying commits from `main` |
-| `desktop-binaries` | `xcr-desktop` (default branch), `xcr-core` | The signed `desktop-update.manifest` and binaries that installed apps read. | The publish script only |
+| `desktop-binaries` | `xcr-desktop` (default branch) | The signed `desktop-update.manifest` and binaries that installed apps read. | The publish script only |
+| `explorer-data` | `xcr-gateway` | The network snapshot (`explorer.json`) that the explorer page reads. Rewritten every run. | `.github/workflows/explorer.yml` only |
 
 `xcr-web` has no release branch: the websites publish from `main` (Tier 1), and their reference
 pages follow the newest `xcr-core` release.
 
-`release/0.5` exists in each of the six versioned repositories from 4 December 2026. It starts at
-the same commit as `main` and has no other purpose until the first fix needs to reach a 0.5
+Branches outside this table are short-lived work branches and are deleted once their work
+reaches `main`.
+
+`release/0.5` exists in each of the six versioned repositories from 4 December 2026. It starts
+at the same commit as `main` and has no other purpose until the first fix needs to reach a 0.5
 release without the rest of `main`.
 
 ### Tags

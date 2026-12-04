@@ -353,6 +353,18 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 - test: crates/xcr-wallet/tests/frozen_seed_derivation.rs::derivation_domain_strings_are_frozen
 - note: Sam's decision (December 2026): derivation is frozen; a new key type gets a new versioned domain string. The seven other chains are frozen in `xcr-ui` (`crates/xcr-multichain/tests/frozen_seed_derivation.rs`, run by that repository's CI).
 
+## CLAIM-REL-08: Release binaries are reproducible, and the keyholders' scripts sign a release only when at least three listed independent builders signed hashes that match its files, Windows executables compared without their Authenticode signature
+
+- status: active
+- launch: required
+- proof: unit
+- doc: docs/GOVERNANCE.md | "**Reproducible builds.**"
+- test: crates/xcr-release/tests/reproducible_builds.rs::a_release_passes_only_when_three_listed_builders_reproduced_it
+- test: crates/xcr-release/tests/reproducible_builds.rs::builders_who_disagree_stop_the_release
+- test: crates/xcr-release/tests/reproducible_builds.rs::a_release_file_that_is_not_the_reproduced_build_is_refused
+- test: crates/xcr-release/tests/reproducible_builds.rs::the_publishing_script_checks_the_builders_before_it_signs
+- note: that two builds give the same bytes is shown by `.github/workflows/reproducible.yml`, which builds every release binary twice on separate runners after each change to the build and every night (docs/REPRODUCIBLE_BUILDS.md). Mainnet also needs three real builders listed in `contrib/repro/builders/allowed_signers`; the list is empty until they are chosen.
+
 # Upgrades
 
 ## CLAIM-UPG-01: Before installing any release, a node checks it against the money rules and refuses one that changes them, whoever signed it and however compute signalled

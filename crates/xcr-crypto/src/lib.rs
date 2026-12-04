@@ -28,6 +28,8 @@
 //! bgta pjqh rtmi gigd fvnw odpr ovlo frwo rsza ixow rlxl tjyw amfc zyx
 //! Pure safe Rust cryptographic foundation for Credits (`XCR`):
 //! - **RFC 6234 SHA-256** & domain-separated key derivation (`domain_hash`)
+//! - **RFC 9106 Argon2id** memory-hard password hashing over **RFC 7693 BLAKE2b** (`argon2`,
+//!   `blake2b`), checked against the RFC test vectors; used for wallet keystores and cash-link PINs
 //! - **FIPS 202 SHA-3 / SHAKE** (`keccak`), verified against the full NIST CAVP vector set
 //! - **FIPS 204 ML-DSA** lattice signatures (`ml_dsa`), verified against the NIST ACVP vectors
 //! - **Hybrid Schnorr25519 + ML-DSA-65 account signatures** (`hybrid`): both halves required,
@@ -42,6 +44,8 @@
 
 pub mod account_keys;
 pub mod aead;
+pub mod argon2;
+pub mod blake2b;
 pub mod chacha20poly1305;
 pub mod ct;
 pub mod edwards;
@@ -66,6 +70,8 @@ pub use aead::{
     HandshakeResp, InitiatorHandshake, PeerIdentity, ResponderHandshake, SessionCipher,
     handshake_network_id,
 };
+pub use argon2::{Argon2Error, Argon2Params, Argon2Variant, argon2, argon2id};
+pub use blake2b::{Blake2b, blake2b_512, blake2b_into};
 pub use ct::{ct_eq_slice, zeroize_bytes};
 pub use edwards::{
     EdwardsPoint, PrecomputedPointTable, Scalar, schnorr_sign, schnorr_sign_hedged, schnorr_verify,

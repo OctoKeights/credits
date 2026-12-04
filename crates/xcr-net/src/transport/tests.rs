@@ -721,6 +721,17 @@ fn the_receive_thread_drops_an_oversized_datagram_before_queueing_it() {
     assert_eq!(queued, 1, "an oversized datagram was queued");
 }
 
+/// A node bound to `[::]` reaches an IPv4 peer. Windows leaves `IPV6_V6ONLY` on, which
+/// refuses the IPv4-mapped address the transport writes, and the node then dies on its
+/// first such dial.
+#[test]
+fn an_ipv6_endpoint_reaches_an_ipv4_peer() {
+    let ep =
+        UdpQuicEndpoint::bind("[::]:0".parse().unwrap(), 1, Duration::from_millis(20)).unwrap();
+    let v4 = UdpSocket::bind("127.0.0.1:0").unwrap();
+    send_to_peer(&ep.socket, true, &[1u8], v4.local_addr().unwrap()).unwrap();
+}
+
 /// An IPv4 endpoint dials only unicast IPv4 addresses (IPv4-mapped ones included); never an IPv6
 /// address it has no route to, nor a multicast, broadcast or unspecified one, nor port 0.
 #[test]

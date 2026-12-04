@@ -106,6 +106,24 @@ impl Drop for ReceiveThread {
     }
 }
 
+/// Binds a UDP socket. An IPv6 socket is made dual-stack first: Windows creates one that
+/// refuses an IPv4-mapped address, and [`crate::transport::fragments::wire_peer_addr`] writes
+/// an IPv4 peer that way so a node bound to `[::]` can reach it. The flag has to be cleared
+/// before the bind.
+fn bind_udp(bind_addr: SocketAddr) -> io::Result<UdpSocket> {
+    if bind_addr.is_ipv4() {
+        return UdpSocket::bind(bind_addr);
+    }
+    let socket = socket2::Socket::new(
+        socket2::Domain::IPV6,
+        socket2::Type::DGRAM,
+        Some(socket2::Protocol::UDP),
+    )?;
+    let _ = socket.set_only_v6(false);
+    socket.bind(&bind_addr.into())?;
+    Ok(UdpSocket::from(socket))
+}
+
 impl UdpQuicEndpoint {
     /// Starts a thread that reads every datagram from the socket into a queue, which
     /// [`Self::recv_packet`] then reads from. Without it, a burst that arrives while the caller
@@ -188,7 +206,7 @@ impl UdpQuicEndpoint {
         connection_id: u64,
         read_timeout: Duration,
     ) -> io::Result<Self> {
-        let socket = UdpSocket::bind(bind_addr)?;
+        let socket = bind_udp(bind_addr)?;
         socket.set_read_timeout(Some(read_timeout))?;
         let local_addr = socket.local_addr()?;
         let rx_buf = vec![0u8; 65_535];

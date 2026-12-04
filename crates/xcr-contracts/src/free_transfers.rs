@@ -2,8 +2,11 @@
 
 //! **Free daily transfers.**
 //!
-//! Every funded `Spending Pocket` (holding at least `1.000000 XCR`, with nothing locked up) gets
-//! **3 fee-free transfers every UTC day**:
+//! Every funded `Spending Pocket` gets **3 fee-free transfers every UTC day**, as long as each
+//! one leaves at least `1.000000 XCR` in the Pocket ([`FREE_TRANSFER_MIN_BALANCE_BITS`]):
+//! a Pocket's balance is its own unlocked money (whatever it has put into a contract is no
+//! longer in it), and the minimum is measured after the transfer, so it cannot be spent through
+//! fee-free transfers. Each one also counts against the Pocket's daily limit like any spend.
 //! - Everyday person-to-person payments cost nothing.
 //! - Bots and automated traders pay normal fees once their 3 free transfers are used.
 
@@ -13,7 +16,8 @@ use xcr_types::{Address, Amount, ChainDomain, Hash32};
 /// Number of free transfers per UTC day for funded Pockets.
 pub const FREE_TRANSFERS_PER_DAY: u8 = 3;
 
-/// Minimum unlocked `Spending Pocket` balance (`1.000000 XCR`) required to prevent zero-cost Sybil spam.
+/// The `Spending Pocket` balance (`1.000000 XCR`) a free transfer must leave behind, so that
+/// fee-free transfers need money that stays put and cannot be farmed by empty Pockets.
 pub const FREE_TRANSFER_MIN_BALANCE_BITS: u64 = 1_000_000;
 
 pub fn free_transfer_digest(

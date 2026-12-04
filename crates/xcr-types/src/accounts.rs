@@ -74,6 +74,12 @@ impl fmt::Display for AccountError {
 
 impl std::error::Error for AccountError {}
 
+/// The daily limit of a Pocket the protocol opens while crediting it: a claimed stealth output,
+/// held payment or drop, a cashed cheque, or a miner's reward Pocket. It is the same for every
+/// such Pocket, so whoever sends the credit has no say in it. An owner who wants another limit
+/// opens the Pocket first with a registration signed by its own key (`RegisterPocket`).
+pub const DEFAULT_POCKET_DAILY_LIMIT: Amount = Amount::from_bits(250 * BITS_PER_CREDIT);
+
 /// Instant-tap `Spending Pocket`, signed with an edwards25519 Schnorr key
 /// (`SignatureScheme::PocketSchnorr25519`) and bounded by a daily limit.
 #[derive(Clone, Debug, PartialEq, Eq)]

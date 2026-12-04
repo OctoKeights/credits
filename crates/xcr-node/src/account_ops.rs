@@ -9,10 +9,11 @@
 //! and what each holds at each seal. A Pocket's balance then changes in two ways only: at a
 //! seal, and by the Pocket's own payments, which its owner signs one after another.
 //!
-//! A registration is not signed: anyone may create the Pocket of a public key, which gives
-//! them nothing, since only the key's owner can spend from it. The first registration a seal
-//! lists for an address decides its daily limit; the owner changes it later with their own
-//! signature.
+//! A registration is signed by the Pocket's own key over the address, the daily limit, the
+//! starting grant and the network (`xcr_contracts::pocket_registration`). Nobody can open a
+//! Pocket for someone else's key or choose its limit for them. A Pocket opened while being
+//! credited (a stealth claim, a held payment, a drop, a cheque) is opened by its owner's own
+//! signed claim and gets the protocol's [`DEFAULT_POCKET_DAILY_LIMIT`].
 
 use std::collections::BTreeMap;
 use std::io;
@@ -22,7 +23,9 @@ use xcr_consensus::{NetworkProfile, ProtocolRules};
 use xcr_crypto::{PublicKey, domain_hash, verify_stealth_claim};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_storage::{PersistentLedger, WalRecord};
-use xcr_types::{Address, Amount, FeeSplit, MIN_BASE_FEE_BITS, PocketState};
+use xcr_types::{
+    Address, Amount, DEFAULT_POCKET_DAILY_LIMIT, FeeSplit, MIN_BASE_FEE_BITS, PocketState,
+};
 
 use crate::mesh_node::StealthAnnouncement;
 use crate::pq_pool::PoolRpcOutcome;
@@ -45,7 +48,26 @@ pub(crate) fn execute_account_rpc(
             public_key,
             grant_from_miner,
             daily_limit,
+            signature,
         } => {
+            if !xcr_contracts::pocket_registration::verify_pocket_registration(
+                chain,
+                address,
+                public_key,
+                *daily_limit,
+                *grant_from_miner,
+                signature,
+            ) {
+                return Ok(Some((
+                    NodeRpcResponse::Error(
+                        "a Pocket is opened only by its own key: the registration signature \
+                         does not verify"
+                            .to_owned(),
+                    ),
+                    false,
+                    Vec::new(),
+                )));
+            }
             let (resp, mutated) = register_pocket(
                 *address,
                 *public_key,
@@ -272,7 +294,7 @@ pub(crate) fn apply_verified_stealth_claim(
         }
     };
     if !ledger.pockets.contains_key(&claimant_pocket) {
-        let st = PocketState::new(Amount::ZERO, Amount::from_credits(25).unwrap());
+        let st = PocketState::new(Amount::ZERO, DEFAULT_POCKET_DAILY_LIMIT);
         ledger.append_nosync(WalRecord::UpsertPocket {
             address: claimant_pocket,
             public_key: claimant_pubkey,
@@ -301,4 +323,93 @@ pub(crate) fn apply_verified_stealth_claim(
     }
     *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
     Ok(Ok((net_credit, fs.burned, next_state.balance)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ledger(name: &str) -> PersistentLedger {
+        let dir =
+            std::env::temp_dir().join(format!("xcr_account_ops_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        PersistentLedger::open(dir.join("ledger.wal")).unwrap()
+    }
+
+    fn register(
+        ledger: &mut PersistentLedger,
+        address: Address,
+        public_key: PublicKey,
+        daily_limit: Amount,
+        signature: Vec<u8>,
+    ) -> NodeRpcResponse {
+        let req = NodeRpcRequest::RegisterPocket {
+            address,
+            public_key,
+            grant_from_miner: Amount::ZERO,
+            daily_limit,
+            signature,
+        };
+        let mut fees = 0;
+        execute_account_rpc(
+            &crate::test_chain(),
+            &req,
+            ledger,
+            &mut BTreeMap::new(),
+            &mut fees,
+            &crate::test_genesis_rules(),
+            NetworkProfile::LocalDevnet,
+            None,
+        )
+        .unwrap()
+        .unwrap()
+        .0
+    }
+
+    #[test]
+    fn nobody_but_the_pockets_own_key_can_open_it_or_choose_its_limit() {
+        use xcr_contracts::pocket_registration::sign_pocket_registration;
+        let mut ledger = ledger("third_party");
+        let chain = crate::test_chain();
+        let victim = [0x61; 32];
+        let attacker = [0x62; 32];
+        let victim_kp = xcr_contracts::keys::pocket_keypair(&victim);
+        let tiny = Amount::from_bits(1);
+
+        // A third party presents the victim's address and key with its own signature.
+        let (_, _, attacker_sig) = sign_pocket_registration(&chain, &attacker, tiny, Amount::ZERO);
+        let resp = register(
+            &mut ledger,
+            victim_kp.address(),
+            victim_kp.public_key(),
+            tiny,
+            attacker_sig,
+        );
+        assert!(matches!(resp, NodeRpcResponse::Error(_)), "{resp:?}");
+        // With no signature at all.
+        let resp = register(
+            &mut ledger,
+            victim_kp.address(),
+            victim_kp.public_key(),
+            tiny,
+            Vec::new(),
+        );
+        assert!(matches!(resp, NodeRpcResponse::Error(_)), "{resp:?}");
+        // Replaying the owner's own registration with another limit.
+        let limit = Amount::from_credits(40).unwrap();
+        let (address, public_key, sig) =
+            sign_pocket_registration(&chain, &victim, limit, Amount::ZERO);
+        let resp = register(&mut ledger, address, public_key, tiny, sig.clone());
+        assert!(matches!(resp, NodeRpcResponse::Error(_)), "{resp:?}");
+        assert!(!ledger.pockets.contains_key(&address));
+
+        // The owner's own registration opens it with the limit the owner signed.
+        let resp = register(&mut ledger, address, public_key, limit, sig);
+        assert!(
+            matches!(resp, NodeRpcResponse::PocketInfo { found: true, daily_limit, .. } if daily_limit == limit),
+            "{resp:?}"
+        );
+        assert_eq!(ledger.pockets[&address].state.daily_limit, limit);
+    }
 }

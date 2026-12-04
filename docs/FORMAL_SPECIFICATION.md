@@ -384,3 +384,13 @@ A credit to an address that holds no Pocket at that seal (it may have been archi
 **Supply check.** The pledge holds, and the ledger counts as locked: while open, everything pledged; while funded, $P - \sum_{i \le R} a_i$; after a refund or a veto, the sum of the refunds still owed. Its leaf (`XCR.STATE.MILESTONE_PLEDGE.V1` over the stored layout) is in the state root for as long as it is open, funded or owes a refund. A pledge that has ended and owes nothing has no leaf and is cleared away 30 days after the seal at which it ended; its id and every accepted join, veto and withdrawal stay among the spent ids.
 
 **What it does not do.** A veto cannot take back a tranche already released. Weight is money pledged, so whoever pledges more than half of the pot decides alone, and nothing stops the beneficiary or the creator from being that backer. The network does not know whether a milestone was met: a tranche is released at its time unless the backers have stopped it.
+
+### 8.8 Pockets: who opens one, and what it may spend
+
+**Opening.** A Pocket at address $a$ with key $K$ ($\text{addr}(K) = a$) is opened by `RegisterPocket` (request tag 2) only with $K$'s signature over
+
+$$\text{id}_{\text{open}} = \text{chain\_domain\_hash}(\texttt{"XCR.POCKET.REGISTER.V1"}, \text{chain}, [a, \text{LE}_{64}(\text{daily\_limit}), \text{LE}_{64}(\text{grant})])$$
+
+(`xcr_contracts::pocket_registration`). The grant is clamped by the network (zero on Mainnet). Registering a Pocket that exists changes nothing. A Pocket opened while its owner claims money into it (a stealth output, a held payment, a drop, a cheque; each signed by the new owner) gets $\text{daily\_limit} = $ `DEFAULT_POCKET_DAILY_LIMIT` $= 250 \cdot 10^6$ bits, as does a miner's reward Pocket opened by a seal.
+
+**Free transfers.** A `FreeDailyTransfer` of $x$ from a Pocket of balance $b$ is accepted only if $b - x \ge 10^6$ bits (`FREE_TRANSFER_MIN_BALANCE_BITS`), at most three a day.

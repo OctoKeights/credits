@@ -347,13 +347,20 @@ pub fn cli_init_wallet(
     node_addr: SocketAddr,
 ) -> io::Result<(Address, NodeRpcResponse)> {
     save_wallet_seed(wallet_path, &seed_entropy)?;
-    let kp = xcr_sdk::pocket_keypair(&cli_keys_seed(&seed_entropy));
-    let address = kp.address();
+    let grant_from_miner = Amount::from_credits(20).unwrap();
+    let daily_limit = Amount::from_credits(25).unwrap();
+    let (address, public_key, signature) = xcr_sdk::sign_pocket_registration(
+        &cli_chain(),
+        &cli_keys_seed(&seed_entropy),
+        daily_limit,
+        grant_from_miner,
+    );
     let req = NodeRpcRequest::RegisterPocket {
         address,
-        public_key: kp.public_key(),
-        grant_from_miner: Amount::from_credits(20).unwrap(),
-        daily_limit: Amount::from_credits(25).unwrap(),
+        public_key,
+        grant_from_miner,
+        daily_limit,
+        signature,
     };
     let resp = rpc_call(node_addr, &req, DEFAULT_RPC_TIMEOUT)?;
     Ok((address, resp))

@@ -183,15 +183,18 @@ pub fn cli_move_to_new_wallet_with_seeds(
     let Some(amount) = spendable.checked_sub(fee).filter(|a| !a.is_zero()) else {
         return Ok(Amount::ZERO);
     };
-    let new_kp = xcr_sdk::pocket_keypair(new_seed);
+    let daily_limit = Amount::from_credits(250).unwrap_or(Amount::ZERO);
+    let (address, public_key, signature) =
+        xcr_sdk::sign_pocket_registration(&crate::cli_chain(), new_seed, daily_limit, Amount::ZERO);
     // Registering an existing pocket changes nothing, so a retried move is safe.
     let _ = rpc_call(
         node_addr,
         &NodeRpcRequest::RegisterPocket {
-            address: new_kp.address(),
-            public_key: new_kp.public_key(),
+            address,
+            public_key,
             grant_from_miner: Amount::ZERO,
-            daily_limit: Amount::from_credits(250).unwrap_or(Amount::ZERO),
+            daily_limit,
+            signature,
         },
         DEFAULT_RPC_TIMEOUT,
     );

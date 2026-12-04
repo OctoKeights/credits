@@ -26,6 +26,27 @@ struct PrebuiltTx {
     req: NodeRpcRequest,
 }
 
+/// A registration of `kp`'s own Pocket, signed by `kp` for this network.
+fn register_pocket_request(
+    kp: &mut Keypair,
+    grant_from_miner: Amount,
+    daily_limit: Amount,
+) -> NodeRpcRequest {
+    let (address, public_key, signature) = xcr_sdk::sign_pocket_registration_with_key(
+        &xcr_wallet::cli_chain(),
+        kp,
+        daily_limit,
+        grant_from_miner,
+    );
+    NodeRpcRequest::RegisterPocket {
+        address,
+        public_key,
+        grant_from_miner,
+        daily_limit,
+        signature,
+    }
+}
+
 fn build_signed_bp_tx_to_meta(
     kp: &mut Keypair,
     master_seed: &[u8; 32],
@@ -160,12 +181,11 @@ pub fn run_adversarial_attack_suite(nodes: &[SocketAddr]) -> io::Result<bool> {
 
     rpc_call(
         primary,
-        &NodeRpcRequest::RegisterPocket {
-            address: ds_addr,
-            public_key: kp_a.public_key(),
-            grant_from_miner: Amount::from_credits(20).unwrap(),
-            daily_limit: Amount::from_credits(25).unwrap(),
-        },
+        &register_pocket_request(
+            &mut kp_a,
+            Amount::from_credits(20).unwrap(),
+            Amount::from_credits(25).unwrap(),
+        ),
         BENCH_RPC_TIMEOUT,
     )?;
     let _ = wait_for_pocket_across_nodes(ds_addr, nodes, Duration::from_secs(4));
@@ -257,12 +277,11 @@ pub fn run_adversarial_attack_suite(nodes: &[SocketAddr]) -> io::Result<bool> {
     let tamper_addr = kp_tamper.address();
     rpc_call(
         primary,
-        &NodeRpcRequest::RegisterPocket {
-            address: tamper_addr,
-            public_key: kp_tamper.public_key(),
-            grant_from_miner: Amount::from_credits(20).unwrap(),
-            daily_limit: Amount::from_credits(25).unwrap(),
-        },
+        &register_pocket_request(
+            &mut kp_tamper,
+            Amount::from_credits(20).unwrap(),
+            Amount::from_credits(25).unwrap(),
+        ),
         BENCH_RPC_TIMEOUT,
     )?;
     let _ = wait_for_pocket_across_nodes(tamper_addr, nodes, Duration::from_secs(4));
@@ -309,12 +328,11 @@ pub fn run_adversarial_attack_suite(nodes: &[SocketAddr]) -> io::Result<bool> {
     let inf_addr = kp_inflate.address();
     rpc_call(
         primary,
-        &NodeRpcRequest::RegisterPocket {
-            address: inf_addr,
-            public_key: kp_inflate.public_key(),
-            grant_from_miner: Amount::from_credits(20).unwrap(),
-            daily_limit: Amount::from_credits(25).unwrap(),
-        },
+        &register_pocket_request(
+            &mut kp_inflate,
+            Amount::from_credits(20).unwrap(),
+            Amount::from_credits(25).unwrap(),
+        ),
         BENCH_RPC_TIMEOUT,
     )?;
     let _ = wait_for_pocket_across_nodes(inf_addr, nodes, Duration::from_secs(4));
@@ -371,15 +389,14 @@ pub fn run_adversarial_attack_suite(nodes: &[SocketAddr]) -> io::Result<bool> {
         )
     };
     let ovf_master = domain_hash("XCR.AUDIT.OVERFLOW.V1", &[&run_nonce.to_le_bytes()]).0;
-    let ovf_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, ovf_master);
+    let mut ovf_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, ovf_master);
     let ovf_resp = rpc_call(
         primary,
-        &NodeRpcRequest::RegisterPocket {
-            address: ovf_kp.address(),
-            public_key: ovf_kp.public_key(),
-            grant_from_miner: Amount::from_bits(u64::MAX / 2),
-            daily_limit: Amount::from_bits(u64::MAX / 2),
-        },
+        &register_pocket_request(
+            &mut ovf_kp,
+            Amount::from_bits(u64::MAX / 2),
+            Amount::from_bits(u64::MAX / 2),
+        ),
         BENCH_RPC_TIMEOUT,
     )?;
     let max_testnet_grant = Amount::from_credits(25).unwrap();
@@ -440,12 +457,11 @@ pub fn run_adversarial_attack_suite(nodes: &[SocketAddr]) -> io::Result<bool> {
     let live_addr = kp_live.address();
     rpc_call(
         primary,
-        &NodeRpcRequest::RegisterPocket {
-            address: live_addr,
-            public_key: kp_live.public_key(),
-            grant_from_miner: Amount::from_credits(20).unwrap(),
-            daily_limit: Amount::from_credits(25).unwrap(),
-        },
+        &register_pocket_request(
+            &mut kp_live,
+            Amount::from_credits(20).unwrap(),
+            Amount::from_credits(25).unwrap(),
+        ),
         BENCH_RPC_TIMEOUT,
     )?;
     let _ = wait_for_pocket_across_nodes(live_addr, nodes, Duration::from_secs(4));
@@ -525,17 +541,16 @@ pub fn run_tps_benchmark(nodes: &[SocketAddr], total_txs: usize, streams: usize)
             &[&run_id.to_le_bytes(), &(w as u64).to_le_bytes()],
         )
         .0;
-        let kp = xcr_sdk::pocket_keypair(&master);
+        let mut kp = xcr_sdk::pocket_keypair(&master);
         let addr = kp.address();
         let target = nodes[w % nodes.len()];
         rpc_call(
             target,
-            &NodeRpcRequest::RegisterPocket {
-                address: addr,
-                public_key: kp.public_key(),
-                grant_from_miner: Amount::from_credits(25).unwrap(),
-                daily_limit: Amount::from_credits(25).unwrap(),
-            },
+            &register_pocket_request(
+                &mut kp,
+                Amount::from_credits(25).unwrap(),
+                Amount::from_credits(25).unwrap(),
+            ),
             BENCH_RPC_TIMEOUT,
         )?;
         wallet_seeds.push((master, xcr_sdk::pocket_secret(&master), addr));

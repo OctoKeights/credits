@@ -42,6 +42,7 @@ pub mod offline_allowance;
 pub mod onchain_names;
 pub mod order_book;
 pub mod paychan;
+pub mod pocket_registration;
 pub mod polls_and_deposit_filter;
 pub mod price_feeds;
 pub mod restricted_keys;

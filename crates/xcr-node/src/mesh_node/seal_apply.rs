@@ -161,7 +161,7 @@ pub(crate) fn apply_verified_seal(
         if let Some(&rew_pk) = reward_pks.get(&validator_addr) {
             let rew_addr = rew_pk.to_address();
             let mut next_pocket = ledger.pockets.get(&rew_addr).map_or_else(
-                || PocketState::new(Amount::ZERO, Amount::from_credits(250).unwrap()),
+                || PocketState::new(Amount::ZERO, xcr_types::DEFAULT_POCKET_DAILY_LIMIT),
                 |sp| sp.state.clone(),
             );
             let _ = next_pocket.credit(reward_amt);

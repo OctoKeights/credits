@@ -81,6 +81,7 @@ pub mod paychan;
 pub mod payment_plans;
 pub mod payment_receipts;
 pub mod payment_uri;
+pub mod pocket_registration;
 pub mod polls_and_deposit_filter;
 pub mod presigned_and_restricted_keys;
 pub mod price_feeds;
@@ -288,6 +289,10 @@ pub use payment_plans::{
 };
 pub use payment_uri::{
     BearerVoucher, PaymentRequestUri, parse_decimal_xcr, url_decode, url_encode,
+};
+pub use pocket_registration::{
+    pocket_registration_digest, sign_pocket_registration, sign_pocket_registration_with_key,
+    verify_pocket_registration,
 };
 pub use polls_and_deposit_filter::{
     check_poll_parameter, deposit_filter_digest, poll_create_digest, poll_delegate_digest,

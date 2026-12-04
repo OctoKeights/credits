@@ -36,11 +36,14 @@ pub fn contract_op_id(encoded_rpc: &[u8]) -> Hash32 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NodeRpcRequest {
     GetStatus,
+    /// Opens the Pocket of `public_key`, signed by that key over the address, the daily limit,
+    /// the starting grant and the network (`xcr_contracts::pocket_registration`).
     RegisterPocket {
         address: Address,
         public_key: PublicKey,
         grant_from_miner: Amount,
         daily_limit: Amount,
+        signature: Vec<u8>,
     },
     GetPocket {
         address: Address,

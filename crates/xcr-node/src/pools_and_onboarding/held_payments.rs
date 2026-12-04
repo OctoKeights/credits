@@ -196,7 +196,7 @@ pub(super) fn handle_claim_or_reclaim_held_payment(
                 };
                 (None, vec![(*actor, nb)], "swept into existing Pocket")
             } else {
-                let st = PocketState::new(amt, Amount::from_credits(25).unwrap());
+                let st = PocketState::new(amt, xcr_types::DEFAULT_POCKET_DAILY_LIMIT);
                 (
                     Some((*actor, *actor_pubkey, st)),
                     Vec::new(),

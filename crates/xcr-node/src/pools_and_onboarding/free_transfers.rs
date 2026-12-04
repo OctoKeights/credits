@@ -73,19 +73,22 @@ pub(super) fn handle_free_transfer(
         let Some(s_cur) = ledger.pockets.get(sender).map(|p| p.state.balance) else {
             return Ok((reject(ledger, *tx_id, "sender Pocket not found"), false));
         };
-        if s_cur.bits() < FREE_TRANSFER_MIN_BALANCE_BITS {
+        let Some(s_new) = s_cur.checked_sub(*amount) else {
+            return Ok((reject(ledger, *tx_id, "insufficient sender balance"), false));
+        };
+        // The minimum is what the Pocket keeps, not what it had: a Pocket cannot spend its way
+        // below it with fee-free transfers.
+        if s_new.bits() < FREE_TRANSFER_MIN_BALANCE_BITS {
             return Ok((
                 reject(
                     ledger,
                     *tx_id,
-                    "free transfers need a Pocket balance of >= 1.000000 XCR",
+                    "a free transfer must leave at least 1.000000 XCR in the Pocket; \
+                     pay the normal fee to send more",
                 ),
                 false,
             ));
         }
-        let Some(s_new) = s_cur.checked_sub(*amount) else {
-            return Ok((reject(ledger, *tx_id, "insufficient sender balance"), false));
-        };
         let pocket_updates = if sender == recipient {
             vec![(*sender, s_cur)]
         } else {

@@ -44,6 +44,7 @@ wire_table! {
     1 => GetStatus,
     2 => RegisterPocket {
         address: Addr, public_key: Pubkey, grant_from_miner: Amt, daily_limit: Amt,
+        signature: Sig,
     },
     3 => GetPocket { address: Addr },
     5 => ShutdownDaemon,

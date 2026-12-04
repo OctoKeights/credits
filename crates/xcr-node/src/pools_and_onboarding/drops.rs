@@ -164,7 +164,7 @@ pub(super) fn handle_claim_or_reclaim_drop(
                         ),
                     )
                 } else {
-                    let st = PocketState::new(each, Amount::from_credits(25).unwrap());
+                    let st = PocketState::new(each, xcr_types::DEFAULT_POCKET_DAILY_LIMIT);
                     (
                         each,
                         Some((*actor, *actor_pubkey, st)),

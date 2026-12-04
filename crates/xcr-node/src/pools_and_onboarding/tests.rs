@@ -1287,3 +1287,66 @@ fn a_revoke_clears_the_band_and_a_key_without_a_band_cannot_trade() {
     assert!(accepted, "{message}");
     let _ = fs::remove_dir_all(&w.dir);
 }
+
+/// The free-transfer minimum is what the Pocket keeps: a Pocket holding 1.5 XCR cannot send
+/// 1 XCR for free (it would keep 0.5), but can send 0.5 XCR.
+#[test]
+fn a_free_transfer_must_leave_the_minimum_in_the_pocket() {
+    let dir = env::temp_dir().join(format!("xcr_free_transfer_min_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let mut ledger = PersistentLedger::open(dir.join("ledger.wal")).unwrap();
+    let sender_seed = [0x71; 32];
+    let skp = xcr_contracts::keys::pocket_keypair(&sender_seed);
+    let rkp = xcr_contracts::keys::pocket_keypair(&[0x72; 32]);
+    let one_and_a_half = Amount::from_bits(1_500_000);
+    for (kp, balance) in [(&skp, one_and_a_half), (&rkp, Amount::ZERO)] {
+        ledger
+            .append(WalRecord::UpsertPocket {
+                address: kp.address(),
+                public_key: kp.public_key(),
+                state: PocketState::new(balance, Amount::from_credits(100).unwrap()),
+            })
+            .unwrap();
+    }
+    let now = 20_000 * 86_400 + 600;
+    let day = now / 86_400;
+    let send = |ledger: &mut PersistentLedger, amount: Amount| {
+        let (sender, sender_pubkey, tx_id, sig65) = sign_free_transfer(
+            &crate::test_chain(),
+            &sender_seed,
+            &rkp.address(),
+            day,
+            0,
+            amount,
+        )
+        .unwrap();
+        execute_pools_and_onboarding_rpc_at(
+            &crate::test_chain(),
+            &NodeRpcRequest::FreeDailyTransfer {
+                tx_id,
+                sender,
+                sender_pubkey,
+                recipient: rkp.address(),
+                utc_day: day,
+                slot_index: 0,
+                amount,
+                sig65,
+            },
+            ledger,
+            &mut 0,
+            &crate::test_genesis_rules(),
+            now,
+        )
+        .unwrap()
+    };
+    let (resp, mutated) = send(&mut ledger, Amount::from_credits(1).unwrap());
+    assert!(!mutated, "{resp:?}");
+    assert_eq!(ledger.pockets[&skp.address()].state.balance, one_and_a_half);
+    let (resp, mutated) = send(&mut ledger, Amount::from_bits(500_000));
+    assert!(mutated, "{resp:?}");
+    assert_eq!(
+        ledger.pockets[&skp.address()].state.balance,
+        Amount::from_credits(1).unwrap()
+    );
+}

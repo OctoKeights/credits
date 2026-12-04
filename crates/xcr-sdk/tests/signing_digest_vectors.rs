@@ -900,6 +900,15 @@ fn vectors_for(chain: ChainDomain) -> Vec<(&'static str, Hash32)> {
                 &[165u8; 16],
             ),
         ),
+        (
+            "pocket_registration::pocket_registration_digest",
+            xcr_sdk::pocket_registration::pocket_registration_digest(
+                &chain,
+                &addr(1),
+                Amount::from_bits(1029),
+                Amount::from_bits(1030),
+            ),
+        ),
     ]
 }
 

@@ -170,6 +170,13 @@ A node that falls behind, or joins late, never takes a peer's word for the epoch
 
 What this does not cover: a brand-new node trusts the Epoch 0 seal it is shown, so it relies on its peers for which Epoch 0 is real (weak subjectivity) until a genesis seal is pinned in the release. A peer serves the whole chain from Epoch 0 with every snapshot, which grows with the chain. A snapshot is attested only when enough members held the same ledger at the seal, so under a steady stream of payments a joiner may wait a few epochs. The fees a peer reports as seen but not yet settled are not proven; they only bound what the node will vote to settle.
 
+#### 4.2.4 Opening a Pocket, and what a Pocket may spend
+**Only a Pocket's own key opens it.** A registration (`RegisterPocket`) is signed by the key whose address the Pocket has, over the address, the daily limit, the starting grant it asks for (test networks only; zero on Mainnet) and the network (`XCR.POCKET.REGISTER.V1`, `crates/xcr-contracts/src/pocket_registration.rs`). A node refuses one whose signature does not verify, so nobody can open a Pocket for someone else's key or choose its daily limit for them, and a registration for one network or run opens nothing on another. Registering a Pocket that exists changes nothing.
+
+A registration is kept rather than letting Pockets appear only when first credited: it is how an owner chooses their own daily limit before any money arrives, how a wallet opens the Pocket it moves to, and how a test network hands out its starting grant. It is signed, so it is never free state creation by a third party, and a seal runs at most 256 operations, which bounds how fast anyone can open Pockets with their own keys. A Pocket can also come into being while its owner claims money into it: a stealth output, a held payment, a drop or a cheque. Each of those is signed by the new owner, and the Pocket it opens gets the protocol's one default daily limit (`DEFAULT_POCKET_DAILY_LIMIT`, 250 XCR), never one the sender chose. A miner's reward Pocket that does not exist yet is opened with the same default.
+
+**Free transfers.** Three transfers a day from a Pocket pay no fee (`FreeDailyTransfer`), as long as each leaves at least 1 XCR in the Pocket (`FREE_TRANSFER_MIN_BALANCE_BITS`). The minimum is measured after the transfer, so fee-free transfers cannot spend it. A Pocket's balance is already its unlocked money: what it put into a contract is no longer in it.
+
 ### 4.3 Path 1: the single-owner fast path (about 150–250 ms)
 A single-owner payment changes only the sender's own state, so it needs protection against equivocation rather than a global ordering of unrelated accounts:
 

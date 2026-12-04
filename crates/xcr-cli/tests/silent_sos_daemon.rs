@@ -224,13 +224,16 @@ impl Owner {
         };
         for seed in [&owner.real_seed, &owner.decoy_seed] {
             let kp = xcr_sdk::pocket_keypair(seed);
+            let (address, public_key, signature) =
+                xcr_sdk::sign_pocket_registration(&xcr_wallet::cli_chain(), seed, xcr(25), xcr(20));
             rpc_call(
                 node,
                 &NodeRpcRequest::RegisterPocket {
-                    address: kp.address(),
-                    public_key: kp.public_key(),
+                    address,
+                    public_key,
                     grant_from_miner: xcr(20),
                     daily_limit: xcr(25),
+                    signature,
                 },
                 Duration::from_secs(8),
             )

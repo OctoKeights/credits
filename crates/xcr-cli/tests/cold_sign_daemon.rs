@@ -264,8 +264,13 @@ fn schnorr_only_accounts_and_replies_are_refused_even_where_the_node_registers_t
     // The same seed's Schnorr-only account, as wallets had before hybrid keys. This devnet node
     // registers and funds it.
     let mut classical = legacy_pocket_keypair(&cli_keys_seed(&cold_master));
-    let classical_pk = classical.public_key();
-    let classical_addr = classical.address();
+    let (classical_addr, classical_pk, registration_sig) =
+        xcr_sdk::sign_pocket_registration_with_key(
+            &xcr_wallet::cli_chain(),
+            &mut classical,
+            xcr(25),
+            xcr(20),
+        );
     let registered = rpc_call(
         node,
         &NodeRpcRequest::RegisterPocket {
@@ -273,6 +278,7 @@ fn schnorr_only_accounts_and_replies_are_refused_even_where_the_node_registers_t
             public_key: classical_pk,
             grant_from_miner: xcr(20),
             daily_limit: xcr(25),
+            signature: registration_sig,
         },
         std::time::Duration::from_secs(5),
     )

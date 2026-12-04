@@ -164,7 +164,7 @@ pub(super) fn handle_cash_or_cancel_check(
             ledger.append_nosync(WalRecord::UpsertPocket {
                 address: chk.payee,
                 public_key: *actor_pubkey,
-                state: PocketState::new(*actual_amount, Amount::from_credits(25).unwrap()),
+                state: PocketState::new(*actual_amount, xcr_types::DEFAULT_POCKET_DAILY_LIMIT),
             })?;
         }
         ledger.flush_wal()?;

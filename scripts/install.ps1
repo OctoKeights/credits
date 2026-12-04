@@ -33,7 +33,9 @@
 ## ============================================================================================== ##
 
 # Credits (∀ / XCR) — Zero-Dependency Binary Installer (Windows x86_64)
-# Usage: irm https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.ps1 | iex
+# Usage: take the copy of this script from a release tag, read it, then run it (README.md):
+#   Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/xcr-org/xcr-core/<tag>/scripts/install.ps1 -OutFile install.ps1
+#   $env:XCR_VERSION = "<tag>"; powershell -ExecutionPolicy Bypass -File .\install.ps1
 #
 # Installs xcr-node and xcr-cli from a release of xcr-core: the newest release on a channel
 # ($env:XCR_CHANNEL, default testnet), or the release named in $env:XCR_VERSION (a tag).
@@ -46,9 +48,11 @@
 # against the SHA-256 pinned below, with the release keys pinned below. A manifest or archive
 # that fails is refused and nothing is installed.
 #
-# Until the release authority key is pinned there is no signature to check. The script then
-# says so and checks the archive only against the .sha256 file published next to it, which
-# catches a damaged download but not a forged release.
+# Until the release authority key is pinned there is no signature to check. For a testnet
+# release the script then says so and checks the archive only against the .sha256 file published
+# next to it, which catches a damaged download but not a forged release. A Mainnet release
+# ($env:XCR_CHANNEL = "mainnet", or a tag without "testnet" in it, the rule release.yml uses) is
+# never installed that way: without a verified signature the script stops with exit code 1.
 #
 # Settings: $env:XCR_VERSION (a tag), $env:XCR_CHANNEL (testnet or mainnet), $env:XCR_INSTALL_DIR.
 # For tests: $env:XCR_RELEASE_URL, a directory URL holding the release files and its
@@ -101,7 +105,7 @@ New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
 try {
     if ($Pinned) {
         if (-not $VerifierTag -or -not $VerifierSha256) {
-            throw "This installer pins the release authority but not the xcr-release-verify program, so it can't check a release. Nothing was installed. Use a newer install.ps1 (https://github.com/$Repo/blob/main/scripts/install.ps1)."
+            throw "This installer pins the release authority but not the xcr-release-verify program, so it can't check a release. Nothing was installed. Use the install.ps1 of a later release tag (https://github.com/$Repo/releases)."
         }
         $Verifier = Join-Path $TmpDir "xcr-release-verify.exe"
         Write-Host "==> Downloading the release verifier (xcr-release-verify, $VerifierTag)..."
@@ -130,7 +134,14 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "$Archive doesn't match the signed release manifest; nothing was installed." }
         Write-Host "==> Verified: signed by the release authority."
     } else {
-        Write-Warning "The Credits release authority key is not pinned yet, so this installer can't check a release signature. The archive is checked only against the SHA-256 file published next to it: that catches a damaged download, not a forged release."
+        # Mainnet fails closed: no pinned key means no verified signature, so nothing is installed.
+        function Stop-UnsignedMainnet([string]$What) {
+            # Like every refusal here, a terminating error: exit code 1 under -File.
+            throw "$What is a Mainnet release, and Mainnet is installed only with a verified release signature. This installer doesn't pin the release authority key yet, so it can't check one. Nothing was installed. Use the install.ps1 of a later release tag, or build from source."
+        }
+        if ($Channel -eq "mainnet") { Stop-UnsignedMainnet "Channel mainnet" }
+        if ($Tag -and $Tag -notlike "*testnet*") { Stop-UnsignedMainnet "Release $Tag" }
+        Write-Warning "The Credits release authority key is not pinned yet, so this installer can't check a release signature. The archive is checked only against the SHA-256 file published next to it: that catches a damaged download, not a forged release. Testnet only: a Mainnet release is refused until the key is pinned."
         $ResolvedTag = $Tag
         if (-not $ResolvedTag) {
             try {
@@ -149,6 +160,7 @@ try {
             } catch {}
         }
         if (-not (Test-Plain $ResolvedTag)) { throw "Couldn't find a release to install; set XCR_VERSION to a release tag." }
+        if ($ResolvedTag -notlike "*testnet*") { Stop-UnsignedMainnet "Release $ResolvedTag" }
         $Archive     = "credits-$ResolvedTag-$Target.tar.gz"
         $ArchivePath = Join-Path $TmpDir $Archive
         $ShaPath     = Join-Path $TmpDir "$Archive.sha256"

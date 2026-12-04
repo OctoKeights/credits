@@ -14,10 +14,15 @@ Credits Desktop groups its screens in a sidebar: **Home**, **Activity**, **Pay**
 
 Each release of Credits Desktop has its own installer, which installs that release and no other. Replace `<tag>` with a tag from the [releases page of `xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop/releases).
 
-On Windows (64-bit x86), run this in PowerShell:
+Download the installer, check it, read it, then run it. The installer attached to a release is listed in that release's `SHA256SUMS.txt`, and the release workflow's build-provenance attestation covers it, so `gh attestation verify` (the [GitHub CLI](https://cli.github.com), signed in) shows it is the file `xcr-org/xcr-desktop`'s release workflow published for that tag.
+
+On Windows (64-bit x86), in PowerShell:
 
 ```powershell
-irm https://github.com/xcr-org/xcr-desktop/releases/download/<tag>/install-desktop.ps1 | iex
+Invoke-WebRequest -UseBasicParsing https://github.com/xcr-org/xcr-desktop/releases/download/<tag>/install-desktop.ps1 -OutFile install-desktop.ps1
+gh attestation verify install-desktop.ps1 --repo xcr-org/xcr-desktop
+notepad install-desktop.ps1          # read it
+powershell -ExecutionPolicy Bypass -File .\install-desktop.ps1 -RequireAttestation
 ```
 
 This installs `xcr-desktop.exe` in `%LOCALAPPDATA%\Programs\Credits` and adds a **Credits Wallet & Miner** shortcut to your desktop and Start menu.
@@ -25,9 +30,14 @@ This installs `xcr-desktop.exe` in `%LOCALAPPDATA%\Programs\Credits` and adds a 
 On Linux (x86-64):
 
 ```bash
-curl --proto '=https' --tlsv1.2 -fsSL \
-  https://github.com/xcr-org/xcr-desktop/releases/download/<tag>/install-desktop.sh | bash
+curl --proto '=https' --tlsv1.2 -fsSLO \
+  https://github.com/xcr-org/xcr-desktop/releases/download/<tag>/install-desktop.sh
+gh attestation verify install-desktop.sh --repo xcr-org/xcr-desktop
+less install-desktop.sh              # read it
+XCR_REQUIRE_ATTESTATION=1 bash install-desktop.sh
 ```
+
+With `XCR_REQUIRE_ATTESTATION=1` (Linux) or `-RequireAttestation` (Windows) the installer refuses to install the app unless its attestation verifies too. Without the GitHub CLI, leave out the `gh` line and the setting: the installer then checks the app only against `SHA256SUMS.txt` from the same release.
 
 This installs `xcr-desktop` in `~/.local/bin`. The [`xcr-org/xcr-desktop` README](https://github.com/xcr-org/xcr-desktop#readme) lists what the installers check. To build from source instead, you need Rust 1.88 or later and a checkout of `xcr-org/xcr-desktop`:
 

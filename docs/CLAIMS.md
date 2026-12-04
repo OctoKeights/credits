@@ -233,6 +233,15 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 - test: crates/xcr-cli/tests/release_authority.rs::one_manifest_signs_every_platform_and_each_build_verifies_only_as_itself
 - note: Sam's decisions (December 2026): the desktop app never updates itself silently; when opened and a newer signed release exists it shows **A new update is available.** with **Update now** and **Later**, and **Later** asks again after 24 hours. Only nodes update automatically. The prompt is in `xcr-desktop` (`updater/prompt.rs`, tested there); the manifest it checks is signed here.
 
+## CLAIM-REL-04: The install scripts never install or update a Mainnet node without a verified release signature
+
+- status: active
+- launch: required
+- proof: unit
+- doc: docs/RELEASE_AND_OPERATIONS.md | "**Mainnet fails closed:**"
+- doc: README.md | "**A Mainnet release is never installed that way:**"
+- test: crates/xcr-release/tests/install_scripts.rs::unsigned_mainnet_installs_are_refused
+
 # Long-horizon safeguards
 
 One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md) §2.

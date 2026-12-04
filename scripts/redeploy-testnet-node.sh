@@ -35,8 +35,10 @@
 
 # Updates a public testnet validator and restarts it the way it runs now.
 #
-# Run on the server, as the user that owns the node:
-#   curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/redeploy-testnet-node.sh | sh
+# Run on the server, as the user that owns the node. Take the copy of this script from a release
+# tag, read it, then run it (README.md):
+#   curl --proto '=https' --tlsv1.2 -fsSLO https://raw.githubusercontent.com/xcr-org/xcr-core/<tag>/scripts/redeploy-testnet-node.sh
+#   XCR_RELEASE=<tag> sh redeploy-testnet-node.sh
 #
 # What it does:
 #   1. Finds the validator listening on $XCR_PORT (default 9501), whatever its binary is called
@@ -68,9 +70,13 @@
 # downloads and checks against the SHA-256 pinned below, with the release keys pinned below. A
 # manifest or archive that fails is refused, and nothing is changed.
 #
-# Until the release authority key is pinned there is no signature to check. The script then says
-# so and checks the archive only against the .sha256 file published next to it, which catches a
-# damaged download but not a forged release.
+# Until the release authority key is pinned there is no signature to check. For a testnet
+# release the script then says so and checks the archive only against the .sha256 file published
+# next to it, which catches a damaged download but not a forged release. A Mainnet node is never
+# updated that way: when the channel is mainnet, the release tag has no "testnet" in it (the rule
+# release.yml uses), or the node runs or is to start with --mainnet / --network mainnet, the script
+# stops with exit status 1 unless it verified a signature. It doesn't fall back to building from
+# source for a Mainnet node either; ask for that with XCR_INSTALL=source.
 #
 # Settings (environment variables):
 #   XCR_INSTALL=release|source   prebuilt download (default) or build from $XCR_BRANCH
@@ -193,6 +199,20 @@ else
     say "No xcr-node is running."
 fi
 
+# A Mainnet node gets only a release whose signature was verified (see the top of this script).
+MAINNET=0
+[ "$CHANNEL" != mainnet ] || MAINNET=1
+case "$RELEASE" in "" | *testnet*) ;; *) MAINNET=1 ;; esac
+case " ${ARGS:-${XCR_NODE_ARGS:-}} " in
+    *" --mainnet "* | *" --network mainnet "* | *" --network=mainnet "*) MAINNET=1 ;;
+esac
+refuse_unsigned_mainnet() {
+    echo "error: $1 is Mainnet, and a Mainnet node is installed or updated only with a verified release" >&2
+    echo "       signature. This script doesn't pin the release authority key yet, so it can't check one." >&2
+    echo "       Nothing was changed. Use the script of a later release tag, or XCR_INSTALL=source." >&2
+    exit 1
+}
+
 # 2. The new binary: prebuilt from a release, or built from source.
 NEW_BIN=""
 NEW_VERSION=""
@@ -249,9 +269,11 @@ download_release_archive() {
         CHECKED="signature verified"
         return 0
     fi
+    if [ "$MAINNET" = 1 ]; then refuse_unsigned_mainnet "this node or release"; fi
     echo "WARNING: the Credits release authority key is not pinned yet, so this script can't check a" >&2
     echo "WARNING: release signature. The download is checked only against the SHA-256 file published" >&2
-    echo "WARNING: next to it: that catches a damaged download, not a forged release." >&2
+    echo "WARNING: next to it: that catches a damaged download, not a forged release. Testnet only:" >&2
+    echo "WARNING: a Mainnet node or release is refused until the key is pinned." >&2
     TAG="$RELEASE"
     if [ -z "$TAG" ] && fetch "$(manifest_url)" "$dir/manifest" 2>/dev/null; then
         TAG="$(sed -n 's/^tag=//p' "$dir/manifest" | head -n1)"
@@ -270,6 +292,12 @@ download_release_archive() {
         say "Couldn't find a release to install (set XCR_RELEASE to a release tag)."
         return 1
     fi
+    case "$TAG" in
+        *testnet*) ;;
+        # A directory of release files made by a test has no tag.
+        local) [ -n "${XCR_RELEASE_URL:-}" ] || refuse_unsigned_mainnet "release $TAG" ;;
+        *) refuse_unsigned_mainnet "release $TAG" ;;
+    esac
     NAME="xcr-node-linux-$arch_label.tar.gz"
     say "Downloading $NAME (release $TAG)"
     if ! fetch "$(release_base "$TAG")/$NAME" "$dir/$NAME" || ! fetch "$(release_base "$TAG")/$NAME.sha256" "$dir/$NAME.sha256"; then
@@ -343,6 +371,11 @@ build_from_source() {
 case "$INSTALL" in
     release)
         if ! install_release; then
+            if [ "$MAINNET" = 1 ]; then
+                echo "error: no verified release to install on this Mainnet node; nothing was changed." >&2
+                echo "       To build it from source instead, run again with XCR_INSTALL=source." >&2
+                exit 1
+            fi
             say "Building from source instead."
             build_from_source
         fi

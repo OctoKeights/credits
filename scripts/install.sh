@@ -34,7 +34,9 @@
 ## ============================================================================================== ##
 
 # Credits (∀ / XCR) — Zero-Dependency Binary Installer (Linux x86-64; Windows uses install.ps1)
-# Usage: curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.sh | sh
+# Usage: take the copy of this script from a release tag, read it, then run it (README.md):
+#   curl --proto '=https' --tlsv1.2 -fsSLO https://raw.githubusercontent.com/xcr-org/xcr-core/<tag>/scripts/install.sh
+#   XCR_VERSION=<tag> sh install.sh
 #
 # Installs xcr-node and xcr-cli from a release of xcr-core: the newest release on a channel
 # (XCR_CHANNEL, default testnet), or the release named in XCR_VERSION (a tag).
@@ -47,9 +49,11 @@
 # against the SHA-256 pinned below, with the release keys pinned below. A manifest or archive
 # that fails is refused and nothing is installed.
 #
-# Until the release authority key is pinned there is no signature to check. The script then
-# says so and checks the archive only against the .sha256 file published next to it, which
-# catches a damaged download but not a forged release.
+# Until the release authority key is pinned there is no signature to check. For a testnet
+# release the script then says so and checks the archive only against the .sha256 file published
+# next to it, which catches a damaged download but not a forged release. A Mainnet release
+# (XCR_CHANNEL=mainnet, or a tag without "testnet" in it, the rule release.yml uses) is never
+# installed that way: without a verified signature the script stops with exit status 1.
 #
 # Settings: XCR_VERSION (a tag), XCR_CHANNEL (testnet or mainnet), XCR_INSTALL_DIR.
 # For tests: XCR_RELEASE_URL, a directory URL (file:// works) holding the release files and its
@@ -144,7 +148,7 @@ if [ "$PINNED" = 1 ]; then
   if [ -z "$VERIFIER_TAG" ] || [ -z "$VERIFIER_SHA256" ]; then
     echo "error: this installer pins the release authority but not the xcr-release-verify program," >&2
     echo "       so it can't check a release. Nothing was installed. Build from source, or use a newer" >&2
-    echo "       install.sh (https://github.com/${REPO}/blob/main/scripts/install.sh)." >&2
+    echo "       install.sh (from a later release tag: https://github.com/${REPO}/releases)." >&2
     exit 1
   fi
   VERIFIER="${TMP_DIR}/xcr-release-verify"
@@ -179,9 +183,19 @@ if [ "$PINNED" = 1 ]; then
   fi
   echo "==> Verified: signed by the release authority."
 else
+  # Mainnet fails closed: no pinned key means no verified signature, so nothing is installed.
+  refuse_unsigned_mainnet() {
+    echo "error: $1 is a Mainnet release, and Mainnet is installed only with a verified release" >&2
+    echo "       signature. This installer doesn't pin the release authority key yet, so it can't check" >&2
+    echo "       one. Nothing was installed. Use the install.sh of a later release tag, or build from source." >&2
+    exit 1
+  }
+  if [ "$CHANNEL" = mainnet ]; then refuse_unsigned_mainnet "channel mainnet"; fi
+  case "$TAG" in "" | *testnet*) ;; *) refuse_unsigned_mainnet "release $TAG" ;; esac
   echo "WARNING: the Credits release authority key is not pinned yet, so this installer can't check" >&2
   echo "WARNING: a release signature. The archive is checked only against the SHA-256 file published" >&2
-  echo "WARNING: next to it: that catches a damaged download, not a forged release." >&2
+  echo "WARNING: next to it: that catches a damaged download, not a forged release. Testnet only:" >&2
+  echo "WARNING: a Mainnet release is refused until the key is pinned." >&2
   RESOLVED_TAG="$TAG"
   if [ -z "$RESOLVED_TAG" ] && fetch "$(manifest_url)" "${TMP_DIR}/manifest" 2>/dev/null; then
     RESOLVED_TAG="$(sed -n 's/^tag=//p' "${TMP_DIR}/manifest" | head -n1)"
@@ -193,6 +207,7 @@ else
     RESOLVED_TAG="$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "${TMP_DIR}/releases.json" 2>/dev/null | head -n1)"
   fi
   plain "$RESOLVED_TAG" || { echo "error: couldn't find a release to install; set XCR_VERSION to a release tag" >&2; exit 1; }
+  case "$RESOLVED_TAG" in *testnet*) ;; *) refuse_unsigned_mainnet "release $RESOLVED_TAG" ;; esac
   ARCHIVE="credits-${RESOLVED_TAG}-${TARGET_LABEL}.tar.gz"
   BASE_URL="$(release_base "$RESOLVED_TAG")"
   echo "==> Downloading ${ARCHIVE} and its SHA-256 checksum (release ${RESOLVED_TAG})..."

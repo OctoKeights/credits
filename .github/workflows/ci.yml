@@ -217,6 +217,17 @@ jobs:
           grep -q "SHA-256" err.txt
           [ "$(ss -Hulpn 'sport = :9501' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')" = "$before" ]
 
+      - name: Before the key is pinned, a Mainnet channel or tag is refused and nothing changes
+        run: |
+          before="$(ss -Hulpn 'sport = :9501' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')"
+          for setting in XCR_CHANNEL=mainnet XCR_RELEASE=v1.0.0; do
+            if env "$setting" XCR_FORCE=1 sh scripts/redeploy-testnet-node.sh 2> err.txt; then
+              echo "the unpinned script updated a node from $setting without a signature"; exit 1
+            fi
+            grep -q "a Mainnet node is installed or updated only with a verified release" err.txt
+            [ "$(ss -Hulpn 'sport = :9501' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')" = "$before" ]
+          done
+
       - name: XCR_FORCE=1 backs up the data and restarts the node itself, not the runner's service
         run: |
           before="$(ss -Hulpn 'sport = :9501' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')"

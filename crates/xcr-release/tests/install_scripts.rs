@@ -120,3 +120,93 @@ fn the_install_scripts_pin_the_official_release_authority() {
         }
     }
 }
+
+/// Runs `script` with `sh` and `settings`, in a fresh home folder, against an empty release
+/// folder (no manifest, no archive, nothing to verify a signature with). Returns the exit
+/// status, what it printed, and whether it installed anything.
+#[cfg(target_os = "linux")]
+fn run_unpinned(script: &str, settings: &[(&str, &str)]) -> (Option<i32>, String, bool) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = std::env::temp_dir().join(format!(
+        "xcr-unsigned-mainnet-{}-{}",
+        std::process::id(),
+        settings
+            .iter()
+            .map(|(k, v)| format!("{k}{v}"))
+            .collect::<String>()
+            .replace(|c: char| !c.is_ascii_alphanumeric(), "")
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (home, release, installed) = (dir.join("home"), dir.join("release"), dir.join("bin"));
+    for d in [&home, &release] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let out = std::process::Command::new("sh")
+        .arg(root.join(script))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", &home)
+        .env("XCR_RELEASE_URL", format!("file://{}", release.display()))
+        .env("XCR_INSTALL_DIR", &installed)
+        .env("XCR_RELEASES_DIR", dir.join("releases"))
+        .env("XCR_PORT", "1")
+        .envs(settings.iter().copied())
+        .output()
+        .expect("run sh");
+    let anything = installed.exists()
+        || dir.join("releases").read_dir().is_ok_and(|mut d| {
+            d.any(|e| e.is_ok_and(|e| !e.file_name().to_string_lossy().starts_with('.')))
+        });
+    let _ = std::fs::remove_dir_all(&dir);
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.code(), text, anything)
+}
+
+/// Proves CLAIM-REL-04: until the release authority is pinned in an install script, it has no
+/// signature to verify, and then it refuses a Mainnet install outright (exit status 1, nothing
+/// installed): asked for the mainnet channel, for a tag without "testnet" in it (the rule
+/// release.yml uses for a Mainnet release), or, for the validator script, a node that starts on
+/// Mainnet. Testnet installs go ahead with a warning and the `.sha256` check
+/// (scripts/test-install-scripts.sh tests those end to end).
+#[cfg(target_os = "linux")]
+#[test]
+fn unsigned_mainnet_installs_are_refused() {
+    let official_is_pinned = ReleaseAuthority::official().commitment() != &[0u8; 32];
+    if official_is_pinned {
+        // Pinned, every install needs a verified signature; test-install-scripts.sh covers it.
+        return;
+    }
+    let refusal = "Mainnet is installed only with a verified release";
+    for settings in [
+        &[("XCR_CHANNEL", "mainnet")][..],
+        &[("XCR_VERSION", "v1.0.0")][..],
+    ] {
+        let (code, text, installed) = run_unpinned("scripts/install.sh", settings);
+        assert_eq!(code, Some(1), "install.sh {settings:?}: {text}");
+        assert!(text.contains(refusal), "install.sh {settings:?}: {text}");
+        assert!(!installed, "install.sh {settings:?} installed something");
+    }
+    let refusal = "a Mainnet node is installed or updated only with a verified release";
+    for settings in [
+        &[("XCR_CHANNEL", "mainnet")][..],
+        &[("XCR_RELEASE", "v1.0.0")][..],
+        &[("XCR_NODE_ARGS", "peer --mainnet --bind 127.0.0.1:1")][..],
+        &[("XCR_NODE_ARGS", "peer --network mainnet --bind 127.0.0.1:1")][..],
+    ] {
+        let (code, text, installed) = run_unpinned("scripts/redeploy-testnet-node.sh", settings);
+        assert_eq!(code, Some(1), "redeploy {settings:?}: {text}");
+        assert!(text.contains(refusal), "redeploy {settings:?}: {text}");
+        assert!(!installed, "redeploy {settings:?} installed something");
+    }
+    // The PowerShell installer has the same rule (it can't run here; Windows CI has no test
+    // release to run it against).
+    let ps1 = repo_file("scripts/install.ps1");
+    for rule in [
+        "if ($Channel -eq \"mainnet\") { Stop-UnsignedMainnet",
+        "if ($Tag -and $Tag -notlike \"*testnet*\") { Stop-UnsignedMainnet",
+        "if ($ResolvedTag -notlike \"*testnet*\") { Stop-UnsignedMainnet",
+    ] {
+        assert!(ps1.contains(rule), "install.ps1 must keep: {rule}");
+    }
+}

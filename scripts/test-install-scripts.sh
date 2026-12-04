@@ -115,6 +115,22 @@ if run "$ROOT/scripts/install.sh" "$WORK/bad-sum" XCR_VERSION="$TAG"; then fail 
 nothing_installed || fail "a corrupt archive was installed"
 pass "before the key is pinned: a corrupt archive is refused"
 
+# Mainnet fails closed: without a pinned key there is no verified signature, so nothing installs.
+unsigned_mainnet_refused() { # what release-dir [NAME=value...]
+    what="$1"
+    shift
+    if run "$ROOT/scripts/install.sh" "$@"; then cat "$WORK/out.txt"; fail "unpinned install took $what"; fi
+    grep -q "is a Mainnet release, and Mainnet is installed only with a verified release" "$WORK/out.txt" ||
+        { cat "$WORK/out.txt"; fail "$what: refused, but not as unsigned Mainnet"; }
+    nothing_installed || fail "installed $what without a signature"
+    pass "before the key is pinned: refused $what"
+}
+unsigned_mainnet_refused "the mainnet channel" "$REL" XCR_CHANNEL=mainnet
+unsigned_mainnet_refused "a Mainnet tag" "$REL" XCR_VERSION=v1.0.0
+cp -r "$REL" "$WORK/mainnet-newest"
+sed -i 's/^tag=.*/tag=v1.0.0/' "$WORK/mainnet-newest/credits-archives.manifest"
+unsigned_mainnet_refused "a channel whose newest release is a Mainnet tag" "$WORK/mainnet-newest"
+
 # 2. Pinned: the signed manifest decides.
 run "$WORK/install-pinned.sh" "$REL" || { cat "$WORK/out.txt"; fail "pinned install of a signed release"; }
 grep -q "Verified: signed by the release authority" "$WORK/out.txt" || fail "pinned install didn't say it verified"

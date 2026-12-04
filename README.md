@@ -110,24 +110,25 @@ The workspace is kept in three layers. A crate may depend on the layers above it
 
 **Launch platforms.** At launch, Credits ships as headless nodes (`xcr-node` for Linux x86-64 and ARM64), Credits Desktop for Windows and Linux (x86-64), and the command-line tools for Windows and Linux. Credits for macOS, iPhone and iPad, and Android is coming soon: its code is developed in the open, but no release is published until it has been tested.
 
+Take the install script from a release tag (`<tag>` as listed on the [releases page](https://github.com/xcr-org/xcr-core/releases), for example `v0.5.2-testnet`), read it, then run it. Never pipe a script from the `main` branch into a shell: `main` changes with every push, and a tag does not.
+
 ```bash
 # Linux (x86_64)
-curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSLO https://raw.githubusercontent.com/xcr-org/xcr-core/<tag>/scripts/install.sh
+less install.sh                      # read it
+XCR_VERSION=<tag> sh install.sh
 ```
 
 ```powershell
 # Windows command-line tools
-irm https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.ps1 | iex
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/xcr-org/xcr-core/<tag>/scripts/install.ps1 -OutFile install.ps1
+notepad install.ps1                  # read it
+$env:XCR_VERSION = "<tag>"; powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 Credits Desktop has its own installers, one for each release, in [`xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop#install); see also [Getting started](docs/GETTING_STARTED.md).
 
-What the `xcr-core` install commands trust: each runs the script as it is on the `main` branch right now. The script installs the newest release on a channel (`XCR_CHANNEL`, `testnet` until Mainnet launches), named by a signed archive manifest, and checks the manifest and the archive with `xcr-release-verify`, a small program whose SHA-256 the script pins, under the release keys the script pins. A forged or changed archive is refused even if whoever changed it also changed the checksum next to it. **Until the release authority key is pinned** (it is not yet) there is no signature to check: the script says so in a warning and checks the archive only against the SHA-256 file published in the same [release](https://github.com/xcr-org/xcr-core/releases), which catches a damaged download but not a forged one. To install one specific release, take the script from that release's tag and name the tag (`<tag>` as listed on the releases page). You can read the script before you run it:
-
-```bash
-curl -fsSLO https://raw.githubusercontent.com/xcr-org/xcr-core/<tag>/scripts/install.sh
-XCR_VERSION=<tag> sh install.sh
-```
+What these commands trust: the script as it is at that tag. It installs the release `XCR_VERSION` names (without it, the newest release on a channel, `XCR_CHANNEL`, `testnet` until Mainnet launches, named by a signed archive manifest), and checks the manifest and the archive with `xcr-release-verify`, a small program whose SHA-256 the script pins, under the release keys the script pins. A forged or changed archive is refused even if whoever changed it also changed the checksum next to it. **Until the release authority key is pinned** (it is not yet) there is no signature to check: for a testnet release the script says so in a warning and checks the archive only against the SHA-256 file published in the same [release](https://github.com/xcr-org/xcr-core/releases), which catches a damaged download but not a forged one. **A Mainnet release is never installed that way:** asked for the `mainnet` channel or a tag without `testnet` in it, a script that can't verify a signature installs nothing and exits with status 1.
 
 Building from source, described below, needs no download other than the source itself.
 
@@ -165,10 +166,12 @@ cargo run --release -p xcr-cli -- pay-free --testnet --wallet ./testnet-peer/min
 To run or update a practice-network validator on a Linux server (x86-64 or ARM64):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/redeploy-testnet-node.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSLO https://raw.githubusercontent.com/xcr-org/xcr-core/<tag>/scripts/redeploy-testnet-node.sh
+less redeploy-testnet-node.sh        # read it
+XCR_RELEASE=<tag> sh redeploy-testnet-node.sh
 ```
 
-The script starts a validator if none is running and, run as root on a machine with systemd, installs it as the service `xcr-node`. It checks a download the same way as the installers above; `XCR_RELEASE=<tag>` installs one named release, and `XCR_INSTALL=source` builds from source instead of downloading. Its backups of the data directory hold the node's identity and miner wallet, so only their owner can read them.
+Run it as the user that owns the node; run it as root only to have it install the systemd service, and only after reading it. The script starts a validator if none is running and, run as root on a machine with systemd, installs it as the service `xcr-node`. It checks a download the same way as the installers above, and refuses to install or update a Mainnet node without a verified signature; `XCR_RELEASE=<tag>` installs one named release, and `XCR_INSTALL=source` builds from source instead of downloading. Its backups of the data directory hold the node's identity and miner wallet, so only their owner can read them.
 
 ---
 

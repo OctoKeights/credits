@@ -320,7 +320,8 @@ in item 3.
    a running practice-network validator. Each checks the release's signed archive manifest
    (`XCR_ARCHIVES_V1`) and the download with `xcr-release-verify` under the pinned release keys.
    Until the key is pinned they warn and check only the SHA-256 file published in the same
-   release, which catches a damaged download but is not a signature
+   release, which catches a damaged download but is not a signature, and only for a testnet
+   release: a Mainnet install or update without a verified signature is refused (exit status 1)
    ([RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) §1).
 4. **Keep your data directory.** Upgrading never needs a fresh sync. On the practice network, a
    node that receives a signed release with a newer `PRACTICE_NETWORK_RUN` sets the old run's

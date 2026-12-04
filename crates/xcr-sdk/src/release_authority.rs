@@ -32,9 +32,11 @@
 //                            :::::::::::                                                         //
 // ============================================================================================== //
 
-//! The keys a release must be signed with ([`xcr_release::release_authority`]) and the signed list
+//! The keys a release must be signed with ([`xcr_release::release_authority`]), the replacement
+//! policies that hand them on ([`xcr_release::release_succession`]), and the signed list
 //! of a release's download archives ([`xcr_release::archive_manifest`]) live in `xcr-release`, a
 //! crate the node uses too. They are re-exported here so wallet code keeps one import path.
 
 pub use xcr_release::archive_manifest::*;
 pub use xcr_release::release_authority::*;
+pub use xcr_release::release_succession::*;

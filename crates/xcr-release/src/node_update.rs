@@ -64,6 +64,7 @@ use crate::desktop_update::{
     derive_hybrid_release_keypair, derive_release_signing_keypair,
 };
 use crate::release_authority::ReleaseAuthority;
+use crate::release_handover::{ReleaseAuthorityPhase, ReleaseBuildSignal, ReleaseSignalTally};
 use xcr_codec::hex::{hex_decode, hex_encode};
 
 pub const NODE_RELEASE_MANIFEST_FORMAT: &str = "XCR_NODE_RELEASE_V1";
@@ -153,30 +154,30 @@ impl PlatformTarget {
     }
 }
 
-/// Default epoch horizon (`10 years` = `5,256,000` 1-minute epochs) after which single-signer
-/// founder release-key authority automatically sunsets in favour of threshold `HybridMultisig` or
-/// `>= 85%` PoNC compute-attested reproducible builds (`docs/LONG_TERM_SUSTAINABILITY.md` #3).
+/// Epochs (`10 years` = `5,256,000` 1-minute epochs) after which a single founder release key
+/// is no longer accepted, for releases or for handing over to a replacement policy
+/// (`docs/LONG_TERM_SUSTAINABILITY.md` #3). A `k`-of-`n` policy is not affected: its signers are
+/// replaced through signed replacement policies (`release_succession`), and it retires only at
+/// the handover to the network (`docs/UPGRADES.md` §11).
 pub const FOUNDER_RELEASE_KEY_SUNSET_EPOCHS: u64 = 5_256_000;
 
-/// Compute supermajority (`85.00% = 8,500 bps`) required for founderless reproducible build ratification.
+/// Share of the window's compute (`85.00% = 8,500 bps`) that must signal for a build before it
+/// installs, once the release keys have retired.
 pub const REPRODUCIBLE_BUILD_SUPERMAJORITY_BPS: u64 = 8_500;
 
-const REPRO_BUILD_ATTEST_DOMAIN: &str = "XCR.NODE_RELEASE.REPRO_BUILD_ATTEST.V1";
+const BUILD_HASH_DOMAIN: &str = "XCR.NODE_RELEASE.BUILD_HASH.V1";
 
-/// One validator / miner attestation confirming that compiling `source_tree_root` under
-/// `toolchain_digest` deterministically reproduced the exact binary Merkle roots in `manifest_hash`.
+/// One miner's signed confirmation that it rebuilt the release reproducibly
+/// ([`ReleaseBuildSignal`] without the build it names).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReproducibleBuildAttestation {
     pub validator: Address,
     pub validator_pubkey: PublicKey,
-    pub verified_compute_weight: u64,
     pub signature: Vec<u8>,
 }
 
-/// Founderless compute-ratified release bundle (`docs/LONG_TERM_SUSTAINABILITY.md` #3): allows the
-/// network to ship and verify P2P self-updates centuries after all founding release keys have
-/// expired, provided `>= 85%` of verified Share-DAG/committee compute attests identical reproducible
-/// binaries from `source_tree_root`.
+/// A release together with the miners' signals for its reproducible build: the form a release
+/// takes once the release keys have retired (`docs/UPGRADES.md` §11, Phase 2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ComputeAttestedRelease {
     pub manifest: NodeReleaseManifest,
@@ -186,101 +187,104 @@ pub struct ComputeAttestedRelease {
 }
 
 impl ComputeAttestedRelease {
+    /// What each miner signs: the manifest's reproducible build, the source and the toolchain.
     pub fn attestation_digest(
         manifest: &NodeReleaseManifest,
         source_tree_root: &Hash32,
         toolchain_digest: &Hash32,
     ) -> Hash32 {
-        let text = manifest.to_manifest_text();
-        domain_hash(
-            REPRO_BUILD_ATTEST_DOMAIN,
-            &[
-                text.as_bytes(),
-                source_tree_root.as_bytes(),
-                toolchain_digest.as_bytes(),
-            ],
+        ReleaseBuildSignal::digest(
+            &manifest.reproducible_build_hash(),
+            source_tree_root,
+            toolchain_digest,
         )
     }
 
     pub fn sign_attestation(
         validator_kp: &mut xcr_crypto::Keypair,
-        verified_compute_weight: u64,
         manifest: &NodeReleaseManifest,
         source_tree_root: &Hash32,
         toolchain_digest: &Hash32,
-    ) -> ReproducibleBuildAttestation {
-        let digest = Self::attestation_digest(manifest, source_tree_root, toolchain_digest);
-        let sig = validator_kp
-            .sign_publishing_key_bundle(digest.as_bytes())
-            .unwrap_or_else(|| validator_kp.sign(digest.as_bytes()));
-        ReproducibleBuildAttestation {
-            validator: validator_kp.address(),
-            validator_pubkey: validator_kp.public_key(),
-            verified_compute_weight,
-            signature: sig.to_bytes(),
-        }
+    ) -> Option<ReproducibleBuildAttestation> {
+        let signal = ReleaseBuildSignal::sign(
+            validator_kp,
+            manifest.reproducible_build_hash(),
+            *source_tree_root,
+            *toolchain_digest,
+        )?;
+        Some(ReproducibleBuildAttestation {
+            validator: signal.signer_address(),
+            validator_pubkey: signal.signer,
+            signature: signal.signature,
+        })
     }
 
-    /// Verifies distinct valid post-quantum attestations against `eligible_weights` (`Address -> weight`)
-    /// and checks whether attested weight reaches `>= 85.00%` of `total_eligible_weight`.
+    /// The attestations as build signals.
+    pub fn signals(&self) -> impl Iterator<Item = ReleaseBuildSignal> + '_ {
+        let build_hash = self.manifest.reproducible_build_hash();
+        self.attestations.iter().map(move |att| ReleaseBuildSignal {
+            build_hash,
+            source_tree_root: self.source_tree_root,
+            toolchain_digest: self.toolchain_digest,
+            signer: att.validator_pubkey,
+            signature: att.signature.clone(),
+        })
+    }
+
+    /// `true` when valid signals from distinct miners carry at least 85% of
+    /// `total_eligible_weight`, each miner counted at its weight in `eligible_weights` (the
+    /// compute the seals of the window credit it with), never at a weight it claims itself.
     pub fn verify_compute_supermajority(
         &self,
         eligible_weights: &BTreeMap<Address, u64>,
         total_eligible_weight: u128,
     ) -> bool {
-        if total_eligible_weight == 0 {
-            return false;
-        }
-        let digest = Self::attestation_digest(
-            &self.manifest,
-            &self.source_tree_root,
-            &self.toolchain_digest,
-        );
-        let mut seen = std::collections::BTreeSet::new();
-        let mut signed_weight: u128 = 0;
-        for att in &self.attestations {
-            if att.validator_pubkey.scheme != SignatureScheme::HybridSchnorr25519MlDsa65
-                || att.validator_pubkey.to_address() != att.validator
-                || !seen.insert(att.validator)
-            {
+        let mut tally = ReleaseSignalTally::default();
+        for (att, signal) in self.attestations.iter().zip(self.signals()) {
+            if att.validator != signal.signer_address() {
                 continue;
             }
-            let Some(&actual_weight) = eligible_weights.get(&att.validator) else {
-                continue;
-            };
-            let Some(sig) = Signature::from_bytes(&att.signature) else {
-                continue;
-            };
-            if att.validator_pubkey.verify(digest.as_bytes(), &sig) {
-                signed_weight = signed_weight.saturating_add(actual_weight as u128);
-            }
+            let _ = tally.add(&signal, eligible_weights, &mut None);
         }
-        (signed_weight * 10_000) / total_eligible_weight
-            >= REPRODUCIBLE_BUILD_SUPERMAJORITY_BPS as u128
+        tally.is_backed(
+            &self.manifest.reproducible_build_hash(),
+            eligible_weights,
+            total_eligible_weight,
+        )
     }
 }
 
-/// Evaluates whether a release is authorised at `current_epoch`:
-/// - A `>= 85%` `ComputeAttestedRelease` for this exact manifest is always accepted.
-/// - Before `FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`: the manifest must verify under `authority`.
-/// - At or after `FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`: a single-signer authority has expired, so
-///   `authority` must also be a `k`-of-`n` policy.
+/// Whether `manifest` may be installed at `current_epoch` in `phase`, apart from the grace
+/// period (which the updater keeps, from the epoch it first saw the build backed):
+///
+/// - **Keyholders** (Phase 1): the manifest must verify under `authority`, the head of the
+///   release authority chain. A single founder key is refused from
+///   [`FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`] on. Compute signals are not accepted: in Phase 1 a
+///   small network's compute is not a safe authority.
+/// - **Network** (Phase 2, for good): key signatures count for nothing; only
+///   `compute_attested`, for this manifest's reproducible build, backed by at least 85% of
+///   `total_eligible_weight`, is accepted.
 pub fn verify_release_authority_at_epoch(
     current_epoch: u64,
     manifest: &NodeReleaseManifest,
     authority: &ReleaseAuthority,
+    phase: ReleaseAuthorityPhase,
     compute_attested: Option<(&ComputeAttestedRelease, &BTreeMap<Address, u64>, u128)>,
 ) -> bool {
-    if let Some((bundle, eligible, total_w)) = compute_attested
-        && &bundle.manifest == manifest
-        && bundle.verify_compute_supermajority(eligible, total_w)
-    {
-        return true;
+    match phase {
+        ReleaseAuthorityPhase::Keyholders => {
+            if current_epoch >= FOUNDER_RELEASE_KEY_SUNSET_EPOCHS && !authority.is_threshold() {
+                return false;
+            }
+            manifest.verify_signatures(authority)
+        }
+        ReleaseAuthorityPhase::Network { .. } => {
+            compute_attested.is_some_and(|(bundle, eligible, total_w)| {
+                bundle.manifest.reproducible_build_hash() == manifest.reproducible_build_hash()
+                    && bundle.verify_compute_supermajority(eligible, total_w)
+            })
+        }
     }
-    if current_epoch >= FOUNDER_RELEASE_KEY_SUNSET_EPOCHS && !authority.is_threshold() {
-        return false;
-    }
-    manifest.verify_signatures(authority)
 }
 /// Binary Merkle tree over fixed `32 KiB` slices of a release binary, allowing instant per-chunk
 /// verification during multi-peer P2P downloads.
@@ -530,6 +534,13 @@ impl NodeReleaseManifest {
             raw.extend_from_slice(url_s.as_bytes());
         }
         raw
+    }
+
+    /// The release's identity once the release keys have retired: a hash of everything the
+    /// manifest says about the release (version, build, and each binary's SHA-256 and chunk
+    /// root) and nothing about who signed it. Miners signal for this hash.
+    pub fn reproducible_build_hash(&self) -> Hash32 {
+        domain_hash(BUILD_HASH_DOMAIN, &[&self.canonical_body_bytes()])
     }
 
     pub fn signing_digest(&self) -> Hash32 {
@@ -1055,16 +1066,17 @@ mod tests {
         assert!((120..=260).contains(&early), "early={early}");
         assert!(main_wave > 1_650, "main_wave={main_wave}");
 
-        // Founder-key sunset (#3): single-key founder authority works before sunset epoch,
-        // expires at `FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`, and `>= 85%` compute-attested reproducible
-        // builds ratify founderlessly even 500 years later:
+        // Founder-key sunset (#3): a single founder key works before the sunset epoch and is
+        // refused from it on. Compute signals count for nothing while the keys still hold.
+        let keys = ReleaseAuthorityPhase::Keyholders;
         assert!(verify_release_authority_at_epoch(
-            100, &parsed, &authority, None
+            100, &parsed, &authority, keys, None
         ));
         assert!(!verify_release_authority_at_epoch(
             FOUNDER_RELEASE_KEY_SUNSET_EPOCHS,
             &parsed,
             &authority,
+            keys,
             None,
         ));
 
@@ -1080,19 +1092,46 @@ mod tests {
             source_tree_root: src_root,
             toolchain_digest: tc_digest,
             attestations: vec![
-                ComputeAttestedRelease::sign_attestation(
-                    &mut v1, 600, &parsed, &src_root, &tc_digest,
-                ),
-                ComputeAttestedRelease::sign_attestation(
-                    &mut v2, 300, &parsed, &src_root, &tc_digest,
-                ),
+                ComputeAttestedRelease::sign_attestation(&mut v1, &parsed, &src_root, &tc_digest)
+                    .unwrap(),
+                ComputeAttestedRelease::sign_attestation(&mut v2, &parsed, &src_root, &tc_digest)
+                    .unwrap(),
             ],
         };
+        let network = ReleaseAuthorityPhase::Network {
+            keys_retired_at_epoch: 1_000,
+        };
+        // Before the handover, compute signals don't stand in for an expired key.
+        assert!(!verify_release_authority_at_epoch(
+            FOUNDER_RELEASE_KEY_SUNSET_EPOCHS,
+            &parsed,
+            &authority,
+            keys,
+            Some((&attested, &eligible, 1_000)),
+        ));
+        // After the handover the key signature counts for nothing, and 900 / 1,000 = 90% of
+        // the window's compute does.
+        assert!(!verify_release_authority_at_epoch(
+            2_000, &parsed, &authority, network, None
+        ));
         assert!(verify_release_authority_at_epoch(
             FOUNDER_RELEASE_KEY_SUNSET_EPOCHS + 100_000_000,
             &parsed,
             &authority,
-            Some((&attested, &eligible, 1_000)), // 900 / 1000 = 90% >= 85%!
+            network,
+            Some((&attested, &eligible, 1_000)),
+        ));
+        // 600 / 1,000 = 60% is not enough.
+        let short = ComputeAttestedRelease {
+            attestations: attested.attestations[..1].to_vec(),
+            ..attested.clone()
+        };
+        assert!(!verify_release_authority_at_epoch(
+            2_000,
+            &parsed,
+            &authority,
+            network,
+            Some((&short, &eligible, 1_000)),
         ));
     }
 
@@ -1136,6 +1175,7 @@ mod tests {
             FOUNDER_RELEASE_KEY_SUNSET_EPOCHS,
             &parsed,
             &authority,
+            ReleaseAuthorityPhase::Keyholders,
             None,
         ));
 

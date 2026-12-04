@@ -35,6 +35,8 @@
 //! Release manifests for Credits nodes and apps (`xcr-release`).
 //!
 //! - [`release_authority`]: who may sign a release.
+//! - [`release_succession`]: how a release policy hands over to a replacement it signed.
+//! - [`release_handover`]: how releases pass from the keyholders to the network.
 //! - [`archive_manifest`]: the signed list of a release's download archives, which the install
 //!   scripts check (through the `xcr-release-verify` program) before they unpack anything.
 //! - [`desktop_update`]: the signed manifest an app checks before it installs an update.
@@ -49,6 +51,8 @@ pub mod archive_manifest;
 pub mod desktop_update;
 pub mod node_update;
 pub mod release_authority;
+pub mod release_handover;
+pub mod release_succession;
 
 pub use archive_manifest::{
     ARCHIVE_MANIFEST_FORMAT, ArchiveCheckError, ArchiveExpectation, MAX_RELEASE_ARCHIVES,
@@ -68,4 +72,13 @@ pub use node_update::{
 pub use release_authority::{
     MAX_RELEASE_POLICY_THRESHOLD, OFFICIAL_RELEASE_AUTHORITY_KEY_HEX,
     OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX, ReleaseAuthority,
+};
+pub use release_handover::{
+    MAX_RELEASE_SIGNAL_BYTES, MAX_TRACKED_RELEASE_BUILDS, Phase2Measurement, RELEASE_SIGNAL_FORMAT,
+    ReleaseAuthorityPhase, ReleaseBuildSignal, ReleaseHandoverRules, ReleaseSignalTally,
+    SealedComputeWindow, SignalRefused,
+};
+pub use release_succession::{
+    MAX_RELEASE_POLICY_CHAIN, MAX_RELEASE_POLICY_ROTATION_BYTES, MIN_RELEASE_POLICY_THRESHOLD,
+    RELEASE_POLICY_ROTATION_FORMAT, ReleaseAuthorityChain, ReleasePolicyRotation, RotationRefused,
 };

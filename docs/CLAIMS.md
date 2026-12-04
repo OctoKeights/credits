@@ -302,10 +302,11 @@ One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SU
 
 ## CLAIM-SAFE-25: A stale daily limit never stops an owner sweeping to their own Savings Vault
 
-- status: planned
+- status: active
 - launch: required
 - proof: wiring
 - doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **25** | Daily-limit trap |"
+- test: crates/xcr-node/src/mesh_node/stale_limit_rescue_tests.rs::a_stale_daily_limit_sweeps_to_the_owners_own_vault_and_nowhere_else
 
 ## CLAIM-SAFE-26: A long network split heals by merging both sides' offline allowances
 

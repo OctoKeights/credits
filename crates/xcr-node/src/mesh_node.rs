@@ -319,6 +319,8 @@ mod seal_clock_tests;
 #[cfg(test)]
 mod share_work_tests;
 #[cfg(test)]
+mod stale_limit_rescue_tests;
+#[cfg(test)]
 mod stealth_page_tests;
 #[cfg(test)]
 mod sync_snapshot_tests;

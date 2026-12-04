@@ -60,11 +60,11 @@ It lists 27 long-horizon risks found across the protocol and, for each, the safe
 | **22** | Log bit rot | Silent storage bit flips corrupting `credit.wal` over decades | `GF(256)` RAID-6 (`P + Q`) parity over 4 KiB sectors in `credit.wal.parity`, written on `compact_checkpoint()` and used to repair the log in `PersistentLedger::open()` (`crates/xcr-storage/src/wal_scrub.rs`) | **Active** |
 | **23** | Key bundles | Permanent 2 KiB `HybridKeyBundle` entries (about 20 TB at 10 billion accounts) | `archive_pockets(.., evict_key_bundles = true)` and `revive_archived_pocket(.., Some(bundle))` evict and restore key bundles with dormant Pockets (`crates/xcr-storage/src/archival.rs`). As for item 2, no node process archives Pockets | **Library only** |
 | **24** | Basket drift | Launch-era household consumption shares (`BasketWeights::GENESIS_2027`) frozen in the Phase 2 basket | `BasketWeights::step_glidepath_towards` moves weights by at most 1 basis point a day, keeping their sum (`crates/xcr-consensus/src/reserve_vault.rs`) | **Library only** |
-| **25** | Daily-limit trap | An old `PocketState::daily_limit` smaller than a future base fee, leaving an account unable to pay | `PocketState::rescue_to_own_vault` bypasses a stale daily limit for a sweep to the same owner's Savings Vault (`crates/xcr-types/src/accounts.rs`). No request calls it | **Library only** |
+| **25** | Daily-limit trap | An old `PocketState::daily_limit` smaller than a future base fee, leaving an account unable to pay | The ledger charges every contract spend against the Pocket's daily limit except a move into the same owner's own Savings Vault (`crates/xcr-storage/src/pocket_spending.rs`), so a Safety Vault deposit (`vault-deposit`, `VaultDeposit`) always sweeps a Pocket whose limit has gone stale into its owner's vault, while payments to anyone else stay within the limit and only the owner's key can name the vault. `PocketState::rescue_to_own_vault` (`crates/xcr-types/src/accounts.rs`) states the same rule for one Pocket | **Active** on every network |
 | **26** | Network partition | A weeks-long continental split discarding one side's local commerce when it heals | `PartitionModeController` (`crates/xcr-net/src/multi_transport.rs`) and the state-based CRDT `merge_partitioned_allowances`, which satisfies `merge(A, B) == merge(B, A)` (`crates/xcr-storage/src/offline_allowances.rs`) | **Library only** |
 | **27** | Randomness and VM replay | A restored virtual machine snapshot or a fault causing nonce reuse | Hedged `schnorr_sign_hedged` and hedged `ML-DSA-65` randomness in `HybridSecret::sign` and `Keypair::sign` (`crates/xcr-crypto/src/edwards.rs`, `hybrid.rs`, `account_keys.rs`) | **Active** |
 
-**Summary:** 8 active, 2 partly active, 16 library only and 1 reserved, 27 in total. Items 9 and 19 are counted once each, under "partly active".
+**Summary:** 9 active, 2 partly active, 15 library only and 1 reserved, 27 in total. Items 9 and 19 are counted once each, under "partly active".
 
 ---
 
@@ -78,5 +78,6 @@ The practice network (`TestnetBeta`, chain ID `xcr-testnet-beta-2027`) and Mainn
    - `legacy_window: LegacyWindowRules::MAINNET_GENERATIONAL` (item 19)
 
    The other active safeguards (items 13, 15, 22 and 27, and the stealth pruning in item 9) change no wire or ledger format and apply on every network.
+   The own-vault rescue past a stale daily limit (item 25) applies on every network.
    Stale-version weighting in the signalling tally (item 11) also applies on every network. No network has a signalled deployment yet, so it changes no tally today; every release that defines one counts with it.
 2. **Library-only and reserved safeguards.** Putting any of them into use needs a release that calls it. Where it changes what nodes must agree on (for example handle-lease expiry, archive sweeps at epoch checkpoints, `KeyRotationCert` records, `MultiEraNoteForest` rollover, or `StateCommitment::V2_384` and `V3_512`), it also needs a signalled upgrade through a new `RuleSchedule` entry ([UPGRADES.md](UPGRADES.md) §3). No release schedules one today.

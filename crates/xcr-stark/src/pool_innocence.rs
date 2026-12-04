@@ -53,6 +53,10 @@
 //! recipient also needs the network to accept this very transaction (see the wallet's
 //! `accept_pool_payment`), or a payer could show this transaction and settle another one.
 //!
+//! A set publisher carries proofs forward ([`CleanSet::carry_forward`]): with the same checks
+//! against its own published roots, it adds a proven payment's outputs to its set, so received
+//! money and change can prove clean again.
+//!
 //! The recipient learns the clean-set root, the nullifiers (already public in the transaction),
 //! an exclusion nullifier per input and the STARK proofs. It learns no Merkle path, leaf, leaf
 //! position, note commitment, value or owner.
@@ -64,7 +68,7 @@ use xcr_crypto::domain_hash;
 use xcr_types::ChainDomain;
 
 use crate::clean_origin::{
-    CleanOriginProof, CleanOriginStatement, CleanOriginWitness, prove_clean_origin,
+    CleanOriginProof, CleanOriginStatement, CleanOriginWitness, clean_leaf, prove_clean_origin,
     verify_clean_origin,
 };
 use crate::pool::{NoteTree, digest_bytes, digest_from_bytes, nullifier};
@@ -82,51 +86,196 @@ pub const MAX_POI_INPUTS: usize = 2;
 pub const MAX_POI_BYTES: usize =
     MAGIC.len() + 1 + MAX_POI_INPUTS * (CleanOriginStatement::WIRE_BYTES + 4 + 1 + MAX_PROOF_BYTES);
 
-/// A published clean-deposit set: note commitments in leaf order, as an RPO Merkle tree of the
-/// same shape as the pool's note tree. Its wire form is the leaves, 32 bytes each.
+/// A published clean set (`docs/ZK_COMPLIANCE.md` §4): pool notes named at their positions
+/// (`clean_leaf(cm, position)`), as an RPO Merkle tree of the same shape as the pool's note tree,
+/// with every root the publisher has published. A proof against any of those roots counts.
 #[derive(Clone)]
 pub struct CleanSet {
     tree: NoteTree,
     leaves: BTreeMap<[u8; 32], u32>,
+    roots: Vec<Digest>,
+}
+
+/// Wire tag and version of an encoded [`CleanSet`].
+const CLEAN_SET_MAGIC: [u8; 4] = *b"XCS1";
+
+impl Default for CleanSet {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl CleanSet {
-    pub fn from_leaves(leaves: &[Digest]) -> Self {
-        let mut tree = NoteTree::new();
-        let mut index = BTreeMap::new();
-        for leaf in leaves {
-            let pos = tree.append(*leaf);
-            index.entry(digest_bytes(leaf)).or_insert(pos);
-        }
+    /// An empty set, with nothing published yet.
+    pub fn new() -> Self {
         Self {
-            tree,
-            leaves: index,
+            tree: NoteTree::new(),
+            leaves: BTreeMap::new(),
+            roots: Vec::new(),
         }
     }
 
-    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        let (chunks, rest) = bytes.as_chunks::<32>();
-        if !rest.is_empty() || chunks.len() > u32::MAX as usize {
-            return None;
-        }
-        let leaves = chunks
-            .iter()
-            .map(|c| digest_from_bytes(c))
-            .collect::<Option<Vec<_>>>()?;
-        Some(Self::from_leaves(&leaves))
+    /// A set of the pool notes `(cm, position)` (checked deposits, say), published at once.
+    pub fn from_notes(notes: &[(Digest, u32)]) -> Self {
+        let mut set = Self::new();
+        set.add_notes(notes);
+        set
     }
 
+    /// Adds the notes not already in the set and, if any were new, publishes the new root.
+    /// Returns how many were added.
+    pub fn add_notes(&mut self, notes: &[(Digest, u32)]) -> usize {
+        let mut added = 0;
+        for (cm, position) in notes {
+            let leaf = clean_leaf(cm, *position);
+            if let std::collections::btree_map::Entry::Vacant(e) =
+                self.leaves.entry(digest_bytes(&leaf))
+            {
+                e.insert(self.tree.append(leaf));
+                added += 1;
+            }
+        }
+        if added > 0 {
+            self.roots.push(self.tree.root());
+        }
+        added
+    }
+
+    /// The current root.
     pub fn root(&self) -> Digest {
         self.tree.root()
     }
 
-    /// Where `cm` sits in the set, if it is clean.
-    pub fn leaf(&self, cm: &Digest) -> Option<CleanLeaf> {
-        let position = *self.leaves.get(&digest_bytes(cm))?;
+    /// Every root published so far, oldest first.
+    pub fn roots(&self) -> &[Digest] {
+        &self.roots
+    }
+
+    pub fn len(&self) -> usize {
+        self.tree.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tree.is_empty()
+    }
+
+    /// Whether the pool note `cm` at `position` is clean.
+    pub fn contains(&self, cm: &Digest, position: u32) -> bool {
+        self.leaves
+            .contains_key(&digest_bytes(&clean_leaf(cm, position)))
+    }
+
+    /// Where the pool note `cm` at `position` sits in the set, if it is clean.
+    pub fn leaf(&self, cm: &Digest, position: u32) -> Option<CleanLeaf> {
+        let at = *self.leaves.get(&digest_bytes(&clean_leaf(cm, position)))?;
         Some(CleanLeaf {
-            position,
-            siblings: self.tree.path(position)?,
+            position: at,
+            siblings: self.tree.path(at)?,
         })
+    }
+
+    /// Wire form: tag, the published roots, then the leaves (32 bytes each).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = CLEAN_SET_MAGIC.to_vec();
+        out.extend_from_slice(&(self.roots.len() as u32).to_le_bytes());
+        for r in &self.roots {
+            out.extend_from_slice(&digest_bytes(r));
+        }
+        out.extend_from_slice(&(self.tree.len() as u32).to_le_bytes());
+        for pos in 0..self.tree.len() as u32 {
+            if let Some(leaf) = self.tree.leaf(pos) {
+                out.extend_from_slice(&digest_bytes(&leaf));
+            }
+        }
+        out
+    }
+
+    /// Parses [`CleanSet::to_bytes`]. Refused unless the last published root is the root of the
+    /// leaves.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let rest = bytes.strip_prefix(&CLEAN_SET_MAGIC)?;
+        let digests = |b: &[u8], n: usize| -> Option<Vec<Digest>> {
+            let (chunks, tail) = b.get(..n.checked_mul(32)?)?.as_chunks::<32>();
+            debug_assert!(tail.is_empty());
+            chunks.iter().map(|c| digest_from_bytes(c)).collect()
+        };
+        let n_roots = u32::from_le_bytes(rest.get(..4)?.try_into().ok()?) as usize;
+        let roots = digests(rest.get(4..)?, n_roots)?;
+        let rest = rest.get(4 + 32 * n_roots..)?;
+        let n_leaves = u32::from_le_bytes(rest.get(..4)?.try_into().ok()?) as usize;
+        if rest.len() != 4 + 32 * n_leaves {
+            return None;
+        }
+        let mut tree = NoteTree::new();
+        let mut leaves = BTreeMap::new();
+        for leaf in digests(&rest[4..], n_leaves)? {
+            let pos = tree.append(leaf);
+            if leaves.insert(digest_bytes(&leaf), pos).is_some() {
+                return None;
+            }
+        }
+        if roots.last().copied().unwrap_or(tree.root()) != tree.root()
+            || (n_leaves > 0) == roots.is_empty()
+        {
+            return None;
+        }
+        Some(Self {
+            tree,
+            leaves,
+            roots,
+        })
+    }
+
+    /// **Carry-forward** (`docs/ZK_COMPLIANCE.md` §4 item 6): adds the outputs of `tx` to the set
+    /// when every note it spends carries a valid proof against one of this set's published roots,
+    /// bound to `tx`, and each output commitment appears exactly once in `pool` (the pool's note
+    /// commitments in order, as any node serves them), at the position that is then added.
+    ///
+    /// The caller must first have the network accept this very transaction (the wallet's
+    /// `admit_innocent_payment` does), or a payer could carry forward outputs it then settles
+    /// from another payment. Adding a payment's outputs a second time adds nothing. Returns how
+    /// many outputs were added.
+    pub fn carry_forward(
+        &mut self,
+        chain: &ChainDomain,
+        tx: &PoolTx,
+        poi: &PoolInnocence,
+        pool: &[Digest],
+    ) -> Result<usize, CarryError> {
+        verify_pool_innocence(chain, tx, poi, &self.roots).map_err(CarryError::Innocence)?;
+        let mut outputs = Vec::with_capacity(tx.outputs.len());
+        for out in &tx.outputs {
+            let mut at = pool.iter().enumerate().filter(|(_, cm)| **cm == out.cm);
+            match (at.next(), at.next()) {
+                (Some((pos, _)), None) => outputs.push((out.cm, pos as u32)),
+                (None, _) => return Err(CarryError::OutputNotInPool),
+                (Some(_), Some(_)) => return Err(CarryError::AmbiguousOutput),
+            }
+        }
+        Ok(self.add_notes(&outputs))
+    }
+}
+
+/// Why a publisher does not carry a payment's proofs forward.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CarryError {
+    /// The proofs don't hold against this set for this payment.
+    Innocence(InnocenceError),
+    /// An output is not in the pool: the network has not settled this payment.
+    OutputNotInPool,
+    /// An output commitment appears more than once in the pool, so its position is ambiguous.
+    AmbiguousOutput,
+}
+
+impl fmt::Display for CarryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Innocence(e) => e.fmt(f),
+            Self::OutputNotInPool => f.write_str("the payment's outputs are not in the pool"),
+            Self::AmbiguousOutput => {
+                f.write_str("an output commitment appears more than once in the pool")
+            }
+        }
     }
 }
 

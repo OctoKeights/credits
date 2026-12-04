@@ -573,6 +573,11 @@ impl NoteTree {
     }
 
     /// Appends a commitment and returns its position.
+    /// The leaf at `position`, if there is one.
+    pub fn leaf(&self, position: u32) -> Option<Digest> {
+        self.leaves.get(position as usize).copied()
+    }
+
     pub fn append(&mut self, cm: Digest) -> u32 {
         self.leaves.push(cm);
         (self.leaves.len() - 1) as u32

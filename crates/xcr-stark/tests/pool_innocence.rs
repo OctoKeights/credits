@@ -37,8 +37,10 @@
 //! path, leaf or note commitment.
 
 use xcr_stark::Fp;
+use xcr_stark::clean_origin::clean_leaf;
 use xcr_stark::pool::{NoteTree, SpendingKey, create_note, digest_bytes};
 use xcr_stark::pool_air::SpendInput;
+use xcr_stark::pool_innocence::CleanSet;
 use xcr_stark::pool_innocence::{
     CleanLeaf, InnocenceError, PoolInnocence, prove_pool_innocence, verify_pool_innocence,
 };
@@ -52,7 +54,7 @@ const CHAIN: ChainDomain = ChainDomain::new("xcr-stark-poi-test", Hash32([0x6b; 
 struct Payment {
     tx: PoolTx,
     inputs: Vec<SpendInput>,
-    clean_tree: NoteTree,
+    clean: CleanSet,
     leaves: Vec<CleanLeaf>,
 }
 
@@ -60,16 +62,14 @@ fn payment() -> Payment {
     let alice = SpendingKey::from_seed(&[0x71; 32]);
     let bob = SpendingKey::from_seed(&[0x72; 32]);
     let mut pool_tree = NoteTree::new();
-    let mut clean_tree = NoteTree::new();
+    let mut clean_notes = Vec::new();
     let mut inputs = Vec::new();
-    let mut leaves = Vec::new();
     for (i, value) in [700u64, 500].into_iter().enumerate() {
         let (_, decoy) = create_note(&bob.address(), 9, b"", &[0x80 + i as u8; 32]).unwrap();
-        pool_tree.append(decoy.cm);
-        clean_tree.append(decoy.cm);
+        clean_notes.push((decoy.cm, pool_tree.append(decoy.cm)));
         let (note, enc) = create_note(&alice.address(), value, b"", &[0x90 + i as u8; 32]).unwrap();
         let position = pool_tree.append(enc.cm);
-        let clean_position = clean_tree.append(enc.cm);
+        clean_notes.push((enc.cm, position));
         inputs.push(SpendInput {
             note,
             position,
@@ -77,17 +77,14 @@ fn payment() -> Payment {
             ask: alice.ask,
             nk: alice.nk,
         });
-        leaves.push(clean_position);
     }
     for input in &mut inputs {
         input.path = pool_tree.path(input.position).unwrap();
     }
-    let leaves = leaves
-        .into_iter()
-        .map(|position| CleanLeaf {
-            position,
-            siblings: clean_tree.path(position).unwrap(),
-        })
+    let clean = CleanSet::from_notes(&clean_notes);
+    let leaves = inputs
+        .iter()
+        .map(|i| clean.leaf(&i.note.commitment(), i.position).unwrap())
         .collect();
     let out = create_note(&bob.address(), 1_190, b"coffee", &[0xa0; 32]).unwrap();
     let tx = build_pool_tx(
@@ -104,7 +101,7 @@ fn payment() -> Payment {
     Payment {
         tx,
         inputs,
-        clean_tree,
+        clean,
         leaves,
     }
 }
@@ -116,7 +113,7 @@ fn payment() -> Payment {
 #[test]
 fn the_recipient_learns_no_leaf_path_or_commitment() {
     let p = payment();
-    let root = p.clean_tree.root();
+    let root = p.clean.root();
     let poi = prove_pool_innocence(&CHAIN, &p.tx, &p.inputs, &p.leaves, root, [0xb0; 32]).unwrap();
     let bytes = poi.to_bytes();
     eprintln!("Proof of Innocence for 2 inputs: {} bytes", bytes.len());
@@ -138,6 +135,8 @@ fn the_recipient_learns_no_leaf_path_or_commitment() {
     for (input, leaf) in p.inputs.iter().zip(&p.leaves) {
         let cm = input.note.commitment();
         assert!(!contains(&digest_bytes(&cm)), "leaf commitment leaked");
+        let named = clean_leaf(&cm, input.position);
+        assert!(!contains(&digest_bytes(&named)), "clean leaf leaked");
         for felt in cm {
             assert!(
                 !contains(&felt.value().to_le_bytes()),
@@ -157,7 +156,7 @@ fn the_recipient_learns_no_leaf_path_or_commitment() {
 #[test]
 fn a_payment_that_spends_no_note_has_no_proof_of_innocence() {
     let p = payment();
-    let root = p.clean_tree.root();
+    let root = p.clean.root();
     let poi = prove_pool_innocence(&CHAIN, &p.tx, &p.inputs, &p.leaves, root, [0xb1; 32]).unwrap();
     let mut deposit_like = p.tx.clone();
     deposit_like.nullifiers.clear();

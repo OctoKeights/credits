@@ -507,19 +507,19 @@ pub fn cli_pool_shield(
 
 /// Picks up to two unspent notes covering `need`, largest first.
 fn select_notes(view: &PoolView, need: u64) -> io::Result<Vec<(Note, u32)>> {
-    select_notes_where(view, need, |_| true)
+    select_notes_where(view, need, |_, _| true)
 }
 
 /// Picks up to two unspent notes that pass `eligible` covering `need`, largest first.
 fn select_notes_where(
     view: &PoolView,
     need: u64,
-    eligible: impl Fn(&Note) -> bool,
+    eligible: impl Fn(&Note, u32) -> bool,
 ) -> io::Result<Vec<(Note, u32)>> {
     let mut unspent: Vec<(Note, u32)> = view
         .notes
         .iter()
-        .filter(|(n, _, s)| *s == Some(false) && eligible(n))
+        .filter(|(n, p, s)| *s == Some(false) && eligible(n, *p))
         .map(|(n, p, _)| (n.clone(), *p))
         .collect();
     unspent.sort_by_key(|(n, _)| std::cmp::Reverse(n.value));
@@ -651,7 +651,7 @@ pub fn build_innocent_payment(
     clean: &CleanSet,
 ) -> io::Result<InnocentPayment> {
     let need = amount.bits().saturating_add(fee.bits());
-    let picked = select_notes_where(view, need, |n| clean.leaf(&n.commitment()).is_some())
+    let picked = select_notes_where(view, need, |n, p| clean.contains(&n.commitment(), p))
         .map_err(|e| bad(format!("in notes from the clean-deposit set: {e}")))?;
     let (tx, inputs) = spend_picked(
         chain,
@@ -664,7 +664,7 @@ pub fn build_innocent_payment(
     )?;
     let leaves: Vec<CleanLeaf> = inputs
         .iter()
-        .map(|i| clean.leaf(&i.note.commitment()))
+        .map(|i| clean.leaf(&i.note.commitment(), i.position))
         .collect::<Option<_>>()
         .ok_or_else(|| bad("a picked note is not in the clean-deposit set"))?;
     let poi = prove_pool_innocence(
@@ -690,8 +690,7 @@ pub fn cli_pool_pay_innocent(
     clean_set: &[u8],
     node_addr: SocketAddr,
 ) -> io::Result<InnocentPayment> {
-    let clean = CleanSet::from_bytes(clean_set)
-        .ok_or_else(|| bad("a clean-deposit set is a list of 32-byte note commitments"))?;
+    let clean = CleanSet::from_bytes(clean_set).ok_or_else(|| bad("malformed clean set"))?;
     let seed = load_wallet_seed(wallet_path)?;
     crate::co_pilot::gate(&seed, &crate::co_pilot::ShieldTo::text(to), amount)?;
     let key = pool_spending_key(&seed);
@@ -975,6 +974,95 @@ pub fn cli_pool_submit(tx: &PoolTx, node_addr: SocketAddr) -> io::Result<NodeRpc
     submit(node_addr, tx)
 }
 
+/// A clean-set publisher's side of an [`InnocentPayment`] (`docs/ZK_COMPLIANCE.md` §4 item 6):
+/// checks the proofs against the roots `set` has published, has the network accept this very
+/// transaction with `submit`, then adds the payment's outputs at their positions in the pool
+/// (`pool` returns the pool's note commitments in order). Returns how many outputs were added; a
+/// payment carried forward before adds none. The publisher needs no key and learns only what is
+/// public and the zero-knowledge proofs.
+pub fn admit_innocent_payment(
+    chain: &ChainDomain,
+    set: &mut CleanSet,
+    payment: &InnocentPayment,
+    submit: impl FnOnce(&PoolTx) -> io::Result<NodeRpcResponse>,
+    pool: impl FnOnce() -> io::Result<Vec<Digest>>,
+) -> io::Result<usize> {
+    verify_pool_innocence(chain, &payment.tx, &payment.poi, set.roots())
+        .map_err(|e| bad(format!("Proof of Innocence refused: {e}")))?;
+    match submit(&payment.tx)? {
+        NodeRpcResponse::ContractReceipt { accepted: true, .. } => {}
+        NodeRpcResponse::ContractReceipt { message, .. } => {
+            return Err(bad(format!("the network refused the payment: {message}")));
+        }
+        other => return Err(bad(format!("unexpected response: {other:?}"))),
+    }
+    set.carry_forward(chain, &payment.tx, &payment.poi, &pool()?)
+        .map_err(|e| bad(format!("not carried forward: {e}")))
+}
+
+/// Every note commitment in the pool, in order, checked against the node's root.
+pub fn fetch_pool_commitments(node_addr: SocketAddr) -> io::Result<Vec<Digest>> {
+    let mut tree = NoteTree::new();
+    let mut out = Vec::new();
+    loop {
+        let resp = rpc_call(
+            node_addr,
+            &NodeRpcRequest::GetPqPoolNotes {
+                start_index: out.len() as u32,
+            },
+            POOL_RPC_TIMEOUT,
+        )?;
+        let NodeRpcResponse::PqPoolNotes {
+            total_notes,
+            notes,
+            root,
+            ..
+        } = resp
+        else {
+            return Err(bad(format!("unexpected node response: {resp:?}")));
+        };
+        if notes.is_empty() {
+            if out.len() as u32 != total_notes || digest_bytes(&tree.root()) != root {
+                return Err(bad("node returned an inconsistent note listing"));
+            }
+            return Ok(out);
+        }
+        for raw in &notes {
+            let cm = note_from_bytes(raw)
+                .ok_or_else(|| bad("malformed note from node"))?
+                .cm;
+            tree.append(cm);
+            out.push(cm);
+        }
+    }
+}
+
+/// [`admit_innocent_payment`] for the clean set saved at `set_path`, through `node_addr`; saves
+/// the set if anything was added.
+pub fn cli_pool_carry_forward(
+    set_path: &Path,
+    payment: &[u8],
+    node_addr: SocketAddr,
+) -> io::Result<(usize, Digest)> {
+    let mut set =
+        CleanSet::from_bytes(&fs::read(set_path)?).ok_or_else(|| bad("malformed clean set"))?;
+    let payment =
+        InnocentPayment::from_bytes(payment).ok_or_else(|| bad("malformed pool payment"))?;
+    let added = admit_innocent_payment(
+        &crate::cli_chain(),
+        &mut set,
+        &payment,
+        |tx| submit(node_addr, tx),
+        || fetch_pool_commitments(node_addr),
+    )?;
+    if added > 0 {
+        let tmp = set_path.with_extension("tmp");
+        fs::write(&tmp, set.to_bytes())?;
+        fs::rename(&tmp, set_path)?;
+    }
+    Ok((added, set.root()))
+}
+
 #[cfg(test)]
 mod scan_cache_tests {
     use super::*;
@@ -1062,12 +1150,12 @@ mod innocence_tests {
     fn alice_view(alice: &SpendingKey) -> (PoolView, CleanSet) {
         let mut tree = NoteTree::new();
         let mut notes = Vec::new();
-        let mut clean_leaves = Vec::new();
+        let mut clean_notes = Vec::new();
         for (value, seed, clean) in [(5_000u64, 1u8, true), (90_000, 2, false)] {
             let (note, enc) = create_note(&alice.address(), value, b"", &[seed; 32]).unwrap();
             let pos = tree.append(enc.cm);
             if clean {
-                clean_leaves.push(enc.cm);
+                clean_notes.push((enc.cm, pos));
             }
             notes.push((note, pos, Some(false)));
         }
@@ -1076,7 +1164,7 @@ mod innocence_tests {
             pool_balance: Amount::ZERO,
             notes,
         };
-        (view, CleanSet::from_leaves(&clean_leaves))
+        (view, CleanSet::from_notes(&clean_notes))
     }
 
     /// Proves CLAIM-PRIV-02: the wallet attaches the zero-knowledge proof, spending only clean
@@ -1138,7 +1226,7 @@ mod innocence_tests {
         // Refused by the recipient, before anything is submitted: a set it does not accept,
         // a payment to someone else, or a proof from another payment.
         let never = |_: &PoolTx| -> io::Result<NodeRpcResponse> { panic!("must not submit") };
-        let other_set = CleanSet::from_leaves(&[[xcr_stark::Fp::ONE; 4]]).root();
+        let other_set = CleanSet::from_notes(&[([xcr_stark::Fp::ONE; 4], 0)]).root();
         let refused = [
             accept_innocent_payment(
                 &CHAIN,
@@ -1181,6 +1269,31 @@ mod innocence_tests {
             )
             .is_err()
         );
+
+        // The publisher carries the accepted payment forward to its outputs, once; it needs no
+        // key, only the payment, the proofs and the pool's public commitments.
+        let mut set = clean.clone();
+        let pool = || {
+            let mut cms: Vec<Digest> = (0..view.tree.len() as u32)
+                .map(|p| view.tree.leaf(p).unwrap())
+                .collect();
+            cms.extend(wire.tx.outputs.iter().map(|o| o.cm));
+            Ok(cms)
+        };
+        let ok = |_: &PoolTx| Ok(receipt(true));
+        assert_eq!(
+            admit_innocent_payment(&CHAIN, &mut set, &wire, ok, pool).unwrap(),
+            wire.tx.outputs.len()
+        );
+        assert_eq!(
+            admit_innocent_payment(&CHAIN, &mut set, &wire, ok, pool).unwrap(),
+            0
+        );
+        let restored = CleanSet::from_bytes(&set.to_bytes()).unwrap();
+        assert_eq!(restored.roots(), set.roots());
+        // Refused by a publisher whose set the proof is not against, before submitting.
+        let mut foreign = CleanSet::from_notes(&[([xcr_stark::Fp::ONE; 4], 0)]);
+        assert!(admit_innocent_payment(&CHAIN, &mut foreign, &wire, never, pool).is_err());
 
         // Refused when the network will not accept this very transaction.
         assert!(

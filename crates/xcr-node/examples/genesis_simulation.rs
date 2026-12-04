@@ -750,7 +750,7 @@ fn pool_payment_proof_of_innocence_verifies() -> bool {
         create_note(&alice.address(), 50_000, b"payroll", &[0x35; 32]).expect("clean payroll note");
     let mut pool = NoteTree::new();
     let position = pool.append(enc.cm);
-    let clean = CleanSet::from_leaves(&[enc.cm]);
+    let clean = CleanSet::from_notes(&[(enc.cm, position)]);
     let input = SpendInput {
         note,
         position,
@@ -772,7 +772,9 @@ fn pool_payment_proof_of_innocence_verifies() -> bool {
     ) else {
         return false;
     };
-    let leaf = clean.leaf(&enc.cm).expect("note is in the clean set");
+    let leaf = clean
+        .leaf(&enc.cm, position)
+        .expect("note is in the clean set");
     prove_pool_innocence(&chain, &tx, &[input], &[leaf], clean.root(), [0x38; 32])
         .is_ok_and(|poi| verify_pool_innocence(&chain, &tx, &poi, &[clean.root()]).is_ok())
 }

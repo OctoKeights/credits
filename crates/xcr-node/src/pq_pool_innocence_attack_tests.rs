@@ -36,6 +36,11 @@
 //! handler (`docs/ZK_COMPLIANCE.md` §4). Alice holds a clean note A (in the published clean set)
 //! and a dirty note B (not in it). She tries to make A vouch for a payment that spends B, to reuse
 //! A's proof on a second payment, and to show the recipient one payment while settling another.
+//!
+//! A clean-set publisher then carries proofs forward (§4 item 6): it adds the outputs of a payment
+//! whose every input proved clean against one of its roots, and nothing for a proof against
+//! another set, a partial proof, a replayed proof, a payment admitted twice, or outputs a dirty
+//! payment duplicated.
 
 use xcr_crypto::{Keypair, SignatureScheme};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
@@ -43,7 +48,8 @@ use xcr_stark::clean_origin::{CleanOriginWitness, prove_clean_origin};
 use xcr_stark::pool::{NoteTree, SpendingKey, create_note, nullifier};
 use xcr_stark::pool_air::SpendInput;
 use xcr_stark::pool_innocence::{
-    CleanLeaf, InnocenceError, PoolInnocence, prove_pool_innocence, verify_pool_innocence,
+    CarryError, CleanLeaf, CleanSet, InnocenceError, PoolInnocence, prove_pool_innocence,
+    verify_pool_innocence,
 };
 use xcr_stark::pool_tx::{Deposit, PoolTx, build_pool_tx, note_from_bytes};
 use xcr_stark::rpo::Digest;
@@ -54,6 +60,14 @@ use crate::pq_pool::execute_pq_pool_rpc;
 
 const FEE: u64 = 10;
 
+fn alice() -> SpendingKey {
+    SpendingKey::from_seed(&[0xa2; 32])
+}
+
+fn bob() -> SpendingKey {
+    SpendingKey::from_seed(&[0xa3; 32])
+}
+
 struct World {
     _dir: std::path::PathBuf,
     chain: ChainDomain,
@@ -61,7 +75,6 @@ struct World {
     fees: i64,
     pocket: Keypair,
     alice: SpendingKey,
-    bob: SpendingKey,
     /// The pool's note tree, as the node holds it.
     tree: NoteTree,
 }
@@ -89,8 +102,7 @@ impl World {
             ledger,
             fees: 0,
             pocket,
-            alice: SpendingKey::from_seed(&[0xa2; 32]),
-            bob: SpendingKey::from_seed(&[0xa3; 32]),
+            alice: alice(),
             tree: NoteTree::new(),
         }
     }
@@ -143,44 +155,95 @@ impl World {
         tx.deposit.as_mut().unwrap().signature = sig.to_bytes();
         assert!(self.submit(&tx));
         let position = self.tree.append(tx.outputs[0].cm);
+        self.note_of(&alice(), position)
+    }
+
+    /// The pool's note commitments in order, as the node serves them.
+    fn pool(&self) -> Vec<Digest> {
+        self.ledger
+            .pq_pool_notes
+            .iter()
+            .map(|n| note_from_bytes(n).unwrap().cm)
+            .collect()
+    }
+
+    /// `key`'s note at `position`, as a spend input.
+    fn note_of(&self, key: &SpendingKey, position: u32) -> SpendInput {
         let enc = note_from_bytes(&self.ledger.pq_pool_notes[position as usize]).unwrap();
         SpendInput {
-            note: self.alice.incoming_viewing_key().decrypt(&enc).unwrap(),
+            note: key.incoming_viewing_key().decrypt(&enc).unwrap(),
             position,
             path: Vec::new(),
-            ask: self.alice.ask,
-            nk: self.alice.nk,
+            ask: key.ask,
+            nk: key.nk,
         }
     }
 
-    /// A payment to Bob spending `input` (with a fresh path against the current tree).
-    fn pay_bob(&self, input: &SpendInput, seed: u8) -> PoolTx {
-        let mut input = input.clone();
-        input.path = self.tree.path(input.position).unwrap();
-        let out = create_note(
-            &self.bob.address(),
-            input.note.value - FEE,
-            b"order",
-            &[seed; 32],
-        )
-        .unwrap();
-        build_pool_tx(
+    /// The node's note tree, rebuilt from its notes.
+    fn node_tree(&self) -> NoteTree {
+        let mut t = NoteTree::new();
+        for cm in self.pool() {
+            t.append(cm);
+        }
+        t
+    }
+
+    /// A payment spending `inputs` (with fresh paths against the node's tree) into `outs`
+    /// (`(to, value, seed)`), the rest going to the fee. Returns it and its inputs.
+    fn pay(
+        &self,
+        inputs: &[&SpendInput],
+        outs: &[(&SpendingKey, u64, u8)],
+    ) -> (PoolTx, Vec<SpendInput>) {
+        let tree = self.node_tree();
+        let inputs: Vec<SpendInput> = inputs
+            .iter()
+            .map(|i| {
+                let mut i = (*i).clone();
+                i.path = tree.path(i.position).unwrap();
+                i
+            })
+            .collect();
+        let outs: Vec<_> = outs
+            .iter()
+            .map(|(to, v, seed)| create_note(&to.address(), *v, b"", &[*seed; 32]).unwrap())
+            .collect();
+        let fee = inputs.iter().map(|i| i.note.value).sum::<u64>()
+            - outs.iter().map(|(n, _)| n.value).sum::<u64>();
+        let seed = outs[0].0.r[0].value() as u8;
+        let tx = build_pool_tx(
             &self.chain,
-            self.tree.root(),
-            &[input],
-            &[out],
-            FEE,
+            tree.root(),
+            &inputs,
+            &outs,
+            fee,
             None,
             None,
             [seed; 32],
         )
-        .unwrap()
+        .unwrap();
+        (tx, inputs)
+    }
+
+    /// A payment to Bob spending `input`, all but the fee.
+    fn pay_bob(&self, input: &SpendInput, seed: u8) -> PoolTx {
+        let bob = bob();
+        self.pay(&[input], &[(&bob, input.note.value - FEE, seed)])
+            .0
     }
 }
 
 /// The published clean set: a decoy and note A.
 fn clean_set(a: &SpendInput) -> (Digest, CleanLeaf) {
-    let mut set = NoteTree::new();
+    let set = publisher(&[a]);
+    (
+        set.root(),
+        set.leaf(&a.note.commitment(), a.position).unwrap(),
+    )
+}
+
+/// A publisher whose set holds a decoy and the pool notes `clean`.
+fn publisher(clean: &[&SpendInput]) -> CleanSet {
     let (_, decoy) = create_note(
         &SpendingKey::from_seed(&[9; 32]).address(),
         1,
@@ -188,15 +251,35 @@ fn clean_set(a: &SpendInput) -> (Digest, CleanLeaf) {
         &[9; 32],
     )
     .unwrap();
-    set.append(decoy.cm);
-    let position = set.append(a.note.commitment());
-    (
-        set.root(),
-        CleanLeaf {
-            position,
-            siblings: set.path(position).unwrap(),
-        },
-    )
+    let mut notes = vec![(decoy.cm, u32::MAX)];
+    notes.extend(clean.iter().map(|i| (i.note.commitment(), i.position)));
+    CleanSet::from_notes(&notes)
+}
+
+/// Proves every input of `tx` against `set`.
+fn prove(w: &World, tx: &PoolTx, inputs: &[SpendInput], set: &CleanSet, seed: u8) -> PoolInnocence {
+    let leaves: Vec<_> = inputs
+        .iter()
+        .map(|i| set.leaf(&i.note.commitment(), i.position).unwrap())
+        .collect();
+    prove_pool_innocence(&w.chain, tx, inputs, &leaves, set.root(), [seed; 32]).unwrap()
+}
+
+/// What a publisher does to carry a payment forward: check the proofs against its own roots,
+/// have the node accept this very payment, then add the outputs at their pool positions.
+fn admit(
+    w: &mut World,
+    set: &mut CleanSet,
+    tx: &PoolTx,
+    poi: &PoolInnocence,
+) -> Result<usize, String> {
+    verify_pool_innocence(&w.chain, tx, poi, set.roots()).map_err(|e| e.to_string())?;
+    if !w.submit(tx) {
+        return Err("the network did not accept this payment".into());
+    }
+    let pool = w.pool();
+    set.carry_forward(&w.chain, tx, poi, &pool)
+        .map_err(|e| e.to_string())
 }
 
 /// What a recipient does: check the proof, then have the node accept this very transaction.
@@ -366,4 +449,108 @@ fn a_proof_of_innocence_cannot_be_replayed_or_reused() {
 
     // Allowed: the dirty note still moves (validators stay neutral), but without a proof.
     assert!(w.submit(&w.pay_bob(&b, 0x45)));
+}
+
+/// Proves CLAIM-PRIV-03: a publisher carries a proven payment forward to its outputs, so the
+/// money received and the change prove clean again (allowed: Bob then pays onward with a proof
+/// against the new root, and Alice spends her change with one); admitting the payment again adds
+/// nothing.
+#[test]
+fn a_publisher_carries_a_proven_payment_forward_to_its_outputs() {
+    let mut w = World::new("carry");
+    let a = w.deposit(1_000, 0x51);
+    let mut set = publisher(&[&a]);
+    let first_root = set.root();
+    let (alice, bob) = (alice(), bob());
+
+    // Alice pays Bob 600 from A, with 380 change.
+    let (tx, inputs) = w.pay(&[&a], &[(&bob, 600, 0x52), (&alice, 380, 0x53)]);
+    let poi = prove(&w, &tx, &inputs, &set, 1);
+    assert_eq!(admit(&mut w, &mut set, &tx, &poi), Ok(2));
+    assert_eq!(set.roots().len(), 2);
+    let pool = w.pool();
+    let at = |cm: &Digest| pool.iter().position(|c| c == cm).unwrap() as u32;
+    let (to_bob, change) = (at(&tx.outputs[0].cm), at(&tx.outputs[1].cm));
+    assert!(set.contains(&tx.outputs[0].cm, to_bob) && set.contains(&tx.outputs[1].cm, change));
+
+    // Outputs added twice: the same payment again adds nothing and publishes no root.
+    assert_eq!(admit(&mut w, &mut set, &tx, &poi), Ok(0));
+    assert_eq!(set.roots().len(), 2);
+
+    // Bob's received note and Alice's change now prove clean, and their payments are accepted by
+    // a recipient that trusts the publisher's latest root; the old root still counts too.
+    let bob_note = w.note_of(&bob, to_bob);
+    let (onward, inputs) = w.pay(&[&bob_note], &[(&alice, 590, 0x54)]);
+    let poi = prove(&w, &onward, &inputs, &set, 2);
+    assert_eq!(
+        verify_pool_innocence(&w.chain, &onward, &poi, &[set.root()]),
+        Ok(())
+    );
+    assert!(w.submit(&onward));
+    let change_note = w.note_of(&alice, change);
+    let (spend_change, inputs) = w.pay(&[&change_note], &[(&bob, 370, 0x55)]);
+    let poi = prove(&w, &spend_change, &inputs, &set, 3);
+    assert_eq!(admit(&mut w, &mut set, &spend_change, &poi), Ok(1));
+    assert!(set.roots().contains(&first_root));
+}
+
+/// Proves CLAIM-PRIV-03: a publisher adds nothing for a proof against another set's root, a
+/// partial proof that leaves a spent note uncovered, a proof replayed from another payment, or
+/// outputs that a dirty payment duplicated in the pool.
+#[test]
+fn a_publisher_refuses_foreign_partial_replayed_and_duplicated_proofs() {
+    let mut w = World::new("carry_refused");
+    let a = w.deposit(1_000, 0x61);
+    let b = w.deposit(2_000, 0x62);
+    let c = w.deposit(1_000, 0x63);
+    let mut set = publisher(&[&a, &c]);
+    let other = publisher(&[&a, &b, &c]);
+    let (alice, bob) = (alice(), bob());
+    let leaves_before = set.len();
+
+    // Another set's root: a valid proof, but not against this publisher's set.
+    let (tx, inputs) = w.pay(&[&a], &[(&bob, 980, 0x64)]);
+    let foreign = prove(&w, &tx, &inputs, &other, 4);
+    assert!(admit(&mut w, &mut set, &tx, &foreign).is_err());
+    assert_eq!(
+        set.carry_forward(&w.chain, &tx, &foreign, &w.pool()),
+        Err(CarryError::Innocence(InnocenceError::RootNotAccepted))
+    );
+
+    // A partial proof: the payment spends A and dirty B; only A is proven.
+    let (mixed, inputs) = w.pay(&[&a, &b], &[(&bob, 2_970, 0x65)]);
+    let full = prove(&w, &mixed, &inputs, &other, 5);
+    let partial = PoolInnocence {
+        proofs: vec![full.proofs[0].clone()],
+    };
+    assert!(admit(&mut w, &mut set, &mixed, &partial).is_err());
+    assert_eq!(
+        set.carry_forward(&w.chain, &mixed, &partial, &w.pool()),
+        Err(CarryError::Innocence(InnocenceError::WrongProofCount))
+    );
+
+    // A replayed proof: A's honest proof for one payment, shown with another payment from A.
+    let (tx1, inputs1) = w.pay(&[&a], &[(&bob, 980, 0x66)]);
+    let poi1 = prove(&w, &tx1, &inputs1, &set, 6);
+    let (tx2, _) = w.pay(&[&a], &[(&alice, 980, 0x67)]);
+    assert!(admit(&mut w, &mut set, &tx2, &poi1).is_err());
+    assert_eq!(
+        set.carry_forward(&w.chain, &tx2, &poi1, &w.pool()),
+        Err(CarryError::Innocence(InnocenceError::NotThisTransaction))
+    );
+    assert_eq!(set.len(), leaves_before);
+
+    // Duplicated outputs: Alice settles a payment from dirty B whose output is the very note
+    // she then pays from clean C. The commitment now sits twice in the pool, so neither copy is
+    // added; and C's honest proof never makes B's copy clean.
+    let (dirty, _) = w.pay(&[&b], &[(&bob, 500, 0x68), (&alice, 1_480, 0x69)]);
+    assert!(w.submit(&dirty));
+    let (clean_tx, inputs) = w.pay(&[&c], &[(&bob, 500, 0x68), (&alice, 480, 0x6a)]);
+    assert_eq!(clean_tx.outputs[0].cm, dirty.outputs[0].cm);
+    let poi = prove(&w, &clean_tx, &inputs, &set, 7);
+    assert_eq!(
+        admit(&mut w, &mut set, &clean_tx, &poi),
+        Err(CarryError::AmbiguousOutput.to_string())
+    );
+    assert_eq!(set.len(), leaves_before);
 }

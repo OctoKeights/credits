@@ -36,8 +36,9 @@
 //! Privacy Pool Proof of Innocence over Goldilocks + RPO-256 + SHA-256 FRI (zero elliptic curves).
 //!
 //! Proves in zero knowledge that a user holds a valid shielded note `(ask, nk, value, rcv)` whose
-//! commitment `cm = H_CM(owner, [value, rcv])` is included at a secret leaf `position` in a public
-//! RPO Merkle `association_root` of compliant/clean deposits, that the **same** `cm` and `nk` open
+//! commitment `cm = H_CM(owner, [value, rcv])`, at its pool position, is the clean leaf
+//! `H_LEAF(cm, pool_position)` at a secret leaf `position` in a public RPO Merkle
+//! `association_root` of compliant/clean pool notes, that the **same** `cm` and `nk` open
 //! the public pool `spend_nullifier` (`nf = H(cm, nk; NF_DOMAIN + pool_position)`), and
 //! deterministically binds a context-scoped `exclusion_nullifier` to `(cm, nk, tx_binding)` —
 //! without revealing `cm`, either position, `value`, `rcv`, `ask`, `nk`, or `owner`.
@@ -50,6 +51,12 @@
 //! it needs no range check, because any other domain value that reached the same `nf` would be an
 //! RPO collision. A note's nullifier is spent once, so one clean note vouches for one
 //! transaction, and `tx_binding` (the pool transaction id) pins which one.
+//!
+//! **Leaves name a note at its pool position.** The clean leaf hashes `cm` with the same pool
+//! position the nullifier domain carries (`NFD - NF_DOMAIN`), and the nullifier pins that domain
+//! to the spent note's real position. So a second pool note that shares the commitment, at
+//! another position, is not clean: publishers carry proofs forward to outputs by position
+//! (`docs/ZK_COMPLIANCE.md` §4 item 6) without a duplicate commitment inheriting the claim.
 
 use crate::air::{Air, Boundary};
 use crate::field::{FieldElement, Fp};
@@ -67,6 +74,16 @@ use crate::{StarkError, StarkParams, VerifyError};
 pub const CLEAN_CM_NK_DOMAIN: u64 = 0x434C_4E31;
 pub const CLEAN_BIND_DOMAIN: u64 = 0x434C_4E32;
 pub const CLEAN_NF_DOMAIN: u64 = 0x434C_4E33;
+pub const CLEAN_LEAF_DOMAIN: u64 = 0x434C_4E34;
+
+/// The clean-set leaf of the pool note `cm` at `position`: `H_LEAF(cm, [position, 0, 0, 0])`.
+pub fn clean_leaf(cm: &Digest, position: u32) -> Digest {
+    rpo::merge_in_domain(
+        cm,
+        &[Fp::new(u64::from(position)), Fp::ZERO, Fp::ZERO, Fp::ZERO],
+        Fp::new(CLEAN_LEAF_DOMAIN),
+    )
+}
 
 /// Maximum supported RPO Merkle tree depth for a clean association set (`2^32` leaves).
 pub const MAX_CLEAN_ASSOC_DEPTH: usize = TREE_DEPTH;
@@ -94,7 +111,8 @@ const LOAD_CMR: usize = 33;
 const RC_WIN: usize = 34;
 const RC_END: usize = 35;
 const K_SPEND_NF: usize = 36;
-const NUM_SELECTORS: usize = 12;
+const K_LEAF: usize = 37;
+const NUM_SELECTORS: usize = 13;
 
 /// Bijectively encodes a 32-byte `tx_binding` into 8 canonical Goldilocks elements (`u32` limbs).
 #[inline]
@@ -244,6 +262,7 @@ enum StepKind {
     Nkc,
     Owner,
     Cm,
+    Leaf,
     Path(usize),
     SpendNf,
     CmNk,
@@ -253,12 +272,13 @@ enum StepKind {
 }
 
 fn schedule(tree_depth: usize) -> Vec<StepKind> {
-    let mut s = Vec::with_capacity((8 + tree_depth).max(11));
+    let mut s = Vec::with_capacity((9 + tree_depth).max(11));
     s.push(StepKind::Ak);
     s.push(StepKind::Nkc);
     s.push(StepKind::Owner);
     let cm_idx = s.len();
     s.push(StepKind::Cm);
+    s.push(StepKind::Leaf);
     for l in 0..tree_depth {
         s.push(StepKind::Path(l));
     }
@@ -304,7 +324,7 @@ fn konst<E: FieldElement>(v: u64) -> E {
 
 impl Air for CleanOriginAir {
     fn id(&self) -> &'static str {
-        "xcr-stark-clean-origin-v2"
+        "xcr-stark-clean-origin-v3"
     }
 
     fn width(&self) -> usize {
@@ -337,6 +357,7 @@ impl Air for CleanOriginAir {
                     StepKind::Nkc => Some(K_NKC),
                     StepKind::Owner => Some(K_OWNER),
                     StepKind::Cm => Some(K_CM),
+                    StepKind::Leaf => Some(K_LEAF),
                     StepKind::Path(_) => Some(K_PATH),
                     StepKind::SpendNf => Some(K_SPEND_NF),
                     StepKind::CmNk => Some(K_CM_NK),
@@ -380,6 +401,7 @@ impl Air for CleanOriginAir {
         let k_bind = per[K_BIND];
         let k_excl = per[K_EXCL];
         let k_spend_nf = per[K_SPEND_NF];
+        let k_leaf = per[K_LEAF];
         let b = next[BIT];
 
         for j in 0..STATE_WIDTH {
@@ -440,6 +462,17 @@ impl Air for CleanOriginAir {
             // Pool spend nullifier `H(cm, nk; NF_DOMAIN + pool_position)` from the same `cm`
             // (in `CMR`) and `nk`, in the private domain column:
             let spend_nf = wire(cur[CMR + j % 4], cur[NK + j % 4], 0, cur[NFD]);
+            // Clean leaf `H_LEAF(cm, [pool_position, 0, 0, 0])` from the `cm` digest that ends the
+            // `Cm` cycle and the pool position in the nullifier domain column:
+            let leaf = if j < 4 {
+                n - cur[j]
+            } else if j == 4 {
+                n - (cur[NFD] - konst::<E>(NF_DOMAIN))
+            } else if j < CAPACITY_START {
+                n
+            } else {
+                cap(0, konst(CLEAN_LEAF_DOMAIN))
+            };
 
             out[j] = f * round[j]
                 + k_nkc * nkc
@@ -449,7 +482,8 @@ impl Air for CleanOriginAir {
                 + k_cm_nk * cm_nk
                 + k_bind * bind_hash
                 + k_excl * excl_nf
-                + k_spend_nf * spend_nf;
+                + k_spend_nf * spend_nf
+                + k_leaf * leaf;
         }
 
         let mut c = STATE_WIDTH;
@@ -602,6 +636,17 @@ fn build_trace(air: &CleanOriginAir, witness: &CleanOriginWitness) -> Vec<Vec<Fp
                 0,
                 Fp::new(CM_DOMAIN),
             ),
+            StepKind::Leaf => set(
+                &digest,
+                &[
+                    Fp::new(u64::from(witness.pool_position)),
+                    Fp::ZERO,
+                    Fp::ZERO,
+                    Fp::ZERO,
+                ],
+                0,
+                Fp::new(CLEAN_LEAF_DOMAIN),
+            ),
             StepKind::Path(l) => {
                 let sib = witness.merkle_siblings[l];
                 if (witness.position >> l) & 1 == 1 {
@@ -689,7 +734,8 @@ pub fn prove_clean_origin(
     let owner = owner_of(&ak, &nkc);
     let cm = note_commitment(&owner, witness.value, &witness.rcv);
 
-    if root_from_path(&cm, witness.position, &witness.merkle_siblings) != association_root {
+    let leaf = clean_leaf(&cm, witness.pool_position);
+    if root_from_path(&leaf, witness.position, &witness.merkle_siblings) != association_root {
         return Err(StarkError::ConstraintsNotSatisfied);
     }
 
@@ -792,9 +838,10 @@ mod tests {
             create_note(&alice.address(), 250_000, b"payroll", &[0x11; 32]).unwrap();
         let (_, decoy2) = create_note(&bob.address(), 900, b"decoy-2", &[0x12; 32]).unwrap();
 
-        tree.append(decoy0.cm);
-        let pos = tree.append(clean_enc.cm);
-        tree.append(decoy2.cm);
+        // Leaves name each pool note at its position (0, 1, 2 in the pool as in the set).
+        tree.append(clean_leaf(&decoy0.cm, 0));
+        let pos = tree.append(clean_leaf(&clean_enc.cm, 1));
+        tree.append(clean_leaf(&decoy2.cm, 2));
         assert_eq!(pos, 1);
 
         let association_root = tree.root();
@@ -867,7 +914,7 @@ mod tests {
         let (note_a, _) = create_note(&alice.address(), 4_000, b"clean", &[0x31; 32]).unwrap();
         let (note_b, _) = create_note(&alice.address(), 9_000, b"dirty", &[0x32; 32]).unwrap();
         let (cm_a, cm_b) = (note_a.commitment(), note_b.commitment());
-        let (root, path_of) = build_small_rpo_tree(4, &[(3, cm_a)]);
+        let (root, path_of) = build_small_rpo_tree(4, &[(3, clean_leaf(&cm_a, 12))]);
         let witness =
             CleanOriginWitness::from_note(&note_a, alice.ask, alice.nk, 12, 3, path_of(3));
         let (statement, proof) = prove_clean_origin(root, &witness, [0x5a; 32], [7; 32]).unwrap();
@@ -923,6 +970,74 @@ mod tests {
         );
     }
 
+    /// Proves CLAIM-PRIV-03: a clean leaf names a note at its pool position. A second pool note
+    /// with the same commitment at another position is not clean: the honest note proves
+    /// (allowed), and the copy fails both through the prover and through a cheating trace that
+    /// takes either position (refused).
+    #[test]
+    fn a_clean_leaf_names_a_note_at_its_pool_position() {
+        let alice = SpendingKey::from_seed(&[0x62; 32]);
+        let (note, _) = create_note(&alice.address(), 4_000, b"", &[0x33; 32]).unwrap();
+        let cm = note.commitment();
+        let (root, path_of) = build_small_rpo_tree(4, &[(5, clean_leaf(&cm, 12))]);
+        let at = |pool_position| {
+            CleanOriginWitness::from_note(&note, alice.ask, alice.nk, pool_position, 5, path_of(5))
+        };
+        let (st, pf) = prove_clean_origin(root, &at(12), [1; 32], [2; 32]).unwrap();
+        assert_eq!(verify_clean_origin(&st, &pf), Ok(()));
+        assert_ne!(clean_leaf(&cm, 12), clean_leaf(&cm, 13));
+
+        // The copy at pool position 13:
+        assert_eq!(
+            prove_clean_origin(root, &at(13), [1; 32], [2; 32]).unwrap_err(),
+            StarkError::ConstraintsNotSatisfied
+        );
+        let copy_st = CleanOriginStatement {
+            association_root: root,
+            spend_nullifier: nullifier(&cm, &alice.nk, 13),
+            exclusion_nullifier: compute_exclusion_nullifier(&cm, &alice.nk, &[1; 32]),
+            tx_binding: [1; 32],
+        };
+        for pool_position in [12, 13] {
+            let air = CleanOriginAir::new(copy_st.clone(), 4).unwrap();
+            let trace = build_trace(&air, &at(pool_position));
+            assert_eq!(
+                crate::prove(&air, &trace, &StarkParams::DEFAULT, [3; 32]).unwrap_err(),
+                StarkError::ConstraintsNotSatisfied
+            );
+        }
+
+        // A cheating trace whose leaf hashes position 12 (so the path reaches the root) while its
+        // nullifier uses position 13 (so it names the copy) breaks the leaf's wiring to the
+        // nullifier domain column:
+        let air = CleanOriginAir::new(copy_st, 4).unwrap();
+        let mut trace = build_trace(&air, &at(12));
+        for row in trace[NFD].iter_mut() {
+            *row = Fp::new(NF_DOMAIN + 13);
+        }
+        let c = air
+            .sched
+            .iter()
+            .position(|k| *k == StepKind::SpendNf)
+            .unwrap();
+        let mut st = [Fp::ZERO; STATE_WIDTH];
+        st[..4].copy_from_slice(&cm);
+        st[4..8].copy_from_slice(&alice.nk);
+        st[CAPACITY_START + 1] = Fp::new(NF_DOMAIN + 13);
+        for r in 0..CYCLE {
+            for (j, &v) in st.iter().enumerate() {
+                trace[j][CYCLE * c + r] = v;
+            }
+            if r < NUM_ROUNDS {
+                rpo::apply_round(&mut st, r);
+            }
+        }
+        assert_eq!(
+            crate::prove(&air, &trace, &StarkParams::DEFAULT, [4; 32]).unwrap_err(),
+            StarkError::ConstraintsNotSatisfied
+        );
+    }
+
     #[test]
     fn rejects_wrong_association_root_tampered_binding_wrong_key_and_corrupted_bytes() {
         let alice = SpendingKey::from_seed(&[0x51; 32]);
@@ -930,7 +1045,8 @@ mod tests {
         let (clean_note, _) = create_note(&alice.address(), 77_777, b"clean", &[0x21; 32]).unwrap();
         let cm = clean_note.commitment();
 
-        let (assoc_root, path_of) = build_small_rpo_tree(6, &[(19, cm), (4, [Fp::new(123); 4])]);
+        let (assoc_root, path_of) =
+            build_small_rpo_tree(6, &[(19, clean_leaf(&cm, 7)), (4, [Fp::new(123); 4])]);
         let siblings = path_of(19);
         let witness = CleanOriginWitness::from_note(
             &clean_note,

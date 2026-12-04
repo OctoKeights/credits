@@ -90,11 +90,14 @@ The ledger is being filled in document by document. It starts with the long-hori
 
 ## CLAIM-PRIV-03: Proofs of Innocence carry forward: a clean-set publisher adds the outputs of a payment whose every input proved clean against its set, learning nothing beyond what is public
 
-- status: planned
+- status: active
 - launch: required
 - proof: attack
-- doc: docs/ZK_COMPLIANCE.md | "**Carry-forward (being built).**" | "being built"
-- note: Design: ZK_COMPLIANCE.md §4 items 1 and 6 (leaves are a note at its pool position; the publisher checks proofs against its own roots, the network's acceptance of the payment, and unambiguous output positions). No consensus change. Attack tests needed: a proof against another root, a partial proof, a replayed proof, outputs added twice.
+- doc: docs/ZK_COMPLIANCE.md | "**Carry-forward.**" | "Active"
+- test: crates/xcr-node/src/pq_pool_innocence_attack_tests.rs::a_publisher_carries_a_proven_payment_forward_to_its_outputs
+- test: crates/xcr-node/src/pq_pool_innocence_attack_tests.rs::a_publisher_refuses_foreign_partial_replayed_and_duplicated_proofs
+- test: crates/xcr-stark/src/clean_origin.rs::a_clean_leaf_names_a_note_at_its_pool_position
+- note: ZK_COMPLIANCE.md §4 items 1 and 6: leaves are a note at its pool position, H(cm, position); the publisher checks proofs against its own roots, the network's acceptance of the payment, and unambiguous output positions. No consensus change.
 
 # Consensus
 

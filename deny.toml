@@ -73,6 +73,8 @@ private = { ignore = false }
 [bans]
 multiple-versions = "deny"
 wildcards = "deny"
+# Path dependencies carry no version. cargo-deny accepts that only for crates marked
+# `publish = false`, so every crate takes `publish.workspace = true` (a new crate too).
 allow-wildcard-paths = true
 
 [sources]

@@ -3,6 +3,7 @@ name = "xcr-kernel"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 repository.workspace = true
 description = "How Credits (XCR) nodes seal an epoch: epoch seeds and difficulty, share admission and rewards, the seal id, and when a validator may vote for a seal."
 

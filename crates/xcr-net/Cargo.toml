@@ -3,6 +3,7 @@ name = "xcr-net"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 repository.workspace = true
 description = "QUIC UDP transport, Kademlia DHT, NAT traversal, and encrypted P2P mesh."
 

@@ -3,6 +3,7 @@ name = "xcr-stark"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 repository.workspace = true
 description = "Hash-based zero-knowledge STARK proofs (Goldilocks field, FRI, SHA-256 commitments) for the quantum-safe shielded pool."
 

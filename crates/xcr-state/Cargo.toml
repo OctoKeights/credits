@@ -3,6 +3,7 @@ name = "xcr-state"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 repository.workspace = true
 description = "The Credits (XCR) ledger state and the records that change it: every account and contract, how a record applies, and the state root."
 

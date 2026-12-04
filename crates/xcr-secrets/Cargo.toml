@@ -3,6 +3,7 @@ name = "xcr-secrets"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 repository.workspace = true
 description = "Local secrets of a Credits (XCR) node or wallet: the master seed, its per-network seed and the node's admin token."
 

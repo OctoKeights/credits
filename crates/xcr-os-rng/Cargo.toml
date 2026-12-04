@@ -3,6 +3,7 @@ name = "xcr-os-rng"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 repository.workspace = true
 description = "Zero-dependency operating-system CSPRNG bridge (BCryptGenRandom / /dev/urandom) for Credits key generation"
 

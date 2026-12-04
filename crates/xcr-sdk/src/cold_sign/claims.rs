@@ -154,7 +154,9 @@ impl ColdClaimRequest {
                 .map_err(|_| ColdSignError::NotARequest)?,
         );
         let claims = raw[33..]
-            .chunks_exact(CLAIM_BYTES)
+            .as_chunks::<CLAIM_BYTES>()
+            .0
+            .iter()
             .map(|c| ColdClaim {
                 one_time_address: Address::from_bytes(c[..32].try_into().unwrap_or_default()),
                 kdf: c[32..64].try_into().unwrap_or_default(),
@@ -284,8 +286,10 @@ impl SignedColdClaims {
         let request_id =
             Hash32::from_bytes(raw[..32].try_into().map_err(|_| ColdSignError::NotAReply)?);
         let signatures = raw[33..]
-            .chunks_exact(HYBRID_SIGNATURE_WITH_KEY_BYTES)
-            .map(<[u8]>::to_vec)
+            .as_chunks::<HYBRID_SIGNATURE_WITH_KEY_BYTES>()
+            .0
+            .iter()
+            .map(|c| c.to_vec())
             .collect();
         Self::new(request_id, signatures)
     }

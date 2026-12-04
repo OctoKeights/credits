@@ -54,6 +54,8 @@ pub(super) struct Session<'a> {
     pub(super) path: PathBuf,
     pub(super) book: OfflineBook,
     pub(super) rules: ProtocolRules,
+    /// The record exists but can't be read: nothing may be saved over it.
+    pub(super) unreadable: bool,
 }
 
 impl Session<'_> {
@@ -102,11 +104,14 @@ pub fn run(
         path,
         book,
         rules: network_rules(ctx.network),
+        unreadable,
     };
     view.book_unreadable = unreadable;
+    // Passing a code on works with an unreadable record too: it is then only not kept.
     let writes = !matches!(
         action,
-        OfflineAction::DismissOutgoing
+        OfflineAction::Load
+            | OfflineAction::DismissOutgoing
             | OfflineAction::DismissIncoming
             | OfflineAction::DismissRelayCode
             | OfflineAction::ReadIncoming { .. }
@@ -122,6 +127,7 @@ pub fn run(
         );
     }
     let out = match action {
+        OfflineAction::Load => Ok(String::new()),
         OfflineAction::SetAside { amount, days } => set_aside(&mut s, amount, days),
         OfflineAction::MakePayment { to, amount } => make_payment(&mut s, view, &to, amount),
         OfflineAction::DismissOutgoing => {
@@ -165,7 +171,8 @@ pub fn run(
         }
         OfflineAction::SendNow { tx_id } => send_now(&mut s, &tx_id),
         OfflineAction::CancelRelayed { tx_id } => cancel_relayed(&mut s, &tx_id),
-        OfflineAction::PassOn { code } => pass_on(ctx.node, &code),
+        OfflineAction::RemoveRelayed { tx_id } => remove_relayed(&mut s, &tx_id),
+        OfflineAction::PassOn { code } => pass_on(&mut s, &code),
         OfflineAction::Refresh => {
             view.online = refresh_network(&mut s);
             Ok(String::new())
@@ -253,11 +260,16 @@ pub(super) fn refresh_view(s: &Session<'_>, view: &mut OfflineView) {
         .rev()
         .map(|o| RelayView {
             tx_id: o.tx_id,
+            from: o.from,
             to: o.to,
             amount: o.amount,
+            mine: o.from == s.me,
+            offline_payment: o.offline_payment,
             made_unix: o.made_unix,
             via: o.via.clone(),
             status: decode_relay_status(&o.status),
+            tries: o.tries,
+            next_try_unix: o.next_try_unix,
         })
         .collect();
     view.accept_limit = s.accept_limit();
@@ -285,7 +297,9 @@ pub(super) fn decode_received_status(s: &str, p: &OfflinePayment) -> ReceivedSta
 pub(super) fn decode_relay_status(s: &str) -> RelayStatus {
     match s {
         "settled" => RelayStatus::Settled,
+        "held" => RelayStatus::Held,
         "cancelled" => RelayStatus::Cancelled,
+        "gaveup" => RelayStatus::GaveUp,
         _ => match s.strip_prefix("refused:") {
             Some(m) => RelayStatus::Refused(m.to_owned()),
             None => RelayStatus::Waiting,

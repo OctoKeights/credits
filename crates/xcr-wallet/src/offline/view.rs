@@ -51,6 +51,9 @@ pub struct OfflineCtx<'a> {
 /// One action from the apps' offline screens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OfflineAction {
+    /// Bring the view up to date from the record on this device. Reads only: no network, and
+    /// nothing is written.
+    Load,
     /// Set money aside for offline payments, usable for `days` (online).
     SetAside {
         amount: Amount,
@@ -86,7 +89,9 @@ pub enum OfflineAction {
         tx_id: Hash32,
         via: String,
     },
-    /// Send a relayed payment yourself, now that the network is reachable.
+    /// Send an item of the outbox now, whatever its wait: this wallet's own relayed payment, or
+    /// a code kept to pass on. Also "Try again" after the wallet stopped trying by itself or
+    /// the network refused it: its count of tries starts over.
     SendNow {
         tx_id: Hash32,
     },
@@ -98,12 +103,20 @@ pub enum OfflineAction {
     CancelRelayed {
         tx_id: Hash32,
     },
+    /// Take an item out of the outbox. Removing a payment this wallet signed doesn't cancel it
+    /// (anyone who has its code can still send it), and the message says so.
+    RemoveRelayed {
+        tx_id: Hash32,
+    },
     /// Pass someone else's signed code (`xcrrelay1_…` or `xcroffline1_…`) on to the network.
+    /// If the network can't take it now, the code is kept in the outbox and passed on by
+    /// [`Self::Refresh`] once it can.
     PassOn {
         code: String,
     },
-    /// Hand in received payments, check what settled, close allowances that are due and check
-    /// relayed payments. Quietly does nothing while the network can't be reached.
+    /// Hand in received payments, check what settled, close allowances that are due, and work
+    /// through the outbox: note what settled, and send each item that is due once. Quietly
+    /// does nothing while the network can't be reached.
     Refresh,
 }
 
@@ -116,6 +129,7 @@ impl OfflineAction {
             Self::SignForRelay { .. } => Some("Signing…"),
             Self::SendNow { .. } | Self::PassOn { .. } => Some("Sending…"),
             Self::CancelRelayed { .. } => Some("Cancelling…"),
+            Self::RemoveRelayed { .. } => Some("Removing…"),
             _ => None,
         }
     }
@@ -124,7 +138,11 @@ impl OfflineAction {
     pub fn is_background(&self) -> bool {
         matches!(
             self,
-            Self::Refresh | Self::DismissOutgoing | Self::DismissIncoming | Self::DismissRelayCode
+            Self::Load
+                | Self::Refresh
+                | Self::DismissOutgoing
+                | Self::DismissIncoming
+                | Self::DismissRelayCode
         )
     }
 }
@@ -236,37 +254,72 @@ pub struct ReceivedView {
     pub status: ReceivedStatus,
 }
 
-/// Where a relayed payment stands.
+/// Where an item of the outbox stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RelayStatus {
-    /// Signed and waiting for someone to pass it on (or already passed on, not settled yet).
+    /// Waiting to reach the network (or passed on, and not settled yet). Sent by itself at its
+    /// next try ([`RelayView::next_try_unix`]) while the network can be reached.
     Waiting,
     Settled,
+    /// An offline payment the network recorded but holds until its allowance closes: the payer
+    /// signed the same money twice.
+    Held,
+    /// The network refused it, with its reason in the network's words: text from outside the
+    /// app, shown only through the app's handling for untrusted text.
     Refused(String),
     Cancelled,
+    /// The wallet tried [`MAX_RELAY_TRIES`] times without reaching the network and stopped.
+    /// [`OfflineAction::SendNow`] tries again; [`OfflineAction::RemoveRelayed`] forgets it.
+    GaveUp,
 }
 
 impl RelayStatus {
+    /// The status in the apps' words. A refusal's reason is the network's, kept on one line and
+    /// short.
     pub fn label(&self) -> String {
         match self {
             Self::Waiting => "Waiting to settle".to_owned(),
             Self::Settled => "Settled".to_owned(),
+            Self::Held => "Handed in. Held until the payer's allowance closes: they spent this \
+                           money twice"
+                .to_owned(),
             Self::Refused(m) => format!("Refused: {m}"),
             Self::Cancelled => "Cancelled".to_owned(),
+            Self::GaveUp => format!(
+                "Not sent: the network couldn't be reached in {MAX_RELAY_TRIES} tries. Send it \
+                 again, or remove it"
+            ),
         }
+    }
+
+    /// Nothing more happens to it by itself.
+    pub fn is_done(&self) -> bool {
+        !matches!(self, Self::Waiting)
     }
 }
 
-/// A payment this wallet signed for someone else to pass on.
+/// An item of the outbox: a payment this wallet signed for someone else to pass on, or a code
+/// someone gave this phone to pass on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelayView {
     pub tx_id: Hash32,
+    /// Who signed it.
+    pub from: Address,
     pub to: Address,
     pub amount: Amount,
+    /// Signed by this wallet. Only these can be cancelled.
+    pub mine: bool,
+    /// A payment made from an offline allowance (`xcroffline1_`), handed in rather than sent.
+    pub offline_payment: bool,
+    /// When it was signed (this wallet's own) or kept (someone else's).
     pub made_unix: u64,
     /// How it was handed over, if the user said (`""` if not yet).
     pub via: String,
     pub status: RelayStatus,
+    /// Tries that couldn't reach the network since it was kept or last sent by hand.
+    pub tries: u32,
+    /// While waiting: not sent by itself before this time.
+    pub next_try_unix: u64,
 }
 
 /// An offline payment shown to this phone, with the outcome of its offline checks.
@@ -303,6 +356,16 @@ pub struct OfflineView {
 }
 
 impl OfflineView {
+    /// The soonest time an item of the outbox is due to be sent, if any is waiting: when a
+    /// [`OfflineAction::Refresh`] next has something to send.
+    pub fn next_relay_try(&self) -> Option<u64> {
+        self.outbox
+            .iter()
+            .filter(|o| o.status == RelayStatus::Waiting)
+            .map(|o| o.next_try_unix)
+            .min()
+    }
+
     /// Total this wallet can still pay offline right now.
     pub fn can_spend_offline(&self, now_unix: u64) -> Amount {
         self.allowances

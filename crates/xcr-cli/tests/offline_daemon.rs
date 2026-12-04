@@ -245,7 +245,23 @@ fn offline_payments_settle_and_a_double_spend_never_pays_twice() {
     };
     let to_shop = pay(&shop, xcr(3), &mut pv);
     let to_walker = pay(&walker, xcr(2), &mut pv);
-    assert_eq!(pv.can_spend_offline(now()), xcr(5));
+    let to_carol = pay(&carol, xcr(1), &mut pv);
+    assert_eq!(pv.can_spend_offline(now()), xcr(4));
+
+    // A passer-by with no connection is given Carol's payment to hand in, and keeps it.
+    let passer_dir = dir.join("passer");
+    let passer_seed = [0xE5; 32];
+    let mut xv = OfflineView::default();
+    let msg = run(
+        OfflineAction::PassOn {
+            code: to_carol.clone(),
+        },
+        &ctx(&passer_dir, passer_seed, no_network()),
+        &mut xv,
+    )
+    .unwrap();
+    assert!(msg.contains("keeps the code"), "{msg}");
+    assert!(xv.outbox[0].offline_payment);
 
     // 3. The shop's phone is offline too: it checks and keeps the payment.
     let mut sv = OfflineView::default();
@@ -300,6 +316,21 @@ fn offline_payments_settle_and_a_double_spend_never_pays_twice() {
     };
     assert_eq!(walker_balance, xcr(2));
 
+    // The passer-by is online now: Carol's payment is handed in once, and it shows as settled
+    // from the allowance's record (an offline payment is a claim, not a transaction).
+    let passer_back = OfflineCtx {
+        now_unix: now() + xcr_cli::offline::RELAY_RETRY_WAITS_SECS[0],
+        ..ctx(&passer_dir, passer_seed, node)
+    };
+    run(OfflineAction::Refresh, &passer_back, &mut xv).unwrap();
+    assert!(xv.online);
+    assert_eq!(xv.outbox[0].status, RelayStatus::Settled);
+    assert_eq!(
+        balance(&carol_w, node),
+        carol_start.checked_add(xcr(1)).unwrap()
+    );
+    let carol_start = balance(&carol_w, node);
+
     // 5. The double-spend attempt: the payer signs the shop's slice again, this time to Carol.
     //    The wallet would never do this; a modified one could. Carol's phone can't tell
     //    offline, so it accepts.
@@ -339,11 +370,11 @@ fn offline_payments_settle_and_a_double_spend_never_pays_twice() {
     assert!(st.found && st.double_spent && !st.closed);
     assert_eq!(
         st.paid_out,
-        xcr(5),
+        xcr(6),
         "only the first use of each slice was paid"
     );
     assert!(st.paid_out <= st.amount);
-    assert_eq!(st.claims.len(), 3);
+    assert_eq!(st.claims.len(), 4);
     // Handing the same payment in again pays nothing more.
     run(
         OfflineAction::Refresh,
@@ -419,7 +450,20 @@ fn offline_payments_settle_and_a_double_spend_never_pays_twice() {
     .unwrap();
     xcr_cli::offline::load_on_chain(node, &mut pv);
     let oc = pv.allowances[0].on_chain.clone().unwrap();
-    assert!(oc.double_spent && oc.handed_in == 3);
+    assert!(oc.double_spent && oc.handed_in == 4);
+
+    // 9. Passed on now, a later payment from the double-spent allowance is held, and the
+    //    passer-by is told so: the network has it, so it isn't kept to send again.
+    let late = pay(&carol, xcr(1), &mut pv);
+    let msg = run(
+        OfflineAction::PassOn { code: late },
+        &ctx(&passer_dir, passer_seed, node),
+        &mut xv,
+    )
+    .unwrap();
+    assert!(msg.contains("holds it"), "{msg}");
+    assert_eq!(xv.outbox.len(), 1);
+    assert_eq!(balance(&carol_w, node), carol_start);
 }
 
 #[test]
@@ -510,9 +554,9 @@ fn a_payment_signed_offline_is_passed_on_by_a_nearby_phone() {
             .checked_sub(fee)
             .unwrap()
     );
-    // Passing it on twice pays nothing more.
-    let again = run(OfflineAction::PassOn { code: scanned }, &friend, &mut fv);
-    assert!(again.is_err());
+    // Passing it on twice pays nothing more: the network has it, so it isn't sent again.
+    let again = run(OfflineAction::PassOn { code: scanned }, &friend, &mut fv).unwrap();
+    assert!(again.contains("already passed it on"), "{again}");
     assert_eq!(
         balance(&shop_w, node),
         shop_start.checked_add(xcr(4)).unwrap()
@@ -558,4 +602,56 @@ fn a_payment_signed_offline_is_passed_on_by_a_nearby_phone() {
     );
     let s = v.outbox.iter().find(|o| o.tx_id == second.id).unwrap();
     assert_eq!(s.status, RelayStatus::Cancelled);
+
+    // A third is handed to a phone with no connection either: it keeps the code, and passes it
+    // on by itself, once, when it's back online.
+    run(
+        OfflineAction::SignForRelay {
+            to: offline_receive_link(&shop, None),
+            amount: xcr(2),
+        },
+        &offline,
+        &mut v,
+    )
+    .unwrap();
+    let third = v.relay_code.clone().unwrap();
+    let walker_dir = dir.join("walker");
+    let walker_seed = [0x54; 32];
+    let mut wv = OfflineView::default();
+    let msg = run(
+        OfflineAction::PassOn {
+            code: third.text.clone(),
+        },
+        &ctx(&walker_dir, walker_seed, no_network()),
+        &mut wv,
+    )
+    .unwrap();
+    assert!(msg.contains("keeps the code"), "{msg}");
+    assert_eq!(wv.outbox[0].status, RelayStatus::Waiting);
+    // Back online once its first wait is over.
+    let back = OfflineCtx {
+        now_unix: now() + xcr_cli::offline::RELAY_RETRY_WAITS_SECS[0],
+        ..ctx(&walker_dir, walker_seed, node)
+    };
+    run(OfflineAction::Refresh, &back, &mut wv).unwrap();
+    assert!(wv.online);
+    assert_eq!(wv.outbox[0].status, RelayStatus::Settled);
+    assert_eq!(
+        balance(&shop_w, node),
+        shop_start.checked_add(xcr(6)).unwrap()
+    );
+    run(OfflineAction::Refresh, &back, &mut wv).unwrap();
+    assert_eq!(
+        balance(&shop_w, node),
+        shop_start.checked_add(xcr(6)).unwrap()
+    );
+    // The sender's own list sees it settled too.
+    run(
+        OfflineAction::Refresh,
+        &ctx(&sender_dir, sender_seed, node),
+        &mut v,
+    )
+    .unwrap();
+    let t = v.outbox.iter().find(|o| o.tx_id == third.id).unwrap();
+    assert_eq!(t.status, RelayStatus::Settled);
 }

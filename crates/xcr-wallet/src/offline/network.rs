@@ -36,6 +36,11 @@
 
 use super::*;
 
+/// A claim's status in [`xcr_net::OfflineClaimWire`]: held until the allowance closes.
+pub(super) const CLAIM_HELD: u8 = 0;
+/// A claim's status in [`xcr_net::OfflineClaimWire`]: settled when the allowance closed.
+pub(super) const CLAIM_SETTLED_AT_CLOSE: u8 = 2;
+
 /// Talks to the network for everything waiting. Returns whether it was reachable.
 pub(super) fn refresh_network(s: &mut Session<'_>) -> bool {
     let before = s.book.clone();
@@ -70,7 +75,7 @@ pub(super) fn refresh_inner(s: &mut Session<'_>) -> bool {
             for r in s.book.received.iter_mut() {
                 let pid = r.payment.payment_id(&crate::cli_chain());
                 if let Some(c) = st.claims.iter().find(|c| c.payment_id == pid)
-                    && c.status == 2
+                    && c.status == CLAIM_SETTLED_AT_CLOSE
                 {
                     r.status = format!("settled:{}", c.paid.bits());
                 }
@@ -128,22 +133,65 @@ pub(super) fn refresh_inner(s: &mut Session<'_>) -> bool {
             }
         }
     }
-    // 4. Relayed payments: settled, or can they never settle?
+    // 4. The outbox: note what settled and what can never settle, and send what is due, each
+    //    transaction once.
+    forward_outbox(s)
+}
+
+/// Works through the outbox once. Returns whether the network was reachable.
+pub(super) fn forward_outbox(s: &mut Session<'_>) -> bool {
+    let node = s.ctx.node;
+    let now = s.ctx.now_unix;
+    let mut seen: Vec<Hash32> = Vec::new();
     for i in 0..s.book.outbox.len() {
-        if !s.book.outbox[i].status.is_empty() && s.book.outbox[i].status != "waiting" {
+        let o = &s.book.outbox[i];
+        if !is_waiting(&o.status) || seen.contains(&o.tx_id) {
             continue;
         }
-        let tx = s.book.outbox[i].tx_id;
-        match is_settled(s.ctx.node, &tx) {
-            None => return false,
-            Some(true) => s.book.outbox[i].status = "settled".into(),
-            Some(false) => {
-                let lane = s.book.outbox[i].lane_id;
-                if lane_used(s.ctx.node, &s.me, lane) == Some(true) {
-                    s.book.outbox[i].status =
-                        "refused:its payment lane was used by another payment, so it can never settle. Sign it again".into();
-                }
+        seen.push(o.tx_id);
+        let Ok(r) = read_relay_code(&o.code) else {
+            continue;
+        };
+        // Someone may have passed it on already: then it is never sent again.
+        match relay_state_io(node, &r, QUICK_TIMEOUT) {
+            Err(e) if is_unreachable(&e) => return false,
+            Ok(RelayState::Settled) => {
+                s.book.outbox[i].status = "settled".into();
+                continue;
             }
+            Ok(RelayState::Held) => {
+                s.book.outbox[i].status = "held".into();
+                continue;
+            }
+            Ok(RelayState::NotThere) | Err(_) => {}
+        }
+        if let NodeRpcRequest::ParallelLanePay {
+            sender,
+            lane_id,
+            lane_seq,
+            ..
+        } = &r.request
+            && lane_next_seq(node, sender, *lane_id).is_some_and(|next| next > *lane_seq)
+        {
+            s.book.outbox[i].status = if *sender == s.me {
+                "refused:its payment lane was used by another payment, so it can never settle. \
+                 Sign it again"
+                    .into()
+            } else {
+                "refused:the sender's wallet used its payment lane for another payment, so it \
+                 can never settle"
+                    .into()
+            };
+            continue;
+        }
+        if s.book.outbox[i].next_try_unix > now {
+            continue;
+        }
+        let outcome = send_relay(node, &r, QUICK_TIMEOUT);
+        note_try(&mut s.book.outbox[i], &outcome, now);
+        if matches!(outcome, RelayOutcome::Unreachable { .. }) {
+            // The rest weren't tried, so they don't count a try.
+            return false;
         }
     }
     true
@@ -183,7 +231,9 @@ pub fn load_on_chain(node: SocketAddr, view: &mut OfflineView) {
     }
 }
 
-/// Whether a transaction id is settled: `None` if the network can't be reached.
+/// Whether a transaction id is settled: `None` if the network can't be reached. For a relayed
+/// payment (`xcrrelay1_`), whose id is its transaction's. An offline payment is a claim against
+/// an allowance, not a transaction of its own: use [`relay_state`], which looks for it there.
 pub fn is_settled(node: SocketAddr, tx_id: &Hash32) -> Option<bool> {
     match rpc_call(
         node,
@@ -200,7 +250,9 @@ pub fn is_settled(node: SocketAddr, tx_id: &Hash32) -> Option<bool> {
     }
 }
 
-pub(super) fn lane_used(node: SocketAddr, owner: &Address, lane_id: u32) -> Option<bool> {
+/// The next sequence number of `owner`'s payment lane: a payment on it with a lower one can
+/// never settle. `None` if the network can't be reached.
+pub(super) fn lane_next_seq(node: SocketAddr, owner: &Address, lane_id: u32) -> Option<u64> {
     match rpc_call(
         node,
         &NodeRpcRequest::GetDeedsAndEndorsements {
@@ -209,7 +261,7 @@ pub(super) fn lane_used(node: SocketAddr, owner: &Address, lane_id: u32) -> Opti
         },
         QUICK_TIMEOUT,
     ) {
-        Ok(NodeRpcResponse::LaneAndDeedSnapshot { next_lane_seq, .. }) => Some(next_lane_seq > 0),
+        Ok(NodeRpcResponse::LaneAndDeedSnapshot { next_lane_seq, .. }) => Some(next_lane_seq),
         _ => None,
     }
 }

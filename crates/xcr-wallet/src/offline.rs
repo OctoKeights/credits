@@ -44,11 +44,18 @@
 //!   ([`OfflineAction::SignForRelay`]) and hands the code (`xcrrelay1_…`) to anyone who can
 //!   reach the network: a nearby Credits app ([`OfflineAction::PassOn`]), or a Credits gateway by
 //!   text message or any other store-and-forward channel (`POST /api/relay`). It is signed in
-//!   full, so nobody passing it on can change it. The outbox shows where each one stands.
+//!   full, so nobody passing it on can change it.
+//! - **The outbox** holds this wallet's own relayed payments and codes other people gave this
+//!   phone to pass on. A code that can't reach the network yet is kept, and
+//!   [`OfflineAction::Refresh`] sends each waiting one once, never one the network already has,
+//!   with longer waits between tries ([`RELAY_RETRY_WAITS_SECS`]) until it stops after
+//!   [`MAX_RELAY_TRIES`] ([`RelayStatus::GaveUp`]). [`OfflineAction::SendNow`] sends one at once
+//!   and [`OfflineAction::RemoveRelayed`] takes one off the list.
 //!
 //! The apps keep an [`OfflineView`] in their UI snapshot. To act, an app clones the view, calls
-//! [`run`] on its command thread, stores the view back and shows the returned message. Anything
-//! that moves money has been through the app's review sheet first.
+//! [`run`] on its command thread, stores the view back and shows the returned message
+//! ([`OfflineAction::Load`] only reads the record into the view). Anything that moves money has
+//! been through the app's review sheet first.
 //!
 //! What this wallet did offline is kept in an encrypted file ([`offline_book_path`]), written
 //! atomically. A payment is only shown after its slice of the allowance is saved, so a crash or

@@ -75,6 +75,7 @@ const WORKSPACE_ROOT_CRATES: &[&str] = &[
     "xcr-bench-fuzz",
     "xcr-claims",
     "xcr-sim",
+    "xcr-testnet",
 ];
 
 #[derive(Default)]

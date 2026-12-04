@@ -92,6 +92,81 @@ The ledger is being filled in document by document. It starts with the long-hori
 - doc: docs/CONSENSUS_PONC.md | "**Status: library only.** The engine is implemented in `xcr-consensus`"
 - note: Any DAG path must be certified: certified epoch seals replaced the uncertified DAG as the XCR-02 fix.
 
+# Network
+
+Proven on a private network of real nodes (`crates/xcr-testnet`, [TESTING.md](TESTING.md) §3).
+
+## CLAIM-NET-01: A payment sent through any node becomes final across the network: every node applies it and all agree on one state, and a payment its sender cannot cover is applied by none
+
+- status: active
+- launch: required
+- proof: network
+- doc: docs/CONSENSUS_PONC.md | "A final payment is never dropped."
+- test: crates/xcr-testnet/tests/network.rs::payments_confirm_across_the_network
+
+## CLAIM-NET-02: Epochs are sealed one after another and every node applies the same seal, which pays the miners and mints for nobody else
+
+- status: active
+- launch: required
+- proof: network
+- doc: docs/CONSENSUS_PONC.md | "An epoch closes when its **seal** is applied."
+- test: crates/xcr-testnet/tests/network.rs::epochs_seal_and_every_miner_is_paid
+
+## CLAIM-NET-03: A node that crashes and misses many seals starts again from its data folder and catches up, through certified seals, to the same state as the network
+
+- status: active
+- launch: required
+- proof: network
+- doc: docs/CONSENSUS_PONC.md | "A node that falls behind, or joins late, never takes a peer's word"
+- test: crates/xcr-testnet/tests/network.rs::a_crashed_node_rejoins_through_catch_up_sync
+
+## CLAIM-NET-04: A side of a split network without a quorum of the committee seals nothing, and when the split heals every node ends on one state and sealing goes on
+
+- status: active
+- launch: required
+- proof: network
+- doc: docs/CONSENSUS_PONC.md | "**There is no fallback.**"
+- test: crates/xcr-testnet/tests/network.rs::a_partition_heals_into_one_network
+
+## CLAIM-NET-05: Nodes that start a network at the same moment all agree on one Epoch 0
+
+- status: open
+- launch: required
+- proof: network
+- doc: docs/SECURITY.md | "nodes that start a network together can seal different Epoch 0s" | "known weakness"
+- test: crates/xcr-testnet/tests/network.rs::open_weakness_seven_nodes_started_together_agree_on_one_epoch_0
+- note: Found by the network harness in December 2026: seven nodes started together on one machine leave two to four of them at Epoch 1 on an Epoch 0 of their own, every time. Mainnet's nodes leave standby together.
+
+# Attacks
+
+Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4). The three from the external audit of December 2026 are fixed.
+
+## CLAIM-ATK-01: Catch-up sync never adopts a peer's ledger without certified seals: a forged snapshot for a later epoch is refused whole
+
+- status: active
+- launch: required
+- proof: attack
+- doc: docs/CONSENSUS_PONC.md | "A node that falls behind, or joins late, never takes a peer's word"
+- test: crates/xcr-testnet/tests/attacks.rs::catch_up_sync_refuses_a_ledger_without_a_seal_certificate
+
+## CLAIM-ATK-02: A handshake from a source that has not proven it receives packets at its address gets no answer, so spoofed handshakes cost a node no ML-KEM or X25519 work
+
+- status: active
+- launch: required
+- proof: attack
+- doc: docs/SECURITY.md | "**Return-routability before any work**"
+- test: crates/xcr-testnet/tests/attacks.rs::spoofed_handshakes_force_no_key_exchange
+
+## CLAIM-ATK-03: Free transfers cannot be farmed by hopping one coin through new Pockets: a free transfer must leave 1 XCR behind, and only a Pocket's own key opens it
+
+- status: active
+- launch: required
+- proof: attack
+- doc: docs/CONSENSUS_PONC.md | "**Free transfers.** Three transfers a day from a Pocket pay no fee"
+- doc: docs/CONSENSUS_PONC.md | "**Only a Pocket's own key opens it.**"
+- doc: docs/SECURITY.md | "| **Fee-free transfers farmed from empty Pockets** |"
+- test: crates/xcr-testnet/tests/attacks.rs::hopping_one_coin_through_new_pockets_earns_no_free_transfers
+
 # Releases
 
 ## CLAIM-REL-01: Release authority passes from k-of-n keyholders, with Shamir succession, to 85% compute-signalled reproducible builds at the Phase 2 thresholds, one way and for good

@@ -41,6 +41,7 @@ The framework has five layers. Each change to the code or the documents must kee
    - a signed release spreading in waves, and a desktop update prompt;
    - the Mainnet genesis unlock from a Bitcoin header chain.
 3. Every claim about how the network behaves as a whole is proven here, not only piece by piece.
+4. The harness is `crates/xcr-testnet`. It starts 7 real `xcr-node` processes by default (up to 20) on the loopback address, each with its own data folder and port, on the development network's profile. The nodes reach each other only through a relay inside the harness, which adds latency, jitter and packet loss and splits the network into sides and joins it again. Its scenarios are in `crates/xcr-testnet/tests/network.rs`. Clocks cannot be controlled yet: a node reads the operating system's clock and has no setting to change it.
 
 ## 4. Attack tests: every known weakness
 
@@ -52,6 +53,7 @@ The framework has five layers. Each change to the code or the documents must kee
    - a release signed by too few keyholders, or a release the network has not backed after the Phase 2 handover.
 2. Randomised fuzzing covers every wire format, request handler and stored record, so that inputs nobody thought of are tried too.
 3. A weakness that is known but not yet fixed is recorded in the ledger as an open claim with its attack test marked expected to fail, so it cannot be forgotten.
+4. The attack tests run against a test network of real nodes, in `crates/xcr-testnet/tests/attacks.rs`.
 
 ## 5. Long-horizon simulations: 1,000 years and more
 

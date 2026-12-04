@@ -213,6 +213,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "xcr-testnet"
+version = "0.5.5"
+dependencies = [
+ "xcr-consensus",
+ "xcr-contracts",
+ "xcr-crypto",
+ "xcr-net",
+ "xcr-ponc",
+ "xcr-types",
+ "xcr-wallet",
+]
+
+[[package]]
 name = "xcr-types"
 version = "0.5.5"
 

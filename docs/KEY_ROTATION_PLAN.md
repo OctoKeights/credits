@@ -75,7 +75,7 @@ Each of these is `pubkey.to_address() == actor && pubkey.verify(digest, sig)`. T
 
 No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the expiry decides), `script_vaults::spend` (the script's witness decides) or `handle_finalize_group_pledge`.
 
-### 2.3 Exchange, identity and polls: `xcr-ops/src/`, and `xcr-node/src/exchange_and_polls/` for those not yet moved
+### 2.3 Exchange, identity and polls: `xcr-ops/src/`
 
 | File | Function | Helper |
 | :--- | :--- | :--- |
@@ -85,8 +85,8 @@ No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the ex
 | `xcr-ops/src/handles.rs` | `handles::register_or_transfer`, `handles::release` | `verify_handle_sig`; the register and transfer operation stores `owner_pubkey` on the handle (§3) |
 | `xcr-ops/src/lanes_and_bundles.rs` | `lanes_and_bundles::lane_pay`, `lanes_and_bundles::lane_advance`, `lanes_and_bundles::bundle` | `verify_bundle_or_lane_sig` |
 | `xcr-ops/src/deeds_and_endorsements.rs` | `deeds_and_endorsements::issue_or_transfer_deed`, `deeds_and_endorsements::issue_or_revoke_endorsement` | `verify_deed_or_endorsement_sig` |
-| `polls.rs` | `handle_poll_action` | `verify_gov_or_shield_sig` |
-| `deposit_filter.rs` | `handle_set_deposit_filter` | `verify_gov_or_shield_sig` |
+| `xcr-ops/src/polls.rs` | `polls::action` | `verify_gov_or_shield_sig` |
+| `xcr-ops/src/deposit_filter.rs` | `deposit_filter::set` | `verify_gov_or_shield_sig` |
 
 ### 2.4 `xcr-node/src/pools_and_onboarding/`
 

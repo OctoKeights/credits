@@ -32,17 +32,18 @@
 //                            :::::::::::                                                         //
 // ============================================================================================== //
 
-//! The deposit filter an owner sets on incoming payments.
+//! The deposit filter an owner sets on incoming payments: set it, and read it.
 
-use super::*;
-use xcr_types::ChainDomain;
+use xcr_contracts::polls_and_deposit_filter::{deposit_filter_digest, verify_gov_or_shield_sig};
+use xcr_state::{LedgerState, StoredDepositFilter, WalRecord};
+use xcr_types::{Amount, ChainDomain};
+use xcr_wire::rpc::{NodeRpcRequest, NodeRpcResponse};
 
-pub(super) fn handle_set_deposit_filter(
-    chain: &ChainDomain,
-    req: &NodeRpcRequest,
-    ledger: &mut PersistentLedger,
-    _unsettled_fee_bits: &mut i64,
-) -> io::Result<(NodeRpcResponse, bool)> {
+use crate::{Change, Outcome, reject, unchanged};
+
+/// `SetDepositFilter`: the owner's minimum deposit and sender allowlist (at most 16). Free. One
+/// `UpsertGovOrShield` record.
+pub fn set(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState) -> Outcome {
     let NodeRpcRequest::SetDepositFilter {
         tx_id,
         owner,
@@ -56,38 +57,26 @@ pub(super) fn handle_set_deposit_filter(
     else {
         unreachable!("dispatched by request type")
     };
+    if state.spent_nullifiers.contains(tx_id) {
+        return unchanged(state, *tx_id, *min_deposit, "deposit filter already set");
+    }
+    let expected = deposit_filter_digest(
+        chain,
+        owner,
+        *min_deposit,
+        *strict_allowlist_only,
+        allowlist,
+        salt,
+    );
+    if expected != *tx_id
+        || allowlist.len() > 16
+        || !state.pockets.contains_key(owner)
+        || !verify_gov_or_shield_sig(owner_pubkey, owner, tx_id, sig65)
     {
-        if ledger.spent_nullifiers.contains(tx_id) {
-            return Ok((
-                NodeRpcResponse::ContractReceipt {
-                    accepted: true,
-                    contract_id: *tx_id,
-                    amount: *min_deposit,
-                    new_state_root: ledger.state_merkle_root(),
-                    message: "deposit filter already set".to_owned(),
-                },
-                false,
-            ));
-        }
-        let expected = deposit_filter_digest(
-            chain,
-            owner,
-            *min_deposit,
-            *strict_allowlist_only,
-            allowlist,
-            salt,
-        );
-        if expected != *tx_id
-            || allowlist.len() > 16
-            || !ledger.pockets.contains_key(owner)
-            || !verify_gov_or_shield_sig(owner_pubkey, owner, tx_id, sig65)
-        {
-            return Ok((
-                reject(ledger, *tx_id, "invalid deposit filter signature"),
-                false,
-            ));
-        }
-        ledger.append_nosync(WalRecord::UpsertGovOrShield {
+        return reject(state, *tx_id, "invalid deposit filter signature");
+    }
+    Change::receipt(
+        vec![WalRecord::UpsertGovOrShield {
             tx_id: *tx_id,
             poll: None,
             delegate_update: None,
@@ -99,29 +88,25 @@ pub(super) fn handle_set_deposit_filter(
             }),
             pocket_updates: Vec::new(),
             fee_burned: Amount::ZERO,
-        })?;
-        ledger.flush_wal()?;
-        Ok((
-            NodeRpcResponse::ContractReceipt {
-                accepted: true,
-                contract_id: *tx_id,
-                amount: *min_deposit,
-                new_state_root: ledger.state_merkle_root(),
-                message: format!(
-                    "deposit filter set (minimum {}, {} approved senders)",
-                    min_deposit.format_symbolic(),
-                    allowlist.len()
-                ),
-            },
-            true,
-        ))
-    }
+        }],
+        None,
+        *tx_id,
+        *min_deposit,
+        format!(
+            "deposit filter set (minimum {}, {} approved senders)",
+            min_deposit.format_symbolic(),
+            allowlist.len()
+        ),
+    )
 }
 
-/// An account's deposit filter. A filter set to "no minimum, no allowlist" is reported as
-/// inactive, since it refuses nothing: that is how a filter is cleared.
-pub(super) fn deposit_filter_record(ledger: &PersistentLedger, owner: &Address) -> NodeRpcResponse {
-    match ledger.deposit_filters.get(owner) {
+/// `GetDepositFilter`: an account's deposit filter. A filter set to "no minimum, no allowlist"
+/// is reported as inactive, since it refuses nothing: that is how a filter is cleared.
+pub fn get(req: &NodeRpcRequest, state: &LedgerState) -> Outcome {
+    let NodeRpcRequest::GetDepositFilter { owner } = req else {
+        unreachable!("dispatched by request type")
+    };
+    Outcome::Answer(match state.deposit_filters.get(owner) {
         Some(f) => NodeRpcResponse::DepositFilterRecord {
             owner: *owner,
             active: !f.min_deposit.is_zero() || f.strict_allowlist_only,
@@ -136,5 +121,5 @@ pub(super) fn deposit_filter_record(ledger: &PersistentLedger, owner: &Address) 
             strict_allowlist_only: false,
             allowlist: Vec::new(),
         },
-    }
+    })
 }

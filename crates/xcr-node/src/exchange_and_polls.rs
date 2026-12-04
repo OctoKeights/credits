@@ -35,52 +35,35 @@
 //! Exchange, identity and poll contracts: the order book, converting payments and fees paid in
 //! tokens, `@name.xcr` handles, payment lanes and bundles, deeds and endorsements, advisory polls
 //! (practice network only) and deposit filters.
+//!
+//! The operations themselves are sealed rules in `xcr-ops` (`orders`, `token_payments`,
+//! `handles`, `lanes_and_bundles`, `deeds_and_endorsements`, `polls`, `deposit_filter`); this
+//! entry point runs them and writes what they return, then hands any other request on to the
+//! pools and onboarding contracts. Freeing the handles of abandoned wallets at a seal stays here
+//! ([`release_abandoned_handles_at_epoch`]).
 
-use std::collections::{BTreeSet, HashMap};
 use std::io;
 use xcr_types::ChainDomain;
 
+use xcr_consensus::ProtocolRules;
+use xcr_net::{NodeRpcRequest, NodeRpcResponse};
+use xcr_storage::{PersistentLedger, WalRecord};
+use xcr_types::Amount;
+
+mod handles;
+
+// What the node tests of these contracts name from here (`use super::*`).
 #[cfg(test)]
 use std::collections::BTreeMap;
-use xcr_consensus::ProtocolRules;
-use xcr_contracts::polls_and_deposit_filter::{
-    check_poll_parameter, deposit_filter_digest, poll_create_digest, poll_delegate_digest,
-    poll_vote_digest, verify_gov_or_shield_sig,
-};
 #[cfg(test)]
 use xcr_contracts::{
     lanes_and_bundles::BundleOp, onchain_names::registration_fee_for_handle, order_book::LimitOrder,
 };
-use xcr_net::{NodeRpcRequest, NodeRpcResponse};
-use xcr_storage::{PersistentLedger, StoredDepositFilter, StoredPoll, WalRecord};
-use xcr_types::{Address, Amount, Hash32};
 #[cfg(test)]
-use xcr_types::{FeeSplit, MIN_BASE_FEE_BITS};
+use xcr_types::{Address, FeeSplit, Hash32, MIN_BASE_FEE_BITS};
 
-mod deposit_filter;
-mod handles;
-mod polls;
-
-use deposit_filter::*;
 pub use handles::{HANDLE_SWEEP_EVERY_EPOCHS, release_abandoned_handles_at_epoch};
-use polls::*;
-
-/// Values each request handler may need, computed once per request.
-#[derive(Clone, Copy)]
-struct HandlerCtx {
-    /// The supply floor in force ([`ProtocolRules::supply_floor_bps`]), which decides how a fee
-    /// is split when it is charged ([`crate::charge_split`]).
-    supply_floor_bps: u16,
-    min_fee: Amount,
-    /// Advisory polls are accepted ([`ProtocolRules::polls_enabled`]).
-    polls_enabled: bool,
-    /// The time the request runs at: for an operation, the time of the seal that lists it.
-    now_unix: u64,
-}
-
-/// Why a network without polls (mainnet) refuses polls, votes and vote
-/// delegation. See `docs/UPGRADES.md`.
-pub const POLLS_NOT_ON_THIS_NETWORK: &str = "polls are not part of this network: rule changes go through compute-signalled upgrades (docs/UPGRADES.md)";
+pub use xcr_ops::polls::POLLS_NOT_ON_THIS_NETWORK;
 
 /// [`execute_exchange_and_polls_rpc_with_rules`] under the local devnet's genesis rules,
 /// for tests.
@@ -124,50 +107,14 @@ pub fn execute_exchange_and_polls_rpc_at(
     {
         return crate::contracts::write_outcome(ledger, unsettled_fee_bits, outcome);
     }
-    let min_fee = Amount::from_bits(rules.min_base_fee_bits);
-
-    let ctx = HandlerCtx {
-        supply_floor_bps: rules.supply_floor_bps,
-        min_fee,
-        polls_enabled: rules.polls_enabled,
+    crate::pools_and_onboarding::execute_pools_and_onboarding_rpc_at(
+        chain,
+        req,
+        ledger,
+        unsettled_fee_bits,
+        rules,
         now_unix,
-    };
-    match req {
-        NodeRpcRequest::GetDepositFilter { owner } => {
-            Ok((deposit_filter_record(ledger, owner), false))
-        }
-
-        req @ NodeRpcRequest::PollAction { .. } => {
-            handle_poll_action(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
-
-        req @ NodeRpcRequest::SetDepositFilter { .. } => {
-            handle_set_deposit_filter(chain, req, ledger, unsettled_fee_bits)
-        }
-
-        req @ NodeRpcRequest::GetPollSummary => {
-            handle_get_poll_summary(req, ledger, unsettled_fee_bits)
-        }
-
-        _ => crate::pools_and_onboarding::execute_pools_and_onboarding_rpc_at(
-            chain,
-            req,
-            ledger,
-            unsettled_fee_bits,
-            rules,
-            now_unix,
-        ),
-    }
-}
-
-fn reject(ledger: &PersistentLedger, id: Hash32, msg: &str) -> NodeRpcResponse {
-    NodeRpcResponse::ContractReceipt {
-        accepted: false,
-        contract_id: id,
-        amount: Amount::ZERO,
-        new_state_root: ledger.state_merkle_root(),
-        message: format!("rejected: {msg}"),
-    }
+    )
 }
 
 #[cfg(test)]

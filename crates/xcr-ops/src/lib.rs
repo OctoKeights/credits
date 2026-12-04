@@ -52,6 +52,7 @@
 pub mod cancel_copilot;
 pub mod checks;
 pub mod deeds_and_endorsements;
+pub mod deposit_filter;
 pub mod guardian_and_family;
 pub mod handles;
 pub mod htlc;
@@ -60,6 +61,7 @@ pub mod limited_keys;
 pub mod metered_checks;
 pub mod orders;
 pub mod paychan;
+pub mod polls;
 pub mod script_vaults;
 mod staged_ledger;
 pub mod summary;
@@ -306,6 +308,10 @@ pub fn execute(
         NodeRpcRequest::IssueOrRevokeEndorsement { .. } => {
             deeds_and_endorsements::issue_or_revoke_endorsement(chain, req, state, ctx)
         }
+        NodeRpcRequest::PollAction { .. } => polls::action(chain, req, state, ctx),
+        NodeRpcRequest::GetPollSummary => polls::summary(req, state),
+        NodeRpcRequest::SetDepositFilter { .. } => deposit_filter::set(chain, req, state),
+        NodeRpcRequest::GetDepositFilter { .. } => deposit_filter::get(req, state),
         _ => return None,
     })
 }
@@ -332,6 +338,8 @@ mod metered_checks_tests;
 mod orders_tests;
 #[cfg(test)]
 mod paychan_tests;
+#[cfg(test)]
+mod polls_tests;
 #[cfg(test)]
 mod script_vaults_tests;
 #[cfg(test)]

@@ -45,8 +45,8 @@ use xcr_cli::release_cli::{
     cli_release_authority, cli_release_combine, cli_release_cosign, cli_release_policy,
 };
 use xcr_cli::{
-    ReleaseArtifact, ReleaseDetails, cli_node_release_verify_manifest, cli_release_keygen,
-    cli_release_sign_manifest, cli_release_verify_manifest,
+    ReleaseArtifact, ReleaseDetails, cli_node_release_verify_manifest, cli_release_archives_sign,
+    cli_release_keygen, cli_release_sign_manifest, cli_release_verify_manifest,
 };
 
 const URL: &str = "https://github.com/xcr-org/xcr-desktop/releases/download/v0.6.0/xcr-desktop.exe";
@@ -425,4 +425,181 @@ fn a_two_of_three_release_needs_two_members_for_desktop_and_node() {
     fs::write(&node, &signed).unwrap();
     verify_node(&node).unwrap();
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// Two release archives of 8 KiB each, as `(target, path)`.
+fn two_archives(dir: &Path) -> Vec<(&'static str, PathBuf)> {
+    ["linux-x86_64", "windows-x86_64"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, target)| {
+            let path = dir.join(format!("credits-v0.6.0-testnet-{target}.tar.gz"));
+            fs::write(&path, vec![0x30 + i as u8; 8_192]).unwrap();
+            (target, path)
+        })
+        .collect()
+}
+
+#[test]
+fn an_archive_manifest_covers_each_archive_and_needs_both_keys() {
+    let dir = test_dir("archives-single");
+    let wallet = release_wallet(&dir, "release.wallet");
+    let authority = cli_release_authority(&WalletFile::new(&wallet)).unwrap();
+    let (classical, quantum_safe) = (
+        authority.classical_pubkey_hex(),
+        authority.authority_key_hex(),
+    );
+    let archives = two_archives(&dir);
+    let refs: Vec<(&str, &Path)> = archives.iter().map(|(t, p)| (*t, p.as_path())).collect();
+
+    let text = cli_release_archives_sign(
+        &WalletFile::new(&wallet),
+        "v0.6.0-testnet",
+        "testnet",
+        &refs,
+        None,
+    )
+    .unwrap();
+    assert!(text.starts_with("format=XCR_ARCHIVES_V1\ntag=v0.6.0-testnet\nchannel=testnet\n"));
+    let manifest = dir.join("credits-archives.manifest");
+    fs::write(&manifest, &text).unwrap();
+    let verify = |archive: Option<&Path>, target: Option<&str>| {
+        cli_release_verify_manifest(
+            &manifest,
+            archive,
+            Some(&classical),
+            Some(&quantum_safe),
+            target,
+        )
+    };
+    let ok = verify(Some(&archives[1].1), None).unwrap();
+    assert!(
+        ok.contains("(windows-x86_64, credits-v0.6.0-testnet-windows-x86_64.tar.gz)"),
+        "{ok}"
+    );
+    assert!(verify(Some(&archives[0].1), Some("linux-x86_64")).is_ok());
+
+    // The right archive under the wrong target, a changed archive, another authority.
+    assert!(verify(Some(&archives[0].1), Some("windows-x86_64")).is_err());
+    let tampered = dir.join("tampered.tar.gz");
+    let mut bytes = fs::read(&archives[0].1).unwrap();
+    bytes[100] ^= 1;
+    fs::write(&tampered, bytes).unwrap();
+    assert!(
+        verify(Some(&tampered), None)
+            .unwrap_err()
+            .to_string()
+            .contains("does NOT match")
+    );
+    let other = release_wallet(&dir, "other.wallet");
+    let other = cli_release_authority(&WalletFile::new(&other)).unwrap();
+    assert!(
+        cli_release_verify_manifest(
+            &manifest,
+            None,
+            Some(&other.classical_pubkey_hex()),
+            Some(&other.authority_key_hex()),
+            None
+        )
+        .is_err()
+    );
+    // Without the quantum-safe signature it is refused.
+    let classical_only = dir.join("classical-only.manifest");
+    fs::write(&classical_only, strip_lines(&text, &["authority_"])).unwrap();
+    assert!(
+        cli_release_verify_manifest(
+            &classical_only,
+            None,
+            Some(&classical),
+            Some(&quantum_safe),
+            None
+        )
+        .is_err()
+    );
+
+    // Names that are not plain file names are refused before anything is signed.
+    assert!(
+        cli_release_archives_sign(
+            &WalletFile::new(&wallet),
+            "v0.6.0 x",
+            "testnet",
+            &refs,
+            None
+        )
+        .is_err()
+    );
+    assert!(
+        cli_release_archives_sign(&WalletFile::new(&wallet), "v1", "testnet", &[], None).is_err()
+    );
+}
+
+#[test]
+fn a_two_of_three_archive_manifest_needs_two_members() {
+    let dir = test_dir("archives-threshold");
+    let classical_wallet = release_wallet(&dir, "classical.wallet");
+    let members: Vec<PathBuf> = (0..3)
+        .map(|i| release_wallet(&dir, &format!("member{i}.wallet")))
+        .collect();
+    let member_keys: Vec<String> = members
+        .iter()
+        .map(|w| {
+            cli_release_authority(&WalletFile::new(w))
+                .unwrap()
+                .authority_key_hex()
+        })
+        .collect();
+    let classical = cli_release_keygen(&WalletFile::new(&classical_wallet)).unwrap();
+    let (policy, authority) =
+        cli_release_policy(2, &member_keys.join(","), Some(&classical)).unwrap();
+    let quantum_safe = authority.authority_key_hex();
+    let archives = two_archives(&dir);
+    let refs: Vec<(&str, &Path)> = archives.iter().map(|(t, p)| (*t, p.as_path())).collect();
+
+    let text = cli_release_archives_sign(
+        &WalletFile::new(&classical_wallet),
+        "v0.6.0-testnet",
+        "testnet",
+        &refs,
+        Some(&policy),
+    )
+    .unwrap();
+    let manifest = dir.join("credits-archives.manifest");
+    fs::write(&manifest, &text).unwrap();
+    let verify = || {
+        cli_release_verify_manifest(
+            &manifest,
+            Some(&archives[0].1),
+            Some(&classical),
+            Some(&quantum_safe),
+            None,
+        )
+    };
+    assert!(verify().is_err());
+
+    let cosign = |i: usize| {
+        cli_release_cosign(
+            &WalletFile::new(&members[i]),
+            &policy,
+            &manifest,
+            Some(&classical),
+        )
+        .unwrap()
+    };
+    let (seen, share0) = cosign(0);
+    assert!(
+        seen.contains("v0.6.0-testnet")
+            && seen.contains("credits-v0.6.0-testnet-linux-x86_64.tar.gz"),
+        "{seen}"
+    );
+    let (_, share2) = cosign(2);
+    assert!(cli_release_combine(&policy, &share0, &manifest, Some(&classical)).is_err());
+    let combined = cli_release_combine(
+        &policy,
+        &format!("{share0},{share2}"),
+        &manifest,
+        Some(&classical),
+    )
+    .unwrap();
+    fs::write(&manifest, &combined).unwrap();
+    assert!(verify().is_ok());
 }

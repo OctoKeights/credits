@@ -150,6 +150,12 @@ struct CliOpts {
     target_arg: String,
     /// `release-sign --artifact <target> <url> <file>`, once per extra platform.
     release_artifacts: Vec<(String, String, PathBuf)>,
+    /// `release-archives-sign --tag <tag>`: the release tag.
+    release_tag: String,
+    /// `release-archives-sign --channel <channel>`: the channel the release goes out on.
+    release_channel: String,
+    /// `release-archives-sign --archive <target> <file>`, once per archive.
+    release_archives: Vec<(String, PathBuf)>,
     protocol_version_arg: u16,
     required_by_epoch_arg: Option<u64>,
     admin_cookie_path: Option<PathBuf>,
@@ -326,6 +332,9 @@ fn main() {
     let mut manifest_path: Option<PathBuf> = None;
     let mut target_arg = String::new();
     let mut release_artifacts: Vec<(String, String, PathBuf)> = Vec::new();
+    let mut release_tag = String::new();
+    let mut release_channel = String::new();
+    let mut release_archives: Vec<(String, PathBuf)> = Vec::new();
     let mut protocol_version_arg: u16 = 0;
     let mut required_by_epoch_arg: Option<u64> = None;
     let mut admin_cookie_path: Option<PathBuf> = None;
@@ -826,6 +835,18 @@ fn main() {
                 ));
                 i += 4;
             }
+            "--tag" if i + 1 < args.len() => {
+                release_tag = args[i + 1].clone();
+                i += 2;
+            }
+            "--channel" if i + 1 < args.len() => {
+                release_channel = args[i + 1].clone();
+                i += 2;
+            }
+            "--archive" if i + 2 < args.len() => {
+                release_archives.push((args[i + 1].clone(), PathBuf::from(&args[i + 2])));
+                i += 3;
+            }
             "--protocol-version" if i + 1 < args.len() => {
                 protocol_version_arg = args[i + 1].parse().unwrap_or(0);
                 i += 2;
@@ -965,6 +986,9 @@ fn main() {
         manifest_path: manifest_path.clone(),
         target_arg: target_arg.clone(),
         release_artifacts: release_artifacts.clone(),
+        release_tag: release_tag.clone(),
+        release_channel: release_channel.clone(),
+        release_archives: release_archives.clone(),
         protocol_version_arg,
         required_by_epoch_arg,
         admin_cookie_path: admin_cookie_path.clone(),
@@ -1199,6 +1223,7 @@ fn main() {
             Err(e) => fail(&format!("release-keygen failed: {e}")),
         },
         "release-sign" => cmd_release_sign(&opts),
+        "release-archives-sign" => cmd_release_archives_sign(&opts),
         "release-authority" => {
             let authority = xcr_sdk::ReleaseAuthority::official();
             println!(
@@ -1307,7 +1332,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|export-view-key|cold-prepare|cold-sign|cold-broadcast|cold-claim-prepare|cold-claim-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-cancel-claim|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|estate-seal-split|estate-seal-inspect|estate-seal-combine|estate-seal-claim|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle|shield-set|shield-off|shield-keep|shield-status|shield-trust|shield-untrust|copilot-set|copilot-clear|copilot-watch|copilot-check|copilot-ask-undo|copilot-undo-code|copilot-undo|copilot-key|copilot-register|copilot-unregister|copilot-status|copilot-cancel|sos-enrol|sos-fund|sos-sweep|sos-status|sos-threshold|sos-remove|sos-drill|sos-guard-add|sos-guard-list|sos-guard-remove|sos-watch|metered-check-issue|metered-check-reading|metered-check-cash|metered-check-cancel|milestone-pledge-create|milestone-pledge-show|milestone-pledge-list|milestone-pledge-veto|milestone-pledge-unveto> [options]"
+        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-archives-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|export-view-key|cold-prepare|cold-sign|cold-broadcast|cold-claim-prepare|cold-claim-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-cancel-claim|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|estate-seal-split|estate-seal-inspect|estate-seal-combine|estate-seal-claim|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle|shield-set|shield-off|shield-keep|shield-status|shield-trust|shield-untrust|copilot-set|copilot-clear|copilot-watch|copilot-check|copilot-ask-undo|copilot-undo-code|copilot-undo|copilot-key|copilot-register|copilot-unregister|copilot-status|copilot-cancel|sos-enrol|sos-fund|sos-sweep|sos-status|sos-threshold|sos-remove|sos-drill|sos-guard-add|sos-guard-list|sos-guard-remove|sos-watch|metered-check-issue|metered-check-reading|metered-check-cash|metered-check-cancel|milestone-pledge-create|milestone-pledge-show|milestone-pledge-list|milestone-pledge-veto|milestone-pledge-unveto> [options]"
     );
 }
 

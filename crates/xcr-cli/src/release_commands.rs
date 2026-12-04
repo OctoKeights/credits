@@ -33,7 +33,8 @@
 // ============================================================================================== //
 
 //! Release signing and verification commands: `release-keygen`, `release-sign` and
-//! `release-verify` for desktop and node updates.
+//! `release-verify` for desktop and node updates, and `release-archives-sign` for the archives
+//! the install scripts download.
 
 use crate::wallet_file::WalletFile;
 use std::fs;
@@ -220,6 +221,141 @@ pub fn cli_release_sign_manifest(
     ))
 }
 
+/// Signs the archive manifest (`XCR_ARCHIVES_V1`) of release `tag` on `channel`: for each
+/// `(target, file)`, the file's name and SHA-256. The install scripts check it (with
+/// `xcr-release-verify`) before they unpack an archive.
+///
+/// With no `policy_uri` the release wallet at `wallet_path` signs as the single release signer
+/// and the manifest is complete. With the `xcrmsig1_` policy of a `k`-of-`n` release authority it
+/// adds only the classical signature; `k` members then run `release-cosign` on the manifest and
+/// anyone runs `release-combine`.
+///
+/// Returns the manifest text.
+pub fn cli_release_archives_sign(
+    wallet_path: &WalletFile,
+    tag: &str,
+    channel: &str,
+    archives: &[(&str, &Path)],
+    policy_uri: Option<&str>,
+) -> io::Result<String> {
+    let mut listed = Vec::with_capacity(archives.len());
+    let mut contents = Vec::with_capacity(archives.len());
+    for &(target, path) in archives {
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| invalid_input(format!("{} has no file name", path.display())))?;
+        let bytes = fs::read(path)?;
+        if bytes.len() < 4096 {
+            return Err(invalid_input(format!(
+                "{} is unexpectedly small (< 4 KiB)",
+                path.display()
+            )));
+        }
+        listed.push(xcr_sdk::ReleaseArchive {
+            target: target.to_owned(),
+            file_name: file_name.to_owned(),
+            sha256: xcr_crypto::sha256(&bytes),
+        });
+        contents.push((target, bytes));
+    }
+    let mut manifest = xcr_sdk::ReleaseArchiveManifest::new(tag, channel, listed).ok_or_else(|| {
+        invalid_input(
+            "need --tag, --channel and at least one --archive <target> <file>; tags, channels, targets and file names may use only letters, digits, `.`, `_` and `-`, and no target or file may appear twice",
+        )
+    })?;
+    let seed = release_cli::load_release_seed(wallet_path)?;
+    if let Some(policy_uri) = policy_uri.map(str::trim).filter(|s| !s.is_empty()) {
+        if xcr_sdk::policy_from_uri(policy_uri).is_none() {
+            return Err(invalid_input("invalid xcrmsig1_ policy"));
+        }
+        manifest.sign_classical(&seed);
+        return Ok(manifest.to_manifest_text());
+    }
+    let authority = manifest.sign_single(&seed);
+    let all_check = contents.iter().all(|(target, bytes)| {
+        let expect = xcr_sdk::ArchiveExpectation {
+            target,
+            channel: Some(channel),
+            tag: Some(tag),
+        };
+        manifest.check_archive(&authority, &expect, bytes).is_ok()
+    });
+    if !all_check {
+        return Err(io::Error::other(
+            "internal error: archive manifest signature self-check failed",
+        ));
+    }
+    Ok(manifest.to_manifest_text())
+}
+
+/// Verifies a signed archive manifest (`XCR_ARCHIVES_V1`) and optionally one archive: the one
+/// for `target`, or, with no target, whichever archive of the manifest it is.
+fn verify_archive_manifest(
+    text: &str,
+    authority: &xcr_sdk::ReleaseAuthority,
+    archive_path: Option<&Path>,
+    target: Option<&str>,
+) -> io::Result<String> {
+    let manifest = xcr_sdk::ReleaseArchiveManifest::from_manifest_text(text).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "malformed XCR_ARCHIVES_V1 release archive manifest",
+        )
+    })?;
+    if !manifest.verify(authority) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "SECURITY ALERT: archive manifest verification FAILED: it needs a valid classical signature and a valid quantum-safe signature under the release authority",
+        ));
+    }
+    let mut report = format!(
+        "OK: verified release archive manifest {} on channel {} ({} archives)",
+        manifest.tag(),
+        manifest.channel(),
+        manifest.archives().len()
+    );
+    for a in manifest.archives() {
+        report.push_str(&format!(
+            "
+  {} {} sha256 {}",
+            a.target,
+            a.file_name,
+            Hash32(a.sha256).to_hex()
+        ));
+    }
+    if let Some(path) = archive_path {
+        let bytes = fs::read(path)?;
+        let target = target.map(str::trim).filter(|t| !t.is_empty());
+        let found = manifest.archives().iter().find(|a| {
+            target.is_none_or(|t| t == a.target) && {
+                let expect = xcr_sdk::ArchiveExpectation {
+                    target: &a.target,
+                    channel: None,
+                    tag: None,
+                };
+                manifest.check_archive(authority, &expect, &bytes).is_ok()
+            }
+        });
+        let Some(archive) = found else {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "SECURITY ALERT: {} does NOT match the signed archive manifest",
+                    path.display()
+                ),
+            ));
+        };
+        report.push_str(&format!(
+            "\nOK: verified {} ({}, {})",
+            path.display(),
+            archive.target,
+            archive.file_name
+        ));
+    }
+    Ok(report)
+}
+
 /// Verifies a signed `DesktopUpdateManifest` (`XCR_UPDATE_V1`) and optionally a local desktop
 /// binary's SHA-256 digest. The manifest must carry valid classical signatures AND a valid
 /// quantum-safe signature under the release authority: the official one, or the one named by
@@ -235,6 +371,9 @@ pub fn cli_release_verify_manifest(
         release_cli::release_authority_from_args(pubkey_override_hex, authority_key_hex)?;
 
     let raw_text = fs::read_to_string(manifest_path)?;
+    if raw_text.starts_with(&format!("format={}\n", xcr_sdk::ARCHIVE_MANIFEST_FORMAT)) {
+        return verify_archive_manifest(&raw_text, &authority, binary_path, os_arch_override);
+    }
     let manifest =
         xcr_sdk::DesktopUpdateManifest::from_manifest_text(&raw_text).ok_or_else(|| {
             io::Error::new(

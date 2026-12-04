@@ -34,7 +34,8 @@
 
 //! CLI helpers for the release authority: printing a signer's keys, building a `k`-of-`n`
 //! release policy, and co-signing a desktop or node release manifest as one of its members
-//! (`release-keygen`, `release-policy`, `release-cosign`, `release-combine`).
+//! (`release-keygen`, `release-policy`, `release-cosign`, `release-combine`). The same steps
+//! co-sign an archive manifest made by `release-archives-sign --policy`.
 //!
 //! A `k`-of-`n` release goes like this:
 //!
@@ -54,8 +55,8 @@ use xcr_wallet::WalletFile;
 use xcr_crypto::{MultisigPolicy, PublicKey};
 use xcr_sdk::{
     DesktopUpdateManifest, MAX_RELEASE_POLICY_THRESHOLD, MultisigShare, NodeReleaseManifest,
-    OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX, ReleaseAuthority, derive_hybrid_release_keypair,
-    policy_from_uri, policy_to_uri,
+    OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX, ReleaseArchiveManifest, ReleaseAuthority,
+    derive_hybrid_release_keypair, policy_from_uri, policy_to_uri,
 };
 use xcr_types::Hash32;
 
@@ -167,6 +168,7 @@ pub fn cli_release_policy(
 enum AnyManifest {
     Desktop(Box<DesktopUpdateManifest>),
     Node(Box<NodeReleaseManifest>),
+    Archives(Box<ReleaseArchiveManifest>),
 }
 
 impl AnyManifest {
@@ -174,6 +176,9 @@ impl AnyManifest {
         let text = fs::read_to_string(path)?;
         if let Some(m) = DesktopUpdateManifest::from_manifest_text(&text) {
             return Ok(Self::Desktop(Box::new(m)));
+        }
+        if let Some(m) = ReleaseArchiveManifest::from_manifest_text(&text) {
+            return Ok(Self::Archives(Box::new(m)));
         }
         NodeReleaseManifest::from_manifest_text(&text)
             .map(|m| Self::Node(Box::new(m)))
@@ -189,6 +194,7 @@ impl AnyManifest {
         match self {
             Self::Desktop(m) => m.authority_signing_digest(authority),
             Self::Node(m) => m.authority_signing_digest(),
+            Self::Archives(m) => m.authority_signing_digest(authority),
         }
     }
 
@@ -215,6 +221,18 @@ impl AnyManifest {
                             Hash32(*sha).to_hex()
                         ));
                     }
+                }
+                out
+            }
+            Self::Archives(m) => {
+                let mut out = format!("Release archives of {} on channel {}", m.tag(), m.channel());
+                for a in m.archives() {
+                    out.push_str(&format!(
+                        "\n  {} {} sha256 {}",
+                        a.target,
+                        a.file_name,
+                        Hash32(a.sha256).to_hex()
+                    ));
                 }
                 out
             }
@@ -317,6 +335,7 @@ pub fn cli_release_combine(
     let attached = match &mut manifest {
         AnyManifest::Desktop(m) => m.attach_authority_signature(&authority, &combined),
         AnyManifest::Node(m) => m.attach_authority_signature(&authority, &combined),
+        AnyManifest::Archives(m) => m.attach_authority_signature(&authority, &combined),
     };
     if !attached {
         return Err(refused(
@@ -326,5 +345,6 @@ pub fn cli_release_combine(
     Ok(match manifest {
         AnyManifest::Desktop(m) => m.to_manifest_text(),
         AnyManifest::Node(m) => m.to_manifest_text(),
+        AnyManifest::Archives(m) => m.to_manifest_text(),
     })
 }

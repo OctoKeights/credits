@@ -335,8 +335,10 @@ pub use recipient::{
     parse_recipient, resolve_stealth_target,
 };
 pub use release_authority::{
+    ARCHIVE_MANIFEST_FORMAT, ArchiveCheckError, ArchiveExpectation, MAX_RELEASE_ARCHIVES,
     MAX_RELEASE_POLICY_THRESHOLD, OFFICIAL_RELEASE_AUTHORITY_KEY_HEX,
-    OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX, ReleaseAuthority,
+    OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX, ReleaseArchive, ReleaseArchiveManifest,
+    ReleaseAuthority,
 };
 pub use seed_version::{
     MOVE_TO_NEW_WALLET_MEMO, SEED_MARK, is_current_seed, keystore_leaks_seed, new_master_seed,

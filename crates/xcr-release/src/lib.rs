@@ -35,17 +35,25 @@
 //! Release manifests for Credits nodes and apps (`xcr-release`).
 //!
 //! - [`release_authority`]: who may sign a release.
+//! - [`archive_manifest`]: the signed list of a release's download archives, which the install
+//!   scripts check (through the `xcr-release-verify` program) before they unpack anything.
 //! - [`desktop_update`]: the signed manifest an app checks before it installs an update.
 //! - [`node_update`]: the node release manifest, its chunk tree and the staged roll-out.
 //!
 //! A node checks every release it downloads against these rules, and so does every app. The
 //! rules are not consensus: two nodes that disagree about a release still agree about the ledger.
-//! Nothing here touches the file system or the network.
+//! Nothing in the library touches the file system or the network; the `xcr-release-verify`
+//! program reads its files and hands the bytes to [`archive_manifest`].
 
+pub mod archive_manifest;
 pub mod desktop_update;
 pub mod node_update;
 pub mod release_authority;
 
+pub use archive_manifest::{
+    ARCHIVE_MANIFEST_FORMAT, ArchiveCheckError, ArchiveExpectation, MAX_RELEASE_ARCHIVES,
+    ReleaseArchive, ReleaseArchiveManifest,
+};
 pub use desktop_update::{
     DesktopUpdateManifest, ReleaseProtocol, UPDATE_MANIFEST_FORMAT, decode_hex_32, decode_hex_64,
     derive_hybrid_release_keypair, derive_release_signing_keypair,

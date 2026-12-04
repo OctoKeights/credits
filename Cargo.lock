@@ -66,6 +66,17 @@ name = "xcr-gpu-sys"
 version = "0.5.5"
 
 [[package]]
+name = "xcr-kernel"
+version = "0.5.5"
+dependencies = [
+ "xcr-consensus",
+ "xcr-crypto",
+ "xcr-ponc",
+ "xcr-types",
+ "xcr-wire",
+]
+
+[[package]]
 name = "xcr-net"
 version = "0.5.5"
 dependencies = [
@@ -82,6 +93,7 @@ dependencies = [
  "xcr-contracts",
  "xcr-crypto",
  "xcr-gpu-sys",
+ "xcr-kernel",
  "xcr-net",
  "xcr-ponc",
  "xcr-release",

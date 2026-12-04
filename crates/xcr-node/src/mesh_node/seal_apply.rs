@@ -4,28 +4,10 @@
 
 use super::*;
 
-/// The shares of a seal after every one has been checked: the Share-DAG they form, the authors
-/// who may be drawn for the next committee, and the key each author's rewards are paid to.
-pub(crate) struct VerifiedSeal {
-    pub(super) dag: EpochShareDag,
-    pub(super) directory: Vec<(Address, PublicKey, u16)>,
-    pub(super) reward_pks: BTreeMap<Address, PublicKey>,
-}
+pub(crate) use xcr_kernel::seal::VerifiedSeal;
 
-impl VerifiedSeal {
-    /// The work the seal credits to `author`.
-    pub(crate) fn author_weight(&self, author: &Address) -> u64 {
-        self.dag.worker_weight(author)
-    }
-
-    /// Authors in the seal whose work lets them vote (not earn-only).
-    pub(crate) fn voting_author_count(&self) -> usize {
-        self.directory.len()
-    }
-}
-
-/// Checks every share of a seal for `sealing_epoch` against `rules` and the epoch's seed: its
-/// epoch and author, the reward key its miner chose, its parents and its work. Changes nothing.
+/// Checks every share of a seal for `sealing_epoch` (`xcr_kernel::seal::verify_seal_shares`).
+/// Changes nothing.
 pub(crate) fn verify_seal_shares(
     rules: &RuleSchedule,
     sealing_epoch: EpochId,
@@ -33,111 +15,14 @@ pub(crate) fn verify_seal_shares(
     last_seal_shares: &[(ComputeShare, PublicKey, PublicKey)],
     sealed_shares: &[(ComputeShare, PublicKey, PublicKey)],
 ) -> io::Result<VerifiedSeal> {
-    let r_sealing = rules.rules_at(sealing_epoch);
-    let verify_q8 = if r_sealing.dynamic_ponc_difficulty
-        && sealed_shares.len() < DEFAULT_TARGET_EPOCH_SHARES / 2
-    {
-        EMERGENCY_MIN_DIFFICULTY_Q8.min(
-            r_sealing
-                .min_cpu_zero_bits
-                .saturating_mul(DIFFICULTY_Q8_ONE_BIT),
-        )
-    } else {
-        derive_epoch_difficulty_q8(r_sealing, last_seal_shares)
-    };
-    let mut verified_dag =
-        new_share_dag(rules, sealing_epoch, *epoch_seed).with_min_difficulty_q8(verify_q8);
-    let mut directory = Vec::with_capacity(sealed_shares.len());
-    let mut reward_pks: BTreeMap<Address, PublicKey> = BTreeMap::new();
-
-    // One reward key per author, so a seal can't pay an author's shares to different keys.
-    let mut keys_named: BTreeMap<Address, &PublicKey> = BTreeMap::new();
-    for (sh, _, rew_pk) in sealed_shares {
-        if keys_named
-            .insert(sh.author, rew_pk)
-            .is_some_and(|earlier| earlier != rew_pk)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "a seal names two reward keys for one share author",
-            ));
-        }
-    }
-
-    // A seal credits each author with no more shares than a node keeps for it (its best two
-    // per kind of CPU work and its best one state proof), so whoever builds the seal can't
-    // credit an author, least of all itself, with more work than any other node would count.
-    let mut kept: BTreeMap<Address, [usize; 3]> = BTreeMap::new();
-    for (sh, _, _) in sealed_shares {
-        let (slot, most) = match &sh.work {
-            WorkProof::CpuVm { .. } => (0, MAX_CPU_SHARES_PER_WORKER),
-            WorkProof::EarnOnlyCpu { .. } => (1, MAX_CPU_SHARES_PER_WORKER),
-            WorkProof::RecursiveZkState { .. } => (2, 1),
-            WorkProof::EdgeRelay { .. } => continue,
-        };
-        let counts = kept.entry(sh.author).or_default();
-        counts[slot] += 1;
-        if counts[slot] > most {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "a seal credits an author with more shares than a node keeps for it",
-            ));
-        }
-    }
-
-    let mut remaining: Vec<(ComputeShare, PublicKey, PublicKey)> = sealed_shares.to_vec();
-    while !remaining.is_empty() {
-        let before = remaining.len();
-        let mut next_pass = Vec::new();
-        for (sh, val_pk, rew_pk) in remaining {
-            if sh.epoch != sealing_epoch || val_pk.to_address() != sh.author {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "invalid share author or epoch in a seal",
-                ));
-            }
-            // Whoever builds the seal chooses its shares, but not where their rewards go.
-            if !share_reward_key_allowed(rules.rules_at(sealing_epoch), &sh, &val_pk, &rew_pk) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "a share in a seal pays a reward key its miner didn't choose",
-                ));
-            }
-            let parents_ready = sh.parents.iter().all(|p| {
-                verified_dag
-                    .shares()
-                    .iter()
-                    .any(|existing| &existing.id == p)
-            });
-            if parents_ready {
-                verified_dag.submit_share(sh.clone()).map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidData, "a seal's PoNC proof is invalid")
-                })?;
-                if !reward_pks.contains_key(&sh.author) {
-                    directory.push((sh.author, val_pk, 165u16));
-                }
-                reward_pks.insert(sh.author, rew_pk);
-            } else {
-                next_pass.push((sh, val_pk, rew_pk));
-            }
-        }
-        if next_pass.len() == before {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "a seal contains an unresolvable Share-DAG parent",
-            ));
-        }
-        remaining = next_pass;
-    }
-    // Authors with only earn-only work (phones) are paid but are never committee candidates:
-    // they don't run a node, so they couldn't vote if drawn.
-    directory.retain(|(addr, _, _)| !verified_dag.is_earn_only_author(addr));
-    directory.sort_by_key(|(addr, _, _)| *addr);
-    Ok(VerifiedSeal {
-        dag: verified_dag,
-        directory,
-        reward_pks,
-    })
+    xcr_kernel::seal::verify_seal_shares(
+        rules,
+        sealing_epoch,
+        epoch_seed,
+        last_seal_shares,
+        sealed_shares,
+    )
+    .map_err(|rejected| io::Error::new(io::ErrorKind::InvalidData, rejected.0))
 }
 
 /// Verifies a seal's shares and applies it. See [`verify_seal_shares`] and

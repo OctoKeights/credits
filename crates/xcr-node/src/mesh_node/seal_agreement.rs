@@ -32,16 +32,17 @@ use xcr_consensus::{
     SealAction, SealCertificate, SealEngine, SealProposal, SealSafetyState, SealStep, SealTimeouts,
     SealVote, SealVoteKind, seal_proposal_message, seal_vote_message,
 };
-use xcr_net::{MAX_SEAL_SHARES_WIRE_BYTES, SealReserves, seal_shares_wire_bytes};
+#[cfg(test)]
+use xcr_net::MAX_SEAL_SHARES_WIRE_BYTES;
+use xcr_net::SealReserves;
 
-type SealShares = Vec<(ComputeShare, PublicKey, PublicKey)>;
+#[cfg(test)]
+use xcr_kernel::seal::SEAL_TIME_MAX_BEHIND_SECS;
+pub(crate) use xcr_kernel::seal::seal_id;
+use xcr_kernel::seal::{SEAL_TIME_MAX_AHEAD_SECS, SealShares};
 
 /// Where a validator keeps what it has voted for in the epoch being sealed.
 const SEAL_VOTES_FILE: &str = "seal_votes.bin";
-/// A newly proposed seal may be dated at most this far behind a validator's clock.
-const SEAL_TIME_MAX_BEHIND_SECS: u64 = 30;
-/// A seal may be dated at most this far ahead of a node's clock.
-const SEAL_TIME_MAX_AHEAD_SECS: u64 = 10;
 /// The longest a validator waits before it insists that work it knows of is in a seal.
 const KNOWN_WORK_GRACE_MAX: Duration = Duration::from_secs(2);
 /// At Epoch 0, how long each author in turn has to seal before the next one may.
@@ -57,56 +58,6 @@ const CATCH_UP_PATIENCE: Duration = Duration::from_secs(3);
 const CATCH_UP_REQUEST_EVERY: Duration = Duration::from_millis(500);
 /// The shortest gap between two answers to one peer's requests for a seal.
 const SEAL_REPLY_EVERY: Duration = Duration::from_millis(200);
-
-/// What a seal's votes are cast on: the chain, the epoch and its seed, the time, the contract
-/// operations in the order they run, what is reserved for them, the fees, and every share exactly as it is gossiped (its
-/// work, weight and reward) with the keys named for it. Changing any of them gives a different
-/// seal.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn seal_id(
-    chain_id: &str,
-    epoch: EpochId,
-    epoch_seed: &Hash32,
-    time_unix: u64,
-    ops: &[Hash32],
-    reserves: &SealReserves,
-    settled_fees: Amount,
-    shares: &[(ComputeShare, PublicKey, PublicKey)],
-) -> Hash32 {
-    let mut reserved = Vec::with_capacity(reserves.encoded_len());
-    reserves.encode_into(&mut reserved);
-    let mut op_ids = Vec::with_capacity(ops.len() * 32);
-    for op in ops {
-        op_ids.extend_from_slice(op.as_bytes());
-    }
-    let mut share_hashes = Vec::with_capacity(shares.len() * 32);
-    for (share, author_pubkey, reward_pubkey) in shares {
-        let encoded = P2pMessage::GossipShare {
-            share: share.clone(),
-            author_pubkey: *author_pubkey,
-            reward_pubkey: *reward_pubkey,
-        }
-        .encode();
-        share_hashes
-            .extend_from_slice(domain_hash("XCR.MESH.SEAL.SHARE.V3", &[&encoded]).as_bytes());
-    }
-    domain_hash(
-        "XCR.MESH.SEAL.V5",
-        &[
-            &(chain_id.len() as u32).to_le_bytes(),
-            chain_id.as_bytes(),
-            &epoch.0.to_le_bytes(),
-            epoch_seed.as_bytes(),
-            &time_unix.to_le_bytes(),
-            &(ops.len() as u32).to_le_bytes(),
-            &op_ids,
-            &reserved,
-            &settled_fees.bits().to_le_bytes(),
-            &(shares.len() as u32).to_le_bytes(),
-            &share_hashes,
-        ],
-    )
-}
 
 /// The round timeouts for an epoch of length `epoch_interval`. They only matter when a round
 /// fails (a proposer is offline, say): a round that goes well moves on as soon as the votes are

@@ -124,7 +124,7 @@ No account key is checked by `handle_claim_htlc`, `handle_refund_htlc` (a preima
 | `xcr-node/src/mesh_node/fast_pay.rs` | `check_fast_transfer_signature` | `verify_account_spend` with that copied key |
 | `xcr-node/src/mesh_node/sync_handlers.rs` | `on_sync_chunk_response` | **State sync.** Refuses a peer's whole state if any Pocket has `public_key.to_address() != addr`. A node catching up would refuse every honest peer once one account has rotated |
 
-Not account keys, and not affected: miner and validator identity (a share's author is the hash of the node key that signed it; `mesh_node/epoch_shares.rs`, `mesh_node/seal_apply.rs`) and reward keys (the reward address is the hash of the reward key, `share_reward_key_allowed` in `mesh_node/epoch_shares.rs`; see problem 6).
+Not account keys, and not affected: miner and validator identity (a share's author is the hash of the node key that signed it; `xcr-kernel/src/epoch.rs`, `xcr-kernel/src/seal.rs`) and reward keys (the reward address is the hash of the reward key, `share_reward_key_allowed` in `xcr-kernel/src/epoch.rs`; see problem 6).
 
 ### 2.6 `xcr-storage`
 

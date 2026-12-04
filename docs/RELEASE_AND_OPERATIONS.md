@@ -15,7 +15,7 @@ This runbook describes how the seven `xcr-org` repositories fit together, which 
 Credits is split into seven repositories. The node and the gateway build without third-party Rust crates, shared interface code is written once, and the iOS and Android bindings are kept apart from each other and from the desktop code:
 
 ```text
-xcr-org/xcr-core  (tag: core-X.Y.Z; 20 crates, no external crates in Cargo.lock)
+xcr-org/xcr-core  (tag: core-X.Y.Z; 21 crates, no external crates in Cargo.lock)
  ├──► xcr-org/xcr-gateway  (pins core-X.Y.Z; no crates.io crates; swaps/CreditAtomicSwap.sol)
  ├──► xcr-org/xcr-ui       (pins core-X.Y.Z; tag: ui-X.Y.Z; xcr-ui, xcr-mobile, xcr-multichain)
  │     ├──► xcr-org/xcr-desktop  (pins both core-X.Y.Z and ui-X.Y.Z; tag: desktop-X.Y.N)

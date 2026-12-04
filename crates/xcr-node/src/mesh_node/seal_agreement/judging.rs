@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! A validator's verdict on a proposed seal: its shares, its time, the work it credits and the
-//! fees it settles.
+//! A proposed seal as a validator holds it, and its verdict on it (the rules are
+//! `xcr_kernel::seal::judge_seal`).
 
 use super::*;
+
+pub(super) use xcr_kernel::seal::Verdict;
+use xcr_kernel::seal::{SealToJudge, ValidatorView};
 
 /// A proposed seal whose shares have all been verified.
 pub(super) struct SealBody {
@@ -34,57 +37,7 @@ impl SealBody {
     }
 }
 
-/// Whether `body` credits every author in `known` with at least the work this node has known
-/// of for the grace period, leaving an author out only where the seal had no room for it.
-pub(super) fn covers_known_work(
-    known: &KnownWork,
-    dag: &EpochShareDag,
-    share_meta: &BTreeMap<Address, (PublicKey, PublicKey)>,
-    body: &SealBody,
-) -> bool {
-    let mut mine: Option<BTreeMap<Address, AuthorShares>> = None;
-    for (author, work) in &known.authors {
-        if work.settled == 0 {
-            continue;
-        }
-        let credited = body.verified.author_weight(author);
-        if credited >= work.settled {
-            continue;
-        }
-        if credited > 0 {
-            return false;
-        }
-        let mine = mine.get_or_insert_with(|| {
-            author_shares(&dag_shares(dag, share_meta), |a| dag.worker_weight(a))
-        });
-        let Some(own) = mine.get(author) else {
-            continue;
-        };
-        let omitted = AuthorShares {
-            weight: work.settled,
-            ..*own
-        };
-        if !omission_is_justified(&body.authors, author, omitted) {
-            return false;
-        }
-    }
-    true
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Verdict {
-    Valid,
-    Invalid,
-    /// Everything checks out except that the seal settles fees this node hasn't seen paid yet.
-    AwaitingFees,
-    /// The seal lists contract operations this node does not hold yet.
-    AwaitingOps,
-    /// The seal reserves Pockets or stealth outputs whose payments have not all reached this
-    /// node yet.
-    AwaitingReserves,
-}
-
-/// A validator's verdict on a seal whose shares already verified.
+/// A validator's verdict on a seal whose shares already verified (`xcr_kernel::seal::judge_seal`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn judge_seal(
     body: &SealBody,
@@ -96,25 +49,19 @@ pub(super) fn judge_seal(
     share_meta: &BTreeMap<Address, (PublicKey, PublicKey)>,
     unsettled_fee_bits: i64,
 ) -> Verdict {
-    if body.time_unix < last_seal_time_unix
-        || body.time_unix > now_unix.saturating_add(SEAL_TIME_MAX_AHEAD_SECS)
-    {
-        return Verdict::Invalid;
-    }
-    // A seal proposed again in a later round was dated when it was first proposed, and a quorum
-    // of the committee accepted its time then.
-    if first_proposal && body.time_unix.saturating_add(SEAL_TIME_MAX_BEHIND_SECS) < now_unix {
-        return Verdict::Invalid;
-    }
-    if body.verified.voting_author_count() == 0 {
-        return Verdict::Invalid;
-    }
-    if !covers_known_work(known, dag, share_meta, body) {
-        return Verdict::Invalid;
-    }
-    let seen_fees = unsettled_fee_bits.max(0) as u64;
-    if body.settled_fees.bits() > seen_fees {
-        return Verdict::AwaitingFees;
-    }
-    Verdict::Valid
+    let seal = SealToJudge {
+        time_unix: body.time_unix,
+        settled_fees: body.settled_fees,
+        verified: &body.verified,
+        authors: &body.authors,
+    };
+    let view = ValidatorView {
+        now_unix,
+        last_seal_time_unix,
+        settled_work: &known.settled(),
+        dag,
+        share_meta,
+        unsettled_fee_bits,
+    };
+    xcr_kernel::seal::judge_seal(&seal, first_proposal, &view)
 }

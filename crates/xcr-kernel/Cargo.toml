@@ -1,0 +1,17 @@
+[package]
+name = "xcr-kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "How Credits (XCR) nodes seal an epoch: epoch seeds and difficulty, share admission and rewards, the seal id, and when a validator may vote for a seal."
+
+[dependencies]
+xcr-types = { path = "../xcr-types" }
+xcr-crypto = { path = "../xcr-crypto" }
+xcr-ponc = { path = "../xcr-ponc" }
+xcr-consensus = { path = "../xcr-consensus" }
+xcr-wire = { path = "../xcr-wire" }
+
+[lints]
+workspace = true

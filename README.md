@@ -8,7 +8,7 @@
 
 ## Overview
 
-Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rust. The **20 crates in this core repository** (protocol rules, post-quantum cryptography, zero-knowledge proofs, storage, peer-to-peer mesh, node, wallet library and CLI) compile with **zero external Rust dependencies**.
+Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rust. The **21 crates in this core repository** (protocol rules, post-quantum cryptography, zero-knowledge proofs, storage, peer-to-peer mesh, node, wallet library and CLI) compile with **zero external Rust dependencies**.
 
 | | |
 | :--- | :--- |
@@ -19,7 +19,7 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
 | **Settlement** | About 150–250 ms for ordinary payments. Contract operations, new accounts and claims confirm when the 60-second epoch is sealed. |
 | **Fees** | A fraction of a cent, after 3 free transfers a day. 70% goes to network workers, 15% to a long-term security pool and 15% is burned. |
 | **Quantum security** | Accounts, validator votes, multisig, network encryption and stealth addresses all combine classical and post-quantum cryptography (ML-DSA-65, ML-KEM-768). |
-| **Safety and licence** | `unsafe` code is forbidden in 18 of the 20 crates · Zero external dependencies · Rust 2024 edition · Apache-2.0 |
+| **Safety and licence** | `unsafe` code is forbidden in 19 of the 21 crates · Zero external dependencies · Rust 2024 edition · Apache-2.0 |
 
 ### Ecosystem repositories
 
@@ -80,6 +80,7 @@ The workspace is kept in three layers. A crate may depend on the layers above it
 | `crates/xcr-consensus` | Committee election, the one-round-trip fast path, batched validator votes, committee-sealed epochs, the BFT DAG, 85% compute upgrade signalling, Reserve Vaults |
 | `crates/xcr-contracts` | Contract rules: the types, signing digests, signature checks and limits of every contract operation |
 | `crates/xcr-wire` | Every message nodes and wallets exchange, byte for byte: `XCR1` framing, peer messages, RPC requests and replies |
+| `crates/xcr-kernel` | How an epoch is sealed: its seed and difficulty, which shares count and where their rewards go, the seal id, and when a validator may vote for a seal |
 | **Node: how a node talks, stores and updates itself** | |
 | `crates/xcr-net` | UDP transport, peer discovery, NAT traversal, the encrypted P2P mesh handshake, and the RPC client |
 | `crates/xcr-storage` | Crash-safe write-ahead log, sparse Merkle state root, recovery from torn writes, archiving of dormant accounts |
@@ -93,7 +94,7 @@ The workspace is kept in three layers. A crate may depend on the layers above it
 | `crates/xcr-cli` | Command-line wallet, exchange, swap, release-signing, P2P swarm release seeding, and audit tools |
 | `crates/xcr-bench-fuzz` | Fuzzing and Byzantine-fault simulations |
 
-`xcr-os-rng` and `xcr-gpu-sys` contain the minimal `unsafe` code needed to read operating-system entropy and to load OpenCL on Linux. The workspace lint `unsafe_code = "forbid"` applies to the other 18 crates.
+`xcr-os-rng` and `xcr-gpu-sys` contain the minimal `unsafe` code needed to read operating-system entropy and to load OpenCL on Linux. The workspace lint `unsafe_code = "forbid"` applies to the other 19 crates.
 
 ---
 

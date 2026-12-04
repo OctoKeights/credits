@@ -47,11 +47,12 @@ use xcr_net::{
     P2pMessage, PeerDescriptor, SyncItem, UdpQuicEndpoint, WireFrame, hello_chain_id_hash,
     paginate_sync_items,
 };
+#[cfg(test)]
+use xcr_ponc::MAX_CPU_SHARES_PER_WORKER;
 use xcr_ponc::{
-    ComputeShare, DEFAULT_TARGET_EPOCH_SHARES, DIFFICULTY_Q8_ONE_BIT, EMERGENCY_MIN_DIFFICULTY_Q8,
-    EpochShareDag, MAX_CPU_SHARES_PER_WORKER, MIN_ZK_ZERO_BITS, PoncVmConfig, WorkProof,
-    canonical_cpu_share_weight, canonical_cpu_share_weight_at_q8, digest_difficulty_q8,
-    execute_ponc_vm, share_worker, zk_fold_context_hash,
+    ComputeShare, DIFFICULTY_Q8_ONE_BIT, EMERGENCY_MIN_DIFFICULTY_Q8, EpochShareDag,
+    MIN_ZK_ZERO_BITS, PoncVmConfig, WorkProof, canonical_cpu_share_weight_at_q8, execute_ponc_vm,
+    share_worker, zk_fold_context_hash,
 };
 use xcr_storage::{PersistentLedger, StoredPocket, WalRecord};
 use xcr_types::{

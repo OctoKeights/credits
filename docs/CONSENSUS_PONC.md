@@ -108,7 +108,7 @@ $$W_{\text{quorum}} = \left\lfloor \frac{2 W_{\text{total}}}{3} \right\rfloor + 
 ### 4.2 Sealing an epoch
 An epoch closes when its **seal** is applied. The seal carries the time the epoch closes, the contract operations it runs, the fees it settles and every share it pays; applying it runs those operations, pays the rewards, elects the next committee (§4.1) and derives the next epoch's seed. Every node applies exactly the same seal, so every node reaches the same state.
 
-**Every epoch after the first is sealed only by its committee** (`crates/xcr-consensus/src/seal_bft.rs` and `seal_bft/`, `crates/xcr-node/src/mesh_node/seal_agreement.rs` and `seal_agreement/`):
+**Every epoch after the first is sealed only by its committee** (`crates/xcr-consensus/src/seal_bft.rs` and `seal_bft/`, the rules in `crates/xcr-kernel/src/seal.rs` and `seal_shares.rs`, and the node's side in `crates/xcr-node/src/mesh_node/seal_agreement.rs` and `seal_agreement/`):
 
 1. **Propose.** When the epoch's time is up, one committee member (its turn fixed by the epoch seed) builds a seal from the shares it holds and signs a proposal for it.
 2. **Prevote.** Each member checks the proposal and prevotes for it, or prevotes nil if it fails a check or doesn't arrive in time. A member votes for a seal only if:
@@ -191,7 +191,7 @@ A final payment is never dropped. A node that cannot apply one yet (an earlier p
 
 On networks whose rules set `dynamic_ponc_difficulty` (Mainnet, from Epoch 0; not the practice network), the minimum share difficulty moves with demand. Difficulty is measured in `Q8.8` units: 256 units are one leading zero bit.
 
-- **Raising it.** Each epoch's minimum is derived from the shares of the previous seal (`derive_epoch_difficulty_q8`, `crates/xcr-node/src/mesh_node/epoch_shares.rs`). While that seal held at most 192 CPU shares (`DEFAULT_TARGET_EPOCH_SHARES`), the minimum is the floor, `min_cpu_zero_bits`. When it held more, the minimum moves half-way from the floor to the difficulty of the 192nd-best share. The value depends only on the previous seal, so a node that catches up computes the same one.
+- **Raising it.** Each epoch's minimum is derived from the shares of the previous seal (`derive_epoch_difficulty_q8`, `crates/xcr-kernel/src/epoch.rs`). While that seal held at most 192 CPU shares (`DEFAULT_TARGET_EPOCH_SHARES`), the minimum is the floor, `min_cpu_zero_bits`. When it held more, the minimum moves half-way from the floor to the difficulty of the 192nd-best share. The value depends only on the previous seal, so a node that catches up computes the same one.
 - **Share weight above 36 bits.** `canonical_cpu_share_weight_at_q8` counts leading zero bits from a baseline ten bits below the minimum, so weights keep their resolution however high the minimum rises.
 - **Lowering it after silence.** While an epoch holds shares from fewer voting authors than the node's quorum setting (`min_quorum_peers`) and has run past its normal length, the node lowers the minimum by one bit for each further interval that passes, down to an emergency floor of three bits (`crates/xcr-node/src/mesh_node/mine_and_vote.rs`). The remaining miners can then still produce shares.
 - **Proving-work cap.** `max_zk_work_share_bps` limits the part of an epoch's settlement and committee weight that `RecursiveZkState` shares may claim while CPU miners are present: 30% on Mainnet (`3_000`), no limit on the practice network. Mainnet does not accept `RecursiveZkState` shares at genesis (§2), so the cap has no effect there until that class is switched on.

@@ -120,6 +120,7 @@ xcr-core/
 │   ├── xcr-consensus/              Committee lottery, one-round-trip fast path, epoch seals, BFT DAG, 85% upgrade signalling, Bitcoin header genesis proof
 │   ├── xcr-contracts/              Contract rules: types, signing digests, signature checks and limits
 │   ├── xcr-wire/                   Every message format: XCR1 framing, peer messages, RPC requests and replies
+│   ├── xcr-kernel/                 Epoch sealing rules: seeds, difficulty, share admission, seal id and seal judgement
 │   │                               Node: how a node talks, stores and updates itself
 │   ├── xcr-net/                    XQ01 UDP transport, Kademlia DHT, NAT traversal, mesh handshake and RPC client
 │   ├── xcr-storage/                Crash-safe write-ahead log, sparse Merkle state tree and dormant-account archiving

@@ -1481,7 +1481,7 @@ mod disclosure_tests {
     use super::*;
     use xcr_stark::pool_tx::note_bytes;
 
-    /// Proves CLAIM-PRIV-05.
+    /// Proves CLAIM-PRIV-12.
     #[test]
     fn only_the_recipients_viewing_key_opens_what_a_payment_paid() {
         let bob = SpendingKey::from_seed(&[0xb0; 32]);

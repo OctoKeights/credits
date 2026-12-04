@@ -822,11 +822,19 @@ A signalled rule change (§3) and, from Phase 2, a release (§11) need both side
 
 - **Compute:** 85% of verified compute signals for it, as §3 and §11 describe.
 - **Holders:** coin holders signal too, **privately**. A holder signal is a zero-knowledge proof
-  (`xcr-stark`, `holder_signal`) that the signer owns a shielded-pool note that existed at the
-  **snapshot**, 43,200 epochs (30 days) before the signalling window opens. It reveals the
-  note's value, which is its weight, the proposal, yes or no, and a signal nullifier, and
-  nothing else: not the note, its owner or its position. A note signals once per proposal
-  (its nullifier repeats), and the nullifier is unlinkable to the note's later spends.
+  (`xcr-stark`, `holder_signal`) that the signer owns a shielded-pool note that existed, and
+  was still **unspent**, at the **snapshot**, 43,200 epochs (30 days) before the signalling
+  window opens. It reveals the note's value, which is its weight, the proposal, yes or no, and
+  a signal nullifier, and nothing else: not the note, its owner, its position or its spend
+  nullifier. A note signals once per proposal (its nullifier repeats), and the nullifier is
+  unlinkable to the note's later spends.
+- **Why unspent matters.** Without it, someone could send coins to themselves before the
+  snapshot and signal with both the old note and the new one, multiplying their weight. The
+  proof computes the note's spend nullifier privately and shows that its first element lies
+  strictly between two neighbouring keys of the **spent-key gap tree**: a Merkle tree, which
+  every node builds the same way at the snapshot, over the sorted first elements of every
+  nullifier spent by then (with fixed sentinel keys so no gap is wider than 2^61), one leaf per
+  gap. The statement names that tree's root, and the node checks it against its own.
   Coins bought or borrowed after the snapshot, or lent for one transaction, have no weight, so
   flash loans and vote buying after the fact don't work, and because no one can see who
   signalled, large holders can't be pressured into signalling one way.

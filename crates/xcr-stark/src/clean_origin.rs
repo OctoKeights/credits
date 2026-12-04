@@ -129,6 +129,32 @@ const K_SPEND_NF: usize = 36;
 const K_LEAF: usize = 37;
 const NUM_SELECTORS: usize = 13;
 
+// Holder signals only (`crate::holder_signal`): the note was unspent at the snapshot. The first
+// element of its spend nullifier (the key) lies strictly inside a gap `(low, next)` of the
+// snapshot's spent-key tree, shown by two 62-bit range checks.
+/// The key: the spend nullifier's first element, loaded when its hash ends.
+const NF0: usize = 25;
+const LOWK: usize = 26;
+const NEXTK: usize = 27;
+/// `key - low - 1` and `next - key - 1`, shifted right one bit a row, and their bits.
+const RC2: usize = 28;
+const RB2: usize = 29;
+const RC3: usize = 30;
+const RB3: usize = 31;
+const HS_WIDTH: usize = 32;
+const K_GAP_LEAF: usize = 38;
+const K_GAP_PATH: usize = 39;
+const LOAD_NF0: usize = 40;
+const GAP_WIN: usize = 41;
+const GAP_END: usize = 42;
+const HS_SELECTORS: usize = 5;
+/// Bits of each gap range check. Every gap of an honest tree is at most `2^61`
+/// ([`crate::holder_signal::GAP_SENTINEL_STEP`]), so both differences fit; a key outside its gap
+/// makes one of them at least `3 * 2^62 - 2^32`.
+pub(crate) const GAP_BITS: usize = 62;
+/// Depth of the spent-key gap tree (`2^32` gaps).
+pub const GAP_TREE_DEPTH: usize = TREE_DEPTH;
+
 /// Bijectively encodes a 32-byte `tx_binding` into 8 canonical Goldilocks elements (`u32` limbs).
 #[inline]
 pub fn tx_binding_elements(tx_binding: &[u8; 32]) -> [Fp; 8] {
@@ -168,11 +194,20 @@ pub(crate) fn bound_nullifier(
 pub(crate) enum Variant {
     /// A clean-origin proof for one pool transaction.
     CleanOrigin,
-    /// A holder's signal of `choice` on a proposal, weighted by the note's `value`.
-    HolderSignal { value: u64, choice: u8 },
+    /// A holder's signal of `choice` on a proposal, weighted by the note's `value`, from a note
+    /// that was unspent at the snapshot whose spent-key gap tree has root `unspent_root`.
+    HolderSignal {
+        value: u64,
+        choice: u8,
+        unspent_root: Digest,
+    },
 }
 
 impl Variant {
+    fn is_holder_signal(self) -> bool {
+        matches!(self, Self::HolderSignal { .. })
+    }
+
     /// The `(cm_nk, binding, nullifier)` hash domains.
     pub(crate) fn domains(self) -> (u64, u64, u64) {
         match self {
@@ -336,10 +371,12 @@ enum StepKind {
     CmNk,
     BindHash,
     ExclNf,
+    GapLeaf,
+    GapPath(usize),
     Dummy,
 }
 
-fn schedule(tree_depth: usize, spend_nf: bool) -> Vec<StepKind> {
+fn schedule(tree_depth: usize, unspent_check: bool) -> Vec<StepKind> {
     let mut s = Vec::with_capacity((9 + tree_depth).max(11));
     s.push(StepKind::Ak);
     s.push(StepKind::Nkc);
@@ -351,12 +388,17 @@ fn schedule(tree_depth: usize, spend_nf: bool) -> Vec<StepKind> {
         s.push(StepKind::Path(l));
     }
     // `CMR` still holds `cm` here (it is reloaded only after `CmNk`).
-    if spend_nf {
-        s.push(StepKind::SpendNf);
-    }
+    s.push(StepKind::SpendNf);
     s.push(StepKind::CmNk);
     s.push(StepKind::BindHash);
     s.push(StepKind::ExclNf);
+    if unspent_check {
+        // The range checks run over the first `GAP_BITS + 1` rows from `GapLeaf`.
+        s.push(StepKind::GapLeaf);
+        for l in 0..GAP_TREE_DEPTH {
+            s.push(StepKind::GapPath(l));
+        }
+    }
     // Ensure at least `VALUE_BITS + 2` rows follow `StepKind::Cm` (`cm_idx == 3`) for the 60-bit range check:
     while CYCLE * s.len() < CYCLE * cm_idx + VALUE_BITS + 2 {
         s.push(StepKind::Dummy);
@@ -389,7 +431,7 @@ impl CleanOriginAir {
         Some(Self {
             statement,
             tree_depth,
-            sched: schedule(tree_depth, variant == Variant::CleanOrigin),
+            sched: schedule(tree_depth, variant.is_holder_signal()),
             variant,
         })
     }
@@ -413,7 +455,11 @@ impl Air for CleanOriginAir {
     }
 
     fn width(&self) -> usize {
-        WIDTH
+        if self.variant.is_holder_signal() {
+            HS_WIDTH
+        } else {
+            WIDTH
+        }
     }
 
     fn trace_rows(&self) -> usize {
@@ -425,13 +471,22 @@ impl Air for CleanOriginAir {
     }
 
     fn num_constraints(&self) -> usize {
-        26
+        if self.variant.is_holder_signal() {
+            33
+        } else {
+            26
+        }
     }
 
     fn periodic_columns(&self) -> Vec<Vec<Fp>> {
         let mut cols = round_periodic_columns();
         let len = self.rows().next_power_of_two();
-        let mut sel = vec![vec![Fp::ZERO; len]; NUM_SELECTORS];
+        let extra = if self.variant.is_holder_signal() {
+            HS_SELECTORS
+        } else {
+            0
+        };
+        let mut sel = vec![vec![Fp::ZERO; len]; NUM_SELECTORS + extra];
         let mut set = |col: usize, row: usize, v: Fp| sel[col - K_NKC][row] = v;
 
         for (c, &kind) in self.sched.iter().enumerate() {
@@ -448,6 +503,8 @@ impl Air for CleanOriginAir {
                     StepKind::CmNk => Some(K_CM_NK),
                     StepKind::BindHash => Some(K_BIND),
                     StepKind::ExclNf => Some(K_EXCL),
+                    StepKind::GapLeaf => Some(K_GAP_LEAF),
+                    StepKind::GapPath(_) => Some(K_GAP_PATH),
                 };
                 if let Some(k_col) = k {
                     set(k_col, t - 1, Fp::ONE);
@@ -464,6 +521,15 @@ impl Air for CleanOriginAir {
                     set(RC_WIN, r, Fp::ONE);
                 }
                 set(RC_END, t + VALUE_BITS, Fp::ONE);
+            }
+            if extra > 0 && kind == StepKind::SpendNf {
+                set(LOAD_NF0, t + CYCLE - 1, Fp::ONE);
+            }
+            if extra > 0 && kind == StepKind::GapLeaf {
+                for r in t..t + GAP_BITS {
+                    set(GAP_WIN, r, Fp::ONE);
+                }
+                set(GAP_END, t + GAP_BITS, Fp::ONE);
             }
         }
 
@@ -487,6 +553,12 @@ impl Air for CleanOriginAir {
         let k_excl = per[K_EXCL];
         let k_spend_nf = per[K_SPEND_NF];
         let k_leaf = per[K_LEAF];
+        let hs = self.variant.is_holder_signal();
+        let (k_gap_leaf, k_gap_path) = if hs {
+            (per[K_GAP_LEAF], per[K_GAP_PATH])
+        } else {
+            (zero, zero)
+        };
         let b = next[BIT];
         let (cm_nk_domain, bind_domain, nf_domain) = self.variant.domains();
 
@@ -555,7 +627,22 @@ impl Air for CleanOriginAir {
                 cap(0, konst(CLEAN_LEAF_DOMAIN))
             };
 
+            // A gap of the spent-key tree: `H_GAP([low, next, 0, 0], [0; 4])`.
+            let gap_leaf = if !hs {
+                zero
+            } else if j == 0 {
+                n - cur[LOWK]
+            } else if j == 1 {
+                n - cur[NEXTK]
+            } else if j < CAPACITY_START {
+                n
+            } else {
+                cap(0, konst(crate::holder_signal::GAP_LEAF_DOMAIN))
+            };
+
             out[j] = f * round[j]
+                + k_gap_leaf * gap_leaf
+                + k_gap_path * path
                 + k_nkc * nkc
                 + k_owner * owner
                 + k_cm * cm
@@ -599,6 +686,34 @@ impl Air for CleanOriginAir {
         // NFD: the private pool nullifier domain, held across the entire trace.
         out[c] = next[NFD] - cur[NFD];
         debug_assert_eq!(c + 1, 26);
+        if !hs {
+            return;
+        }
+        c += 1;
+        // NF0: held, or loaded with the spend nullifier's first element when its hash ends.
+        let load = per[LOAD_NF0];
+        out[c] = (one - load) * (next[NF0] - cur[NF0]) + load * (next[NF0] - cur[0]);
+        c += 1;
+        // The gap's ends, held across the entire trace.
+        out[c] = next[LOWK] - cur[LOWK];
+        c += 1;
+        out[c] = next[NEXTK] - cur[NEXTK];
+        c += 1;
+        // `key - low - 1` and `next - key - 1` are below `2^GAP_BITS`.
+        let (win, end) = (per[GAP_WIN], per[GAP_END]);
+        let two = konst::<E>(2);
+        out[c] = win * (cur[RC2] - cur[RB2] - two * next[RC2])
+            + k_gap_leaf * (next[RC2] - (next[NF0] - next[LOWK] - one))
+            + end * cur[RC2];
+        c += 1;
+        out[c] = cur[RB2] * (cur[RB2] - one);
+        c += 1;
+        out[c] = win * (cur[RC3] - cur[RB3] - two * next[RC3])
+            + k_gap_leaf * (next[RC3] - (next[NEXTK] - next[NF0] - one))
+            + end * cur[RC3];
+        c += 1;
+        out[c] = cur[RB3] * (cur[RB3] - one);
+        debug_assert_eq!(c + 1, 33);
     }
 
     fn boundaries(&self) -> Vec<Boundary> {
@@ -661,8 +776,13 @@ impl Air for CleanOriginAir {
                         });
                     }
                 }
-                StepKind::SpendNf => {
+                StepKind::SpendNf if !self.variant.is_holder_signal() => {
                     digest_at(&mut b, end, &s.spend_nullifier);
+                }
+                StepKind::GapPath(l) if l == GAP_TREE_DEPTH - 1 => {
+                    if let Variant::HolderSignal { unspent_root, .. } = self.variant {
+                        digest_at(&mut b, end, &unspent_root);
+                    }
                 }
                 StepKind::ExclNf => {
                     digest_at(&mut b, end, &s.exclusion_nullifier);
@@ -688,8 +808,13 @@ impl Air for CleanOriginAir {
         v.push(self.tree_depth as u8);
         match self.variant {
             Variant::CleanOrigin => v.extend_from_slice(&self.statement.to_bytes()),
-            Variant::HolderSignal { value, choice } => {
+            Variant::HolderSignal {
+                value,
+                choice,
+                unspent_root,
+            } => {
                 v.extend_from_slice(&digest_bytes(&self.statement.association_root));
+                v.extend_from_slice(&digest_bytes(&unspent_root));
                 v.extend_from_slice(&digest_bytes(&self.statement.exclusion_nullifier));
                 v.extend_from_slice(&self.statement.tx_binding);
                 v.extend_from_slice(&value.to_le_bytes());
@@ -700,9 +825,23 @@ impl Air for CleanOriginAir {
     }
 }
 
-pub(crate) fn build_trace(air: &CleanOriginAir, witness: &CleanOriginWitness) -> Vec<Vec<Fp>> {
+/// Where the key of a holder signal's note falls in the snapshot's spent-key gap tree: the gap
+/// `(low, next)` that holds it, the gap's position and its Merkle path.
+pub(crate) struct GapWitness {
+    pub low: u64,
+    pub next: u64,
+    pub position: u32,
+    pub siblings: Vec<Digest>,
+}
+
+pub(crate) fn build_trace(
+    air: &CleanOriginAir,
+    witness: &CleanOriginWitness,
+    gap: Option<&GapWitness>,
+) -> Vec<Vec<Fp>> {
     let rows = air.rows();
-    let mut t = vec![vec![Fp::ZERO; rows]; WIDTH];
+    let mut t = vec![vec![Fp::ZERO; rows]; air.width()];
+    let mut nf0 = Fp::ZERO;
     let nk = witness.nk;
     let global = witness.pool_global_position();
     let nf_domain = nullifier_domain(global).unwrap_or(Fp::new(NF_DOMAIN + global));
@@ -762,6 +901,24 @@ pub(crate) fn build_trace(air: &CleanOriginAir, witness: &CleanOriginWitness) ->
                 s[CAPACITY_START + 1] = Fp::new(bind_domain);
             }
             StepKind::ExclNf => set(&cmr, &digest, 0, Fp::new(excl_domain)),
+            StepKind::GapLeaf => {
+                if let Some(g) = gap {
+                    s[0] = Fp::new(g.low);
+                    s[1] = Fp::new(g.next);
+                    s[CAPACITY_START + 1] = Fp::new(crate::holder_signal::GAP_LEAF_DOMAIN);
+                }
+            }
+            StepKind::GapPath(l) => {
+                if let Some(g) = gap {
+                    let sib = g.siblings[l];
+                    if (g.position >> l) & 1 == 1 {
+                        bit = Fp::ONE;
+                        set(&sib, &digest, 0, Fp::ZERO);
+                    } else {
+                        set(&digest, &sib, 0, Fp::ZERO);
+                    }
+                }
+            }
             StepKind::Dummy => {}
         }
 
@@ -777,6 +934,11 @@ pub(crate) fn build_trace(air: &CleanOriginAir, witness: &CleanOriginWitness) ->
             t[POS][row] = pos;
             t[BIT][row] = bit;
             t[NFD][row] = nf_domain;
+            if let Some(g) = gap {
+                t[NF0][row] = nf0;
+                t[LOWK][row] = Fp::new(g.low);
+                t[NEXTK][row] = Fp::new(g.next);
+            }
             if r < NUM_ROUNDS {
                 rpo::apply_round(&mut s, r);
             }
@@ -784,6 +946,24 @@ pub(crate) fn build_trace(air: &CleanOriginAir, witness: &CleanOriginWitness) ->
 
         if matches!(kind, StepKind::Ak | StepKind::Cm | StepKind::CmNk) {
             cmr = rpo::digest_of(&s);
+        }
+        if kind == StepKind::SpendNf {
+            nf0 = rpo::digest_of(&s)[0];
+        }
+        if let (StepKind::GapLeaf, Some(g)) = (kind, gap) {
+            // Wrapping differences: a key outside its gap leaves one of them out of range.
+            let key = nf0.value();
+            let below = Fp::new(key) - Fp::new(g.low) - Fp::ONE;
+            let above = Fp::new(g.next) - Fp::new(key) - Fp::ONE;
+            let start = CYCLE * c;
+            for (rc, rb, d) in [(RC2, RB2, below.value()), (RC3, RB3, above.value())] {
+                for k in 0..=GAP_BITS {
+                    t[rc][start + k] = Fp::new(d >> k);
+                    if k < GAP_BITS {
+                        t[rb][start + k] = Fp::new((d >> k) & 1);
+                    }
+                }
+            }
         }
         if kind == StepKind::Cm {
             let v = witness.value;
@@ -850,7 +1030,7 @@ pub fn prove_clean_origin(
     };
     let air = CleanOriginAir::new(statement.clone(), depth)
         .ok_or(StarkError::InvalidParams("invalid clean-origin tree depth"))?;
-    let trace = build_trace(&air, witness);
+    let trace = build_trace(&air, witness, None);
     let stark_proof = crate::prove(&air, &trace, &StarkParams::DEFAULT, seed)?;
     Ok((
         statement,
@@ -1034,7 +1214,7 @@ mod tests {
 
             // A cheating prover with A's witness and B's nullifier fails the AIR:
             let air = CleanOriginAir::new(st, 4).unwrap();
-            let trace = build_trace(&air, &witness);
+            let trace = build_trace(&air, &witness, None);
             assert_eq!(
                 crate::prove(&air, &trace, &StarkParams::DEFAULT, [8; 32]).unwrap_err(),
                 StarkError::ConstraintsNotSatisfied
@@ -1046,7 +1226,7 @@ mod tests {
         let mut st = statement.clone();
         st.spend_nullifier = nullifier(&cm_b, &alice.nk, 13);
         let air = CleanOriginAir::new(st, 4).unwrap();
-        let mut trace = build_trace(&air, &witness);
+        let mut trace = build_trace(&air, &witness, None);
         let c = air
             .sched
             .iter()
@@ -1101,7 +1281,7 @@ mod tests {
         };
         for pool_position in [12, 13] {
             let air = CleanOriginAir::new(copy_st.clone(), 4).unwrap();
-            let trace = build_trace(&air, &at(pool_position));
+            let trace = build_trace(&air, &at(pool_position), None);
             assert_eq!(
                 crate::prove(&air, &trace, &StarkParams::DEFAULT, [3; 32]).unwrap_err(),
                 StarkError::ConstraintsNotSatisfied
@@ -1112,7 +1292,7 @@ mod tests {
         // nullifier uses position 13 (so it names the copy) breaks the leaf's wiring to the
         // nullifier domain column:
         let air = CleanOriginAir::new(copy_st, 4).unwrap();
-        let mut trace = build_trace(&air, &at(12));
+        let mut trace = build_trace(&air, &at(12), None);
         for row in trace[NFD].iter_mut() {
             *row = Fp::new(NF_DOMAIN + 13);
         }
@@ -1176,7 +1356,7 @@ mod tests {
 
         // Cheating prover skipping `prove_clean_origin` pre-checks with wrong root fails AIR constraints:
         let cheat_root_air = CleanOriginAir::new(bad_root_st, 6).unwrap();
-        let cheat_root_trace = build_trace(&cheat_root_air, &witness);
+        let cheat_root_trace = build_trace(&cheat_root_air, &witness, None);
         assert_eq!(
             crate::prove(
                 &cheat_root_air,
@@ -1195,7 +1375,7 @@ mod tests {
         assert!(verify_clean_origin(&bad_bind_st, &proof).is_err());
 
         let cheat_bind_air = CleanOriginAir::new(bad_bind_st, 6).unwrap();
-        let cheat_bind_trace = build_trace(&cheat_bind_air, &witness);
+        let cheat_bind_trace = build_trace(&cheat_bind_air, &witness, None);
         assert_eq!(
             crate::prove(
                 &cheat_bind_air,
@@ -1235,7 +1415,7 @@ mod tests {
                 tx_binding,
             };
             let cheat_key_air = CleanOriginAir::new(forged_st, 6).unwrap();
-            let cheat_key_trace = build_trace(&cheat_key_air, &bad_witness);
+            let cheat_key_trace = build_trace(&cheat_key_air, &bad_witness, None);
             assert_eq!(
                 crate::prove(
                     &cheat_key_air,

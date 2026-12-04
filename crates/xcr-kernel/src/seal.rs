@@ -40,8 +40,7 @@ use std::collections::BTreeMap;
 use xcr_consensus::{QuorumCommittee, RuleSchedule};
 use xcr_crypto::{PublicKey, chain_domain_hash, domain_hash};
 use xcr_ponc::{
-    ComputeShare, DEFAULT_TARGET_EPOCH_SHARES, DIFFICULTY_Q8_ONE_BIT, EMERGENCY_MIN_DIFFICULTY_Q8,
-    EpochSettlement, EpochShareDag, MAX_CPU_SHARES_PER_WORKER, WorkProof,
+    ComputeShare, EpochSettlement, EpochShareDag, MAX_CPU_SHARES_PER_WORKER, WorkProof,
 };
 use xcr_types::{Address, Amount, ChainDomain, EpochId, Hash32, SecurityEndurancePool};
 use xcr_wire::p2p::{P2pMessage, SealHeader, SealReserves};
@@ -386,17 +385,12 @@ pub fn verify_seal_shares(
     sealed_shares: &[(ComputeShare, PublicKey, PublicKey)],
 ) -> Result<VerifiedSeal, SealRejected> {
     let r_sealing = rules.rules_at(sealing_epoch);
-    let verify_q8 = if r_sealing.dynamic_ponc_difficulty
-        && sealed_shares.len() < DEFAULT_TARGET_EPOCH_SHARES / 2
-    {
-        EMERGENCY_MIN_DIFFICULTY_Q8.min(
-            r_sealing
-                .min_cpu_zero_bits
-                .saturating_mul(DIFFICULTY_Q8_ONE_BIT),
-        )
-    } else {
-        derive_epoch_difficulty_q8(r_sealing, last_seal_shares)
-    };
+    // The minimum is the one derived from the previous seal (`derive_epoch_difficulty_q8`):
+    // the floor, or higher once that seal held more than the target number of shares.
+    // How many shares this seal lists is chosen by whoever builds it, so a short seal does
+    // not lower the bar to the emergency floor. The time-based decay in mining is not
+    // checked here: a seal does not carry a clock every node can recompute.
+    let verify_q8 = derive_epoch_difficulty_q8(r_sealing, last_seal_shares);
     let mut verified_dag =
         new_share_dag(rules, sealing_epoch, *epoch_seed).with_min_difficulty_q8(verify_q8);
     let mut directory = Vec::with_capacity(sealed_shares.len());

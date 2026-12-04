@@ -61,23 +61,10 @@ impl NodeState {
         let mining_active =
             !self.standby_locked && !self.awaiting_initial_sync && self.wan_sync.peer.is_none();
         let active_rules = self.rules.rules_at(self.active_epoch);
-        let base_q8 = derive_epoch_difficulty_q8(active_rules, &self.last_seal_shares);
-        let active_min_q8 = if active_rules.dynamic_ponc_difficulty
-            && self.share_meta.len() < self.cfg.min_quorum_peers
-        {
-            let interval_ms = self.cfg.epoch_interval.as_millis().max(1) as u64;
-            let elapsed_ms = self.epoch_started_at.elapsed().as_millis() as u64;
-            let silent_extra = (elapsed_ms / interval_ms).saturating_sub(1);
-            let emergency_floor = EMERGENCY_MIN_DIFFICULTY_Q8.min(
-                active_rules
-                    .min_cpu_zero_bits
-                    .saturating_mul(DIFFICULTY_Q8_ONE_BIT),
-            );
-            let decay = (silent_extra.min(256) as u32).saturating_mul(DIFFICULTY_Q8_ONE_BIT);
-            base_q8.saturating_sub(decay).max(emergency_floor)
-        } else {
-            base_q8
-        };
+        // The same minimum a seal is checked at. A local timer must not admit shares the
+        // seal will refuse: the seal carries no clock the other nodes can recompute, so the
+        // bar stays the one derived from the previous seal.
+        let active_min_q8 = derive_epoch_difficulty_q8(active_rules, &self.last_seal_shares);
         if self.share_dag.min_difficulty_q8 != active_min_q8 {
             self.share_dag.set_min_difficulty_q8(active_min_q8);
         }

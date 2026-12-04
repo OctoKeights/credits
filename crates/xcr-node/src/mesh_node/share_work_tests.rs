@@ -161,3 +161,37 @@ fn stateless_q8_difficulty_scaling() {
         "expected raised Q8 threshold >= 13 bits on crowded 16-bit seal, got {raised}"
     );
 }
+
+/// A short Mainnet seal is still checked at the 10-bit floor. Listing fewer shares than
+/// the target must not drop the check to the 3-bit emergency floor: the proposer chooses
+/// how many shares to list.
+#[test]
+fn a_short_mainnet_seal_still_needs_the_ten_bit_floor() {
+    let seed = Hash32::from_bytes([0x3b; 32]);
+    let cfg = PoncVmConfig::devnet_profile();
+    let node = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x63; 32]);
+    let share = (0..4_000u64)
+        .find_map(|n| {
+            let share = ComputeShare::try_cpu_share_at_nonce(
+                EpochId(0),
+                &seed,
+                node.address(),
+                None,
+                vec![],
+                n,
+                3,
+                &cfg,
+            )?;
+            let WorkProof::CpuVm { digest, .. } = &share.work else {
+                return None;
+            };
+            (digest.leading_zeros() < 10).then_some(share)
+        })
+        .expect("a share below the mainnet floor");
+    let rules = RuleSchedule::for_network(NetworkProfile::Mainnet);
+    let pk = node.public_key();
+    let Err(err) = verify_seal_shares(&rules, EpochId(0), &seed, &[], &[(share, pk, pk)]) else {
+        panic!("a 3-bit mainnet seal was accepted");
+    };
+    assert!(err.to_string().contains("PoNC"), "{err}");
+}

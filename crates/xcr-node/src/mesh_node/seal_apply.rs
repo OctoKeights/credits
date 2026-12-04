@@ -144,7 +144,8 @@ pub(crate) fn apply_verified_seal(
         .iter()
         .map(|&(a, amt, _)| (a, amt))
         .collect();
-    // Per-tx 1-RTT finality already subtracted `fee_burned` immediately, so `burned_fees` here is 0:
+    // Every fee's burn was taken when the ledger charged it; `settled_fees` is what the fees left
+    // unburned, which the payouts and the Endurance Pool receive in full. Nothing more burns.
     batch_records.push(WalRecord::RecordEpochSettlement {
         epoch: sealing_epoch,
         minted_emission: settlement.minted_emission,

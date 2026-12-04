@@ -88,6 +88,51 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &std::path::Path) -> std
     })
 }
 
+/// Counts a fee that a ledger record has just charged. The record burned the fee's burned
+/// share (its `fee_burned`); the rest, the worker and endurance shares, waits here until the
+/// epoch's seal pays it out ([`xcr_types::FeeSplit::settle_unburned`]), which burns nothing
+/// more. Every fee a handler charges goes through here, so the seal settles exactly what the
+/// fees left unburned and supply is conserved to the bit.
+pub(crate) fn add_unsettled_fee(unsettled_fee_bits: &mut i64, split: &xcr_types::FeeSplit) {
+    *unsettled_fee_bits = unsettled_fee_bits.saturating_add(split.unburned().bits() as i64);
+}
+
+/// Everything a node accounts for: the money in the ledger (Pockets, stealth outputs, money
+/// locked in contracts, archived Pockets), every burned bit and the fees waiting for the seal.
+/// An operation moves money among these and never changes their sum: a fee leaves a Pocket and
+/// becomes part burned, part unsettled, to the bit.
+pub(crate) fn conserved_bits(ledger: &PersistentLedger, unsettled_fee_bits: i64) -> u128 {
+    ledger.total_live_accounted_bits()
+        + ledger.total_burned.bits() as u128
+        + unsettled_fee_bits.max(0) as u128
+}
+
+/// Runs the contract operation `op`, and makes sure the fees it charged are counted only if
+/// it wrote something: a handler counts its fee before it appends its first record, so an
+/// operation the ledger refused whole (a dry run's stop, a Pocket over its daily limit, a
+/// spender its seal did not reserve) has its fee taken back here. In debug builds (every test)
+/// it then checks that the operation conserved [`conserved_bits`] to the bit, so every
+/// fee-charging operation every test runs is a conservation test.
+pub(crate) fn conserving<T>(
+    ledger: &mut PersistentLedger,
+    unsettled_fee_bits: &mut i64,
+    op: impl FnOnce(&mut PersistentLedger, &mut i64) -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let fees_before = *unsettled_fee_bits;
+    let records_before = ledger.record_count();
+    let before = conserved_bits(ledger, fees_before);
+    let out = op(ledger, unsettled_fee_bits);
+    if out.is_err() && ledger.record_count() == records_before {
+        *unsettled_fee_bits = fees_before;
+    }
+    debug_assert_eq!(
+        conserved_bits(ledger, *unsettled_fee_bits),
+        before,
+        "an operation created or destroyed money"
+    );
+    out
+}
+
 /// The most a new test-network account may start with, in whole XCR.
 pub const MAX_TESTNET_STARTING_GRANT_XCR: u64 = 25;
 

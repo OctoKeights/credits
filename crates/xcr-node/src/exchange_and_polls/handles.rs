@@ -102,7 +102,7 @@ pub(super) fn handle_register_or_transfer_handle(
         };
 
         let fs = FeeSplit::compute(*fee);
-        *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+        crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         let reg_epoch = ledger.latest_epoch.0;
         ledger.append_nosync(WalRecord::UpsertHandle {
             tx_id: *tx_id,

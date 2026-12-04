@@ -96,7 +96,7 @@ pub(super) fn handle_open_pay_channel(
             ));
         };
         let fs = FeeSplit::compute(*fee);
-        *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+        crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         let channel = StoredPayChannel {
             channel_id: *channel_id,
             payer: *payer,

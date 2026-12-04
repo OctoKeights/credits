@@ -157,7 +157,7 @@ pub(super) fn handle_place_order(
         };
 
         let fs = FeeSplit::compute(*fee);
-        *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+        crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         let (order_updates, asset_updates, pocket_updates) = stage.into_deltas();
         ledger.append_nosync(WalRecord::UpsertOrderBook {
             tx_id: *order_id,

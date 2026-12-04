@@ -62,9 +62,7 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
 
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let mut unsettled_fees = 0i64;
-    let mut endurance_bits = 0u128;
     let mut swap_offers = BTreeMap::new();
-    let fs_one = FeeSplit::compute(fee);
 
     // --------------------------------------------------------------------
     // Feature 1: liquidity pool (`x * y = k`) and best-price swap
@@ -96,7 +94,6 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
         &mut unsettled_fees,
     )
     .unwrap();
-    endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
     let (lp_p, lp_pk, lp_tx, lp_sig) = sign_pool_liquidity(
         &crate::test_chain(),
@@ -127,7 +124,6 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
     )
     .unwrap();
     assert!(am);
-    endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
     let (sw_t, sw_pk, sw_tx, sw_sig) = sign_best_price_swap(
         &crate::test_chain(),
@@ -158,7 +154,6 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
     )
     .unwrap();
     assert!(swm, "{sw_resp:?}");
-    endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
     // --------------------------------------------------------------------
     // Feature 2: reference price from 3 reporters (one an outlier) and a local-currency payment
@@ -216,7 +211,6 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
     )
     .unwrap();
     assert!(fm);
-    endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
     // --------------------------------------------------------------------
     // Feature 3: free daily transfers (`0` fee)
@@ -282,7 +276,6 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
         &mut unsettled_fees,
     )
     .unwrap();
-    endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
     let (sw_c, sw_cpk, _, sw_csig) =
         sign_held_payment_claim(&crate::test_chain(), &carol_unregistered_seed, &cl_id);
@@ -329,7 +322,6 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
         &mut unsettled_fees,
     )
     .unwrap();
-    endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
     let (_, decoded_sec) = decode_drop_uri(&rp_uri).unwrap();
     execute_pools_and_onboarding_rpc(
@@ -369,7 +361,6 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
         &mut unsettled_fees,
     )
     .unwrap();
-    endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
     // --------------------------------------------------------------------
     // Feature 5: restricted key that can never withdraw (`PollOnly`)
@@ -403,7 +394,6 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
         &mut unsettled_fees,
     )
     .unwrap();
-    endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
     let (ow, ow_pk, bind_tx, bind_sig) = sign_restricted_key_bind(
         &crate::test_chain(),
@@ -433,7 +423,6 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
         &mut unsettled_fees,
     )
     .unwrap();
-    endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
     let (ex_pk, ex_tx, ex_sig) = sign_restricted_key_use(
         &crate::test_chain(),
@@ -471,10 +460,7 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
     // Verify 100% mathematical bit conservation across all 5 features!
     let final_accounted = ledger.total_live_accounted_bits();
     assert_eq!(
-        final_accounted
-            + (ledger.total_burned.bits() as u128)
-            + (unsettled_fees as u128)
-            + endurance_bits,
+        final_accounted + (ledger.total_burned.bits() as u128) + (unsettled_fees as u128),
         initial_accounted
     );
 

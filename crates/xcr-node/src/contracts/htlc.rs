@@ -95,7 +95,7 @@ pub(super) fn handle_lock_htlc(
             ));
         };
         let fs = FeeSplit::compute(*fee);
-        *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+        crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         let htlc = StoredHtlc {
             escrow_id: *escrow_id,
             sender: *sender,

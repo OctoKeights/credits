@@ -75,6 +75,54 @@ fn solo_laptops_and_zk_server_earn_proportional_pool_free_rewards() {
     assert_eq!(settlement.burned_fees.bits(), 1_500);
 }
 
+/// A seal settles the unburned parts of its epoch's fees (each fee's burn was taken when the
+/// ledger charged it): the payouts and the Endurance Pool receive exactly the emission, those
+/// fees and the drip, to the bit, and nothing more burns. With no work, the pool keeps them all.
+#[test]
+fn a_seal_pays_out_exactly_the_unburned_fees_it_settles() {
+    let seed = domain_hash("TEST.SEED", &[b"unburned"]);
+    let cfg = PoncVmConfig::devnet_profile();
+    let empty = EpochShareDag::new(EpochId(0), seed, 3, cfg);
+    for unburned in [0u64, 1, 2, 85, 8_499, 8_500, 1_234_567] {
+        let unburned = Amount::from_bits(unburned);
+        let idle = empty.settle_epoch_unburned(unburned, Amount::from_bits(77));
+        assert_eq!(idle.endurance_deposited, unburned);
+        assert!(idle.burned_fees.is_zero() && idle.payouts.is_empty());
+        assert!(idle.minted_emission.is_zero() && idle.endurance_drip.is_zero());
+    }
+
+    let mut dag = EpochShareDag::new(EpochId(0), seed, 3, cfg);
+    let mut parents = Vec::new();
+    for (i, a) in [[1u8; 32], [2u8; 32], [3u8; 32]].into_iter().enumerate() {
+        let share = ComputeShare::mine_cpu_share(
+            EpochId(0),
+            &seed,
+            Address::from_bytes(a),
+            None,
+            parents.clone(),
+            i as u64 * 100,
+            3,
+            &cfg,
+        );
+        parents.push(share.id);
+        dag.submit_share(share).unwrap();
+    }
+    for unburned in [0u64, 1, 7, 8_501, 99_999_999] {
+        let drip = Amount::from_bits(unburned / 3 + 5);
+        let s = dag.settle_epoch_unburned(Amount::from_bits(unburned), drip);
+        let paid: u64 = s.payouts.iter().map(|(_, amt, _)| amt.bits()).sum();
+        assert!(s.burned_fees.is_zero());
+        assert_eq!(
+            s.worker_fee_pool.bits() + s.endurance_deposited.bits(),
+            unburned
+        );
+        assert_eq!(
+            paid + s.endurance_deposited.bits(),
+            s.minted_emission.bits() + unburned + drip.bits()
+        );
+    }
+}
+
 /// Signal bits are part of the work: a relaying node that flips them (keeping or
 /// recomputing the id) produces a share no validator accepts.
 #[test]

@@ -210,7 +210,7 @@ fn create(
     let copilot_at_creation = effective_copilot(ledger.copilot_record(sender).as_ref(), now_unix);
 
     let split = FeeSplit::compute(*fee);
-    *unsettled_fee_bits = unsettled_fee_bits.saturating_add(split.worker_reward.bits() as i64);
+    crate::add_unsettled_fee(unsettled_fee_bits, &split);
     ledger.append_nosync(WalRecord::UpsertCancellableSend {
         tx_id: id,
         send: StoredCancellableSend {

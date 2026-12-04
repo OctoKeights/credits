@@ -65,7 +65,7 @@ pub(super) fn handle_issue_token(
             return Ok((reject(ledger, *asset_id, "insufficient fee balance"), false));
         };
         let fs = FeeSplit::compute(*fee);
-        *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+        crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         ledger.append_nosync(WalRecord::UpsertToken {
             tx_id: *asset_id,
             asset: Some(StoredToken {
@@ -173,7 +173,7 @@ pub(super) fn handle_send_token(
         };
         let ticker = ledger.tokens[asset_id].ticker.clone();
         let fs = FeeSplit::compute(*fee);
-        *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+        crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         ledger.append_nosync(WalRecord::UpsertToken {
             tx_id: *xfer_id,
             asset: None,

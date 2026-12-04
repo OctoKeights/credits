@@ -102,8 +102,7 @@ pub(super) fn handle_best_price_swap(
                     return Ok((reject(ledger, *tx_id, "insufficient XCR"), false));
                 };
                 let fs = FeeSplit::compute(*fee);
-                *unsettled_fee_bits =
-                    unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+                crate::add_unsettled_fee(unsettled_fee_bits, &fs);
                 ledger.append_nosync(WalRecord::UpsertLiquidityPool {
                     tx_id: *tx_id,
                     pool: Some(pool),
@@ -151,8 +150,7 @@ pub(super) fn handle_best_price_swap(
                     p_map.insert(maker, base.saturating_add(Amount::from_bits(credit_bits)));
                 }
                 let fs = FeeSplit::compute(*fee);
-                *unsettled_fee_bits =
-                    unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+                crate::add_unsettled_fee(unsettled_fee_bits, &fs);
                 ledger.append_nosync(WalRecord::UpsertLiquidityPool {
                     tx_id: *tx_id,
                     pool: None,
@@ -230,8 +228,7 @@ pub(super) fn handle_best_price_swap(
                     .and_then(|v| v.checked_sub(*fee))
                     .ok_or_else(|| io::Error::other("XCR overflow"))?;
                 let fs = FeeSplit::compute(*fee);
-                *unsettled_fee_bits =
-                    unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+                crate::add_unsettled_fee(unsettled_fee_bits, &fs);
                 ledger.append_nosync(WalRecord::UpsertLiquidityPool {
                     tx_id: *tx_id,
                     pool: Some(pool),
@@ -273,8 +270,7 @@ pub(super) fn handle_best_price_swap(
                     return Ok((reject(ledger, *tx_id, "insufficient XCR for fee"), false));
                 };
                 let fs = FeeSplit::compute(*fee);
-                *unsettled_fee_bits =
-                    unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+                crate::add_unsettled_fee(unsettled_fee_bits, &fs);
                 ledger.append_nosync(WalRecord::UpsertLiquidityPool {
                     tx_id: *tx_id,
                     pool: None,

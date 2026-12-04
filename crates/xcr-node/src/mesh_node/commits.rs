@@ -167,20 +167,14 @@ impl CommitTracker {
             let Some(day) = self.payment_day(queued.certificate.epoch) else {
                 break;
             };
-            if !apply_finalized_tx_to_wal(
-                &queued.tx,
-                queued.fee_worker,
-                queued.fee_burned,
-                queued.certificate.epoch,
-                day,
-                ledger,
-                locks,
-            )? {
+            if !apply_finalized_tx_to_wal(&queued.tx, queued.certificate.epoch, day, ledger, locks)?
+            {
                 // Not yet: it stays, and is tried again after the next seal.
                 break;
             }
             let applied = self.deferred.remove(&key).expect("looked up above");
-            *unsettled_fee_bits = unsettled_fee_bits.saturating_add(applied.tx.fee().bits() as i64);
+            // The payment's record burned the fee's burned share; the seal settles the rest.
+            crate::add_unsettled_fee(unsettled_fee_bits, &FeeSplit::compute(applied.tx.fee()));
             self.record_committed(&applied);
         }
         Ok(())

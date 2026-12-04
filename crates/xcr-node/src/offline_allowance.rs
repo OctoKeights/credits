@@ -195,7 +195,7 @@ fn open(
         );
     };
     let fs = FeeSplit::compute(*fee);
-    *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+    crate::add_unsettled_fee(unsettled_fee_bits, &fs);
     let allowance = StoredOfflineAllowance {
         allowance_id: *allowance_id,
         owner: *owner,

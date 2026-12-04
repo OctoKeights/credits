@@ -115,7 +115,7 @@ pub(super) fn handle_create_held_payment(
             ));
         };
         let fs = FeeSplit::compute(*fee);
-        *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+        crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         ledger.append_nosync(WalRecord::UpsertHeldGiftOrBurn {
             tx_id: *claim_id,
             held_payment: Some(StoredHeldPayment {

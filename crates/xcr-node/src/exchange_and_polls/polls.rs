@@ -84,8 +84,7 @@ pub(super) fn handle_poll_action(
                     return Ok((reject(ledger, *tx_id, "insufficient fee balance"), false));
                 };
                 let fs = FeeSplit::compute(min_fee);
-                *unsettled_fee_bits =
-                    unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+                crate::add_unsettled_fee(unsettled_fee_bits, &fs);
                 ledger.append_nosync(WalRecord::UpsertGovOrShield {
                     tx_id: *tx_id,
                     poll: Some(StoredPoll {

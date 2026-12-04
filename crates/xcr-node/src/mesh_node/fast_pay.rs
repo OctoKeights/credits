@@ -102,11 +102,10 @@ pub(super) fn check_fast_transfer_signature(
 
 /// Writes a certified payment to the log. `epoch` is the epoch it was certified in and `day`
 /// the day that epoch opened, so every node writes the same record whenever it applies it.
-#[allow(clippy::too_many_arguments)]
+/// The record burns the fee's burned share; the caller counts the rest as unsettled
+/// ([`crate::add_unsettled_fee`]).
 pub(super) fn apply_finalized_tx_to_wal(
     tx: &Transaction,
-    fee_worker: Amount,
-    fee_burned: Amount,
     epoch: EpochId,
     day: u64,
     ledger: &mut PersistentLedger,
@@ -126,6 +125,7 @@ pub(super) fn apply_finalized_tx_to_wal(
     };
 
     if let Some(stored) = ledger.pockets.get(from) {
+        let split = FeeSplit::compute(*fee);
         let mut next_state = stored.state.clone();
         let Some(debit) = amount.checked_add(*fee) else {
             return Ok(false);
@@ -154,8 +154,8 @@ pub(super) fn apply_finalized_tx_to_wal(
             day_index: next_state.current_day,
             recipient_stealth: *to_stealth,
             stealth_amount: *amount,
-            fee_worker,
-            fee_burned,
+            fee_worker: split.worker_reward,
+            fee_burned: split.burned,
             nullifier: *innocence_nullifier,
             epoch,
         })?;

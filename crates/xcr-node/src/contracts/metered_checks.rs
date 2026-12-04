@@ -197,7 +197,7 @@ pub(super) fn handle_cash_or_cancel_metered_check(
         updates.push((chk.payee, payee_after));
     }
     let split = FeeSplit::compute(min_fee);
-    *unsettled_fee_bits = unsettled_fee_bits.saturating_add(split.worker_reward.bits() as i64);
+    crate::add_unsettled_fee(unsettled_fee_bits, &split);
     ledger.append_nosync(WalRecord::SettleCheck {
         check_id: id,
         pocket_updates: updates,

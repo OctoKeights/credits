@@ -27,6 +27,7 @@ $$M(E_k) = I_{\text{tail}} + \left\lfloor \frac{I_0 - I_{\text{tail}}}{2^h} \rig
    - $f_{\text{worker}} = \lfloor 7{,}000 f / 10{,}000 \rfloor$
    - $f_{\text{endurance}} = \lfloor 1{,}500 f / 10{,}000 \rfloor$
    - $f_{\text{burn}} = f - f_{\text{worker}} - f_{\text{endurance}}$. (`FeeSplit::compute_with_supply_guard` adds this part to $f_{\text{endurance}}$ instead when $S_{\text{circ}} < S_{\text{floor}}$. Epoch settlement does not call it today, and no network sets a floor.)
+   - **When.** $f_{\text{burn}}$ leaves circulating supply in the record that charges $f$. The unburned part $u = f_{\text{worker}} + f_{\text{endurance}}$ waits for the seal. A seal settling unburned fees $U = \sum u$ pays workers $U_{\text{worker}} = \lfloor 7{,}000\, U / 8{,}500 \rfloor$ and the pool $U - U_{\text{worker}}$, and burns nothing (`FeeSplit::settle_unburned`). With no work the pool receives all of $U$. Hence for every fee $f_{\text{burn}} + U_{\text{worker}} + U_{\text{pool}}$ sums to the fees charged, and with $H$ = live ledger money + unsettled fees + pool, a fee step gives $\Delta H = \Delta S_{\text{circ}} = -f_{\text{burn}}$ and a seal gives $\Delta H = \Delta S_{\text{circ}} = M(E_k)$.
    - Endurance pool release per epoch: $D(P) = \max(\lfloor P / 525{,}600 \rfloor, 1)$ when $P > 0$, else $0$.
 
 ---

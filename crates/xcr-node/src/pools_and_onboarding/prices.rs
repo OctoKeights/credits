@@ -263,7 +263,7 @@ pub(super) fn handle_local_currency_payment(
             vec![(*payer, p_new), (*recipient, r_new)]
         };
         let fs = FeeSplit::compute(*fee);
-        *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+        crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         ledger.append_nosync(WalRecord::UpsertPriceOrFreeTransfer {
             tx_id: *tx_id,
             oracle_report: None,

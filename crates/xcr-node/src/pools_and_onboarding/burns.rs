@@ -74,7 +74,7 @@ pub(super) fn handle_burn_with_receipt(
             };
             let ticker = na.ticker.clone();
             let new_sup = na.total_supply - *amount_bits_or_units;
-            *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+            crate::add_unsettled_fee(unsettled_fee_bits, &fs);
             ledger.append_nosync(WalRecord::UpsertHeldGiftOrBurn {
                 tx_id: *burn_id,
                 held_payment: None,
@@ -110,7 +110,7 @@ pub(super) fn handle_burn_with_receipt(
             let Some(burned_delta) = burn_amt.checked_add(fs.burned) else {
                 return Ok((reject(ledger, *burn_id, "burn delta overflow"), false));
             };
-            *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+            crate::add_unsettled_fee(unsettled_fee_bits, &fs);
             ledger.append_nosync(WalRecord::UpsertHeldGiftOrBurn {
                 tx_id: *burn_id,
                 held_payment: None,

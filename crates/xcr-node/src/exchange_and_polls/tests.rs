@@ -567,17 +567,12 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
             .is_err()
     );
 
-    // Verify exact mathematical XCR supply conservation across all exchange and poll contracts
-    // (70% worker + 15% SecurityEndurancePool + 15% burned across 11 base-fee txs + 1 handle reg):
-    let endurance_bits = 11 * (FeeSplit::compute(fee).endurance_deposit.bits() as u128)
-        + (FeeSplit::compute(hfee).endurance_deposit.bits() as u128);
+    // Verify exact mathematical XCR supply conservation across all exchange and poll contracts:
+    // each fee is burned in part at once and the rest waits, unsettled, for the seal.
     let final_accounted = ledger.total_live_accounted_bits();
     assert_eq!(
         initial_accounted,
-        final_accounted
-            + (ledger.total_burned.bits() as u128)
-            + (unsettled_fees as u128)
-            + endurance_bits
+        final_accounted + (ledger.total_burned.bits() as u128) + (unsettled_fees as u128)
     );
 
     // Verify crash-safe WAL replay reproduces identical state_merkle_root()!
@@ -1046,7 +1041,7 @@ fn a_lane_advance_cancels_lower_payments_and_cannot_go_back_or_be_replayed() {
     );
     assert_eq!(
         fees - fees_before,
-        FeeSplit::compute(fee).worker_reward.bits() as i64
+        FeeSplit::compute(fee).unburned().bits() as i64
     );
 
     // The two payments below the new number can never be made, however late it is.
@@ -1134,13 +1129,9 @@ fn a_lane_advance_cancels_lower_payments_and_cannot_go_back_or_be_replayed() {
     assert!(accepted && mutated, "{message}");
 
     // Three fees were paid (two payments and the advance) and no money was made or lost.
-    let endurance_bits = 3 * (FeeSplit::compute(fee).endurance_deposit.bits() as u128);
     assert_eq!(
         initial_accounted,
-        ledger.total_live_accounted_bits()
-            + (ledger.total_burned.bits() as u128)
-            + (fees as u128)
-            + endurance_bits
+        ledger.total_live_accounted_bits() + (ledger.total_burned.bits() as u128) + (fees as u128)
     );
 
     // Replaying the log gives the same state, and so does a compacted log.

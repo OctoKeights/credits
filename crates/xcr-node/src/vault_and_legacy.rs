@@ -105,6 +105,33 @@ pub fn execute_vault_and_legacy_rpc(
     now_unix: u64,
     rules: &ProtocolRules,
 ) -> io::Result<Option<VaultLegacyRpcOutcome>> {
+    crate::conserving(ledger, unsettled_fee_bits, |ledger, unsettled_fee_bits| {
+        execute_vault_and_legacy_rpc_unchecked(
+            chain,
+            req,
+            ledger,
+            stealth_announcements,
+            data_dir,
+            unsettled_fee_bits,
+            active_epoch,
+            now_unix,
+            rules,
+        )
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_vault_and_legacy_rpc_unchecked(
+    chain: &ChainDomain,
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
+    data_dir: Option<&Path>,
+    unsettled_fee_bits: &mut i64,
+    active_epoch: EpochId,
+    now_unix: u64,
+    rules: &ProtocolRules,
+) -> io::Result<Option<VaultLegacyRpcOutcome>> {
     let out = match req {
         NodeRpcRequest::VaultDeposit(v) => {
             let (resp, mutated) = handle_vault_deposit(

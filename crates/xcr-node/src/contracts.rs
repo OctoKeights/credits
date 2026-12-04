@@ -101,6 +101,28 @@ pub fn execute_contract_rpc_at(
     rules: &ProtocolRules,
     now_unix: u64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
+    crate::conserving(ledger, unsettled_fee_bits, |ledger, unsettled_fee_bits| {
+        execute_contract_rpc_unchecked(
+            chain,
+            req,
+            ledger,
+            swap_offers,
+            unsettled_fee_bits,
+            rules,
+            now_unix,
+        )
+    })
+}
+
+fn execute_contract_rpc_unchecked(
+    chain: &ChainDomain,
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
+    unsettled_fee_bits: &mut i64,
+    rules: &ProtocolRules,
+    now_unix: u64,
+) -> io::Result<(NodeRpcResponse, bool)> {
     let min_fee = Amount::from_bits(rules.min_base_fee_bits);
 
     let ctx = HandlerCtx {

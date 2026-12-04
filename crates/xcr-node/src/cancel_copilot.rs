@@ -121,7 +121,7 @@ pub(crate) fn register(
         ),
     };
     let split = FeeSplit::compute(*fee);
-    *unsettled_fee_bits = unsettled_fee_bits.saturating_add(split.worker_reward.bits() as i64);
+    crate::add_unsettled_fee(unsettled_fee_bits, &split);
     // This one record takes the fee from the owner and stores the new co-pilot record.
     ledger.append_nosync(WalRecord::UpsertCopilot {
         tx_id: id,

@@ -174,7 +174,7 @@ fn settle_lane_pay(
         return Ok((reject(ledger, *tx_id, e), false));
     }
     let fs = FeeSplit::compute(fee);
-    *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+    crate::add_unsettled_fee(unsettled_fee_bits, &fs);
     let (order_updates, asset_updates, pocket_updates) = stage.into_deltas();
     ledger.append_nosync(WalRecord::UpsertLaneOrBundle {
         tx_id: *tx_id,
@@ -262,7 +262,7 @@ pub(super) fn handle_lane_advance(
         return Ok((reject(ledger, *tx_id, e), false));
     }
     let fs = FeeSplit::compute(*fee);
-    *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+    crate::add_unsettled_fee(unsettled_fee_bits, &fs);
     let (order_updates, asset_updates, pocket_updates) = stage.into_deltas();
     ledger.append_nosync(WalRecord::UpsertLaneOrBundle {
         tx_id: *tx_id,
@@ -448,7 +448,7 @@ pub(super) fn handle_execute_bundle(
         }
 
         let fs = FeeSplit::compute(*fee);
-        *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+        crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         let op_len = ops.len();
         let (order_updates, asset_updates, pocket_updates) = stage.into_deltas();
         ledger.append_nosync(WalRecord::UpsertLaneOrBundle {

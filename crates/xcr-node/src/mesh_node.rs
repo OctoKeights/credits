@@ -261,6 +261,8 @@ enum Flow {
 #[cfg(test)]
 mod epoch_state_tests;
 #[cfg(test)]
+mod fee_conservation_tests;
+#[cfg(test)]
 mod gossip_outbox_tests;
 #[cfg(test)]
 mod hostile_sync_tests;

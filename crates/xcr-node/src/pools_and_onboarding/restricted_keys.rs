@@ -94,7 +94,7 @@ pub(super) fn handle_bind_trade_key(
         ));
     };
     let fs = FeeSplit::compute(*fee);
-    *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+    crate::add_unsettled_fee(unsettled_fee_bits, &fs);
     ledger.append_nosync(WalRecord::UpsertTradeKey {
         tx_id: *tx_id,
         key: StoredTradeKey {
@@ -203,7 +203,7 @@ pub(super) fn handle_bind_or_use_restricted_key(
                 ));
             };
             let fs = FeeSplit::compute(*fee);
-            *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+            crate::add_unsettled_fee(unsettled_fee_bits, &fs);
             let role_name = match *role {
                 0 => "Revoked",
                 KEY_ROLE_POLL_ONLY => "PollOnly (0 withdrawal power)",
@@ -392,8 +392,7 @@ pub(super) fn handle_bind_or_use_restricted_key(
                     closed: false,
                 };
                 let fs = FeeSplit::compute(*fee);
-                *unsettled_fee_bits =
-                    unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+                crate::add_unsettled_fee(unsettled_fee_bits, &fs);
                 // One record: the order, what it took from the owner, and the key's usage
                 // after it.
                 ledger.append_nosync(WalRecord::UpsertTradeKey {

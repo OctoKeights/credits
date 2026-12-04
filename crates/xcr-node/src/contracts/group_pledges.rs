@@ -202,7 +202,7 @@ pub(super) fn handle_join_group_pledge(
             .iter()
             .fold(Amount::ZERO, |s, (_, a)| s.saturating_add(*a));
         let fs = FeeSplit::compute(*fee);
-        *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+        crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         ledger.append_nosync(WalRecord::UpsertGroupPledge {
             tx_id: *pledge_id,
             group_pledge: camp.clone(),

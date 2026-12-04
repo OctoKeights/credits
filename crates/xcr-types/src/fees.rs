@@ -36,6 +36,31 @@ impl FeeSplit {
         }
     }
 
+    /// The part of the fee that is not burned: the worker and endurance shares. A ledger record
+    /// that charges a fee burns [`Self::burned`] at once; this part waits for the epoch's seal,
+    /// which divides it with [`Self::settle_unburned`] and burns nothing more.
+    pub const fn unburned(&self) -> Amount {
+        Amount::from_bits(self.worker_reward.bits() + self.endurance_deposit.bits())
+    }
+
+    /// Divides `unburned`, the sum of the unburned parts of the fees an epoch settles, between
+    /// its workers and the `SecurityEndurancePool` in the ratio `70 : 15`, rounding the workers'
+    /// share down. Nothing is burned (each fee's burn was taken when it was charged), and
+    /// `worker_reward + endurance_deposit == unburned` to the bit, so a seal pays out exactly
+    /// what the fees it settles left unburned.
+    pub const fn settle_unburned(unburned: Amount) -> Self {
+        let bits = unburned.bits();
+        let worker_bits = ((bits as u128 * FEE_WORKER_SHARE_BPS as u128)
+            / (FEE_WORKER_SHARE_BPS + FEE_ENDURANCE_SHARE_BPS) as u128)
+            as u64;
+        Self {
+            total: unburned,
+            worker_reward: Amount::from_bits(worker_bits),
+            endurance_deposit: Amount::from_bits(bits - worker_bits),
+            burned: Amount::ZERO,
+        }
+    }
+
     /// Supply-preserving fee split (`docs/LONG_TERM_SUSTAINABILITY.md` #16): keeps the `30%`
     /// anti-self-spam validator haircut intact (`worker_reward == 70%`), while routing the `15%`
     /// burn portion into `SecurityEndurancePool` whenever `circulating_supply < supply_floor` so
@@ -168,5 +193,22 @@ mod tests {
         assert_eq!(ctrl.base_fee().bits(), u64::MAX);
         ctrl.on_window_utilization(0);
         assert!(ctrl.base_fee().bits() < u64::MAX);
+    }
+
+    /// A fee charged now and settled at the seal is burned once and paid out once: its burn,
+    /// and its unburned part divided at the seal, add up to the fee, to the bit.
+    #[test]
+    fn a_fee_is_burned_once_and_the_rest_settled_exactly() {
+        for bits in [0u64, 1, 2, 3, 99, 10_000, 123_456_789, u64::MAX] {
+            let split = FeeSplit::compute(Amount::from_bits(bits));
+            let settled = FeeSplit::settle_unburned(split.unburned());
+            assert!(settled.burned.is_zero());
+            assert_eq!(
+                split.burned.bits() as u128
+                    + settled.worker_reward.bits() as u128
+                    + settled.endurance_deposit.bits() as u128,
+                bits as u128
+            );
+        }
     }
 }

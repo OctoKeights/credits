@@ -114,7 +114,8 @@ pub struct SealOutcome {
 }
 
 /// Computes what applying a seal for `sealing_epoch` leads to (see [`SealOutcome`]), from its
-/// verified shares, the fees it settles and the Security Endurance Pool before it. Validators
+/// verified shares, the fees it settles (the unburned parts of the epoch's fees: each fee's burn
+/// was taken when the ledger charged it) and the Security Endurance Pool before it. Validators
 /// compute it before they vote, since the seal's id commits to it; a node applying the seal
 /// computes the same.
 pub fn seal_outcome(
@@ -127,7 +128,7 @@ pub fn seal_outcome(
 ) -> SealOutcome {
     let mut endurance_after = endurance_before;
     let drip = endurance_after.drip_for_epoch();
-    let settlement = verified.dag.settle_epoch_with_endurance(settled_fees, drip);
+    let settlement = verified.dag.settle_epoch_unburned(settled_fees, drip);
     endurance_after.deposit(settlement.endurance_deposited);
     let next_epoch = EpochId(sealing_epoch.0 + 1);
     // Weighted lottery of at most the rules' committee size, seeded by the epoch seed every

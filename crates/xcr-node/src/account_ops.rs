@@ -42,6 +42,31 @@ pub(crate) fn execute_account_rpc(
     network: NetworkProfile,
     reserved_stealth: Option<&mut BTreeMap<Address, Amount>>,
 ) -> io::Result<Option<PoolRpcOutcome>> {
+    crate::conserving(ledger, unsettled_fee_bits, |ledger, unsettled_fee_bits| {
+        execute_account_rpc_unchecked(
+            chain,
+            req,
+            ledger,
+            stealth_announcements,
+            unsettled_fee_bits,
+            rules_now,
+            network,
+            reserved_stealth,
+        )
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_account_rpc_unchecked(
+    chain: &ChainDomain,
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
+    unsettled_fee_bits: &mut i64,
+    rules_now: &ProtocolRules,
+    network: NetworkProfile,
+    reserved_stealth: Option<&mut BTreeMap<Address, Amount>>,
+) -> io::Result<Option<PoolRpcOutcome>> {
     match req {
         NodeRpcRequest::RegisterPocket {
             address,
@@ -321,7 +346,7 @@ pub(crate) fn apply_verified_stealth_claim(
             amount: remainder,
         })?;
     }
-    *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+    crate::add_unsettled_fee(unsettled_fee_bits, &fs);
     Ok(Ok((net_credit, fs.burned, next_state.balance)))
 }
 

@@ -566,8 +566,26 @@ impl EpochShareDag {
         collected_fees: Amount,
         endurance_drip: Amount,
     ) -> EpochSettlement {
+        self.settle_split(FeeSplit::compute(collected_fees), endurance_drip)
+    }
+
+    /// Settles an epoch whose fees were already part-burned as they were charged: the ledger
+    /// burns each fee's `15%` the moment it charges it, so a seal settles only the unburned
+    /// remainder, `unburned_fees`, and divides it `70 : 15` between the epoch's workers and the
+    /// `SecurityEndurancePool` ([`FeeSplit::settle_unburned`]), burning nothing more. What the
+    /// payouts and the pool receive is exactly `minted_emission + unburned_fees +
+    /// endurance_drip`, to the bit; an epoch with no work pays its whole unburned fees into the
+    /// pool and mints nothing.
+    pub fn settle_epoch_unburned(
+        &self,
+        unburned_fees: Amount,
+        endurance_drip: Amount,
+    ) -> EpochSettlement {
+        self.settle_split(FeeSplit::settle_unburned(unburned_fees), endurance_drip)
+    }
+
+    fn settle_split(&self, split: FeeSplit, endurance_drip: Amount) -> EpochSettlement {
         let minted_emission = Self::phase1_epoch_emission(self.epoch);
-        let split = FeeSplit::compute(collected_fees);
         let distributable_bits = minted_emission
             .saturating_add(split.worker_reward)
             .saturating_add(endurance_drip)
@@ -626,7 +644,9 @@ impl EpochShareDag {
                 minted_emission: Amount::ZERO,
                 worker_fee_pool: Amount::ZERO,
                 endurance_drip: Amount::ZERO,
-                endurance_deposited: split.endurance_deposit,
+                // Nobody to pay: the workers' share of the fees waits in the pool too, so no
+                // fee is lost.
+                endurance_deposited: split.endurance_deposit.saturating_add(split.worker_reward),
                 burned_fees: split.burned,
                 payouts: Vec::new(),
             };

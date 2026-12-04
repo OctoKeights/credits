@@ -81,6 +81,26 @@ pub fn execute_pq_pool_rpc_full(
     unsettled_fee_bits: &mut i64,
     min_fee_bits: u64,
 ) -> io::Result<Option<PoolRpcOutcome>> {
+    crate::conserving(ledger, unsettled_fee_bits, |ledger, unsettled_fee_bits| {
+        execute_pq_pool_rpc_full_unchecked(
+            req,
+            ledger,
+            stealth_announcements,
+            data_dir,
+            unsettled_fee_bits,
+            min_fee_bits,
+        )
+    })
+}
+
+fn execute_pq_pool_rpc_full_unchecked(
+    req: &NodeRpcRequest,
+    ledger: &mut PersistentLedger,
+    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
+    data_dir: Option<&Path>,
+    unsettled_fee_bits: &mut i64,
+    min_fee_bits: u64,
+) -> io::Result<Option<PoolRpcOutcome>> {
     Ok(Some(match req {
         NodeRpcRequest::PqPoolTransact { tx_bytes } => apply_pool_tx(
             tx_bytes,
@@ -297,7 +317,7 @@ fn apply_pool_tx(
     }
     let new_root = frontier.root();
     let fs = FeeSplit::compute(Amount::from_bits(tx.fee));
-    *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+    crate::add_unsettled_fee(unsettled_fee_bits, &fs);
     ledger.append_nosync(WalRecord::UpsertPqPool {
         tx_id: id,
         nullifiers: nf_keys,

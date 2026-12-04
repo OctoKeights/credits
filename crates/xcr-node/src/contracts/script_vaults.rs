@@ -82,7 +82,7 @@ pub(super) fn handle_lock_script_vault(
         };
         let before_bits = ledger.total_live_accounted_bits();
         let fs = FeeSplit::compute(*fee);
-        *unsettled_fee_bits = unsettled_fee_bits.saturating_add(fs.worker_reward.bits() as i64);
+        crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         ledger.append_nosync(WalRecord::UpsertScriptVault {
             vault: StoredScriptVault {
                 vault_id: *vault_id,

@@ -181,7 +181,7 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
                 found: true,
                 balance: Amount::from_bits(15_049_500), // 20.000000 - 4.950000 - 0.000500 XCR
                 nonce: 1,
-                daily_limit: Amount::from_credits(25).unwrap(),
+                daily_limit: xcr_types::DEFAULT_POCKET_DAILY_LIMIT,
             }
         );
 
@@ -239,7 +239,7 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
                 found: true,
                 balance: Amount::from_bits(15_049_500),
                 nonce: 1,
-                daily_limit: Amount::from_credits(25).unwrap(),
+                daily_limit: xcr_types::DEFAULT_POCKET_DAILY_LIMIT,
             }
         );
 

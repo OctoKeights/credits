@@ -142,11 +142,94 @@ fn every_fee_is_burned_once_and_the_rest_paid_out_by_the_seal_to_the_bit() {
         FeeSplit::compute(fee).unburned().bits() + FeeSplit::compute(handle_fee).unburned().bits()
     );
 
+    // Cancellable sends: one cancelled inside its window (the money comes back, the fee does
+    // not), one settled to Bob after it. Each charge is a fee step; the cancel and the
+    // settlement move money and create none.
+    let rules = crate::test_genesis_rules();
+    let mut run = |l: &mut PersistentLedger, fees: &mut i64, req: &NodeRpcRequest| {
+        let (_, mutated, _) = run_contract_request(
+            &crate::test_chain(),
+            req,
+            l,
+            &mut BTreeMap::new(),
+            None,
+            fees,
+            &mut BTreeMap::new(),
+            EpochId(0),
+            &rules,
+            NetworkProfile::LocalDevnet,
+            None,
+            SEAL_TIME,
+        )
+        .unwrap();
+        assert!(mutated);
+    };
+    let send = |salt: u8| {
+        let s = xcr_contracts::cancellable_sends::sign_cancellable_send(
+            &crate::test_chain(),
+            &ALICE,
+            &xcr_contracts::keys::pocket_keypair(&BOB).address(),
+            xcr(5),
+            SEAL_TIME + 600,
+            Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS + 3),
+            [salt; 16],
+        )
+        .unwrap();
+        (
+            s.send_id,
+            NodeRpcRequest::CreateCancellableSend {
+                send_id: s.send_id,
+                sender: s.sender,
+                sender_pubkey: s.sender_pubkey,
+                recipient: s.recipient,
+                amount: s.amount,
+                cancel_until_unix: s.cancel_until_unix,
+                fee: s.fee,
+                salt: s.salt,
+                sig: s.sig,
+            },
+        )
+    };
+    let mut step = after_op;
+    for (salt, cancel) in [(1u8, true), (2u8, false)] {
+        let (send_id, create) = send(salt);
+        run(&mut l, &mut fees, &create);
+        let after_send = books(&l, fees, &pool);
+        assert_fee_step(step, after_send, "cancellable send");
+        if cancel {
+            let (sender, sender_pubkey, _, sig) =
+                xcr_contracts::cancellable_sends::sign_cancellable_send_cancel(
+                    &crate::test_chain(),
+                    &ALICE,
+                    &send_id,
+                );
+            let cancel = NodeRpcRequest::CancelCancellableSend {
+                send_id,
+                sender,
+                sender_pubkey,
+                sig,
+            };
+            run(&mut l, &mut fees, &cancel);
+        }
+        step = books(&l, fees, &pool);
+        assert_eq!(step, after_send, "a cancel creates and burns nothing");
+    }
+    let settled =
+        crate::cancellable_sends::settle_due_cancellable_sends(&mut l, &rules, SEAL_TIME + 86_400)
+            .unwrap();
+    assert_eq!(settled, 1);
+    assert_eq!(
+        books(&l, fees, &pool),
+        step,
+        "a settlement creates and burns nothing"
+    );
+    let after_op = step;
+
     // The seal settles every unsettled fee: it mints the epoch's emission, burns nothing, and
     // what is held grows by exactly what it minted.
-    let rules = RuleSchedule::for_network(NetworkProfile::LocalDevnet);
+    let schedule = RuleSchedule::for_network(NetworkProfile::LocalDevnet);
     let seed = Hash32::from_bytes([0x7a; 32]);
-    let r0 = rules.rules_at(EpochId(0));
+    let r0 = schedule.rules_at(EpochId(0));
     let miner = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x71; 32]);
     let share = ComputeShare::mine_cpu_share(
         EpochId(0),
@@ -160,10 +243,10 @@ fn every_fee_is_burned_once_and_the_rest_paid_out_by_the_seal_to_the_bit() {
     );
     let sealed = [(share, miner.public_key(), miner.public_key())];
     let (mut epoch, mut epoch_seed) = (EpochId(0), seed);
-    let mut dag = new_share_dag(&rules, epoch, epoch_seed);
+    let mut dag = new_share_dag(&schedule, epoch, epoch_seed);
     let settled = Amount::from_bits(fees as u64);
     apply_epoch_seal(
-        &rules,
+        &schedule,
         EpochId(0),
         settled,
         SEAL_TIME,

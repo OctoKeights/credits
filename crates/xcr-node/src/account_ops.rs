@@ -42,6 +42,20 @@ pub(crate) fn execute_account_rpc(
     network: NetworkProfile,
     reserved_stealth: Option<&mut BTreeMap<Address, Amount>>,
 ) -> io::Result<Option<PoolRpcOutcome>> {
+    if matches!(req, NodeRpcRequest::RegisterPocket { .. }) {
+        // The one operation that makes money: a test network's capped starting grant (none on
+        // Mainnet, `capped_starting_grant`). It charges no fee.
+        return execute_account_rpc_unchecked(
+            chain,
+            req,
+            ledger,
+            stealth_announcements,
+            unsettled_fee_bits,
+            rules_now,
+            network,
+            reserved_stealth,
+        );
+    }
     crate::conserving(ledger, unsettled_fee_bits, |ledger, unsettled_fee_bits| {
         execute_account_rpc_unchecked(
             chain,

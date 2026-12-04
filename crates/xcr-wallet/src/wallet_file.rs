@@ -601,7 +601,8 @@ pub fn cli_move_wallet(
 }
 
 /// Initializes a new local wallet seed file and registers its `Spending Pocket` key
-/// on `node_addr` with an initial devnet worker grant (`20.000000 XCR`, `25.000000 XCR` daily cap).
+/// on `node_addr` with an initial devnet worker grant (`20.000000 XCR`) and the protocol's
+/// default daily limit (`DEFAULT_POCKET_DAILY_LIMIT`).
 pub fn cli_init_wallet(
     wallet_path: &WalletFile,
     seed_entropy: [u8; 32],
@@ -609,7 +610,7 @@ pub fn cli_init_wallet(
 ) -> io::Result<(Address, NodeRpcResponse)> {
     save_wallet_seed(wallet_path, &seed_entropy)?;
     let grant_from_miner = Amount::from_credits(20).unwrap();
-    let daily_limit = Amount::from_credits(25).unwrap();
+    let daily_limit = xcr_types::DEFAULT_POCKET_DAILY_LIMIT;
     let (address, public_key, signature) = xcr_sdk::sign_pocket_registration(
         &cli_chain(),
         &cli_keys_seed(&seed_entropy),

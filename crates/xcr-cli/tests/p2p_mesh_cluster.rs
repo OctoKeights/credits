@@ -320,7 +320,7 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
             found: true,
             balance: Amount::from_bits(12_499_000), // 20.000000 - 7.500000 - 0.001000 XCR
             nonce: 1,
-            daily_limit: Amount::from_credits(25).unwrap(),
+            daily_limit: xcr_types::DEFAULT_POCKET_DAILY_LIMIT,
         }
     );
 

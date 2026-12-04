@@ -314,7 +314,10 @@ pub fn cut_wal_at_damage(wal_path: &Path) -> io::Result<Option<WalDamageCut>> {
     }
     fs::copy(wal_path, &damaged_copy)?;
     // Opened for writing: Windows only flushes a file through a handle that may write it.
-    OpenOptions::new().write(true).open(&damaged_copy)?.sync_all()?;
+    OpenOptions::new()
+        .write(true)
+        .open(&damaged_copy)?
+        .sync_all()?;
     xcr_durable_fs::sync_parent_dir(&damaged_copy)?;
 
     file.set_len(damage.offset)?;

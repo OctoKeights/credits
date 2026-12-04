@@ -147,14 +147,23 @@ fn every_damaged_byte_of_a_middle_record_stops_the_node_and_cuts_nothing() {
 fn a_zeroed_sector_in_the_middle_stops_the_node() {
     let dir = fresh_dir("sector");
     let (full, ends, _) = write_wal(&dir.join("full.wal"), &records(400));
-    assert!(full.len() > 3 * 4096, "the log must reach past the zeroed sector");
+    assert!(
+        full.len() > 3 * 4096,
+        "the log must reach past the zeroed sector"
+    );
     let mut damaged = full.clone();
     damaged[4096..8192].fill(0);
     let err = assert_refused_untouched(&dir.join("case.wal"), &damaged, "zeroed sector");
     // The damage starts at the frame that holds byte 4096, and the error names its offset.
-    let first_bad = ends.iter().copied().filter(|&e| e <= 4096).max().unwrap_or(8);
+    let first_bad = ends
+        .iter()
+        .copied()
+        .filter(|&e| e <= 4096)
+        .max()
+        .unwrap_or(8);
     assert!(
-        err.to_string().contains(&format!("byte offset {first_bad} ")),
+        err.to_string()
+            .contains(&format!("byte offset {first_bad} ")),
         "{err}"
     );
     let _ = fs::remove_dir_all(&dir);
@@ -211,7 +220,9 @@ fn cut_wal_at_damage_keeps_a_copy_and_cuts_at_the_damage() {
     damaged[(ends[2] + 5) as usize] ^= 0x10; // inside the fourth record
     fs::write(&wal, &damaged).unwrap();
 
-    let cut = cut_wal_at_damage(&wal).unwrap().expect("the log is damaged");
+    let cut = cut_wal_at_damage(&wal)
+        .unwrap()
+        .expect("the log is damaged");
     assert_eq!(cut.damage.offset, ends[2]);
     assert_eq!(cut.damage.expected_seq, 4);
     assert_eq!(cut.damage.intact_offset, ends[3]);

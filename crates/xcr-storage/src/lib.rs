@@ -104,6 +104,6 @@ mod state_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod wal_writer_tests;
-#[cfg(test)]
 mod wal_damage_tests;
+#[cfg(test)]
+mod wal_writer_tests;

@@ -557,6 +557,10 @@ fn main() {
                 contract_id_hex = args[i + 1].clone();
                 i += 2;
             }
+            "--check-id" if i + 1 < args.len() => {
+                contract_id_hex = args[i + 1].clone();
+                i += 2;
+            }
             "--script" if i + 1 < args.len() => {
                 script_uri = args[i + 1].clone();
                 i += 2;
@@ -1118,6 +1122,7 @@ fn main() {
         "check-issue" => cmd_check_issue(&opts),
         "check-cash" => cmd_check_cash(&opts),
         "check-cancel" => cmd_check_cancel(&opts),
+        "check-status" => cmd_check_status(&opts),
         "metered-check-issue" => commands::metered_checks::cmd_metered_check_issue(&opts),
         "metered-check-reading" => commands::metered_checks::cmd_metered_check_reading(&opts),
         "metered-check-cash" => commands::metered_checks::cmd_metered_check_cash(&opts),

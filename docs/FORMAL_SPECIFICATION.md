@@ -420,3 +420,7 @@ signed by the creator; $\text{expiry}$ must be later than the seal's time. `Clai
 ### 8.10 Creating a group pledge (`xcr_contracts::group_pledges`)
 
 Creating a plain pledge (`CreateGroupPledge`, request tag 31) or a milestone pledge (`CreateMilestonePledge`, tag 206) costs the creator a signed `fee` of at least the network minimum: the create digests (`XCR.GROUP_PLEDGE.CREATE.V3`, `XCR.GROUP_PLEDGE.MILESTONE_CREATE.V3`) carry $\text{LE}_{64}(\text{fee})$ before the salt, and the one record that stores the pledge takes the fee from the creator's Pocket. A plain pledge created at seal time $t$ needs $t < \text{deadline} \le t + 31{,}536{,}000$ (`MAX_GROUP_PLEDGE_SPAN_SECS`, 365 days), as a milestone pledge already did. The total pledged, $\sum a_i$, is computed with checked addition (`group_pledge_total`); a join that would overflow it is refused, and so is a payout or refund that would overflow a Pocket.
+
+### 8.11 A cheque's fate on chain (`xcr_contracts::checks`)
+
+Cashing or cancelling a plain or metered cheque puts its id among the spent ids. A cancel, which costs the drawer the network's minimum fee, also records $\text{domain\_hash}(\texttt{"XCR.CHECK.CANCELLED.V1"}, [\text{id}])$ (`check_cancelled_marker`) in the same operation, so the state tells the two apart: `GetCheckStatus` (request tag 73) answers `CheckStatus` (response tag 123) with 0 when the id is not spent, 2 when the marker is, and 1 otherwise (`check_status`).

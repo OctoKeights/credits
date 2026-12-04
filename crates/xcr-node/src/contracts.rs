@@ -46,7 +46,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use xcr_types::ChainDomain;
 
 use xcr_consensus::ProtocolRules;
-use xcr_contracts::checks::{DigitalCheck, check_cancel_digest, check_cash_digest};
+use xcr_contracts::checks::{
+    DigitalCheck, check_cancel_digest, check_cancelled_marker, check_cash_digest, check_status,
+};
 use xcr_contracts::credscript::{
     CredEvalContext, CredScript, decode_witness_stack, script_vault_lock_digest,
     script_vault_spend_digest,
@@ -363,6 +365,14 @@ fn execute_contract_rpc_unchecked(
         req @ NodeRpcRequest::VetoGroupPledge { .. } => {
             handle_veto_group_pledge(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
+
+        NodeRpcRequest::GetCheckStatus { check_id } => Ok((
+            NodeRpcResponse::CheckStatus {
+                check_id: *check_id,
+                status: check_status(|id| ledger.spent_nullifiers.contains(id), check_id),
+            },
+            false,
+        )),
 
         NodeRpcRequest::GetMilestonePledge {
             group_pledge_id,

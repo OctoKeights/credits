@@ -147,6 +147,10 @@ pub(super) fn handle_cash_or_cancel_metered_check(
             fee_burned: split.burned,
             auto_onboard_pocket: None,
         })?;
+        // The marker that tells a cancelled cheque from a cashed one on chain.
+        ledger.append_nosync(WalRecord::RecordSpentNullifiers {
+            nullifiers: vec![check_cancelled_marker(&id)],
+        })?;
         ledger.flush_wal()?;
         return Ok((
             NodeRpcResponse::ContractReceipt {

@@ -470,3 +470,19 @@ pub fn cli_list_swap_offers(node_addr: SocketAddr) -> io::Result<Vec<AtomicSwapO
         ))),
     }
 }
+
+/// What happened to a plain or metered cheque on chain: [`xcr_sdk::checks::CHECK_STATUS_OPEN`],
+/// `CHECK_STATUS_CASHED` or `CHECK_STATUS_CANCELLED`. `check_id_hex` is the cheque's 64-hex id.
+pub fn cli_check_status(check_id_hex: &str, node_addr: SocketAddr) -> io::Result<u8> {
+    let check_id = Hash32::from_bytes(decode_hex32_cli(check_id_hex).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "check id must be 64 hex chars")
+    })?);
+    match rpc_call(
+        node_addr,
+        &NodeRpcRequest::GetCheckStatus { check_id },
+        DEFAULT_RPC_TIMEOUT,
+    )? {
+        NodeRpcResponse::CheckStatus { status, .. } => Ok(status),
+        other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
+    }
+}

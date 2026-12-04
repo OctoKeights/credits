@@ -255,6 +255,31 @@ pub fn sign_check_cancel(
     (kp.address(), kp.public_key(), sig65)
 }
 
+/// A cheque (plain or metered) neither cashed nor cancelled on chain.
+pub const CHECK_STATUS_OPEN: u8 = 0;
+/// The payee cashed the cheque.
+pub const CHECK_STATUS_CASHED: u8 = 1;
+/// The drawer cancelled the cheque.
+pub const CHECK_STATUS_CANCELLED: u8 = 2;
+
+/// The second spent id a cancel records beside the cheque's own id, so the chain tells a
+/// cancelled cheque from a cashed one (both put the cheque's id among the spent ids). It is
+/// not a signing digest and is the same on every network.
+pub fn check_cancelled_marker(check_id: &Hash32) -> Hash32 {
+    xcr_crypto::domain_hash("XCR.CHECK.CANCELLED.V1", &[check_id.as_bytes()])
+}
+
+/// What happened to the cheque `check_id`, given which ids are spent on chain.
+pub fn check_status(is_spent: impl Fn(&Hash32) -> bool, check_id: &Hash32) -> u8 {
+    if !is_spent(check_id) {
+        CHECK_STATUS_OPEN
+    } else if is_spent(&check_cancelled_marker(check_id)) {
+        CHECK_STATUS_CANCELLED
+    } else {
+        CHECK_STATUS_CASHED
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,5 +330,20 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_cancel_marker_tells_cancelled_from_cashed() {
+        let id = Hash32::from_bytes([3; 32]);
+        let marker = check_cancelled_marker(&id);
+        assert_ne!(marker, id);
+        assert_eq!(check_status(|_| false, &id), CHECK_STATUS_OPEN);
+        assert_eq!(check_status(|h| *h == id, &id), CHECK_STATUS_CASHED);
+        assert_eq!(
+            check_status(|h| *h == id || *h == marker, &id),
+            CHECK_STATUS_CANCELLED
+        );
+        // A marker alone (never written without the id) does not make a cheque spent.
+        assert_eq!(check_status(|h| *h == marker, &id), CHECK_STATUS_OPEN);
     }
 }

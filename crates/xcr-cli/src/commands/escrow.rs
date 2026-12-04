@@ -35,9 +35,10 @@
 //! Hash-locked payments, payment channels, digital checks and swap offers.
 
 use xcr_cli::{
-    cli_check_cancel, cli_check_cash, cli_check_issue, cli_generate_htlc_secret, cli_htlc_claim,
-    cli_htlc_list, cli_htlc_lock, cli_htlc_refund, cli_list_swap_offers, cli_paychan_close,
-    cli_paychan_list, cli_paychan_open, cli_paychan_reclaim, cli_post_swap_offer,
+    cli_check_cancel, cli_check_cash, cli_check_issue, cli_check_status, cli_generate_htlc_secret,
+    cli_htlc_claim, cli_htlc_list, cli_htlc_lock, cli_htlc_refund, cli_list_swap_offers,
+    cli_paychan_close, cli_paychan_list, cli_paychan_open, cli_paychan_reclaim,
+    cli_post_swap_offer,
 };
 use xcr_crypto::domain_hash;
 use xcr_net::NodeRpcResponse;
@@ -368,6 +369,26 @@ pub(crate) fn cmd_check_cash(opts: &CliOpts) {
             Ok(other) => println!("Unexpected reply: {other:?}"),
             Err(e) => fail(&format!("check-cash failed: {e}")),
         }
+    }
+}
+
+/// `xcr-cli check-status`: whether a plain or metered cheque was cashed or cancelled.
+pub(crate) fn cmd_check_status(opts: &CliOpts) {
+    let CliOpts {
+        node_addr,
+        contract_id_hex,
+        ..
+    } = opts.clone();
+    match cli_check_status(&contract_id_hex, node_addr) {
+        Ok(status) => println!(
+            "Check Status   : {}",
+            match status {
+                xcr_sdk::checks::CHECK_STATUS_CASHED => "cashed",
+                xcr_sdk::checks::CHECK_STATUS_CANCELLED => "cancelled by the drawer",
+                _ => "neither cashed nor cancelled",
+            }
+        ),
+        Err(e) => fail(&format!("check-status failed: {e}")),
     }
 }
 

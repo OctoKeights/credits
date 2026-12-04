@@ -134,7 +134,9 @@ pub use century_backup::{
     format_century_backup_plate, recover_century_backup,
 };
 pub use checks::{
-    DigitalCheck, check_cancel_digest, check_cash_digest, sign_check_cancel, sign_check_cash,
+    CHECK_STATUS_CANCELLED, CHECK_STATUS_CASHED, CHECK_STATUS_OPEN, DigitalCheck,
+    check_cancel_digest, check_cancelled_marker, check_cash_digest, check_status,
+    sign_check_cancel, sign_check_cash,
 };
 pub use co_pilot::{
     ChangeOutcome, CoPilot, CoPilotBook, CoPilotMemo, DEFAULT_SHIELD_THRESHOLD_BITS,

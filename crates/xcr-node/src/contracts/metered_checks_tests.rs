@@ -835,3 +835,70 @@ fn cancelling_a_plain_cheque_costs_the_drawer_the_fee() {
     );
     done(path);
 }
+
+/// What the node answers to [`NodeRpcRequest::GetCheckStatus`].
+fn status(l: &mut PersistentLedger, check_id: Hash32) -> u8 {
+    let (resp, mutated) = execute_contract_rpc_at(
+        &crate::test_chain(),
+        &NodeRpcRequest::GetCheckStatus { check_id },
+        l,
+        &mut BTreeMap::new(),
+        &mut 0i64,
+        &crate::test_genesis_rules(),
+        T0,
+    )
+    .unwrap();
+    assert!(!mutated);
+    match resp {
+        NodeRpcResponse::CheckStatus {
+            check_id: id,
+            status,
+        } if id == check_id => status,
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+/// The chain tells a cashed cheque from a cancelled one, for both kinds, and a node that
+/// replays its log still does (R2).
+#[test]
+fn the_chain_tells_a_cashed_cheque_from_a_cancelled_one() {
+    use xcr_sdk::{CHECK_STATUS_CANCELLED, CHECK_STATUS_CASHED, CHECK_STATUS_OPEN};
+    let (mut l, path) = ledger("status");
+    let cashed = cheque_to(&BOB, xcr(20), 1);
+    let cancelled = cheque_to(&BOB, xcr(20), 2);
+    let plain = DigitalCheck::issue(
+        &crate::test_chain(),
+        &ALICE,
+        addr(&BOB),
+        xcr(5),
+        EXPIRY,
+        [3; 16],
+    )
+    .unwrap();
+    for id in [cashed.check_id, cancelled.check_id, plain.check_id] {
+        assert_eq!(status(&mut l, id), CHECK_STATUS_OPEN);
+    }
+    let reading = reading_by(&METER, &cashed, xcr(4));
+    assert!(run(&mut l, &cash(&cashed, &reading, xcr(4), &BOB), T0).0);
+    assert!(run(&mut l, &cancel(&cancelled, &ALICE), T0).0);
+    let (_, pk, sig) = sign_check_cancel(&crate::test_chain(), &ALICE, &plain.check_id);
+    let plain_cancel = NodeRpcRequest::CashOrCancelCheck {
+        is_cancel: true,
+        check_bytes: plain.to_bytes(),
+        check_id: plain.check_id,
+        actor_pubkey: pk,
+        actual_amount: Amount::ZERO,
+        actor_sig65: sig,
+    };
+    assert!(run(&mut l, &plain_cancel, T0).0);
+    assert_eq!(status(&mut l, cashed.check_id), CHECK_STATUS_CASHED);
+    assert_eq!(status(&mut l, cancelled.check_id), CHECK_STATUS_CANCELLED);
+    assert_eq!(status(&mut l, plain.check_id), CHECK_STATUS_CANCELLED);
+    let root = l.state_merkle_root();
+    drop(l);
+    let mut l = PersistentLedger::open(&path).unwrap();
+    assert_eq!(l.state_merkle_root(), root);
+    assert_eq!(status(&mut l, cashed.check_id), CHECK_STATUS_CASHED);
+    assert_eq!(status(&mut l, cancelled.check_id), CHECK_STATUS_CANCELLED);
+    done(path);
+}

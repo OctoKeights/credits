@@ -164,6 +164,7 @@ wire_table! {
         now_unix: U64, change_delay_secs: U64, in_force: Opt(Pubkey), current: Opt(Pubkey),
         pending: Opt((Opt(Pubkey), U64)),
     },
+    123 => CheckStatus { check_id: Hash, status: U8 },
     124 => RestrictedKeyInfo {
         found: Flag, role: U8, proxy_pubkey: Opt(Pubkey), bind_id: Hash,
         band_bytes: Bytes(TradeKeyBand::ENCODED_LEN), day: U64, units_today: U64,

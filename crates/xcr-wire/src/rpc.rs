@@ -779,6 +779,11 @@ pub enum NodeRpcRequest {
         owner: Address,
         delegate: Address,
     },
+    /// What happened to a plain or metered cheque on chain (`tag 73`): answered with
+    /// [`NodeRpcResponse::CheckStatus`].
+    GetCheckStatus {
+        check_id: Hash32,
+    },
     /// The payer takes back what a channel still holds, signed over
     /// `paychan_reclaim_digest` (`tag 72`), only `PAYCHAN_RECLAIM_GRACE_SECS` after its expiry.
     ReclaimPayChannel {
@@ -1203,6 +1208,12 @@ pub enum NodeRpcResponse {
         day: u64,
         units_today: u64,
         fee_bits_today: u64,
+    },
+    /// What happened to a cheque (`tag 123`): `status` is 0 neither cashed nor cancelled,
+    /// 1 cashed, 2 cancelled by its drawer (`xcr_contracts::checks::CHECK_STATUS_*`).
+    CheckStatus {
+        check_id: Hash32,
+        status: u8,
     },
     /// A milestone pledge (`tag 122`). `found` is false, and the rest empty, when the node
     /// holds no such pledge. `status` is 0 open, 1 funded, 2 refunded below its goal,

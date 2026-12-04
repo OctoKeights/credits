@@ -40,6 +40,11 @@ pub mod rpc;
 pub mod serverless_bootstrap;
 pub mod transport;
 pub mod wallet_peers;
+// The hostile-input kit lives with the message formats in xcr-wire; its tests and these share it.
+#[cfg(test)]
+#[path = "../../xcr-wire/src/wire_test_kit.rs"]
+#[allow(dead_code)] // xcr-net uses part of the kit; xcr-wire uses the rest.
+mod wire_test_kit;
 
 pub use xcr_wire::{
     ChannelTag, RelayReceipt, WIRE_MAGIC, WIRE_VERSION, WireFrame, p2p, rpc_family_guardian,

@@ -55,7 +55,7 @@ It lists 27 long-horizon risks found across the protocol and, for each, the safe
 | **17** | Shielded pool | The `2^32` (4.29 billion) note-tree limit and `ML-KEM-768` scanning cost | `MultiEraNoteForest` (`2^64` notes through era rollover) and a one-byte `note_view_tag` that skips about 99.6% of decryptions (`crates/xcr-stark/src/pool.rs`) | **Library only** |
 | **18** | Seed grinding | Withholding shares at the last moment to bias the next epoch seed | Checkpointed sequential-delay `VdfSeedProof` bound to the outgoing certificate and the sorted Share-DAG root (`crates/xcr-consensus/src/consensus_clock.rs`) | **Library only** |
 | **19** | Inheritance | A five-year inactivity cap too short for cold storage, and payouts to heirs who died first | The 25-year (`13,140,000`-epoch) `LegacyWindowRules::MAINNET_GENERATIONAL` window in Mainnet's rule table (`crates/xcr-consensus/src/rules.rs`), enforced by the legacy-plan handler. `CascadingEstateEscrow` redistributes unclaimed shares to surviving heirs (`crates/xcr-state/src/legacy_splits.rs`) but is not called by the node | **Partly active:** 25-year window active; cascading escrow library only |
-| **20** | Guardian keys | Stateful 1,024-leaf `WOTS+` guardian keys running out, or a lost leaf counter bricking a key | Stateless hybrid `StatelessGuardianKey` (`crates/xcr-sdk/src/guardian_keys.rs`), accepted by `verify_guardian_authorization` (`crates/xcr-contracts/src/guardian_keys.rs`). The node's vault and legacy handlers accept the registered `WOTS+` guardian key only | **Library only** |
+| **20** | Guardian keys | Stateful 1,024-leaf `WOTS+` guardian keys running out, or a lost leaf counter bricking a key | Stateless hybrid `StatelessGuardianKey` (`crates/xcr-sdk/src/guardian_keys.rs`), accepted by `verify_guardian_authorization` (`crates/xcr-contracts/src/guardian_keys.rs`). The node's vault emergency cancel and legacy-claim veto accept it as well as a registered `WOTS+` key, under the guardian key in force (`owner_or_guardian_authorizes`, `crates/xcr-node/src/vault_and_legacy.rs`). A stateless signature carries no leaf counter, so replay is stopped by spending each request's id once | **Active** on Mainnet (`stateless_guardian_keys`) and on the practice network from epoch 1,000,000 |
 | **21** | Work balance | Datacentre `RecursiveZkState` provers crowding laptops out of committees | `max_zk_work_share_bps = 3_000` caps proving work at 30% of settlement and committee weight on Mainnet (`new_share_dag_with_history`, `crates/xcr-kernel/src/epoch.rs`), and `canonical_cpu_share_weight_at_q8` keeps CPU share weights relative to a moving baseline (`crates/xcr-ponc/src/weights.rs`). Mainnet does not accept `RecursiveZkState` shares at genesis, so the cap has no effect until that class is switched on | **Active** |
 | **22** | Log bit rot | Silent storage bit flips corrupting `credit.wal` over decades | `GF(256)` RAID-6 (`P + Q`) parity over 4 KiB sectors in `credit.wal.parity`, written on `compact_checkpoint()` and used to repair the log in `PersistentLedger::open()` (`crates/xcr-storage/src/wal_scrub.rs`) | **Active** |
 | **23** | Key bundles | Permanent 2 KiB `HybridKeyBundle` entries (about 20 TB at 10 billion accounts) | `archive_pockets(.., evict_key_bundles = true)` and `revive_archived_pocket(.., Some(bundle))` evict and restore key bundles with dormant Pockets (`crates/xcr-state/src/archival.rs`). As for item 2, no node process archives Pockets | **Library only** |
@@ -64,7 +64,7 @@ It lists 27 long-horizon risks found across the protocol and, for each, the safe
 | **26** | Network partition | A weeks-long continental split discarding one side's local commerce when it heals | `PartitionModeController` (`crates/xcr-net/src/multi_transport.rs`) and the state-based CRDT `merge_partitioned_allowances`, which satisfies `merge(A, B) == merge(B, A)` (`crates/xcr-state/src/offline_allowances.rs`) | **Library only** |
 | **27** | Randomness and VM replay | A restored virtual machine snapshot or a fault causing nonce reuse | Hedged `schnorr_sign_hedged` and hedged `ML-DSA-65` randomness in `HybridSecret::sign` and `Keypair::sign` (`crates/xcr-crypto/src/edwards.rs`, `hybrid.rs`, `account_keys.rs`) | **Active** |
 
-**Summary:** 10 active, 1 partly active, 15 library only and 1 reserved, 27 in total. Item 19 is counted once, under "partly active".
+**Summary:** 11 active, 1 partly active, 14 library only and 1 reserved, 27 in total. Item 19 is counted once, under "partly active".
 
 ---
 
@@ -78,6 +78,7 @@ The practice network (`TestnetBeta`, chain ID `xcr-testnet-beta-2027`) and Mainn
    - `legacy_window: LegacyWindowRules::MAINNET_GENERATIONAL` (item 19)
    - `supply_floor_bps: 5_000` (item 16, being built; the practice network takes it at epoch 1,000,000)
    - `handle_expiry: HandleExpiryRules::FIVE_YEARS` (item 9)
+   - `stateless_guardian_keys: true` (item 20)
 
    The other active safeguards (items 13, 15, 22 and 27, and the stealth pruning in item 9) change no wire or ledger format and apply on every network.
    The own-vault rescue past a stale daily limit (item 25) applies on every network.
@@ -86,3 +87,4 @@ The practice network (`TestnetBeta`, chain ID `xcr-testnet-beta-2027`) and Mainn
 3. **On the practice network, through its second rule entry.** The practice network launched without some of Mainnet's genesis safeguards and keeps running without a reset, so they reach it through its second entry in `TESTNET_TABLE` (version 2, fixed at `PRACTICE_SUPPLY_FLOOR_EPOCH`, epoch 1,000,000). Every practice node must run a release that knows this entry before the network reaches that epoch:
    - `supply_floor_bps: 5_000` (item 16)
    - `handle_expiry: HandleExpiryRules::FIVE_YEARS` (item 9)
+   - `stateless_guardian_keys: true` (item 20)

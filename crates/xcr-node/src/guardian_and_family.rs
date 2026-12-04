@@ -111,7 +111,7 @@ pub fn execute_guardian_and_family_rpc_at(
     }
 }
 
-fn to_record(k: &StoredGuardianKey) -> GuardianRecord {
+pub(crate) fn to_record(k: &StoredGuardianKey) -> GuardianRecord {
     GuardianRecord {
         generation: k.generation,
         root: k.root,

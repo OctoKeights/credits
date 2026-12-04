@@ -47,13 +47,16 @@ use xcr_consensus::{
     BitcoinCheckpoint, BitcoinGenesisChainProof, MAINNET_BTC_GENESIS_CHECKPOINT,
     MAINNET_GENESIS_UNIX, ProtocolRules, VerifiableGenesisBeacon,
 };
+use xcr_contracts::guardian_keys::verify_guardian_authorization;
 use xcr_contracts::legacy_and_vault::{
     DEFAULT_SAFETY_VAULT_TIMELOCK_MS, LEGACY_STATUS_QUERY_EPOCH_SLACK, heartbeat_ping_digest,
     legacy_cancel_claim_digest, legacy_set_policy_digest, legacy_status_query_digest,
     vault_deposit_digest, vault_emergency_cancel_digest, vault_queue_withdrawal_digest,
     verify_owner_or_guardian_sig,
 };
-use xcr_crypto::{STEALTH_KEM_CT_BYTES, domain_hash, sha256};
+use xcr_crypto::{
+    PublicKey, STEALTH_KEM_CT_BYTES, Signature, SignatureScheme, domain_hash, sha256,
+};
 use xcr_net::{
     FinalizedLegacyEntryWire, HeartbeatPingWire, LegacyCancelClaimWire, LegacyOwnerStatusWire,
     LegacySetPolicyWire, LegacyStatusQueryWire, MAX_FINALIZED_LEGACY_PAGE,
@@ -111,6 +114,51 @@ pub fn active_guardian_root_at(
         k.previous_root
     };
     (root != Hash32::ZERO).then_some(root)
+}
+
+/// Whether `sig` is `owner`'s authorization of `digest` at `now_unix`: by the account key itself,
+/// or (`is_guardian`) by the guardian key in force for `owner` then. A guardian may sign with a
+/// stateful `WOTS+` key, or, where the rules allow it, with a stateless hybrid key
+/// (`StatelessGuardianKey`), checked by `verify_guardian_authorization`
+/// (`docs/LONG_TERM_SUSTAINABILITY.md` #20). `actor_pubkey` must name the key in force.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn owner_or_guardian_authorizes(
+    ledger: &PersistentLedger,
+    owner: &Address,
+    actor_pubkey: &PublicKey,
+    is_guardian: bool,
+    digest: &Hash32,
+    sig: &[u8],
+    now_unix: u64,
+    rules: &ProtocolRules,
+) -> bool {
+    if !is_guardian || !rules.stateless_guardian_keys {
+        let active_root = active_guardian_root_at(ledger, owner, now_unix);
+        return verify_owner_or_guardian_sig(
+            owner,
+            actor_pubkey,
+            is_guardian,
+            active_root,
+            digest,
+            sig,
+        );
+    }
+    let (Some(stored), Some(signature)) = (ledger.guardian_key(owner), Signature::from_bytes(sig))
+    else {
+        return false;
+    };
+    let record = crate::guardian_and_family::to_record(stored);
+    let scheme_matches = matches!(
+        (&signature, actor_pubkey.scheme),
+        (Signature::PqWots { .. }, SignatureScheme::WotsPlusMerkle)
+            | (
+                Signature::Hybrid { .. },
+                SignatureScheme::HybridSchnorr25519MlDsa65
+            )
+    );
+    scheme_matches
+        && record.key_in_force(now_unix) == Some(actor_pubkey.merkle_root)
+        && verify_guardian_authorization(&record, now_unix, digest.as_bytes(), &signature)
 }
 
 /// Returns `true` if `req` is a read-only Vault or Legacy query (safe to serve without BFT ordering).
@@ -188,7 +236,7 @@ fn execute_vault_and_legacy_rpc_unchecked(
         }
         NodeRpcRequest::VaultEmergencyCancel(v) => {
             let (resp, mutated) =
-                handle_vault_emergency_cancel(chain, v, ledger, active_epoch, now_unix)?;
+                handle_vault_emergency_cancel(chain, v, ledger, active_epoch, now_unix, rules)?;
             (resp, mutated, Vec::new())
         }
         NodeRpcRequest::GetVaultState { owner } => (
@@ -213,7 +261,7 @@ fn execute_vault_and_legacy_rpc_unchecked(
         }
         NodeRpcRequest::CancelLegacyClaim(c) => {
             let (resp, mutated) =
-                handle_cancel_legacy_claim(chain, c, ledger, active_epoch, now_unix)?;
+                handle_cancel_legacy_claim(chain, c, ledger, active_epoch, now_unix, rules)?;
             (resp, mutated, Vec::new())
         }
         NodeRpcRequest::GetFinalizedLegacies { start_index } => (
@@ -245,5 +293,7 @@ pub use legacy_distribution::*;
 use legacy_policy::*;
 pub use vault::*;
 
+#[cfg(test)]
+mod stateless_guardian_tests;
 #[cfg(test)]
 mod tests;

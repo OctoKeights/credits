@@ -379,6 +379,7 @@ pub(super) fn handle_cancel_legacy_claim(
     ledger: &mut PersistentLedger,
     active_epoch: EpochId,
     now_unix: u64,
+    rules: &ProtocolRules,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     if ledger.spent_nullifiers.contains(&c.tx_id) {
         return Ok((
@@ -392,17 +393,18 @@ pub(super) fn handle_cancel_legacy_claim(
             false,
         ));
     }
-    let active_root = active_guardian_root_at(ledger, &c.owner, now_unix);
     let expected =
         legacy_cancel_claim_digest(chain, &c.owner, c.is_guardian_wots, c.epoch, &c.salt);
     if expected != c.tx_id
-        || !verify_owner_or_guardian_sig(
+        || !owner_or_guardian_authorizes(
+            ledger,
             &c.owner,
             &c.actor_pubkey,
             c.is_guardian_wots,
-            active_root,
             &c.tx_id,
             &c.sig,
+            now_unix,
+            rules,
         )
     {
         return Ok((
@@ -411,7 +413,7 @@ pub(super) fn handle_cancel_legacy_claim(
                 false,
                 c.tx_id,
                 Amount::ZERO,
-                "invalid owner or WOTS+ Guardian cancel signature".to_owned(),
+                "invalid owner or Guardian cancel signature".to_owned(),
             ),
             false,
         ));
@@ -464,7 +466,7 @@ pub(super) fn handle_cancel_legacy_claim(
         state: st,
     })?;
     let actor_label = if c.is_guardian_wots {
-        "WOTS+ Guardian key"
+        "Guardian key"
     } else {
         "account key"
     };

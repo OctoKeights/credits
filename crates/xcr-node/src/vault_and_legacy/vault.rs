@@ -356,6 +356,7 @@ pub(super) fn handle_vault_emergency_cancel(
     ledger: &mut PersistentLedger,
     active_epoch: EpochId,
     now_unix: u64,
+    rules: &ProtocolRules,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     if ledger.spent_nullifiers.contains(&v.tx_id) {
         return Ok((
@@ -369,7 +370,6 @@ pub(super) fn handle_vault_emergency_cancel(
             false,
         ));
     }
-    let active_root = active_guardian_root_at(ledger, &v.owner, now_unix);
     let expected = vault_emergency_cancel_digest(
         chain,
         &v.owner,
@@ -378,13 +378,15 @@ pub(super) fn handle_vault_emergency_cancel(
         &v.salt,
     );
     if expected != v.tx_id
-        || !verify_owner_or_guardian_sig(
+        || !owner_or_guardian_authorizes(
+            ledger,
             &v.owner,
             &v.actor_pubkey,
             v.is_guardian_wots,
-            active_root,
             &v.tx_id,
             &v.sig,
+            now_unix,
+            rules,
         )
     {
         return Ok((
@@ -393,7 +395,7 @@ pub(super) fn handle_vault_emergency_cancel(
                 false,
                 v.tx_id,
                 Amount::ZERO,
-                "invalid owner or WOTS+ Guardian emergency cancel signature".to_owned(),
+                "invalid owner or Guardian emergency cancel signature".to_owned(),
             ),
             false,
         ));
@@ -430,7 +432,7 @@ pub(super) fn handle_vault_emergency_cancel(
     touch_owner_liveness(ledger, &v.owner, active_epoch)?;
 
     let signer_kind = if v.is_guardian_wots {
-        "WOTS+ Guardian key"
+        "Guardian key"
     } else {
         "account key"
     };

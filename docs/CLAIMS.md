@@ -343,10 +343,12 @@ One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SU
 
 ## CLAIM-SAFE-20: Stateless hybrid guardian keys are accepted by the node's vault and legacy handlers
 
-- status: planned
+- status: active
 - launch: required
 - proof: wiring
-- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **20** | Guardian keys |"
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **20** | Guardian keys |" | "Active"
+- test: crates/xcr-node/src/vault_and_legacy/stateless_guardian_tests.rs::a_stateless_guardian_key_cancels_a_vault_withdrawal_and_a_wrong_key_or_replay_does_not
+- test: crates/xcr-node/src/vault_and_legacy/stateless_guardian_tests.rs::a_stateless_guardian_key_vetoes_a_legacy_claim_and_a_wrong_key_or_replay_does_not
 
 ## CLAIM-SAFE-21: Proving work is capped at 30% of settlement and committee weight on Mainnet
 

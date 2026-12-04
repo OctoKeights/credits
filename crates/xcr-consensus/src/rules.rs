@@ -120,6 +120,10 @@ pub struct ProtocolRules {
     /// When the network frees an `@name.xcr` handle held by an abandoned wallet, and whether an
     /// owner may release one (`docs/LONG_TERM_SUSTAINABILITY.md` #9).
     pub handle_expiry: HandleExpiryRules,
+    /// A vault emergency cancel or legacy-claim veto may be signed by a stateless hybrid guardian
+    /// key (Schnorr + ML-DSA-65, `xcr_sdk::guardian_keys::StatelessGuardianKey`) as well as by a
+    /// stateful `WOTS+` one (`docs/LONG_TERM_SUSTAINABILITY.md` #20).
+    pub stateless_guardian_keys: bool,
 }
 
 /// How `@name.xcr` handles return to the open namespace (`docs/LONG_TERM_SUSTAINABILITY.md` #9).
@@ -315,6 +319,7 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     max_zk_work_share_bps: 10_000,
     supply_floor_bps: 0,
     handle_expiry: HandleExpiryRules::OFF,
+    stateless_guardian_keys: false,
 };
 
 /// The supply floor Mainnet launches with and the practice network takes at
@@ -323,7 +328,8 @@ const V1_BASE: ProtocolRules = ProtocolRules {
 pub const SUPPLY_FLOOR_BPS: u16 = 5_000;
 
 /// The epoch from which the practice network runs its rule version 2: its seals take the fee
-/// burn and keep the supply floor, and handles can be released and freed (`handle_expiry`).
+/// burn and keep the supply floor, handles can be released and freed (`handle_expiry`), and
+/// stateless hybrid guardian keys are accepted (`stateless_guardian_keys`).
 /// Every practice node must run a release that knows it by then.
 pub const PRACTICE_SUPPLY_FLOOR_EPOCH: EpochId = EpochId(1_000_000);
 
@@ -344,6 +350,7 @@ static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
         max_zk_work_share_bps: 3_000,
         supply_floor_bps: SUPPLY_FLOOR_BPS,
         handle_expiry: HandleExpiryRules::FIVE_YEARS,
+        stateless_guardian_keys: true,
         ..V1_BASE
     },
 }];
@@ -356,13 +363,14 @@ static TESTNET_TABLE: &[RuleEntry] = &[
     RuleEntry {
         activation: Activation::Fixed {
             epoch: PRACTICE_SUPPLY_FLOOR_EPOCH,
-            reason: "practice network: fees burn at the seal, above a supply floor, and handles \
-                     can be released and freed, as on Mainnet",
+            reason: "practice network: fees burn at the seal, above a supply floor, handles can \
+                     be released and freed, and stateless guardian keys work, as on Mainnet",
         },
         rules: ProtocolRules {
             version: 2,
             supply_floor_bps: SUPPLY_FLOOR_BPS,
             handle_expiry: HandleExpiryRules::FIVE_YEARS,
+            stateless_guardian_keys: true,
             ..V1_BASE
         },
     },
@@ -374,6 +382,7 @@ static DEVNET_TABLE: &[RuleEntry] = &[RuleEntry {
         cancel_window: CancelWindowRules::LOCAL,
         legacy_window: LegacyWindowRules::LOCAL,
         handle_expiry: HandleExpiryRules::FIVE_YEARS,
+        stateless_guardian_keys: true,
         ..V1_BASE
     },
 }];
@@ -834,6 +843,7 @@ mod tests {
                 supply_floor_bps: 5_000,
                 // Added before genesis (`docs/LONG_TERM_SUSTAINABILITY.md` #9).
                 handle_expiry: HandleExpiryRules::FIVE_YEARS,
+                stateless_guardian_keys: true,
             }
         );
         for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {
@@ -870,6 +880,7 @@ mod tests {
                     max_zk_work_share_bps: 10_000,
                     supply_floor_bps: 0,
                     handle_expiry,
+                    stateless_guardian_keys: net == NetworkProfile::LocalDevnet,
                     ..main
                 }
             );
@@ -886,6 +897,7 @@ mod tests {
         assert_eq!((before.version, after.version), (1, 2));
         assert!(!before.handle_expiry.is_on());
         assert_eq!(after.handle_expiry, HandleExpiryRules::FIVE_YEARS);
+        assert!(!before.stateless_guardian_keys && after.stateless_guardian_keys);
     }
 
     #[test]

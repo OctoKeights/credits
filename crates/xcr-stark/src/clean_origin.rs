@@ -144,10 +144,46 @@ pub fn tx_binding_elements(tx_binding: &[u8; 32]) -> [Fp; 8] {
 /// Unlinkable to the on-chain spend nullifier `H(cm, nk; NF_DOMAIN + position)` and unique per
 /// `(cm, nk, tx_binding)` tuple.
 pub fn compute_exclusion_nullifier(cm: &Digest, nk: &[Fp; 4], tx_binding: &[u8; 32]) -> Digest {
-    let cm_nk = rpo::merge_in_domain(cm, nk, Fp::new(CLEAN_CM_NK_DOMAIN));
+    bound_nullifier(Variant::CleanOrigin, cm, nk, tx_binding)
+}
+
+/// The nullifier a proof of `variant` binds to `(cm, nk, binding)`, in that variant's domains.
+pub(crate) fn bound_nullifier(
+    variant: Variant,
+    cm: &Digest,
+    nk: &[Fp; 4],
+    binding: &[u8; 32],
+) -> Digest {
+    let (cm_nk_domain, bind_domain, nf_domain) = variant.domains();
+    let cm_nk = rpo::merge_in_domain(cm, nk, Fp::new(cm_nk_domain));
     let bind_digest =
-        rpo::hash_elements_in_domain(&tx_binding_elements(tx_binding), Fp::new(CLEAN_BIND_DOMAIN));
-    rpo::merge_in_domain(&cm_nk, &bind_digest, Fp::new(CLEAN_NF_DOMAIN))
+        rpo::hash_elements_in_domain(&tx_binding_elements(binding), Fp::new(bind_domain));
+    rpo::merge_in_domain(&cm_nk, &bind_digest, Fp::new(nf_domain))
+}
+
+/// What a proof of this shape is for. The holder signal (`crate::holder_signal`) proves the
+/// same note opening and set membership, in its own hash domains, without the spend nullifier
+/// (which would link the signal to the note's later spend) and with the note's value public.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Variant {
+    /// A clean-origin proof for one pool transaction.
+    CleanOrigin,
+    /// A holder's signal of `choice` on a proposal, weighted by the note's `value`.
+    HolderSignal { value: u64, choice: u8 },
+}
+
+impl Variant {
+    /// The `(cm_nk, binding, nullifier)` hash domains.
+    pub(crate) fn domains(self) -> (u64, u64, u64) {
+        match self {
+            Self::CleanOrigin => (CLEAN_CM_NK_DOMAIN, CLEAN_BIND_DOMAIN, CLEAN_NF_DOMAIN),
+            Self::HolderSignal { .. } => (
+                crate::holder_signal::SIGNAL_CM_NK_DOMAIN,
+                crate::holder_signal::SIGNAL_BIND_DOMAIN,
+                crate::holder_signal::SIGNAL_NF_DOMAIN,
+            ),
+        }
+    }
 }
 
 /// Public statement verified by regulated counterparties, exchanges, or edge compliance verifiers.
@@ -236,7 +272,7 @@ impl CleanOriginWitness {
     }
 
     /// `era * 2^32 + pool_position`: what the spend nullifier and the clean leaf are scoped by.
-    fn pool_global_position(&self) -> u64 {
+    pub(crate) fn pool_global_position(&self) -> u64 {
         global_position(self.pool_era, self.pool_position)
     }
 }
@@ -303,7 +339,7 @@ enum StepKind {
     Dummy,
 }
 
-fn schedule(tree_depth: usize) -> Vec<StepKind> {
+fn schedule(tree_depth: usize, spend_nf: bool) -> Vec<StepKind> {
     let mut s = Vec::with_capacity((9 + tree_depth).max(11));
     s.push(StepKind::Ak);
     s.push(StepKind::Nkc);
@@ -315,7 +351,9 @@ fn schedule(tree_depth: usize) -> Vec<StepKind> {
         s.push(StepKind::Path(l));
     }
     // `CMR` still holds `cm` here (it is reloaded only after `CmNk`).
-    s.push(StepKind::SpendNf);
+    if spend_nf {
+        s.push(StepKind::SpendNf);
+    }
     s.push(StepKind::CmNk);
     s.push(StepKind::BindHash);
     s.push(StepKind::ExclNf);
@@ -326,21 +364,33 @@ fn schedule(tree_depth: usize) -> Vec<StepKind> {
     s
 }
 
-struct CleanOriginAir {
+pub(crate) struct CleanOriginAir {
+    /// For a holder signal: the snapshot root, the signal nullifier and the proposal, with the
+    /// spend nullifier unused.
     statement: CleanOriginStatement,
     tree_depth: usize,
     sched: Vec<StepKind>,
+    variant: Variant,
 }
 
 impl CleanOriginAir {
     fn new(statement: CleanOriginStatement, tree_depth: usize) -> Option<Self> {
+        Self::for_variant(statement, tree_depth, Variant::CleanOrigin)
+    }
+
+    pub(crate) fn for_variant(
+        statement: CleanOriginStatement,
+        tree_depth: usize,
+        variant: Variant,
+    ) -> Option<Self> {
         if !(1..=MAX_CLEAN_ASSOC_DEPTH).contains(&tree_depth) {
             return None;
         }
         Some(Self {
             statement,
             tree_depth,
-            sched: schedule(tree_depth),
+            sched: schedule(tree_depth, variant == Variant::CleanOrigin),
+            variant,
         })
     }
 
@@ -356,7 +406,10 @@ fn konst<E: FieldElement>(v: u64) -> E {
 
 impl Air for CleanOriginAir {
     fn id(&self) -> &'static str {
-        "xcr-stark-clean-origin-v3"
+        match self.variant {
+            Variant::CleanOrigin => "xcr-stark-clean-origin-v3",
+            Variant::HolderSignal { .. } => "xcr-stark-holder-signal-v1",
+        }
     }
 
     fn width(&self) -> usize {
@@ -435,6 +488,7 @@ impl Air for CleanOriginAir {
         let k_spend_nf = per[K_SPEND_NF];
         let k_leaf = per[K_LEAF];
         let b = next[BIT];
+        let (cm_nk_domain, bind_domain, nf_domain) = self.variant.domains();
 
         for j in 0..STATE_WIDTH {
             let n = next[j];
@@ -477,20 +531,15 @@ impl Air for CleanOriginAir {
             } else {
                 n
             };
-            let cm_nk = wire(
-                cur[CMR + j % 4],
-                cur[NK + j % 4],
-                0,
-                konst(CLEAN_CM_NK_DOMAIN),
-            );
+            let cm_nk = wire(cur[CMR + j % 4], cur[NK + j % 4], 0, konst(cm_nk_domain));
             // Rate elements `0..8` of `BindHash` are locked directly to `tx_binding_elements` via
-            // public boundary constraints; capacity `8..12` is locked to `[0, CLEAN_BIND_DOMAIN, 0, 0]`:
+            // public boundary constraints; capacity `8..12` is locked to `[0, bind_domain, 0, 0]`:
             let bind_hash = if j < CAPACITY_START {
                 zero
             } else {
-                cap(0, konst(CLEAN_BIND_DOMAIN))
+                cap(0, konst(bind_domain))
             };
-            let excl_nf = wire(cur[CMR + j % 4], cur[j % 4], 0, konst(CLEAN_NF_DOMAIN));
+            let excl_nf = wire(cur[CMR + j % 4], cur[j % 4], 0, konst(nf_domain));
             // Pool spend nullifier `H(cm, nk; NF_DOMAIN + pool_position)` from the same `cm`
             // (in `CMR`) and `nk`, in the private domain column:
             let spend_nf = wire(cur[CMR + j % 4], cur[NK + j % 4], 0, cur[NFD]);
@@ -618,6 +667,16 @@ impl Air for CleanOriginAir {
                 StepKind::ExclNf => {
                     digest_at(&mut b, end, &s.exclusion_nullifier);
                 }
+                // A holder signal's weight: the value the note commitment absorbs.
+                StepKind::Cm => {
+                    if let Variant::HolderSignal { value, .. } = self.variant {
+                        b.push(Boundary {
+                            column: 4,
+                            row: start,
+                            value: Fp::new(value),
+                        });
+                    }
+                }
                 _ => {}
             }
         }
@@ -625,14 +684,23 @@ impl Air for CleanOriginAir {
     }
 
     fn public_inputs(&self) -> Vec<u8> {
-        let mut v = Vec::with_capacity(1 + CleanOriginStatement::WIRE_BYTES);
+        let mut v = Vec::with_capacity(1 + CleanOriginStatement::WIRE_BYTES + 9);
         v.push(self.tree_depth as u8);
-        v.extend_from_slice(&self.statement.to_bytes());
+        match self.variant {
+            Variant::CleanOrigin => v.extend_from_slice(&self.statement.to_bytes()),
+            Variant::HolderSignal { value, choice } => {
+                v.extend_from_slice(&digest_bytes(&self.statement.association_root));
+                v.extend_from_slice(&digest_bytes(&self.statement.exclusion_nullifier));
+                v.extend_from_slice(&self.statement.tx_binding);
+                v.extend_from_slice(&value.to_le_bytes());
+                v.push(choice);
+            }
+        }
         v
     }
 }
 
-fn build_trace(air: &CleanOriginAir, witness: &CleanOriginWitness) -> Vec<Vec<Fp>> {
+pub(crate) fn build_trace(air: &CleanOriginAir, witness: &CleanOriginWitness) -> Vec<Vec<Fp>> {
     let rows = air.rows();
     let mut t = vec![vec![Fp::ZERO; rows]; WIDTH];
     let nk = witness.nk;
@@ -642,6 +710,7 @@ fn build_trace(air: &CleanOriginAir, witness: &CleanOriginWitness) -> Vec<Vec<Fp
     let mut pos = Fp::ZERO;
     let mut prev = [Fp::ZERO; STATE_WIDTH];
     let bind_limbs = tx_binding_elements(&air.statement.tx_binding);
+    let (cm_nk_domain, bind_domain, excl_domain) = air.variant.domains();
 
     for (c, &kind) in air.sched.iter().enumerate() {
         let digest = rpo::digest_of(&prev);
@@ -686,13 +755,13 @@ fn build_trace(air: &CleanOriginAir, witness: &CleanOriginWitness) -> Vec<Vec<Fp
                 }
             }
             StepKind::SpendNf => set(&cmr, &nk, 0, nf_domain),
-            StepKind::CmNk => set(&cmr, &nk, 0, Fp::new(CLEAN_CM_NK_DOMAIN)),
+            StepKind::CmNk => set(&cmr, &nk, 0, Fp::new(cm_nk_domain)),
             StepKind::BindHash => {
                 s[..8].copy_from_slice(&bind_limbs);
                 s[CAPACITY_START] = Fp::ZERO;
-                s[CAPACITY_START + 1] = Fp::new(CLEAN_BIND_DOMAIN);
+                s[CAPACITY_START + 1] = Fp::new(bind_domain);
             }
-            StepKind::ExclNf => set(&cmr, &digest, 0, Fp::new(CLEAN_NF_DOMAIN)),
+            StepKind::ExclNf => set(&cmr, &digest, 0, Fp::new(excl_domain)),
             StepKind::Dummy => {}
         }
 

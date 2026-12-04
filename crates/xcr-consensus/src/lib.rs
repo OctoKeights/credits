@@ -40,6 +40,7 @@
 pub mod btc_genesis;
 pub mod consensus_clock;
 pub mod governance;
+pub mod holder_consent;
 pub mod lifecycle;
 pub mod reserve_vault;
 pub mod rules;

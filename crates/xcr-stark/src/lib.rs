@@ -65,6 +65,7 @@ pub mod air;
 pub mod clean_origin;
 pub mod field;
 pub mod fri;
+pub mod holder_signal;
 pub mod merkle;
 pub mod par;
 pub mod poly;

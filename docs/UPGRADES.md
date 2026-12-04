@@ -497,7 +497,7 @@ This table is the authority on what works now.
 | Who may publish releases (§11): `k`-of-`n` policy, signed replacement policies checked from the pinned authority, and the one-way handover to 85% compute signals | **Built and enforced** by the node updater (`crates/xcr-node/src/self_update/handover.rs`). The handover starts by itself: the ledger measures every seal against the thresholds of §11 item 4 and records the epoch the keys retire at (`crates/xcr-state/src/release_handover.rs`), on Mainnet and the local development network from genesis (`records_release_handover`); the practice network does not record it. Credits Desktop follows its pinned authority only. |
 | Forward-version safety: framed catch-up sync items, and a write-ahead log that refuses records it doesn't know | **Built and tested.** |
 | Upgrades that can't touch the money (§12): the money-rule check before install, the money guard on every seal, the shadow run, automatic rollback, and the notice period with its countdown | **Built** (Sam's decision, 4 December 2026). Every node's updater runs them. |
-| Two-sided consent (§12 item 3): private holder signals over coins held at the snapshot | **Being built** (Sam's decision, 4 December 2026). Until it is built, and while the shielded pool is closed on Mainnet, compute decides alone. |
+| Two-sided consent (§12 item 3): private holder signals over coins held at the snapshot | **Being built** (Sam's decision, 4 December 2026). The zero-knowledge signal and the refusal rule are written; signals are not yet carried in seals. Until they are, and while the shielded pool is closed on Mainnet, compute decides alone. |
 
 ---
 
@@ -729,7 +729,9 @@ or it rolls itself back after.
 
 **Where each stands.** Safeguards 1, 2, 4 and 5 run in every node's updater
 (`crates/xcr-node/src/self_update/`), and the money guard of item 1 in the sealed rules layer.
-Safeguard 3, holder consent, is the one still being built (see item 3). The claims ledger tracks
+Safeguard 3, holder consent, is the one still being built: its private proof
+(`xcr_stark::holder_signal`) and its refusal rule (`xcr_consensus::holder_consent`) exist, and
+carrying signals in seals and counting them in deployments comes next (see item 3). The claims ledger tracks
 each one ([CLAIMS.md](CLAIMS.md), `CLAIM-UPG-01` to `CLAIM-UPG-06`).
 
 ### 1. The money rules can't be changed by any vote

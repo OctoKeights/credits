@@ -263,6 +263,7 @@ impl LedgerState {
         self.add_copilot_leaves(&mut tree);
         locked_bits += self.milestone_pledges_into_tree(&mut tree);
         self.archived_total_bits = self.add_archive_leaves(&mut tree);
+        self.release_handover.add_leaves(&mut tree);
         self.state_tree = tree;
         self.pockets_total_bits = pockets_bits;
         self.stealth_utxos_total_bits = stealth_bits;

@@ -289,19 +289,31 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 - status: active
 - launch: required
 - proof: wiring
-- doc: docs/UPGRADES.md | "**Status:** active in the node updater."
+- doc: docs/UPGRADES.md | "**Status:** active in the node updater and in the ledger."
 - doc: docs/WHITEPAPER.md | "**Software releases:** at the same thresholds the release keyholders retire"
 - test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::a_release_signed_by_too_few_keyholders_is_refused
 - test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::a_replacement_policy_chain_is_checked_from_the_pinned_root
 - test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace_period
-- test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::the_keys_never_retire_on_thresholds_that_seals_cannot_show
 
-## CLAIM-REL-02: The release handover starts by itself at the Phase 2 thresholds, each measured objectively from sealed data
+## CLAIM-REL-02: The release handover starts by itself at the Phase 2 thresholds, each measured from sealed data and recorded in the ledger: 10,000 authors counted to half of each day's compute, none above 15%, and fees in every epoch not fading, for 30 days
 
-- status: planned
+- status: active
 - launch: required
-- proof: wiring
+- proof: attack
 - doc: docs/UPGRADES.md | "**When it starts.**"
+- doc: docs/WHITEPAPER.md | "**When it starts:** once the network's own seals show"
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **3** | Self-updates |"
+- test: crates/xcr-state/src/release_handover_attack_tests.rs::one_operator_splitting_its_work_across_many_addresses_is_not_counted
+- test: crates/xcr-state/src/release_handover_attack_tests.rs::one_author_above_the_blocking_share_holds_the_keys
+- test: crates/xcr-state/src/release_handover_attack_tests.rs::fading_fees_or_an_epoch_without_fees_hold_the_keys
+- test: crates/xcr-state/src/release_handover_attack_tests.rs::a_gap_or_a_part_day_starts_the_measurement_again
+- test: crates/xcr-state/src/release_handover_attack_tests.rs::the_keys_retire_at_the_end_of_two_windows_of_broad_compute_and_steady_fees
+- test: crates/xcr-state/src/release_handover_attack_tests.rs::the_leaves_kept_seal_by_seal_match_a_rebuilt_tree
+- test: crates/xcr-state/src/release_handover_attack_tests.rs::the_ledger_records_the_handover_and_a_snapshot_carries_it
+- test: crates/xcr-node/src/mesh_node/reward_binding_tests.rs::a_seal_records_its_compute_for_the_release_handover
+- test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::the_handover_comes_from_the_ledger_even_for_a_node_that_joined_from_a_snapshot
+- test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace_period
+- note: Decided by Sam Keightley on 2026-12-04, replacing 500 autonomous systems and deep liquidity, which nothing on chain can measure. Recorded from genesis on Mainnet and the local development network (`records_release_handover`); the practice network does not record it.
 
 ## CLAIM-REL-03: Desktop updates are signed for every desktop platform, and the app installs one only when its user chooses to
 

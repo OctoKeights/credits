@@ -14,10 +14,10 @@ force today and parts are not active yet:
   two approvals, code-owner review). Until it is switched on, the maintainer commits directly to
   `main`. §10 lists the exact GitHub settings that switch it on.
 - **In force since December 2026:** reproducible builds checked by several builders (§7,
-  [REPRODUCIBLE_BUILDS.md](REPRODUCIBLE_BUILDS.md)).
-- **Being built:** the Phase 2 release
-  rule (§8, [UPGRADES.md](UPGRADES.md) §11), and the safeguards that keep any upgrade away from
-  the money (§8, [UPGRADES.md](UPGRADES.md) §12).
+  [REPRODUCIBLE_BUILDS.md](REPRODUCIBLE_BUILDS.md)), and the Phase 2 release rule (§8,
+  [UPGRADES.md](UPGRADES.md) §11): the ledger records the handover and nodes enforce it.
+- **Being built:** the safeguards that keep any upgrade away from the money (§8,
+  [UPGRADES.md](UPGRADES.md) §12).
 
 This document says who decides what, how a change travels from an idea to a running network,
 and which branches and tags carry it. [CONTRIBUTING.md](../CONTRIBUTING.md) is the short version
@@ -255,10 +255,12 @@ still a placeholder that no update can match
 
 **Phase 2 (automatic, at the economic Phase 2 thresholds).** The keys retire. A release installs
 only when 85% of verified compute has signalled for the hash of its reproducible build, followed
-by a grace period of 30 days ([UPGRADES.md](UPGRADES.md) §11). Nodes enforce this. Of the
-thresholds, only the number of compute nodes can be measured from seals; the number of autonomous
-systems and the liquidity can't, so the handover cannot start until those two are replaced by
-measurable ones.
+by a grace period of 30 days ([UPGRADES.md](UPGRADES.md) §11). Nodes enforce this. The
+thresholds are measured from seals and the ledger records when they were met, so the handover
+starts by itself: at least 10,000 miners counted to half of each day's compute, no miner above
+15% of it, and fees settled in every epoch at a level that is not fading, for 30 days (decided
+by Sam Keightley on 2026-12-04, [UPGRADES.md](UPGRADES.md) §11 item 4). Miners signal for a
+build with `xcr-cli node-release-signal`.
 
 **In both phases: upgrades that can't touch the money** (decided by Sam, 4 December 2026;
 [UPGRADES.md](UPGRADES.md) §12, being built). Signatures and signalling decide which release is

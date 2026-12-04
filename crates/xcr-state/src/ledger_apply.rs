@@ -184,6 +184,15 @@ impl LedgerState {
             WalRecord::OpenSeal { epoch, time_unix } => {
                 self.seal_clock = Some(crate::pocket_spending::SealClock::at(epoch, time_unix));
             }
+            WalRecord::RecordSealCompute {
+                epoch,
+                settled_fees,
+                authors,
+            } => self.apply_seal_compute_mem(epoch.0, settled_fees.bits(), &authors, update_acc),
+            WalRecord::RestoreReleaseHandover {
+                summary,
+                day_compute,
+            } => self.apply_restore_release_handover_mem(summary, &day_compute, update_acc),
             WalRecord::UpsertPocket {
                 address,
                 public_key,

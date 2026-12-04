@@ -78,7 +78,7 @@ pub use release_authority::{
     OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX, ReleaseAuthority,
 };
 pub use release_handover::{
-    MAX_RELEASE_SIGNAL_BYTES, MAX_TRACKED_RELEASE_BUILDS, Phase2Measurement, RELEASE_SIGNAL_FORMAT,
+    MAX_RELEASE_SIGNAL_BYTES, MAX_TRACKED_RELEASE_BUILDS, RELEASE_SIGNAL_FORMAT,
     ReleaseAuthorityPhase, ReleaseBuildSignal, ReleaseHandoverRules, ReleaseSignalTally,
     SealedComputeWindow, SignalRefused,
 };

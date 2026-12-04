@@ -145,6 +145,11 @@ pub struct ProtocolRules {
     /// launches with [`KeyRotationRules::OFF`]; it switches on only through a signalled upgrade
     /// that adds a rule entry with [`KeyRotationRules::DEPLOYMENT`] (`docs/UPGRADES.md` §3).
     pub key_rotation: KeyRotationRules,
+    /// Each seal records its compute and fees in the ledger, and the ledger records the epoch
+    /// the release keys retire at once the Phase 2 thresholds are met
+    /// (`xcr_state::release_handover`, `docs/UPGRADES.md` §11). The node updater takes the
+    /// handover from the ledger, so a node that joins from a snapshot knows it too.
+    pub records_release_handover: bool,
 }
 
 /// In-place key changes (`docs/KEY_ROTATION_PLAN.md`).
@@ -401,6 +406,7 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     pool_note_eras: false,
     key_rotation: KeyRotationRules::OFF,
     shielded_pool_deposits: true,
+    records_release_handover: false,
 };
 
 /// The supply floor Mainnet launches with and the practice network takes at
@@ -438,6 +444,7 @@ static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
         pool_note_eras: true,
         // Closed until an external audit of `xcr-stark` signs off; a signalled entry opens them.
         shielded_pool_deposits: false,
+        records_release_handover: true,
         ..V1_BASE
     },
 }];
@@ -476,6 +483,7 @@ static DEVNET_TABLE: &[RuleEntry] = &[RuleEntry {
         stateless_guardian_keys: true,
         heir_claim_window_epochs: HEIR_CLAIM_WINDOW_EPOCHS,
         pool_note_eras: true,
+        records_release_handover: true,
         ..V1_BASE
     },
 }];
@@ -953,6 +961,8 @@ mod tests {
                 key_rotation: KeyRotationRules::OFF,
                 // Added before genesis: deposits open after the external audit of `xcr-stark`.
                 shielded_pool_deposits: false,
+                // Added before genesis by Sam's decision of 2026-12-04 (`docs/UPGRADES.md` §11).
+                records_release_handover: true,
             }
         );
         for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {
@@ -999,6 +1009,7 @@ mod tests {
                     // The practice network and local devnets keep the pool open, so it stays
                     // exercised before Mainnet opens it.
                     shielded_pool_deposits: true,
+                    records_release_handover: net == NetworkProfile::LocalDevnet,
                     ..main
                 }
             );

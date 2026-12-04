@@ -59,6 +59,9 @@ use crate::legacy_splits::{
 };
 use crate::milestone_pledges::{MilestonePledge, TAG_UPSERT_MILESTONE_PLEDGE};
 use crate::offline_allowances::{Allowance, TAG_UPSERT_OFFLINE_ALLOWANCE};
+use crate::release_handover::{
+    DAY_COMPUTE, Summary, TAG_RECORD_SEAL_COMPUTE, TAG_RESTORE_RELEASE_HANDOVER,
+};
 use crate::trade_keys::TradeKey;
 use crate::wal_fields::{ANY, ASSETS, Blob16, Counted16, Counted32, Many, POCKETS, Text8};
 use crate::wal_record::*;
@@ -76,6 +79,12 @@ payload_table! {
         fee_burned: Amt, nullifier: Opt(Hash), epoch: Epoch,
     },
     TAG_OPEN_SEAL => OpenSeal { epoch: Epoch, time_unix: U64 },
+    TAG_RECORD_SEAL_COMPUTE => RecordSealCompute {
+        epoch: Epoch, settled_fees: Amt, authors: DAY_COMPUTE,
+    },
+    TAG_RESTORE_RELEASE_HANDOVER => RestoreReleaseHandover {
+        summary: Summary, day_compute: DAY_COMPUTE,
+    },
     TAG_RECORD_EPOCH_SETTLEMENT => RecordEpochSettlement {
         epoch: Epoch, minted_emission: Amt, worker_fees: Amt, burned_fees: Amt,
         payouts: Counted32(ANY, (Addr, Amt)),

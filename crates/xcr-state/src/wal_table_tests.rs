@@ -136,7 +136,7 @@ fn every_record_round_trips_and_survives_corruption() {
 
 #[test]
 fn the_table_has_every_known_tag_exactly_once() {
-    assert_eq!(wal_table::TAGS.len(), 40);
+    assert_eq!(wal_table::TAGS.len(), 42);
     for tag in 0..=u8::MAX {
         let lines = wal_table::TAGS.iter().filter(|(t, _)| *t == tag).count();
         assert_eq!(lines, usize::from(is_known_wal_tag(tag)), "tag {tag}");

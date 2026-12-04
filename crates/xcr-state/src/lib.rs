@@ -62,6 +62,7 @@ pub mod pocket_spending;
 pub mod pq_pool_check;
 pub mod radix_merkle;
 pub mod records;
+pub mod release_handover;
 pub mod state_leaves;
 pub mod state_root;
 pub mod trade_keys;

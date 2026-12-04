@@ -234,13 +234,19 @@ impl NodeSwarmUpdater {
     }
 
     /// Notifies the updater that consensus sealed `epoch`, with the author and verified weight
-    /// of each share the seal paid: advances the live-health counters of pending canary
-    /// rollouts, and measures the compute that release signals and the handover count.
-    pub fn on_epoch_sealed(&mut self, epoch: u64, shares: &[(Address, u64)]) {
+    /// of each share the seal paid, and the epoch the ledger recorded the release handover at,
+    /// if it has: advances the live-health counters of pending canary rollouts, measures the
+    /// compute release signals count at, and takes the handover.
+    pub fn on_epoch_sealed(
+        &mut self,
+        epoch: u64,
+        shares: &[(Address, u64)],
+        ledger_retired_at: Option<u64>,
+    ) {
         for count in self.epochs_sealed_since_seen.values_mut() {
             *count = count.saturating_add(1);
         }
-        self.observe_sealed_compute(epoch, shares);
+        self.observe_sealed_compute(epoch, shares, ledger_retired_at);
     }
 
     /// Verifies and records a signed `NodeReleaseManifest`. Returns `Ok(true)` the first time this

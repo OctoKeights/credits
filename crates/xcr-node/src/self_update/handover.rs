@@ -37,10 +37,15 @@
 //! - **Phase 1:** a release must be signed by the head of the release authority chain: the
 //!   authority this build pinned, followed through every replacement policy the previous one
 //!   signed ([`ReleaseAuthorityChain`]).
-//! - **The handover:** at every seal the node measures the compute the seals of the window
-//!   credit to each author ([`SealedComputeWindow`]). Once it has seen a whole window and the
-//!   thresholds ([`ReleaseHandoverRules`]) are met, the keys retire, for good: the node writes
-//!   the epoch to `releases/handover.txt` and never reads the keys again.
+//! - **The handover:** the ledger decides it. Each seal records its compute and fees, and the
+//!   ledger records the epoch the keys retire at once the Phase 2 thresholds are met
+//!   (`xcr_state::release_handover`). The updater takes that epoch from the ledger after every
+//!   seal, at startup and after a catch-up sync, so a node that joins from a snapshot knows it
+//!   too. The keys retire for good: the node also writes the epoch to `releases/handover.txt`
+//!   and never reads the keys again.
+//! - **The compute window:** at every seal the node also measures the compute the seals of the
+//!   last 30 days credit to each author ([`SealedComputeWindow`]): build signals count at those
+//!   weights.
 //! - **Phase 2:** a release installs only once miners holding 85% of the window's compute have
 //!   signalled for its reproducible build ([`ReleaseBuildSignal`]), it has stayed above 85% for
 //!   the grace period, and it still is when it installs.
@@ -98,8 +103,8 @@ pub fn is_release_side_document(text: &str) -> bool {
 }
 
 impl NodeSwarmUpdater {
-    /// Uses `rules` for the handover instead of the thresholds of `WHITEPAPER.md` §5.3, which
-    /// every network uses. For a private network whose thresholds can be measured, and tests.
+    /// Uses `rules` for the compute window and the grace period instead of the 30 days of §3,
+    /// which every network uses. For tests.
     pub fn with_handover_rules(mut self, rules: ReleaseHandoverRules) -> Self {
         self.handover_rules = rules;
         self.compute_window = self.load_compute_window();
@@ -257,9 +262,35 @@ impl NodeSwarmUpdater {
             )
     }
 
-    /// Adds a sealed epoch to the compute window, retires the keys once the thresholds are met,
+    /// Retires the release keys, for good, if the ledger recorded the handover
+    /// (`ledger_retired_at`). The ledger never un-records it, and a `None` here never brings the
+    /// keys back.
+    pub fn adopt_ledger_handover(&mut self, ledger_retired_at: Option<u64>) {
+        let Some(epoch) = ledger_retired_at else {
+            return;
+        };
+        if self.phase != ReleaseAuthorityPhase::Keyholders {
+            return;
+        }
+        self.phase = ReleaseAuthorityPhase::Network {
+            keys_retired_at_epoch: epoch,
+        };
+        eprintln!(
+            "[self-update] the ledger recorded the Phase 2 handover at epoch {epoch}: the release keys have retired for good; releases now install only with 85% of compute behind them"
+        );
+        self.save_handover_state();
+        self.refresh_backing(self.compute_window.last_epoch().unwrap_or(epoch));
+    }
+
+    /// Adds a sealed epoch to the compute window, takes the handover if the ledger recorded it,
     /// and after that updates which builds are backed.
-    pub(super) fn observe_sealed_compute(&mut self, epoch: u64, shares: &[(Address, u64)]) {
+    pub(super) fn observe_sealed_compute(
+        &mut self,
+        epoch: u64,
+        shares: &[(Address, u64)],
+        ledger_retired_at: Option<u64>,
+    ) {
+        self.adopt_ledger_handover(ledger_retired_at);
         let bucket_before = self.compute_window.open_bucket();
         if !self
             .compute_window
@@ -281,20 +312,6 @@ impl NodeSwarmUpdater {
             &dir.join(COMPUTE_WINDOW_OPEN_FILE),
             &self.compute_window.open_bucket_text(),
         );
-        if self.phase == ReleaseAuthorityPhase::Keyholders
-            && self.compute_window.covers_full_window()
-            && self
-                .handover_rules
-                .thresholds_met(&self.compute_window.measurement())
-        {
-            self.phase = ReleaseAuthorityPhase::Network {
-                keys_retired_at_epoch: epoch,
-            };
-            eprintln!(
-                "[self-update] Phase 2 thresholds met at epoch {epoch}: the release keys have retired for good; releases now install only with 85% of compute behind them"
-            );
-            self.save_handover_state();
-        }
         self.refresh_backing(epoch);
     }
 

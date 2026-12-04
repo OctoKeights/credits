@@ -214,9 +214,9 @@ These are constitutional. Neither a signalled deployment nor an emergency fix ma
    never exceeds one half ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §2.3). The formula is not
    active yet; when the release that activates it ships, it joins this list permanently.
 5. **The handover of releases to the network.** The rule that retires the release keys when
-   Phase 2 starts and from then on accepts only releases backed by 85% of compute, and the fact
-   that the keys can never return (§11). Node updaters enforce it; the thresholds that start it
-   are still to be made measurable (§11 item 4).
+   Phase 2 starts and from then on accepts only releases backed by 85% of compute, the
+   thresholds that start it, measured from seals (§11 item 4), and the fact that the keys can
+   never return (§11). The ledger records the handover and node updaters enforce it.
 6. **The pool turnstile.** The shielded pool never pays out more than went into it.
 7. **The safeguards of §12.** The check of every release against the money rules, the shadow
    run, automatic rollback and the notice period. No release may remove or weaken them.
@@ -483,7 +483,7 @@ This table is the authority on what works now.
 
 | Part | Status |
 | :--- | :--- |
-| Per-network rule schedule (`RuleSchedule`, `crates/xcr-consensus/src/rules.rs`) | **Built and enforced.** Every check reads the rules of the epoch it concerns. Mainnet's and the local development network's tables hold one entry, their genesis rules. The practice network's adds a second (version 2, fixed at epoch 1,000,000, `PRACTICE_SUPPLY_FLOOR_EPOCH`) with safeguards Mainnet has from genesis: the supply line of [SUPPLY_MANAGEMENT.md](SUPPLY_MANAGEMENT.md), handle release and expiry, stateless guardian keys, the heirs' claim window and pool note eras ([LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md) §3). |
+| Per-network rule schedule (`RuleSchedule`, `crates/xcr-consensus/src/rules.rs`) | **Built and enforced.** Every check reads the rules of the epoch it concerns. Mainnet's and the local development network's tables hold one entry, their genesis rules, which include recording the release handover (`records_release_handover`, §11 item 4). The practice network's adds a second (version 2, fixed at epoch 1,000,000, `PRACTICE_SUPPLY_FLOOR_EPOCH`) with safeguards Mainnet has from genesis: the supply line of [SUPPLY_MANAGEMENT.md](SUPPLY_MANAGEMENT.md), handle release and expiry, stateless guardian keys, the heirs' claim window and pool note eras ([LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md) §3). |
 | Planned Mainnet deployment: shielded-pool deposits | **Decided, not defined yet.** Mainnet launches with `shielded_pool_deposits: false`, so its nodes refuse deposits into the shielded pool ([ZK_COMPLIANCE.md](ZK_COMPLIANCE.md) §3). Once an external audit of `xcr-stark` signs off, a release adds a second `MAINNET_TABLE` entry, a signalled one (§3) that changes nothing but `shielded_pool_deposits: true`, and deposits open at the epoch it activates. It needs the signalling tally to survive restarts first (below). The practice network and local devnets have deposits open from genesis. |
 | Fixed-epoch activation (§4) | **Built and tested** with local test schedules. Used once, on the practice network only, for the entry above; signalled activation is not ready for a real deployment yet (below). No Mainnet entry uses one. |
 | Signalled activation: 85% over 30 days, then 30 days of grace (§3) | **Built and tested; not ready for a real deployment.** Miners set `signal_bits` in their shares, and the node adds them up at every seal (`record_epoch_share_signals`), locks in at 8,500 basis points and activates after `grace_epochs`. The tally is kept in memory only: it is not written to disk and is not rebuilt from history, so a node that restarts or joins during a window holds an incomplete tally. This must be fixed before a release defines the first signalled deployment. No release defines one today. |
@@ -493,7 +493,7 @@ This table is the authority on what works now.
 | Check on poll parameters (`check_poll_parameter`) | **Built and enforced.** Refuses polls about changing emission, adding a premine, or adding freeze or clawback powers. |
 | Signed update manifests (`XCR_UPDATE_V1` for Credits Desktop, `XCR_NODE_RELEASE_V1` for the node) | **Built; waiting for the release key.** Both need a classical Curve25519 Schnorr signature and a quantum-safe signature (`HybridSchnorr25519MlDsa65`, or a `k`-of-`n` `HybridMultisig` of at most 6 signatures) under the pinned authority. `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX` is a placeholder until the key is pinned (§7). |
 | Peer-to-peer node updater (`AnnounceNodeRelease`, P2P tag 31; `RequestReleaseChunk`, tag 32; `ReleaseChunkData`, tag 33; `SeedNodeReleaseChunk`, request tag 191) | **Built and tested** (`crates/xcr-node/src/self_update.rs` and `self_update/`; end-to-end test `crates/xcr-cli/tests/p2p_self_update_swarm.rs`), with rollout waves, `--self-check` and rollback to `.prev`. It installs nothing under the official authority until the release key is pinned. |
-| Who may publish releases (§11): `k`-of-`n` policy, signed replacement policies checked from the pinned authority, and the one-way handover to 85% compute signals | **Built and enforced** by the node updater (`crates/xcr-node/src/self_update/handover.rs`). The handover cannot start yet: two of its three thresholds can't be measured from seals (§11 item 4). Credits Desktop follows its pinned authority only. |
+| Who may publish releases (§11): `k`-of-`n` policy, signed replacement policies checked from the pinned authority, and the one-way handover to 85% compute signals | **Built and enforced** by the node updater (`crates/xcr-node/src/self_update/handover.rs`). The handover starts by itself: the ledger measures every seal against the thresholds of §11 item 4 and records the epoch the keys retire at (`crates/xcr-state/src/release_handover.rs`), on Mainnet and the local development network from genesis (`records_release_handover`); the practice network does not record it. Credits Desktop follows its pinned authority only. |
 | Forward-version safety: framed catch-up sync items, and a write-ahead log that refuses records it doesn't know | **Built and tested.** |
 | Upgrades that can't touch the money (§12): the money-rule check before install, the shadow run, two-sided consent, automatic rollback and the notice period | **Being built** (Sam's decision, 4 December 2026). Until each part is built, the release keys and compute signalling protect alone. |
 
@@ -534,18 +534,20 @@ Every byte that nodes exchange or store is written as one table line per message
 
 ## 11. Who can publish releases: from keyholders to the network
 
-**Status:** active in the node updater. A node checks every release against the current release
-authority: the one pinned in its build (§7), followed through each replacement policy the
-previous one signed (`ReleaseAuthorityChain`, `crates/xcr-release/src/release_succession.rs`).
-It measures the compute of every seal it applies, retires the keys for good once the handover
-thresholds are met, and from then on installs only releases that 85% of compute signalled for,
-after the grace period (`crates/xcr-node/src/self_update/handover.rs`). This is how the
-authority passes to the network.
+**Status:** active in the node updater and in the ledger. A node checks every release against
+the current release authority: the one pinned in its build (§7), followed through each
+replacement policy the previous one signed (`ReleaseAuthorityChain`,
+`crates/xcr-release/src/release_succession.rs`). The ledger measures every seal against the
+handover thresholds and records the epoch the keys retire at (item 4,
+`crates/xcr-state/src/release_handover.rs`). The node retires the keys for good when its ledger
+records it, and from then on installs only releases that 85% of compute signalled for, after the
+grace period (`crates/xcr-node/src/self_update/handover.rs`). This is how the authority passes
+to the network. Mainnet and the local development network record the handover from genesis
+(`records_release_handover` in their rule tables); the practice network's table has no entry
+for it, so its keys never retire.
 
-Two parts are still to come. The automatic start (item 4) needs measurable thresholds: two of
-the three cannot be read from the chain today, so the keys cannot retire yet. And Credits
-Desktop's updater checks releases against its pinned authority only; following replacement
-policies and the handover there is planned.
+One part is still to come: Credits Desktop's updater checks releases against its pinned
+authority only; following replacement policies and the handover there is planned.
 
 The network itself does not depend on a release key: payments, mining, seals and rewards keep
 working without one. The key decides only which new versions nodes and apps install by
@@ -608,23 +610,64 @@ least three independent builders' signed hashes match the release's files
 
 ### Phase 2: the network decides
 
-4. **When it starts.** Automatically, at the same objective thresholds that start the economic
-   Phase 2: at least 10,000 independent compute nodes across 500 autonomous systems, and 43,200
-   epochs of deep liquidity. Nobody switches it on by hand. Each node measures the thresholds
-   from the seals it applied, over a whole 30-day window it saw seal by seal
-   (`SealedComputeWindow`). The automatic start is planned, not working: only the first
-   threshold can be measured from seals, as the distinct share authors credited with work in
-   the window. Seals carry no network addresses, so autonomous systems can't be counted, and
-   nothing on chain defines or records liquidity. A threshold that can't be measured is never
-   treated as met, so with these thresholds the keys do not retire until the two are replaced
-   by measurable ones.
+4. **When it starts.** Automatically, when the network's own seals show that it is broadly held
+   and used. Nobody switches it on by hand, and no node decides it alone: each seal records in
+   the ledger the compute it credits to each share author and the fees it settled
+   (`RecordSealCompute`, WAL tag 59), and the ledger records the epoch the keys retire at
+   (`xcr_state::release_handover`). Every node reaches the same answer from the same seals, the
+   answer is in the state root, and a node that joins from a snapshot learns it with the rest of
+   the state (`RestoreReleaseHandover`, WAL tag 60).
+
+   *Decided by Sam Keightley on 2026-12-04.* These measures replace "10,000 independent compute
+   nodes across 500 autonomous systems, and 43,200 epochs of deep liquidity": seals carry no
+   network addresses and nothing on chain defines liquidity, so two of those three could never
+   be measured. The measures are read day by day (a day is 1,440 epochs, a thirtieth of the
+   window of §3), and a day counts only if the ledger applied every one of its seals. The keys
+   retire at the last seal of a day when all three hold:
+
+   - **Compute nodes.** On each of the last 30 days, it took at least 10,000 share authors,
+     counted from the largest down, to make up more than half of that day's compute. There is
+     no set minimum share: an author counts only if it holds as much compute as the smallest
+     author still needed to reach half, so the bar follows the measured distribution of compute
+     as the network grows or shrinks. Work split across many small addresses adds nothing to the
+     count, and an address large enough to count costs as much compute as the real node it
+     stands beside.
+   - **Concentration.** On each of those days, no single author held more than 15% of the day's
+     compute: more than that could block every release alone once releases need 85%.
+   - **Use.** Every one of the last 43,200 sealed epochs settled fees, and the fees settled in
+     the last 30 days are at least those of the 30 days before. Fee volume is judged against the
+     network's own history, never against an amount, so it means the same in any century and at
+     any price.
+
+   **The values that are fixed, and why.** Every quantity above is measured from seals except
+   these. *10,000* is the number in [WHITEPAPER.md](WHITEPAPER.md) §5.3, kept by Sam's
+   decision; it is a count of shares of compute, not an amount, so it keeps its meaning at any
+   network size. Counted to half the compute, it means at least 20,000 nodes of even size.
+   *One half* is the majority line: an operator holding a majority of compute could inflate any
+   count by splitting its work, and no measure on chain can tell its addresses from real nodes,
+   so the count is taken where an honest majority still decides it. *15%* is `100% - 85%`, the
+   release rule's own complement, not a separate choice. *30 days*, *43,200 epochs* and *85%*
+   are §3's window and supermajority. A cap on the largest author judged against the
+   distribution (a multiple of the median author's share, say) was considered and not adopted:
+   the multiple would be a number picked by hand. Concentration is judged against the measured
+   distribution by the count itself, which is a concentration measure: how many of the largest
+   authors it takes to make up half of the compute. The 15% line adds the one bound the count
+   can't give, on a single author large enough to veto releases.
+
+   **What the measures can't see.** An address is not an operator: nothing on chain tells one
+   operator running many nodes from many operators. The tests bound what splitting buys rather
+   than rule it out: every counted address costs real compute, and only an operator with a
+   majority of compute, which could already outvote the network, could pass them alone. Anyone
+   can pay fees, so the use tests show sustained use, and the compute tests carry the security
+   weight. A node that missed seals measures nothing new itself; it takes the ledger's answer.
 5. **What changes.** The release keys retire. From then on a node or app installs a new release
    only when 85% or more of the network's verified compute has signalled for that exact release,
    identified by the hash of its reproducible build (`reproducible_build_hash`: the version,
    build number and every binary's hash, not who signed the manifest). Miners signal as in §3,
    with the same weight: each signs the build with the key its shares are authored with
-   (`ReleaseBuildSignal`, `XCR_RELEASE_SIGNAL_V1`), and counts for the compute that the seals of
-   the last 30 days credit it with. Signals travel between nodes like manifests; they are not
+   (`ReleaseBuildSignal`, `XCR_RELEASE_SIGNAL_V1`; `xcr-cli node-release-signal`, handed to its
+   node with `xcr-cli node-release-seed --manifest <signal>`), and counts for the compute that
+   the seals of the last 30 days credit it with. Signals travel between nodes like manifests; they are not
    carried in shares, so they change no consensus rule. A key-signed release, or a replacement
    policy, is refused, including one staged before the handover.
 6. **Safeguards.** A release must be reproducible from its published source, so anyone can
@@ -636,9 +679,10 @@ least three independent builders' signed hashes match the release's files
 7. **One way only.** The handover cannot be reversed. If the network later shrinks below the
    thresholds, the keys do not come back: releases still need 85% of compute. A node records the
    handover epoch in `releases/handover.txt` and never reads the keys again after it, across
-   restarts. A node that joins after the handover from a snapshot doesn't see the seals that
-   started it; recording the handover in the chain's state, so such a node learns it too, comes
-   with the measurable thresholds.
+   restarts. The ledger records it too, and never measures again once it has: a node that joins
+   after the handover from a snapshot takes the epoch from its ledger when it starts, and its
+   keys are retired before it installs anything. Such a node counts build signals only once it
+   has seen 30 days of seals itself.
 
 The handover rule, its thresholds and its one-way nature are permanent rules (§5) once the
 release that activates them ships.

@@ -320,27 +320,25 @@ fn a_replacement_policy_chain_is_checked_from_the_pinned_root() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// Feeds the updater `epochs` seals in which each of `miners` authored one share of `weight`.
+/// Feeds the updater `epochs` seals in which each of `miners` authored one share of `weight`,
+/// with the ledger not (yet) recording the handover.
 fn seal(node: &mut NodeSwarmUpdater, epochs: std::ops::Range<u64>, miners: &[(Address, u64)]) {
     for epoch in epochs {
-        node.on_epoch_sealed(epoch, miners);
+        node.on_epoch_sealed(epoch, miners, None);
     }
 }
 
-/// Proves CLAIM-REL-01 and CLAIM-SAFE-03.
-/// Once the node has seen a whole window of seals meet the handover thresholds the release keys
-/// retire for good: a release the keyholders sign, or a policy they rotate to, is refused even
-/// after a restart or when the network shrinks again, and a release installs only once miners
-/// holding 85% of the window's compute signal for its build and the grace period has passed.
+/// Proves CLAIM-REL-01, CLAIM-REL-02 and CLAIM-SAFE-03.
+/// Once the ledger records the handover the release keys retire for good: a release the
+/// keyholders sign, or a policy they rotate to, is refused even after a restart or when the
+/// network shrinks again, and a release installs only once miners holding 85% of the window's
+/// compute signal for its build and the grace period has passed.
 #[test]
 fn after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace_period() {
     let dir = temp_dir("handover");
     let p0 = policy(2, &[1, 2, 3]);
     let root = ReleaseAuthority::threshold(classical(9), &p0).unwrap();
     let rules = ReleaseHandoverRules {
-        min_compute_nodes: 4,
-        min_autonomous_systems: 0,
-        min_deep_liquidity_epochs: 0,
         window_epochs: 10,
         grace_epochs: 20,
     };
@@ -368,12 +366,13 @@ fn after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace
     node.staged_verified_exes
         .insert(build(1), staged_bin.clone());
 
-    // Nine seals with four authors: not a whole window yet, so the keys hold.
+    // Seals the ledger has not recorded a handover for: the keys hold, however much compute
+    // the node's own window shows.
     seal(&mut node, 1..10, &shares);
     assert_eq!(node.release_phase(), ReleaseAuthorityPhase::Keyholders);
     assert!(node.ready_to_apply(9, &schedule, &[]).is_some());
-    // The tenth completes the window: the keys retire.
-    seal(&mut node, 10..11, &shares);
+    // The ledger records the handover at the seal of epoch 10: the keys retire.
+    node.on_epoch_sealed(10, &shares, Some(10));
     assert_eq!(
         node.release_phase(),
         ReleaseAuthorityPhase::Network {
@@ -427,8 +426,8 @@ fn after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace
     let (path, applied) = node.ready_to_apply(31, &schedule, &[]).unwrap();
     assert_eq!((path, applied.build_number), (staged_bin.clone(), build(3)));
 
-    // One way: after a restart with the default thresholds, and with the network shrunk to
-    // one miner, the keys stay retired.
+    // One way: after a restart, and with the network shrunk to one miner and a ledger that
+    // says nothing, the keys stay retired.
     drop(node);
     let mut node =
         NodeSwarmUpdater::open(dir.clone(), Address([1; 32]), AutoUpdateMode::Eager, root);
@@ -436,7 +435,7 @@ fn after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace
         node.release_phase(),
         ReleaseAuthorityPhase::Network { .. }
     ));
-    node.on_epoch_sealed(12, &shares[..1]);
+    node.on_epoch_sealed(12, &shares[..1], None);
     assert!(matches!(
         node.release_phase(),
         ReleaseAuthorityPhase::Network { .. }
@@ -448,45 +447,55 @@ fn after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// Proves CLAIM-REL-01.
-/// The keys never retire on a threshold the node can't measure: seals show compute nodes but
-/// not autonomous systems or liquidity, so with §11's thresholds a window full of compute
-/// nodes keeps the keys, and a node that missed seals (caught up from a snapshot) measures
-/// nothing until it has seen a whole window again.
+/// Proves CLAIM-REL-02.
+/// The updater never decides the handover itself: a node whose own window is full of compute
+/// keeps the keys until the ledger records the handover. A node that joins from a snapshot
+/// taken after the handover, and has seen no seals at all, takes it from the ledger when it
+/// starts, and its keys are retired before it installs anything.
 #[test]
-fn the_keys_never_retire_on_thresholds_that_seals_cannot_show() {
-    let dir = temp_dir("unmeasurable");
-    let root = ReleaseAuthority::threshold(classical(9), &policy(2, &[1, 2, 3])).unwrap();
-    let miners: Vec<(Address, u64)> = (0..4u8).map(|i| (Address([i + 1; 32]), 5)).collect();
-    let as_specified = ReleaseHandoverRules {
-        min_compute_nodes: 4,
+fn the_handover_comes_from_the_ledger_even_for_a_node_that_joined_from_a_snapshot() {
+    let dir = temp_dir("ledger-handover");
+    let p0 = policy(2, &[1, 2, 3]);
+    let root = ReleaseAuthority::threshold(classical(9), &p0).unwrap();
+    let miners: Vec<(Address, u64)> = (0..40u8).map(|i| (Address([i + 1; 32]), 5)).collect();
+    let rules = ReleaseHandoverRules {
         window_epochs: 10,
-        ..ReleaseHandoverRules::PHASE2
+        grace_epochs: 20,
     };
     let mut node =
         NodeSwarmUpdater::open(dir.clone(), Address([1; 32]), AutoUpdateMode::Eager, root)
-            .with_handover_rules(as_specified);
+            .with_handover_rules(rules);
     seal(&mut node, 1..50, &miners);
     assert_eq!(node.release_phase(), ReleaseAuthorityPhase::Keyholders);
     drop(node);
     let _ = fs::remove_dir_all(&dir);
 
-    let measurable = ReleaseHandoverRules {
-        min_autonomous_systems: 0,
-        min_deep_liquidity_epochs: 0,
-        ..as_specified
-    };
+    // A fresh node: no seals seen, no handover file. Its ledger, from a snapshot, says the keys
+    // retired at epoch 5,000.
     let mut node =
         NodeSwarmUpdater::open(dir.clone(), Address([1; 32]), AutoUpdateMode::Eager, root)
-            .with_handover_rules(measurable);
-    seal(&mut node, 1..6, &miners);
-    seal(&mut node, 100..109, &miners);
-    assert_eq!(node.release_phase(), ReleaseAuthorityPhase::Keyholders);
-    seal(&mut node, 109..110, &miners);
+            .with_handover_rules(rules);
+    node.adopt_ledger_handover(Some(5_000));
+    assert_eq!(
+        node.release_phase(),
+        ReleaseAuthorityPhase::Network {
+            keys_retired_at_epoch: 5_000
+        }
+    );
+    let keyed = policy_signed(unsigned_manifest(9, build(1)), 9, &p0, &[1, 2]).unwrap();
+    assert!(
+        node.ingest_release_document(&keyed.to_manifest_text(), 5_001)
+            .is_err()
+    );
+    // It is kept across a restart, and a later `None` never brings the keys back.
+    drop(node);
+    let mut node =
+        NodeSwarmUpdater::open(dir.clone(), Address([1; 32]), AutoUpdateMode::Eager, root);
+    node.adopt_ledger_handover(None);
     assert!(matches!(
         node.release_phase(),
         ReleaseAuthorityPhase::Network {
-            keys_retired_at_epoch: 109
+            keys_retired_at_epoch: 5_000
         }
     ));
     let _ = fs::remove_dir_all(&dir);

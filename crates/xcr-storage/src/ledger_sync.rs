@@ -607,6 +607,7 @@ impl PersistentLedger {
         self.push_estate_escrow_snapshot(&mut out);
         self.push_key_record_snapshot(&mut out);
         self.push_archive_snapshot(&mut out);
+        self.push_release_handover_snapshot(&mut out);
 
         out
     }

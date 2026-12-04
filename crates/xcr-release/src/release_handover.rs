@@ -35,21 +35,17 @@
 //! The handover of releases from the keyholders to the network (`docs/UPGRADES.md` §11,
 //! Phase 2).
 //!
-//! - [`ReleaseHandoverRules`]: the thresholds that retire the release keys, the window compute
-//!   is measured over and the grace period before a release backed by the network installs.
+//! - [`ReleaseHandoverRules`]: the window compute is measured over and the grace period before
+//!   a release backed by the network installs.
 //! - [`SealedComputeWindow`]: the compute each author was credited with in the sealed epochs of
 //!   the window, built only from seals, so every node that applied the same seals measures the
 //!   same thing.
 //! - [`ReleaseBuildSignal`] and [`ReleaseSignalTally`]: a miner's signed signal for one
 //!   reproducible build, and the share of the window's compute that signalled for it.
 //!
-//! **What can be measured.** Of the three thresholds in `WHITEPAPER.md` §5.3, only the number of
-//! compute nodes can be read from seals: it is counted as the distinct share authors credited
-//! with work in the window. Seals carry no network addresses, so the number of autonomous
-//! systems cannot be measured from them, and nothing on chain defines or records "deep
-//! liquidity". [`Phase2Measurement`] therefore reports those two as unmeasured, and a threshold
-//! that is not measured is never met unless it is zero. With the thresholds of §11 the keys do
-//! not retire until the two unmeasurable thresholds are replaced by ones that can be measured.
+//! **When the keys retire** is not decided here: the ledger decides it, from the seals every
+//! node applies, and records the epoch in its state (`xcr_state::release_handover`). The node
+//! updater takes the epoch from the ledger.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -73,15 +69,9 @@ const WINDOW_BUCKETS: u64 = 30;
 
 const SIGNAL_DOMAIN: &str = "XCR.NODE_RELEASE.REPRO_BUILD_ATTEST.V1";
 
-/// When the release keys retire, and how a release backed by the network installs.
+/// How a release backed by the network installs once the keys retired.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReleaseHandoverRules {
-    /// Distinct compute nodes credited with work in the window (§5.3: 10,000).
-    pub min_compute_nodes: u32,
-    /// Autonomous systems those nodes run in (§5.3: 500). Not measurable from seals.
-    pub min_autonomous_systems: u32,
-    /// Epochs of deep liquidity (§5.3: 43,200). Not measurable on chain.
-    pub min_deep_liquidity_epochs: u64,
     /// Sealed epochs that compute is measured over: the 30-day window of §3.
     pub window_epochs: u64,
     /// Epochs a release waits after reaching 85% before it installs: the 30-day grace of §3.
@@ -89,43 +79,11 @@ pub struct ReleaseHandoverRules {
 }
 
 impl ReleaseHandoverRules {
-    /// The thresholds of `WHITEPAPER.md` §5.3 and `UPGRADES.md` §11, on every network.
+    /// The 30-day window and grace period of `UPGRADES.md` §3, on every network.
     pub const PHASE2: Self = Self {
-        min_compute_nodes: 10_000,
-        min_autonomous_systems: 500,
-        min_deep_liquidity_epochs: 43_200,
         window_epochs: 43_200,
         grace_epochs: 43_200,
     };
-
-    /// `true` when every threshold is met. A threshold that `measurement` could not measure is
-    /// met only if it is zero: an unmeasured threshold is never assumed to be met.
-    pub fn thresholds_met(&self, measurement: &Phase2Measurement) -> bool {
-        measurement.compute_nodes >= self.min_compute_nodes
-            && measurement
-                .autonomous_systems
-                .map_or(self.min_autonomous_systems == 0, |n| {
-                    n >= self.min_autonomous_systems
-                })
-            && measurement
-                .deep_liquidity_epochs
-                .map_or(self.min_deep_liquidity_epochs == 0, |n| {
-                    n >= self.min_deep_liquidity_epochs
-                })
-    }
-
-    /// `true` when a threshold is set that nothing can measure today, so the keys can't retire.
-    pub const fn waits_on_unmeasurable_thresholds(&self) -> bool {
-        self.min_autonomous_systems > 0 || self.min_deep_liquidity_epochs > 0
-    }
-}
-
-/// What a node measured against the Phase 2 thresholds. `None` means "not measurable".
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Phase2Measurement {
-    pub compute_nodes: u32,
-    pub autonomous_systems: Option<u32>,
-    pub deep_liquidity_epochs: Option<u64>,
 }
 
 /// Who may publish releases.
@@ -225,16 +183,6 @@ impl SealedComputeWindow {
             .flat_map(|b| b.values())
             .map(|w| u128::from(*w))
             .sum()
-    }
-
-    /// The Phase 2 measurement this window supports: the number of distinct authors credited
-    /// with work, and nothing for the two thresholds seals can't show.
-    pub fn measurement(&self) -> Phase2Measurement {
-        Phase2Measurement {
-            compute_nodes: u32::try_from(self.weights().len()).unwrap_or(u32::MAX),
-            autonomous_systems: None,
-            deep_liquidity_epochs: None,
-        }
     }
 
     /// The text form a node keeps on disk: [`Self::closed_buckets_text`] followed by
@@ -581,27 +529,6 @@ mod tests {
     }
 
     #[test]
-    fn an_unmeasured_threshold_is_never_met_unless_it_is_zero() {
-        let m = Phase2Measurement {
-            compute_nodes: 1_000_000,
-            autonomous_systems: None,
-            deep_liquidity_epochs: None,
-        };
-        assert!(!ReleaseHandoverRules::PHASE2.thresholds_met(&m));
-        assert!(ReleaseHandoverRules::PHASE2.waits_on_unmeasurable_thresholds());
-        let measurable = ReleaseHandoverRules {
-            min_autonomous_systems: 0,
-            min_deep_liquidity_epochs: 0,
-            ..ReleaseHandoverRules::PHASE2
-        };
-        assert!(measurable.thresholds_met(&m));
-        assert!(!measurable.thresholds_met(&Phase2Measurement {
-            compute_nodes: 9_999,
-            ..m
-        }));
-    }
-
-    #[test]
     fn the_window_counts_only_seals_seen_one_after_another_and_forgets_old_ones() {
         let (a, b) = (Address([1; 32]), Address([2; 32]));
         let mut w = SealedComputeWindow::new(60);
@@ -610,12 +537,12 @@ mod tests {
         }
         assert!(w.covers_full_window());
         assert!(!w.observe_seal(69, [(b, 100)]), "a seal is counted once");
-        assert_eq!(w.measurement().compute_nodes, 2);
+        assert_eq!(w.weights().len(), 2);
         // Bucket granularity is two epochs: after 60 more seals `b`'s old work is gone.
         for e in 70..130 {
             w.observe_seal(e, [(a, 1)]);
         }
-        assert_eq!(w.measurement().compute_nodes, 1);
+        assert_eq!(w.weights().len(), 1);
         assert_eq!(SealedComputeWindow::from_text(&w.to_text(), 60), w);
         assert_eq!(
             SealedComputeWindow::from_text(&(w.closed_buckets_text() + &w.open_bucket_text()), 60),

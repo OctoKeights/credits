@@ -124,6 +124,9 @@ pub struct LedgerState {
     /// (`key_records`). Committed through each Pocket's `aux_commitment`; kept when a Pocket is
     /// archived.
     pub key_records: BTreeMap<Address, xcr_contracts::key_rotation::KeyRecord>,
+    /// The release handover: the measurement and, once they retired, the epoch the release
+    /// keys retired at (`release_handover`).
+    pub release_handover: crate::release_handover::ReleaseHandoverState,
     pub finalized_legacy_owners: BTreeSet<Address>,
     /// Heirs' claim windows of distributed estates, keyed by the deceased owner
     /// (`legacy_splits::CascadingEstateEscrow`).
@@ -201,6 +204,7 @@ impl LedgerState {
             legacy_states: BTreeMap::new(),
             key_records: BTreeMap::new(),
             estate_escrows: BTreeMap::new(),
+            release_handover: Default::default(),
             finalized_legacy_owners: BTreeSet::new(),
             archived_stubs: BTreeMap::new(),
             archive_roots: BTreeMap::new(),

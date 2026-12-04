@@ -124,6 +124,18 @@ pub(super) fn apply_epoch_seal(
     )
 }
 
+/// Each share author's verified weight in a seal, summed per author, in address order.
+pub(crate) fn seal_compute_by_author(
+    sealed_shares: &[(ComputeShare, PublicKey, PublicKey)],
+) -> Vec<(Address, u64)> {
+    let mut by_author: BTreeMap<Address, u64> = BTreeMap::new();
+    for (share, _, _) in sealed_shares {
+        let w = by_author.entry(share.author).or_default();
+        *w = w.saturating_add(share.verified_weight);
+    }
+    by_author.into_iter().filter(|(_, w)| *w > 0).collect()
+}
+
 /// Drops contracts that closed long enough before the seal of `sealed_epoch`, and now and then
 /// rewrites the WAL as a snapshot. Done after a seal's records are on disk.
 pub(crate) fn tidy_ledger_after_seal(
@@ -202,6 +214,16 @@ pub(crate) fn apply_verified_seal(
         burned_fees: settlement.burned_fees,
         payouts: payouts_vec,
     });
+    // On a network that records the release handover, the seal's compute and fees go into the
+    // ledger, which retires the release keys once the Phase 2 thresholds are met
+    // (`xcr_state::release_handover`).
+    if rules.rules_at(sealing_epoch).records_release_handover {
+        batch_records.push(WalRecord::RecordSealCompute {
+            epoch: sealing_epoch,
+            settled_fees,
+            authors: seal_compute_by_author(sealed_shares),
+        });
+    }
 
     // Auto-credit each miner's `miner.wallet` `Spending Pocket` directly at Layer 1!
     for &(validator_addr, reward_amt, _) in &settlement.payouts {

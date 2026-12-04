@@ -142,6 +142,20 @@ pub enum WalRecord {
     /// spends from is charged against its daily limit on the seal's day, and shown alive at the
     /// seal's epoch, whatever the node's own clock says (`docs/CONSENSUS_PONC.md` §4.2.4).
     OpenSeal { epoch: EpochId, time_unix: u64 },
+    /// What the seal of `epoch` shows for the release handover (`release_handover`, tag 59):
+    /// the fees it settled and each share author's verified weight, one entry per author.
+    /// Written only on a network whose rules record the handover.
+    RecordSealCompute {
+        epoch: EpochId,
+        settled_fees: Amount,
+        authors: Vec<(Address, u64)>,
+    },
+    /// The release handover state, as compaction and catch-up sync carry it (tag 60): the
+    /// summary, and part of the day's compute (`ReleaseHandoverState::snapshot_records`).
+    RestoreReleaseHandover {
+        summary: crate::release_handover::HandoverSummary,
+        day_compute: Vec<(Address, u64)>,
+    },
     RecordEpochSettlement {
         epoch: EpochId,
         minted_emission: Amount,

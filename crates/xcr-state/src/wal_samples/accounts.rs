@@ -95,6 +95,40 @@ pub(super) fn open_seal(m: &mut Maker) -> WalRecord {
     }
 }
 
+pub(super) fn seal_compute(m: &mut Maker) -> WalRecord {
+    let epoch = EpochId(m.u64());
+    let settled_fees = m.amt();
+    let n = m.many();
+    WalRecord::RecordSealCompute {
+        epoch,
+        settled_fees,
+        authors: (0..n).map(|_| (m.addr(), m.u64())).collect(),
+    }
+}
+
+pub(super) fn restore_release_handover(m: &mut Maker) -> WalRecord {
+    let keys_retired_at_epoch = m.opt(Maker::u64);
+    let last_epoch = m.opt(Maker::u64);
+    let summary = crate::release_handover::HandoverSummary {
+        keys_retired_at_epoch,
+        last_epoch,
+        day: m.u64(),
+        day_seals: m.u64(),
+        day_fee_bits: m.u64(),
+        qualifying_days: m.u64(),
+        fee_run_epochs: m.u64(),
+        fee_days: {
+            let n = m.many();
+            (0..n).map(|_| m.u64()).collect()
+        },
+    };
+    let n = m.many();
+    WalRecord::RestoreReleaseHandover {
+        summary,
+        day_compute: (0..n).map(|_| (m.addr(), m.u64())).collect(),
+    }
+}
+
 pub(super) fn epoch_settlement(m: &mut Maker) -> WalRecord {
     WalRecord::RecordEpochSettlement {
         epoch: EpochId(m.u64()),

@@ -285,3 +285,64 @@ fn the_reward_key_check_follows_the_rule_table() {
     assert_eq!(own_share_reward(&on, &wallet), Some(m.wallet.address()));
     assert_eq!(own_share_reward(&off, &wallet), None);
 }
+
+/// Proves CLAIM-REL-02 (wiring).
+/// On a network whose rules record the release handover, applying a seal writes its compute
+/// into the ledger, by author, and a ledger reopened from its log (or compacted) holds the same
+/// handover state under the same state root. A network whose rules don't record it writes
+/// nothing.
+#[test]
+fn a_seal_records_its_compute_for_the_release_handover() {
+    let m = miners();
+    assert!(m.rules.rules_at(EpochId(0)).records_release_handover);
+    assert!(
+        RuleSchedule::for_network(NetworkProfile::Mainnet)
+            .rules_at(EpochId(0))
+            .records_release_handover
+    );
+    let dir = temp_dir("xcr_handover_seal");
+    let sealed = vec![
+        (
+            m.bound_share.clone(),
+            m.node.public_key(),
+            m.wallet.public_key(),
+        ),
+        (
+            m.solo_share.clone(),
+            m.solo.public_key(),
+            m.solo.public_key(),
+        ),
+    ];
+    let (result, mut ledger) = seal(&m, &dir, "handover.wal", &sealed);
+    result.expect("seal applies");
+    let h = &ledger.release_handover;
+    assert_eq!(h.summary.last_epoch, Some(0));
+    assert_eq!(h.summary.day_seals, 1);
+    assert_eq!(
+        h.day_compute.keys().copied().collect::<BTreeSet<_>>(),
+        BTreeSet::from([m.node.address(), m.solo.address()])
+    );
+    assert_eq!(ledger.release_keys_retired_at_epoch(), None);
+    let (state, root) = (ledger.release_handover.clone(), ledger.state_merkle_root());
+    ledger.flush_wal().unwrap();
+    drop(ledger);
+    let mut reopened = PersistentLedger::open(dir.join("handover.wal")).unwrap();
+    assert_eq!(reopened.release_handover, state);
+    assert_eq!(reopened.state_merkle_root(), root);
+    reopened.compact_checkpoint().unwrap();
+    drop(reopened);
+    let compacted = PersistentLedger::open(dir.join("handover.wal")).unwrap();
+    assert_eq!(compacted.release_handover, state);
+    assert_eq!(compacted.state_merkle_root(), root);
+
+    // The practice network's rules don't record it.
+    let testnet = Miners {
+        rules: RuleSchedule::for_network(NetworkProfile::TestnetBeta),
+        ..miners()
+    };
+    assert!(!testnet.rules.rules_at(EpochId(0)).records_release_handover);
+    let (result, ledger) = seal(&testnet, &dir, "testnet.wal", &sealed);
+    result.expect("seal applies");
+    assert!(ledger.release_handover.is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}

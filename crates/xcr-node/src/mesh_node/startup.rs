@@ -368,7 +368,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
     // every release, with no unsigned fallback (docs/UPGRADES.md §11).
     let release_authority = crate::self_update::release_authority_for_network(cfg.network)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-    let swarm_updater = match release_authority {
+    let mut swarm_updater = match release_authority {
         Some(authority) => crate::self_update::NodeSwarmUpdater::open(
             cfg.data_dir.clone(),
             local_address,
@@ -384,6 +384,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
             crate::self_update::NodeSwarmUpdater::open_refusing(cfg.data_dir.clone(), local_address)
         }
     };
+    swarm_updater.adopt_ledger_handover(ledger.release_keys_retired_at_epoch());
     crate::self_update::mark_boot_healthy(&cfg.data_dir);
 
     println!(

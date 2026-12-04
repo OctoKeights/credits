@@ -420,6 +420,9 @@ impl NodeState {
         self.ledger
             .adopt_staged_wal(&stage_wal)
             .map_err(|_| SyncRefused::Invalid("the staged state could not be adopted"))?;
+        // A snapshot taken after the handover says so: the release keys retire here too.
+        self.swarm_updater
+            .adopt_ledger_handover(self.ledger.release_keys_retired_at_epoch());
         // Repopulate stealth announcements for any finalized Legacy Splits so recipients on
         // catching-up nodes can scan and claim their stealth UTXOs too.
         for st in self.ledger.finalized_legacies() {

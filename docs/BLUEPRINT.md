@@ -128,7 +128,7 @@ xcr-core/
 │   ├── xcr-gpu-sys/                Optional OpenCL bridge for headless Linux servers
 │   ├── xcr-node/                   Mesh node (`peer`), single-node development daemon and P2P swarm self-updater
 │   │                               Client: wallets and tools
-│   ├── xcr-sdk/                    Self-custody wallet SDK: XCRENC03 keystore, two-slot duress keystore, QR codes, swaps
+│   ├── xcr-sdk/                    Self-custody wallet SDK: two-slot Argon2id XCRENC06 keystore (duress PIN), QR codes, swaps
 │   ├── xcr-wallet/                 Wallet library shared by the apps, the gateway and xcr-cli
 │   ├── xcr-cli/                    Command-line wallet, exchange, atomic swaps, release signing and seeding, and audit tools
 │   └── xcr-bench-fuzz/             Wire, cryptography and zero-knowledge fuzzers, and Byzantine-fault simulations

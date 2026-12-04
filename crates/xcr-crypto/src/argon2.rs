@@ -253,18 +253,14 @@ impl Instance {
             }
         }
         let lane_len = self.lane_length as usize;
-        let mut curr = lane as usize * lane_len + (slice * self.segment_length + start) as usize;
-        let mut prev = if curr % lane_len == 0 {
-            curr + lane_len - 1
-        } else {
-            curr - 1
-        };
+        let lane_base = lane as usize * lane_len;
         for i in start..self.segment_length {
-            if curr % lane_len == 1 {
-                prev = curr - 1;
-            }
+            // Column of this block in its lane; the previous block wraps to the lane's last.
+            let col = (slice * self.segment_length + i) as usize;
+            let curr = lane_base + col;
+            let prev = lane_base + (col + lane_len - 1) % lane_len;
             let pseudo = if independent {
-                if i as usize % ADDRESSES_IN_BLOCK == 0 {
+                if (i as usize).is_multiple_of(ADDRESSES_IN_BLOCK) {
                     next_addresses(&mut input, &mut address);
                 }
                 address[i as usize % ADDRESSES_IN_BLOCK]
@@ -281,8 +277,6 @@ impl Instance {
             let prev_block = self.memory[prev];
             let ref_block = self.memory[r];
             fill_block(&prev_block, &ref_block, &mut self.memory[curr], pass != 0);
-            curr += 1;
-            prev += 1;
         }
     }
 }

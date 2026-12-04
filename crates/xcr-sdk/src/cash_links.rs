@@ -10,9 +10,9 @@
 //! # How it works
 //!
 //! 1. **Create.** The sender draws a random 32-byte *link secret* and derives a one-time *claim
-//!    seed* from it with a memory-hard function ([`derive_cash_link_seed`]): the secret, the PIN
-//!    when there is one, and domain-separated salts go in; a seed for an ordinary account comes
-//!    out. The sender funds a held payment to that one-time account's address
+//!    seed* from it with Argon2id ([`derive_cash_link_seed`]): the PIN (when there is one) is the
+//!    password, the secret is Argon2's secret input and salt source; a seed for an ordinary
+//!    account comes out. The sender funds a held payment to that one-time account's address
 //!    ([`sign_cash_link_create`]), refundable to the sender after an expiry
 //!    ([`CASH_LINK_DEFAULT_EXPIRY_SECS`], 7 days).
 //! 2. **Share.** The link is `https://<host>/claim#k=<code>` ([`CashLink::to_url`]) or, for
@@ -61,11 +61,14 @@
 //!   that record up **once** and then test guesses offline: one memory-hard derivation and one
 //!   key derivation per guess, compared with the address. Without that record they must ask a
 //!   node about each guess (submit a claim, or look the guessed address up).
-//! - A 4-digit PIN has 10,000 values. One pass of the 16 MiB keystore function takes about
-//!   4 ms on one desktop core, so at [`CASH_LINK_DEFAULT_KDF_ROUNDS`] passes a guess costs
-//!   roughly an eighth of a second and every 4-digit PIN can be tried in about 20 minutes on
-//!   one core, faster on several (each guess needs only 16 MiB), and well inside a 7-day
-//!   expiry. **A short PIN does not stop a determined person who has the link.**
+//! - A 4-digit PIN has 10,000 values. A guess is one Argon2id run over
+//!   [`CASH_LINK_KDF_MEMORY_KIB`] (64 MiB) with [`CASH_LINK_DEFAULT_KDF_ROUNDS`] passes, about
+//!   0.4 s on one desktop core, so every 4-digit PIN can be tried in about an hour on one core,
+//!   minutes on a machine with many cores (each guess needs only 64 MiB), and well inside a
+//!   7-day expiry. The link's own entropy (its 32-byte secret) cannot help here: whoever is
+//!   guessing the PIN already holds the link. Making a guess much dearer would make the honest
+//!   claim on a phone unbearably slow. **A short PIN does not stop a determined person who has
+//!   the link.**
 //! - What a short PIN does stop: link-preview bots and crawlers that open every URL they see,
 //!   someone who glances at the message, and a messenger operator's routine automated handling.
 //!   None of those will run a targeted search.
@@ -85,16 +88,20 @@ use xcr_codec::base64url::{b64url_decode, b64url_encode};
 use xcr_crypto::{PublicKey, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
 
-use crate::hex::hex_encode;
-use crate::keystore::{ZeroizingSeed, derive_passphrase_kek_v3};
+use crate::keystore::ZeroizingSeed;
 
 /// Prefix of a cash link's text form. Not to be confused with `xcrclaim1_`, an endorsement
 /// proof ([`crate::ENDORSEMENT_PROOF_PREFIX`]): neither parser accepts the other's prefix.
 pub const CASH_LINK_PREFIX: &str = "xcrcash1_";
 
 /// Version of the link code and of the seed derivation it names. A link with any other version
-/// is refused rather than guessed at.
-pub const CASH_LINK_VERSION: u8 = 1;
+/// is refused rather than guessed at. Version 1 (a chain of the old home-made keystore KDF) is
+/// retired: its links are refused with [`CashLinkError::RetiredVersion`] and go back to their
+/// senders at expiry.
+pub const CASH_LINK_VERSION: u8 = 2;
+
+/// Memory of each cash-link Argon2id run, in KiB (64 MiB), fixed by [`CASH_LINK_VERSION`].
+pub const CASH_LINK_KDF_MEMORY_KIB: u32 = 64 * 1024;
 
 /// Host used for the URL form when the caller names none.
 pub const CASH_LINK_DEFAULT_HOST: &str = "xcr-credits.com";
@@ -105,12 +112,12 @@ pub const CASH_LINK_URL_PATH: &str = "/claim";
 /// How long a cash link can be claimed before the sender may take it back: 7 days.
 pub const CASH_LINK_DEFAULT_EXPIRY_SECS: u64 = 7 * 24 * 60 * 60;
 
-/// Default number of chained passes of the 16 MiB keystore function per derivation.
-pub const CASH_LINK_DEFAULT_KDF_ROUNDS: u8 = 32;
+/// Default number of Argon2id passes (`t`) per derivation: about 0.4 s on a desktop core.
+pub const CASH_LINK_DEFAULT_KDF_ROUNDS: u8 = 8;
 
 /// Most passes a link may ask for. A link is untrusted input: without a cap, a hostile link
 /// could make a wallet work for a long time before it finds out the link is worthless.
-pub const CASH_LINK_MAX_KDF_ROUNDS: u8 = 128;
+pub const CASH_LINK_MAX_KDF_ROUNDS: u8 = 32;
 
 /// Shortest PIN, in characters.
 pub const CASH_LINK_MIN_PIN_CHARS: usize = 4;
@@ -141,6 +148,8 @@ pub enum CashLinkError {
     BadChecksum,
     /// The link was made by a newer wallet.
     UnsupportedVersion(u8),
+    /// The link was made by an older wallet whose derivation is no longer used.
+    RetiredVersion(u8),
     /// The number of derivation rounds is 0 or above [`CASH_LINK_MAX_KDF_ROUNDS`].
     BadKdfRounds(u8),
     /// The link needs a PIN and none was given.
@@ -177,6 +186,10 @@ impl fmt::Display for CashLinkError {
             Self::UnsupportedVersion(v) => write!(
                 f,
                 "This cash link was made by a newer wallet (link version {v}). Update your wallet to claim it."
+            ),
+            Self::RetiredVersion(v) => write!(
+                f,
+                "This cash link was made by an older wallet (link version {v}) whose PIN protection is no longer used. Ask the sender for a new link; an unclaimed link goes back to the sender when it expires."
             ),
             Self::BadKdfRounds(r) => write!(
                 f,
@@ -234,14 +247,12 @@ pub fn normalize_cash_link_pin(pin: &str) -> Result<&str, CashLinkError> {
 
 /// Derives a cash link's one-time claim seed from its secret and optional PIN.
 ///
-/// `kdf_rounds` chained passes of the 16 MiB keystore function
-/// ([`crate::keystore::derive_passphrase_kek_v3`]) are run, each under its own salt. Every
-/// input to every hash is bound to this purpose, the link version, the round count and the
-/// round index, so the output is unrelated to a wallet keystore's key for the same passphrase,
-/// to the same secret under another round count, and to any other derivation in Credits. A
-/// link without a PIN and a link with one never derive the same seed.
-///
-/// The memory needed per guess stays 16 MiB whatever the round count; rounds only add time.
+/// One Argon2id run (RFC 9106) with [`CASH_LINK_KDF_MEMORY_KIB`] of memory and `kdf_rounds`
+/// passes: the password is a PIN-or-none tag and the PIN, the salt is a hash of the link version,
+/// the round count and the secret, Argon2's secret input is the link secret itself, and the
+/// associated data names this purpose. So the output is unrelated to a wallet keystore's key for
+/// the same passphrase, to the same secret under another round count, and to any other
+/// derivation in Credits. A link without a PIN and a link with one never derive the same seed.
 pub fn derive_cash_link_seed(
     secret: &[u8; 32],
     pin: Option<&str>,
@@ -255,33 +266,32 @@ pub fn derive_cash_link_seed(
         Some(p) => (1u8, p.as_bytes()),
         None => (0u8, &[][..]),
     };
-    let mut state = domain_hash(
-        "XCR.CASH_LINK.KDF_INPUT.V1",
-        &[
-            &[CASH_LINK_VERSION],
-            &[kdf_rounds],
-            secret,
-            &[pin_tag],
-            pin_bytes,
-        ],
+    let mut password = Vec::with_capacity(1 + pin_bytes.len());
+    password.push(pin_tag);
+    password.extend_from_slice(pin_bytes);
+    let salt = domain_hash(
+        "XCR.CASH_LINK.KDF_SALT.V2",
+        &[&[CASH_LINK_VERSION], &[kdf_rounds], secret],
     )
     .0;
-    for round in 0..kdf_rounds {
-        let salt_hash = domain_hash(
-            "XCR.CASH_LINK.KDF_SALT.V1",
-            &[&[CASH_LINK_VERSION], &[kdf_rounds], &[round], secret],
-        )
-        .0;
-        let mut salt = [0u8; 16];
-        salt.copy_from_slice(&salt_hash[..16]);
-        let mut passphrase = hex_encode(&state);
-        state = derive_passphrase_kek_v3(&passphrase, &salt);
-        // Overwrite the hex copy of the running state before it is freed.
-        passphrase.clear();
-        passphrase.extend(core::iter::repeat_n('0', 64));
-        black_box(&passphrase);
-    }
-    let seed = domain_hash("XCR.CASH_LINK.CLAIM_SEED.V1", &[&state]).0;
+    let mut state = [0u8; 32];
+    let run = xcr_crypto::argon2(
+        xcr_crypto::Argon2Variant::Id,
+        xcr_crypto::Argon2Params {
+            m_kib: CASH_LINK_KDF_MEMORY_KIB,
+            t: u32::from(kdf_rounds),
+            p: 1,
+        },
+        &password,
+        &salt,
+        secret,
+        b"XCR.CASH_LINK.ARGON2ID.V2",
+        &mut state,
+    );
+    password.fill(0);
+    black_box(&mut password);
+    run.map_err(|_| CashLinkError::BadKdfRounds(kdf_rounds))?;
+    let seed = domain_hash("XCR.CASH_LINK.CLAIM_SEED.V2", &[&state]).0;
     state.fill(0);
     black_box(&state);
     Ok(ZeroizingSeed::new(seed))
@@ -413,6 +423,9 @@ impl CashLink {
         // The version comes first so that a longer, newer code is reported as newer, not damaged.
         match raw.first() {
             Some(&CASH_LINK_VERSION) => {}
+            Some(&v) if v < CASH_LINK_VERSION && raw.len() == CODE_LEN => {
+                return Err(CashLinkError::RetiredVersion(v));
+            }
             Some(&v) if raw.len() >= CODE_LEN => return Err(CashLinkError::UnsupportedVersion(v)),
             _ => return Err(CashLinkError::Malformed),
         }
@@ -630,6 +643,7 @@ pub fn sign_cash_link_sweep(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hex::hex_encode;
     use crate::{
         EndorsementProof, held_payment_claim_digest, held_payment_create_digest,
         verify_gift_or_burn_sig,
@@ -812,14 +826,20 @@ mod tests {
         assert_ne!(base, seed(&secret, Some("4820"), 1));
         assert_ne!(base, seed(&secret, None, 1));
         assert_ne!(base, seed(&secret, Some("4821"), 2));
-        // Not the wallet keystore's key for the same passphrase, under any of this module's
-        // salts or the keystore's own.
-        let hex = hex_encode(&secret);
+        // Not the wallet keystore's key for the same passphrase, nor plain Argon2id of the PIN.
         for salt in [[0u8; 16], [0x5a; 16]] {
-            assert_ne!(base, derive_passphrase_kek_v3("4821", &salt));
-            assert_ne!(base, derive_passphrase_kek_v3(&hex, &salt));
-            assert_ne!(base, crate::derive_passphrase_kek("4821", &salt));
+            let p = xcr_crypto::Argon2Params {
+                m_kib: CASH_LINK_KDF_MEMORY_KIB,
+                t: 1,
+                p: 1,
+            };
+            assert_ne!(
+                base,
+                crate::keystore::derive_keystore_key("4821", &salt, p).unwrap()
+            );
+            assert_ne!(base, xcr_crypto::argon2id::<32>(p, b"4821", &salt).unwrap());
         }
+
         // The one-time seed is not usable as the secret's own account either.
         assert_ne!(
             cash_link_address(&ZeroizingSeed::new(base)),
@@ -896,14 +916,16 @@ mod tests {
         };
         assert_eq!(recode(&|_| {}), Ok(link.clone()));
         assert_eq!(
-            recode(&|r| r[0] = 2),
-            Err(CashLinkError::UnsupportedVersion(2))
+            recode(&|r| r[0] = 3),
+            Err(CashLinkError::UnsupportedVersion(3))
         );
+        // A version 1 link (old home-made KDF chain) is retired, not guessed at.
+        assert_eq!(recode(&|r| r[0] = 1), Err(CashLinkError::RetiredVersion(1)));
         assert_eq!(recode(&|r| r[1] = 2), bad);
         assert_eq!(recode(&|r| r[2] = 0), Err(CashLinkError::BadKdfRounds(0)));
         assert_eq!(
-            recode(&|r| r[2] = 129),
-            Err(CashLinkError::BadKdfRounds(129))
+            recode(&|r| r[2] = CASH_LINK_MAX_KDF_ROUNDS + 1),
+            Err(CashLinkError::BadKdfRounds(CASH_LINK_MAX_KDF_ROUNDS + 1))
         );
         assert_eq!(recode(&|r| r[99..107].fill(0)), bad);
         assert_eq!(recode(&|r| r.push(0)), bad);

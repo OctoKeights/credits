@@ -1,43 +1,86 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Salted Memory-Hard **Passphrase Keystore (`XCRENC03` / legacy `XCRENC01`)** & **Zeroize-on-Drop Master Seed**.
+//! Wallet **keystore** (passphrase-sealed master seed) and the **zeroize-on-drop** seed type.
 //!
-//! Protects local wallet files at rest against disk theft, malware, and cloud-folder sync leaks:
-//! - **`ZeroizingSeed`:** Overwrites the 32-byte master secret in RAM with zeros on `Drop` using
-//!   `core::hint::black_box` to prevent compiler dead-store elimination in 100% safe Rust.
-//! - **Hardened `XCRENC03` Envelope (`80 bytes`, default for new single-slot keystores):**
-//!   `[magic: b"XCRENC03" (8B)][salt: 16B][nonce: 8B][ciphertext: 32B][mac16: 16B]`
-//!   Mixes `passphrase + salt` across a **`16 MiB` (`2,097,152 x u64`)** memory-hard scratchpad
-//!   for `4,096` data-dependent random-access mixing steps plus `4,096` iterated domain-separated
-//!   SHA-256 rounds, defeating GPU/ASIC L1/L2 cache-resident brute-force attacks.
-//! - **Backward Compatibility (`XCRENC01` & `XCRENC02`):** `open_wallet_bytes` / `unseal_keystore`
-//!   seamlessly unlocks legacy `XCRENC01` (`64 KiB` scratchpad, `4,096` mixing rounds + `1,024`
-//!   iterated SHA-256 rounds), two-slot duress `XCRENC02`, and plaintext `XCRSEED1` files.
+//! Every wallet file written today is the two-slot `XCRENC06` file of [`crate::duress`]: a header
+//! naming the key-derivation cost, then two sealed slots, one of which may be random bytes. This
+//! module holds the pieces both file shapes share and the one-slot `XCRENC05` variant:
+//!
+//! ```text
+//! header (20B): [magic (8B)][m_kib: u32 LE][t: u32 LE][p: u32 LE]
+//! slot   (65B): [salt (16B)][ChaCha20-Poly1305(seed (32B) || role (1B)) (33B)][tag (16B)]
+//! XCRENC05 = header + 1 slot = 85 bytes        XCRENC06 = header + 2 slots = 150 bytes
+//! ```
+//!
+//! - **Key derivation:** Argon2id (RFC 9106, [`xcr_crypto::argon2`]) of the passphrase under the
+//!   slot's random 16-byte salt, with the cost read from the header. New files use
+//!   [`KEYSTORE_KDF`]: `m = 64 MiB`, `t = 3`, `p = 1`, the second of RFC 9106's recommended
+//!   settings (§4) for machines that cannot spare 2 GiB, with one lane because the lanes run on
+//!   one thread here, so more lanes would add no cost for an attacker. About 0.15 s per slot on a
+//!   desktop core and well under a second on a current phone; a two-slot file costs two.
+//! - **Sealing:** the derived key is used once (fresh salt every seal), so the AEAD nonce is zero.
+//!   The header is the associated data, so a file whose cost was lowered no longer opens.
+//! - **Cost limits:** the header is untrusted input. A file asking for more than
+//!   [`KEYSTORE_KDF_MAX_KIB`] of memory or [`KEYSTORE_KDF_MAX_PASSES`] passes is refused as
+//!   malformed instead of being run.
+//! - **Older files** (`XCRENC01`, `XCRENC03`, and two-slot `XCRENC02` / `XCRENC04`, whose home-made
+//!   scratchpad KDF is not memory-hard in practice) still open, read-only: nothing writes them, and
+//!   [`keystore_needs_upgrade`] tells a caller to write the file again in the current format
+//!   ([`crate::duress::open_and_pair`] does that on unlock).
+//! - **`ZeroizingSeed`:** overwrites the 32-byte master secret in RAM on `Drop`.
 
 use core::fmt;
 use core::hint::black_box;
 
-use xcr_crypto::{ct_eq_slice, domain_hash};
+use xcr_crypto::chacha20poly1305::{open_in_place, seal_in_place};
+use xcr_crypto::{Argon2Params, ct_eq_slice, domain_hash, os_random_fill};
 
 pub use xcr_secrets::zeroizing_seed::*;
 
 /// Plaintext unencrypted wallet file header (`40` bytes: `XCRSEED1` + `32B` seed).
 pub const PLAIN_WALLET_MAGIC: [u8; 8] = *b"XCRSEED1";
 
-/// Legacy v1 passphrase-encrypted wallet file header (`80` bytes: `XCRENC01` + `16B` salt + `8B` nonce + `32B` ct + `16B` MAC).
+/// Legacy v1 one-slot header (`80` bytes, `64 KiB` home-made KDF). Read-only.
 pub const ENCRYPTED_WALLET_MAGIC: [u8; 8] = *b"XCRENC01";
 
-/// Hardened v3 memory-hard (`16 MiB`) passphrase-encrypted wallet file header (`80` bytes:
-/// `XCRENC03` + `16B` salt + `8B` nonce + `32B` ct + `16B` MAC).
+/// Legacy v3 one-slot header (`80` bytes, `16 MiB` home-made KDF). Read-only.
 pub const HARDENED_WALLET_MAGIC: [u8; 8] = *b"XCRENC03";
 
+/// Length of a legacy one-slot `XCRENC01` / `XCRENC03` file.
 pub const ENCRYPTED_WALLET_LEN: usize = 80;
 
-/// Number of `u64` words in the hardened `XCRENC03` memory-hard buffer (`2,097,152 * 8 = 16 MiB`).
+/// One-slot Argon2id keystore header (`XCRENC05`, [`ONE_SLOT_WALLET_LEN`] bytes).
+pub const ONE_SLOT_WALLET_MAGIC: [u8; 8] = *b"XCRENC05";
+
+/// Header of an Argon2id keystore: magic, then `m_kib`, `t` and `p` as little-endian `u32`.
+pub const KEYSTORE_HEADER_LEN: usize = 8 + 4 + 4 + 4;
+
+/// One Argon2id-sealed slot: salt, sealed `seed || role`, tag.
+pub const KEYSTORE_SLOT_LEN: usize = 16 + 33 + 16;
+
+/// A whole one-slot `XCRENC05` file.
+pub const ONE_SLOT_WALLET_LEN: usize = KEYSTORE_HEADER_LEN + KEYSTORE_SLOT_LEN;
+
+/// The Argon2id cost every new keystore is sealed with: 64 MiB, 3 passes, 1 lane (see the module
+/// docs for why).
+pub const KEYSTORE_KDF: Argon2Params = Argon2Params {
+    m_kib: 64 * 1024,
+    t: 3,
+    p: 1,
+};
+
+/// Most memory a keystore header may ask for (1 GiB). Above this the file is refused unopened.
+pub const KEYSTORE_KDF_MAX_KIB: u32 = 1024 * 1024;
+/// Most passes a keystore header may ask for.
+pub const KEYSTORE_KDF_MAX_PASSES: u32 = 64;
+/// Most lanes a keystore header may ask for.
+pub const KEYSTORE_KDF_MAX_LANES: u32 = 16;
+
+/// Number of `u64` words in the legacy `XCRENC03` buffer (`2,097,152 * 8 = 16 MiB`).
 pub const HARDENED_KDF_WORDS: usize = 2 * 1_024 * 1_024;
-/// Data-dependent random-access mixing steps across the `16 MiB` scratchpad.
+/// Legacy `XCRENC03` mixing steps.
 pub const HARDENED_KDF_MIX_STEPS: u64 = 4_096;
-/// Iterated domain-separated SHA-256 stretching steps after folding the `16 MiB` scratchpad.
+/// Legacy `XCRENC03` SHA-256 stretching steps.
 pub const HARDENED_KDF_HASH_ROUNDS: u32 = 4_096;
 
 /// Errors returned when unlocking or decoding a wallet keystore file.
@@ -47,6 +90,10 @@ pub enum KeystoreError {
     PasswordRequired,
     InvalidPassword,
     EmptyPassword,
+    /// An older two-slot file whose other slot holds a decoy. It can only move to the current
+    /// format when both slots are sealed again, which needs the duress PIN too: set the duress
+    /// PIN again ([`crate::duress::set_decoy`]) or remove it ([`crate::duress::clear_decoy`]).
+    LegacyDecoyNeedsPin,
 }
 
 impl fmt::Display for KeystoreError {
@@ -54,20 +101,24 @@ impl fmt::Display for KeystoreError {
         match self {
             Self::MalformedHeader => f.write_str("unrecognized wallet file header"),
             Self::PasswordRequired => f.write_str(
-                "wallet is encrypted (`XCRENC01`/`XCRENC02`/`XCRENC03`); pass `--password <PASSPHRASE>` or unlock first",
+                "wallet is encrypted; give its passphrase (`--password-stdin`, or type it when asked)",
             ),
             Self::InvalidPassword => f.write_str("incorrect wallet passphrase (AEAD MAC mismatch)"),
             Self::EmptyPassword => f.write_str("passphrase must not be empty"),
+            Self::LegacyDecoyNeedsPin => f.write_str(
+                "this wallet file is in an older format and has a duress PIN; set the duress PIN again (or remove it) to move the file to the current format before changing the password",
+            ),
         }
     }
 }
 
-/// Returns `true` if `raw` is a passphrase-encrypted wallet file: legacy `XCRENC01`, two-slot
-/// `XCRENC02` (`crate::duress`), or hardened `16 MiB` `XCRENC03`.
+/// Returns `true` if `raw` is a passphrase-encrypted wallet file of any version: one-slot
+/// `XCRENC05` / `XCRENC03` / `XCRENC01` or two-slot `XCRENC06` / `XCRENC04` / `XCRENC02`.
 #[inline]
 pub fn is_encrypted_wallet_bytes(raw: &[u8]) -> bool {
     is_one_slot_wallet_bytes(raw)
         || is_hardened_wallet_bytes(raw)
+        || is_argon2_one_slot_wallet_bytes(raw)
         || crate::duress::is_paired_wallet_bytes(raw)
 }
 
@@ -77,10 +128,164 @@ pub fn is_one_slot_wallet_bytes(raw: &[u8]) -> bool {
     raw.len() == ENCRYPTED_WALLET_LEN && raw[..8] == ENCRYPTED_WALLET_MAGIC
 }
 
-/// Returns `true` if `raw` is a hardened v3 (`16 MiB` KDF) `XCRENC03` keystore.
+/// Returns `true` if `raw` is a legacy v3 (`16 MiB` home-made KDF) `XCRENC03` keystore.
 #[inline]
 pub fn is_hardened_wallet_bytes(raw: &[u8]) -> bool {
     raw.len() == ENCRYPTED_WALLET_LEN && raw[..8] == HARDENED_WALLET_MAGIC
+}
+
+/// Returns `true` if `raw` is a one-slot Argon2id `XCRENC05` keystore.
+#[inline]
+pub fn is_argon2_one_slot_wallet_bytes(raw: &[u8]) -> bool {
+    raw.len() == ONE_SLOT_WALLET_LEN && raw[..8] == ONE_SLOT_WALLET_MAGIC
+}
+
+/// `true` when `raw` should be written again in the current format: any encrypted file that is not
+/// a two-slot `XCRENC06` file sealed with at least [`KEYSTORE_KDF`]'s memory and passes. A plain
+/// (`XCRSEED1`) file is not "encrypted" and returns `false`; encrypting it is the user's choice.
+pub fn keystore_needs_upgrade(raw: &[u8]) -> bool {
+    if !is_encrypted_wallet_bytes(raw) {
+        return false;
+    }
+    if raw.len() != crate::duress::PAIRED_WALLET_LEN
+        || raw[..8] != crate::duress::PAIRED_ARGON2_WALLET_MAGIC
+    {
+        return true;
+    }
+    match parse_keystore_header(raw) {
+        Some((_, p)) => p.m_kib < KEYSTORE_KDF.m_kib || p.t < KEYSTORE_KDF.t,
+        None => true,
+    }
+}
+
+/// The 20-byte header of an Argon2id keystore with `magic` and cost `params`.
+pub fn keystore_header(magic: &[u8; 8], params: Argon2Params) -> [u8; KEYSTORE_HEADER_LEN] {
+    let mut h = [0u8; KEYSTORE_HEADER_LEN];
+    h[..8].copy_from_slice(magic);
+    h[8..12].copy_from_slice(&params.m_kib.to_le_bytes());
+    h[12..16].copy_from_slice(&params.t.to_le_bytes());
+    h[16..20].copy_from_slice(&params.p.to_le_bytes());
+    h
+}
+
+/// Reads an Argon2id keystore header: its bytes and cost. `None` if `raw` is too short or the
+/// cost is outside RFC 9106's limits or above [`KEYSTORE_KDF_MAX_KIB`] /
+/// [`KEYSTORE_KDF_MAX_PASSES`] / [`KEYSTORE_KDF_MAX_LANES`].
+pub fn parse_keystore_header(raw: &[u8]) -> Option<([u8; KEYSTORE_HEADER_LEN], Argon2Params)> {
+    let h: [u8; KEYSTORE_HEADER_LEN] = raw.get(..KEYSTORE_HEADER_LEN)?.try_into().ok()?;
+    let word = |i: usize| u32::from_le_bytes(h[i..i + 4].try_into().expect("4 bytes"));
+    let params = Argon2Params {
+        m_kib: word(8),
+        t: word(12),
+        p: word(16),
+    };
+    if params.validate().is_err()
+        || params.m_kib > KEYSTORE_KDF_MAX_KIB
+        || params.t > KEYSTORE_KDF_MAX_PASSES
+        || params.p > KEYSTORE_KDF_MAX_LANES
+    {
+        return None;
+    }
+    Some((h, params))
+}
+
+/// The slot key: Argon2id of `passphrase` under `salt` at `params`, bound to the keystore purpose.
+pub fn derive_keystore_key(
+    passphrase: &str,
+    salt: &[u8; 16],
+    params: Argon2Params,
+) -> Result<[u8; 32], KeystoreError> {
+    let mut out = [0u8; 32];
+    xcr_crypto::argon2(
+        xcr_crypto::Argon2Variant::Id,
+        params,
+        passphrase.as_bytes(),
+        salt,
+        &[],
+        b"XCR.KEYSTORE.ARGON2ID.V1",
+        &mut out,
+    )
+    .map_err(|_| KeystoreError::MalformedHeader)?;
+    Ok(out)
+}
+
+/// Seals `seed` and its `role` byte under `passphrase` as one Argon2id slot of the file whose
+/// header is `header`. A fresh random salt every time, so the key is never reused and the nonce
+/// can be zero.
+pub fn seal_keystore_slot(
+    header: &[u8; KEYSTORE_HEADER_LEN],
+    seed: &[u8; 32],
+    role: u8,
+    passphrase: &str,
+) -> Result<[u8; KEYSTORE_SLOT_LEN], KeystoreError> {
+    if passphrase.is_empty() {
+        return Err(KeystoreError::EmptyPassword);
+    }
+    let (_, params) = parse_keystore_header(header).ok_or(KeystoreError::MalformedHeader)?;
+    let mut salt = [0u8; 16];
+    os_random_fill(&mut salt);
+    let mut key = derive_keystore_key(passphrase, &salt, params)?;
+    let mut body = [0u8; 33];
+    body[..32].copy_from_slice(seed);
+    body[32] = role;
+    let tag = seal_in_place(&key, &[0u8; 12], header, &mut body);
+    wipe32(&mut key);
+    let mut out = [0u8; KEYSTORE_SLOT_LEN];
+    out[..16].copy_from_slice(&salt);
+    out[16..49].copy_from_slice(&body);
+    out[49..].copy_from_slice(&tag);
+    Ok(out)
+}
+
+/// Tries `passphrase` on one Argon2id slot. Returns the seed and role byte, or `None` if the
+/// passphrase is wrong (or the slot is random bytes). Always runs the full key derivation.
+pub fn open_keystore_slot(
+    header: &[u8; KEYSTORE_HEADER_LEN],
+    slot: &[u8],
+    passphrase: &str,
+) -> Result<Option<(ZeroizingSeed, u8)>, KeystoreError> {
+    let (_, params) = parse_keystore_header(header).ok_or(KeystoreError::MalformedHeader)?;
+    if slot.len() != KEYSTORE_SLOT_LEN {
+        return Err(KeystoreError::MalformedHeader);
+    }
+    let salt: [u8; 16] = slot[..16].try_into().expect("16 bytes");
+    let tag: [u8; 16] = slot[49..].try_into().expect("16 bytes");
+    let mut body = [0u8; 33];
+    body.copy_from_slice(&slot[16..49]);
+    let mut key = derive_keystore_key(passphrase, &salt, params)?;
+    let ok = open_in_place(&key, &[0u8; 12], header, &mut body, &tag);
+    wipe32(&mut key);
+    if !ok {
+        return Ok(None);
+    }
+    let mut seed = [0u8; 32];
+    seed.copy_from_slice(&body[..32]);
+    let role = body[32];
+    body.fill(0);
+    black_box(&mut body);
+    Ok(Some((ZeroizingSeed::new(seed), role)))
+}
+
+fn wipe32(k: &mut [u8; 32]) {
+    k.fill(0);
+    black_box(k);
+}
+
+/// Seals `seed` into a one-slot Argon2id `XCRENC05` file at [`KEYSTORE_KDF`].
+///
+/// Wallet files should use the two-slot [`crate::duress::seal_paired_wallet`] instead, so that a
+/// file with a duress PIN looks like every other; this one-slot form is for keystores that never
+/// carry a decoy (a server's hot wallet, an export).
+pub fn seal_keystore(
+    seed: &[u8; 32],
+    passphrase: &str,
+) -> Result<[u8; ONE_SLOT_WALLET_LEN], KeystoreError> {
+    let header = keystore_header(&ONE_SLOT_WALLET_MAGIC, KEYSTORE_KDF);
+    let slot = seal_keystore_slot(&header, seed, 0, passphrase)?;
+    let mut out = [0u8; ONE_SLOT_WALLET_LEN];
+    out[..KEYSTORE_HEADER_LEN].copy_from_slice(&header);
+    out[KEYSTORE_HEADER_LEN..].copy_from_slice(&slot);
+    Ok(out)
 }
 
 /// Legacy v1/v2 KDF: derives a 256-bit Key Encryption Key (`KEK`) from `passphrase` and `salt`
@@ -138,7 +343,7 @@ pub fn derive_passphrase_kek(passphrase: &str, salt: &[u8; 16]) -> [u8; 32] {
     cur
 }
 
-/// Hardened v3 KDF (`XCRENC03`): derives a 256-bit Key Encryption Key (`KEK`) from `passphrase`
+/// Legacy v3 KDF (`XCRENC03` / `XCRENC04`), kept only to open files earlier builds wrote: derives a 256-bit Key Encryption Key (`KEK`) from `passphrase`
 /// and `salt` across a **`16 MiB` (`2,097,152 x u64`)** memory-hard scratchpad (`4,096`
 /// data-dependent random-access mixing steps across the full buffer + `4,096` iterated
 /// domain-separated SHA-256 rounds).
@@ -221,8 +426,10 @@ pub fn derive_passphrase_kek_v3(passphrase: &str, salt: &[u8; 16]) -> [u8; 32] {
     cur
 }
 
-/// Seals `seed` into a legacy 80-byte `XCRENC01` envelope (kept for backward-compatibility tests).
-pub fn encrypt_wallet_seed_v1(
+/// Writes a legacy 80-byte `XCRENC01` file. Nothing in Credits writes this format any more; this
+/// exists so tests can build the files earlier builds left on disk and check they still open and
+/// are upgraded.
+pub fn seal_legacy_xcrenc01(
     seed: &[u8; 32],
     passphrase: &str,
     salt: [u8; 16],
@@ -255,9 +462,10 @@ pub fn encrypt_wallet_seed_v1(
     Ok(out)
 }
 
-/// Seals `seed` into a hardened 80-byte `XCRENC03` (`16 MiB` memory-hard KDF) authenticated
-/// ciphertext envelope.
-pub fn seal_keystore(
+/// Writes a legacy 80-byte `XCRENC03` file. Nothing in Credits writes this format any more; this
+/// exists so tests can build the files earlier builds left on disk and check they still open and
+/// are upgraded. New wallet files: [`crate::duress::seal_paired_wallet`].
+pub fn seal_legacy_xcrenc03(
     seed: &[u8; 32],
     passphrase: &str,
     salt: [u8; 16],
@@ -290,7 +498,10 @@ pub fn seal_keystore(
     Ok(out)
 }
 
-/// Seals `seed` into a hardened 80-byte `XCRENC03` authenticated ciphertext envelope.
+/// Transitional name for [`seal_legacy_xcrenc03`], still called by a test in
+/// `xcr-wallet/src/duress_pin.rs` that builds an old file. It writes the legacy format: do not
+/// use it to save a wallet. To be deleted once that test calls [`seal_legacy_xcrenc03`].
+#[doc(hidden)]
 #[inline]
 pub fn encrypt_wallet_seed(
     seed: &[u8; 32],
@@ -298,11 +509,10 @@ pub fn encrypt_wallet_seed(
     salt: [u8; 16],
     nonce: u64,
 ) -> Result<[u8; ENCRYPTED_WALLET_LEN], KeystoreError> {
-    seal_keystore(seed, passphrase, salt, nonce)
+    seal_legacy_xcrenc03(seed, passphrase, salt, nonce)
 }
 
-/// Unseals a hardened `XCRENC03`, two-slot `XCRENC02`, legacy `XCRENC01`, or plaintext `XCRSEED1`
-/// wallet file.
+/// Unseals any wallet file: see [`open_wallet_bytes`].
 #[inline]
 pub fn unseal_keystore(
     raw: &[u8],
@@ -311,9 +521,9 @@ pub fn unseal_keystore(
     open_wallet_bytes(raw, passphrase)
 }
 
-/// Opens an `XCRENC03`, `XCRENC01`, or two-slot `XCRENC02` encrypted wallet (using `passphrase`),
-/// or a legacy plaintext `XCRSEED1` wallet. For a two-slot file, returns whichever wallet the
-/// passphrase opens.
+/// Opens any wallet file with `passphrase`: two-slot `XCRENC06` / `XCRENC04` / `XCRENC02`, one-slot
+/// `XCRENC05` / `XCRENC03` / `XCRENC01`, or plaintext `XCRSEED1`. For a two-slot file, returns
+/// whichever wallet the passphrase opens. It never writes: see [`keystore_needs_upgrade`].
 pub fn open_wallet_bytes(
     raw: &[u8],
     passphrase: Option<&str>,
@@ -328,6 +538,15 @@ pub fn open_wallet_bytes(
             .filter(|p| !p.is_empty())
             .ok_or(KeystoreError::PasswordRequired)?;
         return crate::duress::open_paired_wallet(raw, pass).map(|o| o.seed);
+    }
+    if is_argon2_one_slot_wallet_bytes(raw) {
+        let pass = passphrase
+            .filter(|p| !p.is_empty())
+            .ok_or(KeystoreError::PasswordRequired)?;
+        let (header, _) = parse_keystore_header(raw).ok_or(KeystoreError::MalformedHeader)?;
+        return open_keystore_slot(&header, &raw[KEYSTORE_HEADER_LEN..], pass)?
+            .map(|(seed, _)| seed)
+            .ok_or(KeystoreError::InvalidPassword);
     }
     if is_hardened_wallet_bytes(raw) {
         let pass = passphrase
@@ -399,52 +618,88 @@ mod tests {
     use super::*;
 
     #[test]
-    fn xcrenc03_16mib_keystore_roundtrip_and_wrong_password_rejection() {
+    fn legacy_xcrenc03_files_still_open_and_ask_to_be_upgraded() {
         let orig = [0x4D; 32];
         let salt = [0x91; 16];
-        let sealed = encrypt_wallet_seed(&orig, "correct-horse-battery", salt, 1).unwrap();
+        let sealed = seal_legacy_xcrenc03(&orig, "correct-horse-battery", salt, 1).unwrap();
         assert_eq!(&sealed[..8], &HARDENED_WALLET_MAGIC);
         assert!(is_hardened_wallet_bytes(&sealed));
         assert!(is_encrypted_wallet_bytes(&sealed));
-        assert!(!is_one_slot_wallet_bytes(&sealed));
-
-        // Empty password rejected when sealing:
-        assert_eq!(
-            seal_keystore(&orig, "", salt, 1).err(),
-            Some(KeystoreError::EmptyPassword)
-        );
-        // Missing password returns PasswordRequired:
+        assert!(keystore_needs_upgrade(&sealed));
         assert_eq!(
             unseal_keystore(&sealed, None).err(),
             Some(KeystoreError::PasswordRequired)
         );
-        // Wrong password returns InvalidPassword:
         assert_eq!(
             unseal_keystore(&sealed, Some("wrong-pass")).err(),
             Some(KeystoreError::InvalidPassword)
         );
-        // Tampered ciphertext byte returns InvalidPassword:
         let mut tampered = sealed;
         tampered[40] ^= 0x80;
         assert_eq!(
             unseal_keystore(&tampered, Some("correct-horse-battery")).err(),
             Some(KeystoreError::InvalidPassword)
         );
-        // Correct password recovers exact seed:
         let unlocked = unseal_keystore(&sealed, Some("correct-horse-battery")).unwrap();
         assert_eq!(unlocked.as_bytes(), &orig);
     }
 
     #[test]
-    fn unseal_keystore_remains_100_percent_backward_compatible_with_xcrenc01_and_xcrenc02() {
+    fn xcrenc05_seals_with_argon2id_and_refuses_tampering() {
+        let orig = [0x5A; 32];
+        assert_eq!(
+            seal_keystore(&orig, "").err(),
+            Some(KeystoreError::EmptyPassword)
+        );
+        let f = seal_keystore(&orig, "pw").unwrap();
+        assert_eq!(&f[..8], &ONE_SLOT_WALLET_MAGIC);
+        assert_eq!(parse_keystore_header(&f).unwrap().1, KEYSTORE_KDF);
+        // The salt is fresh every time.
+        assert_ne!(f, seal_keystore(&orig, "pw").unwrap());
+        for i in [10, 20, 40, 60, ONE_SLOT_WALLET_LEN - 1] {
+            let mut t = f;
+            t[i] ^= 1;
+            assert!(open_wallet_bytes(&t, Some("pw")).is_err(), "byte {i}");
+        }
+        assert_eq!(open_wallet_bytes(&f, Some("pw")).unwrap().as_bytes(), &orig);
+    }
+
+    #[test]
+    fn the_slot_key_is_argon2id_of_the_passphrase() {
+        // Small cost so the check runs quickly; the derivation is the RFC 9106 function bound to
+        // the keystore purpose, so a different purpose (no AD) gives a different key.
+        let p = Argon2Params {
+            m_kib: 64,
+            t: 1,
+            p: 1,
+        };
+        let k = derive_keystore_key("pw", &[7; 16], p).unwrap();
+        let plain: [u8; 32] = xcr_crypto::argon2id(p, b"pw", &[7; 16]).unwrap();
+        assert_ne!(k, plain);
+        let mut with_ad = [0u8; 32];
+        xcr_crypto::argon2(
+            xcr_crypto::Argon2Variant::Id,
+            p,
+            b"pw",
+            &[7; 16],
+            &[],
+            b"XCR.KEYSTORE.ARGON2ID.V1",
+            &mut with_ad,
+        )
+        .unwrap();
+        assert_eq!(k, with_ad);
+    }
+
+    #[test]
+    fn every_older_format_still_opens() {
         let orig = [0x7A; 32];
         let salt = [0x33; 16];
 
-        // 1. Legacy XCRENC01 envelope:
-        let v1 = encrypt_wallet_seed_v1(&orig, "legacy-passphrase", salt, 7).unwrap();
+        let v1 = seal_legacy_xcrenc01(&orig, "legacy-passphrase", salt, 7).unwrap();
         assert_eq!(&v1[..8], &ENCRYPTED_WALLET_MAGIC);
         assert!(is_one_slot_wallet_bytes(&v1));
         assert!(is_encrypted_wallet_bytes(&v1));
+        assert!(keystore_needs_upgrade(&v1));
         assert_eq!(
             unseal_keystore(&v1, Some("wrong")).err(),
             Some(KeystoreError::InvalidPassword)
@@ -456,22 +711,22 @@ mod tests {
             &orig
         );
 
-        // 2. Two-slot duress XCRENC02 envelope:
-        let v2 = crate::duress::seal_paired_wallet(&orig, "paired-passphrase").unwrap();
-        assert!(crate::duress::is_paired_wallet_bytes(&v2));
-        assert!(is_encrypted_wallet_bytes(&v2));
+        let v6 = crate::duress::seal_paired_wallet(&orig, "paired-passphrase").unwrap();
+        assert!(crate::duress::is_paired_wallet_bytes(&v6));
+        assert!(is_encrypted_wallet_bytes(&v6));
+        assert!(!keystore_needs_upgrade(&v6));
         assert_eq!(
-            unseal_keystore(&v2, Some("paired-passphrase"))
+            unseal_keystore(&v6, Some("paired-passphrase"))
                 .unwrap()
                 .as_bytes(),
             &orig
         );
 
-        // 3. Plaintext XCRSEED1 envelope:
         let mut plain = [0u8; 40];
         plain[..8].copy_from_slice(&PLAIN_WALLET_MAGIC);
         plain[8..].copy_from_slice(&orig);
         assert!(!is_encrypted_wallet_bytes(&plain));
+        assert!(!keystore_needs_upgrade(&plain));
         assert_eq!(unseal_keystore(&plain, None).unwrap().as_bytes(), &orig);
     }
 }

@@ -114,11 +114,11 @@ pub use bundle_plans::{
 };
 pub use cash_links::{
     CASH_LINK_DEFAULT_EXPIRY_SECS, CASH_LINK_DEFAULT_HOST, CASH_LINK_DEFAULT_KDF_ROUNDS,
-    CASH_LINK_MAX_KDF_ROUNDS, CASH_LINK_MAX_PIN_BYTES, CASH_LINK_MIN_PIN_CHARS, CASH_LINK_PREFIX,
-    CASH_LINK_SWEEP_EXPIRY, CASH_LINK_URL_PATH, CASH_LINK_VERSION, CashLink, CashLinkError,
-    SignedCashLink, SignedCashLinkClaim, SignedCashLinkSweep, cash_link_address,
-    derive_cash_link_seed, normalize_cash_link_pin, sign_cash_link_claim, sign_cash_link_create,
-    sign_cash_link_sweep,
+    CASH_LINK_KDF_MEMORY_KIB, CASH_LINK_MAX_KDF_ROUNDS, CASH_LINK_MAX_PIN_BYTES,
+    CASH_LINK_MIN_PIN_CHARS, CASH_LINK_PREFIX, CASH_LINK_SWEEP_EXPIRY, CASH_LINK_URL_PATH,
+    CASH_LINK_VERSION, CashLink, CashLinkError, SignedCashLink, SignedCashLinkClaim,
+    SignedCashLinkSweep, cash_link_address, derive_cash_link_seed, normalize_cash_link_pin,
+    sign_cash_link_claim, sign_cash_link_create, sign_cash_link_sweep,
 };
 pub use century_backup::{
     CENTURY_BACKUP_DATA_GROUPS, CENTURY_BACKUP_PARITY_GROUPS, CENTURY_BACKUP_TOTAL_GROUPS,
@@ -156,7 +156,8 @@ pub use desktop_update::{
     derive_hybrid_release_keypair, derive_release_signing_keypair,
 };
 pub use duress::{
-    DuressError, MIN_DURESS_PIN_LEN, OpenedWallet, PAIRED_HARDENED_WALLET_MAGIC, PAIRED_WALLET_LEN,
+    DuressError, LEGACY_PAIRED_WALLET_LEN, MIN_DURESS_PIN_LEN, OpenedWallet,
+    PAIRED_ARGON2_WALLET_MAGIC, PAIRED_HARDENED_WALLET_MAGIC, PAIRED_WALLET_LEN,
     PAIRED_WALLET_MAGIC, SlotRole, clear_decoy, is_paired_wallet_bytes, is_wallet_file_bytes,
     open_and_pair, open_any_wallet, open_paired_wallet, reseal_slot, seal_paired_wallet, set_decoy,
 };
@@ -204,9 +205,11 @@ pub use htlc_offers::{
     verify_htlc_preimage,
 };
 pub use keystore::{
-    ENCRYPTED_WALLET_LEN, ENCRYPTED_WALLET_MAGIC, KeystoreError, PLAIN_WALLET_MAGIC, ZeroizingSeed,
-    derive_passphrase_kek, encrypt_wallet_seed, is_encrypted_wallet_bytes,
-    is_one_slot_wallet_bytes, open_wallet_bytes,
+    ENCRYPTED_WALLET_LEN, ENCRYPTED_WALLET_MAGIC, KEYSTORE_KDF, KeystoreError, ONE_SLOT_WALLET_LEN,
+    ONE_SLOT_WALLET_MAGIC, PLAIN_WALLET_MAGIC, ZeroizingSeed, derive_passphrase_kek,
+    encrypt_wallet_seed, is_encrypted_wallet_bytes, is_one_slot_wallet_bytes,
+    keystore_needs_upgrade, open_wallet_bytes, seal_keystore, seal_legacy_xcrenc01,
+    seal_legacy_xcrenc03,
 };
 pub use lanes_and_bundles::{
     BundleOp, LaneAdvanceError, LanePayTimeError, MAX_LANE_ADVANCE_SEQ, MAX_LANE_ID, SignedBundle,

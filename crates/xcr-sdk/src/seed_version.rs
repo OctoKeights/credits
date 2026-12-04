@@ -5,18 +5,21 @@
 
 pub use xcr_secrets::seed_version::*;
 
-/// `true` if `wallet_file` is an `XCRENC01` keystore whose clear-text salt is the first 16 bytes
-/// of `seed`. Only earlier builds wrote such files, and anyone holding one can check guesses at
-/// the seed offline, without the password.
+/// `true` if `wallet_file` is a legacy one-slot keystore (`XCRENC01` / `XCRENC03`) whose
+/// clear-text salt is the first 16 bytes of `seed`. Only earlier builds wrote such files, and
+/// anyone holding one can check guesses at the seed offline, without the password.
 #[must_use]
 pub fn keystore_leaks_seed(wallet_file: &[u8], seed: &[u8; 32]) -> bool {
-    crate::keystore::is_encrypted_wallet_bytes(wallet_file) && wallet_file[8..24] == seed[..16]
+    (crate::keystore::is_one_slot_wallet_bytes(wallet_file)
+        || crate::keystore::is_hardened_wallet_bytes(wallet_file))
+        && wallet_file[8..24] == seed[..16]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{decode_mnemonic_24, encode_mnemonic_24, encrypt_wallet_seed};
+    use crate::keystore::seal_legacy_xcrenc03;
+    use crate::{decode_mnemonic_24, encode_mnemonic_24, seal_paired_wallet};
 
     #[test]
     fn the_mark_survives_the_recovery_words() {
@@ -31,10 +34,14 @@ mod tests {
         let seed = [9u8; 32];
         let mut old_salt = [0u8; 16];
         old_salt.copy_from_slice(&seed[..16]);
-        let old = encrypt_wallet_seed(&seed, "pw", old_salt, 1).unwrap();
-        let new = encrypt_wallet_seed(&seed, "pw", [3u8; 16], 1).unwrap();
+        let old = seal_legacy_xcrenc03(&seed, "pw", old_salt, 1).unwrap();
+        let fixed = seal_legacy_xcrenc03(&seed, "pw", [3u8; 16], 1).unwrap();
         assert!(keystore_leaks_seed(&old, &seed));
-        assert!(!keystore_leaks_seed(&new, &seed));
+        assert!(!keystore_leaks_seed(&fixed, &seed));
+        assert!(!keystore_leaks_seed(
+            &seal_paired_wallet(&seed, "pw").unwrap(),
+            &seed
+        ));
         assert!(!keystore_leaks_seed(b"XCRSEED1", &seed));
     }
 }

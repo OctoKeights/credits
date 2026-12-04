@@ -212,7 +212,7 @@ A duress PIN is a second PIN that opens a **decoy**: a separate, real wallet wit
 
 Limits to know about:
 
-- **Forensic access to the device.** Someone with a copy of your disk can try PINs offline as fast as any password, so a short PIN is found quickly, and then they know there are two wallets. Use a PIN as long as you can remember under stress. A disk copy can also show when files were changed, and may hold traces of the decoy's deleted temporary folder.
+- **Forensic access to the device.** Someone with a copy of your disk can try PINs offline as fast as any password. Each guess costs a 64 MiB Argon2id run (about 0.15 s on a desktop core), but a 4-digit PIN has only 10,000 values, so a short PIN is still found within the hour, and then they know there are two wallets. Use a PIN as long as you can remember under stress. A disk copy can also show when files were changed, and may hold traces of the decoy's deleted temporary folder.
 - **The decoy keeps no history on the device** between unlocks: each time it opens, its list starts from its current balance. Its network history is real, so use it now and then.
 - **Biometric unlock** (on the phone) opens your real wallet. If you might be forced to unlock, turn biometric unlock off.
 - **The decoy can't make its own decoy.** If someone opens the duress PIN's wallet and sets a "duress PIN" there, it appears to work but is forgotten when it locks.

@@ -155,7 +155,7 @@ fn a_registration_takes_its_fee_and_a_replacement_waits() {
             message,
             format!(
                 "recorded: the change takes effect in {} s; until then your co-pilot stays as it is",
-                ctx.cancel_window_max_secs
+                ctx.cancel_window.max_secs
             )
         );
     }

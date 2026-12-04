@@ -38,16 +38,29 @@
 //! cancellable sends while their window is open and do nothing else. A registration takes the
 //! ordinary fee from the owner. Adding a co-pilot where there is none takes effect at the seal
 //! that runs the registration; removing or replacing the one in force waits for the network's
-//! longest cancel window (`check_copilot_registration` decides). The co-pilot's cancel itself
-//! still runs in the node (`xcr-node/src/cancel_copilot.rs`), with the cancellable sends it
-//! pays back.
+//! longest cancel window (`check_copilot_registration` decides).
+//!
+//! The co-pilot **cancels** ([`cancel`]) a send with the signature of the key stored on it
+//! when it was made, before the send's deadline. The money goes back to the sender through
+//! the same code as the sender's own cancel (`crate::cancellable_sends::refund_to_sender`).
+//! The request names no place for the money to go, so a co-pilot can stop a payment and can
+//! never direct one.
+//!
+//! **Replays.** A registration's signed id is recorded as spent, so the same request never
+//! runs twice, even after the owner has changed their co-pilot again. A cancel ends the send;
+//! a send that has ended never changes, and once it is pruned the cancel finds no send at all.
+//! The id the co-pilot signed and the send's own cancel id are both recorded as spent, and
+//! the send's own id stays spent after pruning, so the send cannot be made again either.
 
 use xcr_consensus::ProtocolRules;
 use xcr_contracts::cancel_copilot::{
-    CopilotChange, check_copilot_registration, copilot_register_digest, effective_copilot,
+    CopilotCancelSend, CopilotChange, SendState, check_copilot_cancel, check_copilot_registration,
+    copilot_cancel_digest, copilot_register_digest, effective_copilot,
 };
 use xcr_contracts::held_payments_and_drops::verify_gift_or_burn_sig;
-use xcr_state::{LedgerState, StoredCopilot, WalRecord};
+use xcr_state::{
+    CANCELLABLE_CANCELLED, CANCELLABLE_SETTLED, LedgerState, StoredCopilot, WalRecord,
+};
 use xcr_types::{Address, Amount, ChainDomain};
 use xcr_wire::rpc::{NodeRpcRequest, NodeRpcResponse};
 
@@ -101,7 +114,7 @@ pub fn register(
         &change,
         *effective_from_unix,
         ctx.now_unix,
-        ctx.cancel_window_max_secs,
+        ctx.cancel_window.max_secs,
     ) {
         Ok(record) => record,
         Err(e) => return reject(state, id, &e.to_string()),
@@ -127,6 +140,75 @@ pub fn register(
         id,
         Amount::ZERO,
         message,
+    )
+}
+
+/// `CopilotCancelSend`, judged at the seal's time. The only thing it can do is end the send as
+/// cancelled and pay it back to its sender.
+pub fn cancel(
+    chain: &ChainDomain,
+    req: &NodeRpcRequest,
+    state: &LedgerState,
+    ctx: &Ctx,
+) -> Outcome {
+    let NodeRpcRequest::CopilotCancelSend {
+        send_id,
+        sender,
+        copilot_pubkey,
+        sig,
+    } = req
+    else {
+        unreachable!("dispatched by request type")
+    };
+    let cancel_id = copilot_cancel_digest(chain, send_id, sender, &copilot_pubkey.to_address());
+    if state.spent_nullifiers.contains(&cancel_id) {
+        return unchanged(state, *send_id, Amount::ZERO, "already cancelled");
+    }
+    let Some(send) = state.cancellable_sends.get(send_id) else {
+        return reject(state, *send_id, "no such cancellable send");
+    };
+    if send.sender != *sender {
+        return reject(
+            state,
+            *send_id,
+            "that payment was not sent by the named sender",
+        );
+    }
+    let send_state = match send.status {
+        CANCELLABLE_SETTLED => SendState::Settled,
+        CANCELLABLE_CANCELLED => SendState::Cancelled,
+        _ => SendState::Pending,
+    };
+    // Everything the rule reads comes from the ledger's own record of the send; from the
+    // request it takes only the key and the signature.
+    let accepted = match check_copilot_cancel(
+        chain,
+        &CopilotCancelSend {
+            send_id: &send.send_id,
+            sender: &send.sender,
+            cancel_until_unix: send.cancel_until_unix,
+            state: send_state,
+            copilot_at_creation: send.copilot_at_creation.as_ref(),
+        },
+        copilot_pubkey,
+        sig,
+        ctx.now_unix,
+    ) {
+        Ok(accepted) => accepted,
+        Err(e) => return reject(state, *send_id, &e.to_string()),
+    };
+    debug_assert_eq!(accepted.refund_to, send.sender);
+    debug_assert_eq!(accepted.cancel_id, cancel_id);
+    crate::cancellable_sends::refund_to_sender(
+        chain,
+        state,
+        send,
+        Some(accepted.cancel_id),
+        format!(
+            "cancelled by the co-pilot: {} is back in the sender's Pocket ({})",
+            send.amount.format_symbolic(),
+            send.sender.short_hex()
+        ),
     )
 }
 

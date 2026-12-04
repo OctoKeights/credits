@@ -178,20 +178,6 @@ fn execute_contract_rpc_unchecked(
             ))
         }),
 
-        req @ (NodeRpcRequest::CreateCancellableSend { .. }
-        | NodeRpcRequest::CancelCancellableSend { .. }
-        | NodeRpcRequest::RegisterCopilot { .. }
-        | NodeRpcRequest::CopilotCancelSend { .. }) => {
-            crate::cancellable_sends::execute_cancellable_send_rpc(
-                chain,
-                req,
-                ledger,
-                unsettled_fee_bits,
-                rules,
-                now_unix,
-            )
-        }
-
         _ => crate::exchange_and_polls::execute_exchange_and_polls_rpc_at(
             chain,
             req,

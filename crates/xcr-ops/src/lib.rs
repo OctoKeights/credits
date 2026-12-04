@@ -50,6 +50,7 @@
 #![forbid(unsafe_code)]
 
 pub mod cancel_copilot;
+pub mod cancellable_sends;
 pub mod checks;
 pub mod deeds_and_endorsements;
 pub mod deposit_filter;
@@ -70,7 +71,7 @@ pub mod summary;
 pub mod token_payments;
 pub mod tokens;
 
-use xcr_consensus::{HandleExpiryRules, ProtocolRules};
+use xcr_consensus::{CancelWindowRules, HandleExpiryRules, ProtocolRules};
 use xcr_state::{LedgerState, WalRecord};
 use xcr_types::{Amount, ChainDomain, FeeSplit, Hash32};
 use xcr_wire::rpc::{NodeRpcRequest, NodeRpcResponse};
@@ -89,10 +90,10 @@ pub struct Ctx {
     pub demo_fiat_mediator_enabled: bool,
     /// Advisory polls are accepted ([`ProtocolRules::polls_enabled`]).
     pub polls_enabled: bool,
-    /// The longest cancel window a sender may choose
-    /// ([`ProtocolRules::cancel_window`]`.max_secs`), which is also how long a change to a
+    /// The cancel windows a sender may choose and the grace before a send settles
+    /// ([`ProtocolRules::cancel_window`]). The longest window is also how long a change to a
     /// co-pilot in force waits.
-    pub cancel_window_max_secs: u64,
+    pub cancel_window: CancelWindowRules,
     /// Handle release and expiry ([`ProtocolRules::handle_expiry`]).
     pub handle_expiry: HandleExpiryRules,
 }
@@ -107,7 +108,7 @@ impl Ctx {
             hybrid_accounts_only: rules.hybrid_accounts_only,
             demo_fiat_mediator_enabled: rules.demo_fiat_mediator_enabled,
             polls_enabled: rules.polls_enabled,
-            cancel_window_max_secs: rules.cancel_window.max_secs,
+            cancel_window: rules.cancel_window,
             handle_expiry: rules.handle_expiry,
         }
     }
@@ -262,6 +263,13 @@ pub fn execute(
             guardian_and_family::execute(chain, req, state, ctx)
         }
         NodeRpcRequest::RegisterCopilot { .. } => cancel_copilot::register(chain, req, state, ctx),
+        NodeRpcRequest::CopilotCancelSend { .. } => cancel_copilot::cancel(chain, req, state, ctx),
+        NodeRpcRequest::CreateCancellableSend { .. } => {
+            cancellable_sends::create(chain, req, state, ctx)
+        }
+        NodeRpcRequest::CancelCancellableSend { .. } => {
+            cancellable_sends::cancel(chain, req, state, ctx)
+        }
         NodeRpcRequest::ExecuteLimitedKey { .. } => limited_keys::execute(chain, req, state, ctx),
         NodeRpcRequest::OpenPayChannel { .. } => paychan::open(chain, req, state, ctx),
         NodeRpcRequest::ClosePayChannel { .. } => paychan::close(chain, req, state, ctx),
@@ -344,6 +352,8 @@ pub fn execute(
 
 #[cfg(test)]
 mod cancel_copilot_tests;
+#[cfg(test)]
+mod cancellable_sends_tests;
 #[cfg(test)]
 mod checks_tests;
 #[cfg(test)]

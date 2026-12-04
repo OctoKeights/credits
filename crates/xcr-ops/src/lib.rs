@@ -51,6 +51,7 @@
 
 pub mod cancel_copilot;
 pub mod checks;
+pub mod deeds_and_endorsements;
 pub mod guardian_and_family;
 pub mod handles;
 pub mod htlc;
@@ -287,6 +288,16 @@ pub fn execute(
         }
         NodeRpcRequest::ReleaseHandle { .. } => handles::release(chain, req, state, ctx),
         NodeRpcRequest::ResolveHandle { .. } => handles::resolve(req, state),
+        NodeRpcRequest::GetDeedsAndEndorsements { .. } => deeds_and_endorsements::list(req, state),
+        NodeRpcRequest::LookupDeedOrEndorsement { .. } => {
+            deeds_and_endorsements::lookup(req, state)
+        }
+        NodeRpcRequest::IssueOrTransferDeed { .. } => {
+            deeds_and_endorsements::issue_or_transfer_deed(chain, req, state, ctx)
+        }
+        NodeRpcRequest::IssueOrRevokeEndorsement { .. } => {
+            deeds_and_endorsements::issue_or_revoke_endorsement(chain, req, state, ctx)
+        }
         _ => return None,
     })
 }
@@ -295,6 +306,8 @@ pub fn execute(
 mod cancel_copilot_tests;
 #[cfg(test)]
 mod checks_tests;
+#[cfg(test)]
+mod deeds_and_endorsements_tests;
 #[cfg(test)]
 mod guardian_and_family_tests;
 #[cfg(test)]

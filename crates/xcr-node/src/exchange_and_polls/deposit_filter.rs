@@ -117,3 +117,24 @@ pub(super) fn handle_set_deposit_filter(
         ))
     }
 }
+
+/// An account's deposit filter. A filter set to "no minimum, no allowlist" is reported as
+/// inactive, since it refuses nothing: that is how a filter is cleared.
+pub(super) fn deposit_filter_record(ledger: &PersistentLedger, owner: &Address) -> NodeRpcResponse {
+    match ledger.deposit_filters.get(owner) {
+        Some(f) => NodeRpcResponse::DepositFilterRecord {
+            owner: *owner,
+            active: !f.min_deposit.is_zero() || f.strict_allowlist_only,
+            min_deposit: f.min_deposit,
+            strict_allowlist_only: f.strict_allowlist_only,
+            allowlist: f.allowlist.clone(),
+        },
+        None => NodeRpcResponse::DepositFilterRecord {
+            owner: *owner,
+            active: false,
+            min_deposit: Amount::ZERO,
+            strict_allowlist_only: false,
+            allowlist: Vec::new(),
+        },
+    }
+}

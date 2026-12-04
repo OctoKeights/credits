@@ -43,10 +43,6 @@ use xcr_types::ChainDomain;
 #[cfg(test)]
 use std::collections::BTreeMap;
 use xcr_consensus::ProtocolRules;
-use xcr_contracts::deeds_and_endorsements::{
-    deed_issue_digest, deed_transfer_digest, endorsement_issue_digest, endorsement_revoke_digest,
-    verify_deed_or_endorsement_sig,
-};
 use xcr_contracts::polls_and_deposit_filter::{
     check_poll_parameter, deposit_filter_digest, poll_create_digest, poll_delegate_digest,
     poll_vote_digest, verify_gov_or_shield_sig,
@@ -56,19 +52,15 @@ use xcr_contracts::{
     lanes_and_bundles::BundleOp, onchain_names::registration_fee_for_handle, order_book::LimitOrder,
 };
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
-use xcr_storage::{
-    PersistentLedger, StoredDeed, StoredDepositFilter, StoredEndorsement, StoredPoll, WalRecord,
-};
+use xcr_storage::{PersistentLedger, StoredDepositFilter, StoredPoll, WalRecord};
 use xcr_types::{Address, Amount, Hash32};
 #[cfg(test)]
 use xcr_types::{FeeSplit, MIN_BASE_FEE_BITS};
 
-mod deeds_and_endorsements;
 mod deposit_filter;
 mod handles;
 mod polls;
 
-use deeds_and_endorsements::*;
 use deposit_filter::*;
 pub use handles::{HANDLE_SWEEP_EVERY_EPOCHS, release_abandoned_handles_at_epoch};
 use polls::*;
@@ -141,24 +133,8 @@ pub fn execute_exchange_and_polls_rpc_at(
         now_unix,
     };
     match req {
-        req @ NodeRpcRequest::GetDeedsAndEndorsements { .. } => {
-            handle_get_deeds_and_endorsements(req, ledger, unsettled_fee_bits)
-        }
-
-        NodeRpcRequest::LookupDeedOrEndorsement { id } => {
-            Ok((lookup_deed_or_endorsement(ledger, id), false))
-        }
-
         NodeRpcRequest::GetDepositFilter { owner } => {
             Ok((deposit_filter_record(ledger, owner), false))
-        }
-
-        req @ NodeRpcRequest::IssueOrTransferDeed { .. } => {
-            handle_issue_or_transfer_deed(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
-
-        req @ NodeRpcRequest::IssueOrRevokeEndorsement { .. } => {
-            handle_issue_or_revoke_endorsement(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::PollAction { .. } => {

@@ -255,9 +255,12 @@ fn cancellable_sends_on_a_real_daemon() {
 
     // --- 3. Cancels racing settlement, from just before and from just after the deadline. ---
     let total = sum(balance(alice, node), balance(bob, node));
+    // A cancel runs at the next seal and is judged by that seal's time, and the daemon seals once
+    // a second. So the cancels start two seconds early: a seal dated before the deadline is then
+    // certain to follow them. One second early, the next seal could already carry the deadline.
     let (id, until) = send(&alice_seed, bob, xcr(5), 3, node);
     assert_eq!(
-        race(alice_seed, id, alice, until - 1, node),
+        race(alice_seed, id, alice, until - 2, node),
         CancellableStatus::Cancelled
     );
     assert_eq!(

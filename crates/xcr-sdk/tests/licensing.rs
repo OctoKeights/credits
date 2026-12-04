@@ -36,7 +36,13 @@ const PERMISSIVE: &[&str] = &[
 
 const OUR_LICENCE: &str = "Apache-2.0";
 
-const WORKSPACE_ROOT_CRATES: &[&str] = &["xcr-cli", "xcr-node", "xcr-sdk", "xcr-bench-fuzz"];
+const WORKSPACE_ROOT_CRATES: &[&str] = &[
+    "xcr-cli",
+    "xcr-node",
+    "xcr-sdk",
+    "xcr-bench-fuzz",
+    "xcr-claims",
+];
 
 #[derive(Default)]
 struct Graph {
@@ -162,8 +168,8 @@ fn workspace_crates_and_policy_docs_are_apache_2_0() {
     check_set("workspace crates", &ws);
     assert_eq!(
         ws.ours.len(),
-        21,
-        "expected all 21 core workspace crates in dependency closure, got: {:?}",
+        22,
+        "expected all 22 core workspace crates in dependency closure, got: {:?}",
         ws.ours
     );
 

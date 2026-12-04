@@ -1,0 +1,314 @@
+<p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
+
+# Credits (`XCR`) claims ledger
+
+This ledger lists what the Credits documents promise and, for each promise, whether the code does it today and which tests prove it. It is layer 1 of the testing specification ([TESTING.md](TESTING.md) §1). `cargo test --workspace` checks it (`crates/xcr-claims`), so a document cannot promise more than the tests prove.
+
+**How to read an entry.**
+
+- **status:** `active` (the code does it and the named tests prove it), `planned` (agreed, not built or not switched on yet), `reserved` (room is kept, with no plan yet to switch it on), or `open` (a known weakness; its attack test is ignored and expected to fail until it is fixed).
+- **launch:** `required` if Mainnet may not launch until the claim is active.
+- **proof:** the weakest kind of test that counts: `unit`, `wiring` (drives the node, or the consensus kernel it seals with), `network` (several real nodes), `attack`, or `simulation` (long horizon).
+- **doc:** where a document makes the claim: a path, a phrase from the paragraph, list item or table row that makes it, and optionally the status wording that block must contain.
+- **test:** `file::function` for each test that proves the claim. Each test names the claim's ID in the comment above it.
+
+**The check fails when** an active claim has no test, or none of the kind it needs; a named test is missing, ignored or does not name the claim; a test or document names a claim that is not in this ledger; or a document's status wording disagrees with the entry. So a claim's status changes only in the commit that changes the document too and, for `active`, adds the passing tests. `cargo run -p xcr-claims -- report` prints the launch-readiness report.
+
+The ledger is being filled in document by document. It starts with the long-horizon safeguards, the workspace guarantees, and the promises that the December 2026 review found the code did not yet keep.
+
+---
+
+# Workspace
+
+## CLAIM-INV-05: Every crate in xcr-core builds with no third-party Rust crate
+
+- status: active
+- launch: required
+- proof: unit
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **No external Rust dependencies** |"
+- doc: README.md | "compile with **zero external Rust dependencies**"
+- doc: docs/SECURITY.md | "**No external dependencies in the node or the gateway.**"
+- test: crates/xcr-claims/tests/workspace.rs::the_workspace_has_no_third_party_crates_and_the_documents_count_it_right
+
+## CLAIM-INV-06: Unsafe code is forbidden everywhere except in the two crates that call the operating system
+
+- status: active
+- launch: required
+- proof: unit
+- doc: README.md | "`unsafe` code is forbidden in"
+- test: crates/xcr-claims/tests/workspace.rs::only_the_two_operating_system_crates_may_use_unsafe_code
+
+# Mining
+
+## CLAIM-MINE-01: Phones don't mine: every network refuses earn-only work, so only work done by a node earns
+
+- status: active
+- launch: required
+- proof: wiring
+- doc: docs/CONSENSUS_PONC.md | "This class was once for phones"
+- doc: docs/WHITEPAPER.md | "Phones don't mine: only nodes do."
+- test: crates/xcr-node/src/mesh_node/share_work_tests.rs::no_network_accepts_earn_only_work
+
+## CLAIM-MINE-02: Nodes are paid for forwarding other nodes' traffic, proven by checked receipts, with collusion limits, square-root returns and a self-adjusting forwarding share never above one half
+
+- status: planned
+- launch: required
+- proof: network
+- doc: docs/CONSENSUS_PONC.md | "- **Status:** specified, being built; not active on any network." | "being built"
+- doc: docs/WHITEPAPER.md | "**Forwarding traffic (specified, not yet active).**"
+- note: Specification: CONSENSUS_PONC.md §2.3 and UPGRADES.md §5 item 4. Needs attack tests (forged and colluding receipts, deliberate slowing) and 1,000-year simulations before activation.
+
+# Privacy
+
+## CLAIM-PRIV-01: Ordinary payments are private by default: they hide sender, recipient and amount, and only the user can open their own payments to an auditor through viewing keys and receipts
+
+- status: planned
+- launch: required
+- proof: network
+- doc: docs/ZK_COMPLIANCE.md | "**Private by default (planned).**"
+
+## CLAIM-PRIV-02: Proof of Innocence is zero-knowledge: wallets attach the STARK clean-origin proof and recipients verify it
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/ZK_COMPLIANCE.md | "**Zero-knowledge proof** (`xcr_stark::CleanOriginProof`)"
+
+# Consensus
+
+## CLAIM-CONS-01: Shared multi-party state (such as Reserve Vault positions) is ordered by a certified BFT DAG, with sharded fast paths and the epoch lifecycle in the node
+
+- status: planned
+- launch: required
+- proof: network
+- doc: docs/CONSENSUS_PONC.md | "**Status: library only.** The engine is implemented in `xcr-consensus`"
+- note: Any DAG path must be certified: certified epoch seals replaced the uncertified DAG as the XCR-02 fix.
+
+# Releases
+
+## CLAIM-REL-01: Release authority passes from k-of-n keyholders, with Shamir succession, to 85% compute-signalled reproducible builds at the Phase 2 thresholds, one way and for good
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/UPGRADES.md | "how that authority passes to the network. It is not active yet."
+- doc: docs/WHITEPAPER.md | "**Software releases:** at the same thresholds the release keyholders retire"
+
+# Long-horizon safeguards
+
+One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md) §2.
+
+## CLAIM-SAFE-01: Each epoch's minimum share difficulty follows the previous seal and falls under silence, so too many or too few miners cannot stall epochs
+
+- status: active
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **1** | PoNC scaling |"
+- test: crates/xcr-node/src/mesh_node/share_work_tests.rs::stateless_q8_difficulty_scaling
+
+## CLAIM-SAFE-02: Spent nullifiers and dormant Pockets are archived out of validator memory
+
+- status: planned
+- launch: not required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **2** | State size |"
+- note: Archiving stays off by Sam's decision (December 2026); the code is kept as groundwork.
+
+## CLAIM-SAFE-03: A founder release key sunsets after ten years, and compute-attested releases take over
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **3** | Self-updates |"
+
+## CLAIM-SAFE-04: Accounts can rotate to hash-only keys if ML-DSA-65 is broken
+
+- status: reserved
+- launch: not required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **4** | Post-lattice signatures |"
+
+## CLAIM-SAFE-05: The base fee steps down to one bit when the network is quiet
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **5** | Fee floor |"
+
+## CLAIM-SAFE-06: Purchasing power is referenced to verified PoNC work instead of national currencies
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **6** | Price references |"
+
+## CLAIM-SAFE-07: Nodes can run over IPv6, overlay routes, radio meshes and delay-tolerant links
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **7** | Networking |"
+
+## CLAIM-SAFE-08: Proof of reserves uses a curve-free, quantum-safe STARK
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **8** | Proof of reserves |"
+
+## CLAIM-SAFE-09a: Spent stealth announcements and memos are pruned when a node starts
+
+- status: active
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **9** | Namespaces |" | "active"
+- test: crates/xcr-node/src/mesh_node/stealth_page_tests.rs::start_up_drops_announcements_and_memos_of_claimed_stealth_outputs
+
+## CLAIM-SAFE-09b: A handle stays with its wallet until released, and is freed only from an empty wallet with no signed activity for five years plus a grace period
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **9** | Namespaces |" | "planned"
+- note: Plus a voluntary release request; apps warn when a handle changed owner recently.
+
+## CLAIM-SAFE-10: Seal times are checked against a compute-weighted median-time-past clock
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **10** | Timekeeping |"
+
+## CLAIM-SAFE-11: Stale protocol versions are discounted in the upgrade-signalling denominator
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **11** | Governance |"
+
+## CLAIM-SAFE-12: An epoch is sealed only by its committee's quorum, and absent members drop out at the next seal
+
+- status: active
+- launch: required
+- proof: unit
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **12** | Committee liveness |" | "by design"
+- test: crates/xcr-consensus/src/seal_bft_tests.rs::survivors_below_quorum_never_seal
+
+## CLAIM-SAFE-13: Payment channels settle sub-bit (10^-12 XCR) vouchers through the node
+
+- status: active
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **13** | Divisibility |"
+- test: crates/xcr-node/src/contracts/paychan_subbit_tests.rs::sub_bit_close_pays_the_rounded_down_amount_and_returns_the_rest_to_the_payer
+
+## CLAIM-SAFE-14: State commitments can move to 384- and 512-bit digests
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **14** | Digest width |"
+
+## CLAIM-SAFE-15: A language-neutral Reed-Solomon century backup recovers seeds bit-exactly
+
+- status: active
+- launch: required
+- proof: unit
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **15** | Archival and seeds |"
+- test: crates/xcr-cli/tests/canonical_century_vectors.rs::canonical_century_reimplementation_vectors_are_bit_exact
+
+## CLAIM-SAFE-16: Below a supply floor, the fee burn goes to the Security Endurance Pool instead
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **16** | Supply deflation |"
+
+## CLAIM-SAFE-17: The shielded pool rolls over to new note-tree eras and skips most decryptions with a view tag
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **17** | Shielded pool |"
+
+## CLAIM-SAFE-18: The next epoch seed is bound to a sequential-delay proof, so withholding shares cannot bias it
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **18** | Seed grinding |"
+
+## CLAIM-SAFE-19a: Mainnet legacy plans allow an inactivity window of up to 25 years
+
+- status: active
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **19** | Inheritance |" | "active"
+- test: crates/xcr-node/src/vault_and_legacy/tests.rs::mainnet_legacy_plans_allow_a_25_year_window_and_no_longer
+
+## CLAIM-SAFE-19b: Unclaimed estate shares cascade to surviving heirs
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **19** | Inheritance |" | "library only"
+
+## CLAIM-SAFE-20: Stateless hybrid guardian keys are accepted by the node's vault and legacy handlers
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **20** | Guardian keys |"
+
+## CLAIM-SAFE-21: Proving work is capped at 30% of settlement and committee weight on Mainnet
+
+- status: active
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **21** | Work balance |"
+- test: crates/xcr-kernel/tests/rules_in_force.rs::mainnet_caps_proving_work_at_thirty_percent_from_genesis
+
+## CLAIM-SAFE-22: RAID-6 parity repairs bit rot in the write-ahead log
+
+- status: active
+- launch: required
+- proof: unit
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **22** | Log bit rot |"
+- test: crates/xcr-storage/src/wal_scrub.rs::raid6_wal_parity_scrub_detects_and_heals_dual_sector_ssd_bit_rot
+
+## CLAIM-SAFE-23: Key bundles of dormant Pockets are evicted with them and restored on revival
+
+- status: planned
+- launch: not required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **23** | Key bundles |"
+- note: Archiving stays off by Sam's decision (December 2026); the code is kept as groundwork.
+
+## CLAIM-SAFE-24: Basket weights glide by at most one basis point a day
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **24** | Basket drift |"
+
+## CLAIM-SAFE-25: A stale daily limit never stops an owner sweeping to their own Savings Vault
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **25** | Daily-limit trap |"
+
+## CLAIM-SAFE-26: A long network split heals by merging both sides' offline allowances
+
+- status: planned
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **26** | Network partition |"
+
+## CLAIM-SAFE-27: Signatures use hedged randomness, so a replayed VM snapshot cannot reuse a nonce
+
+- status: active
+- launch: required
+- proof: unit
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **27** | Randomness and VM replay |"
+- test: crates/xcr-crypto/tests/hybrid_signatures.rs::hedged_signing_differs_per_call_but_always_verifies

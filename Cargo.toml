@@ -22,6 +22,7 @@ members = [
     "crates/xcr-wallet",
     "crates/xcr-cli",
     "crates/xcr-bench-fuzz",
+    "crates/xcr-claims",
 ]
 default-members = [
     "crates/xcr-types",
@@ -45,6 +46,7 @@ default-members = [
     "crates/xcr-wallet",
     "crates/xcr-cli",
     "crates/xcr-bench-fuzz",
+    "crates/xcr-claims",
 ]
 
 [workspace.package]

@@ -130,6 +130,7 @@ fn accounted(l: &PersistentLedger) -> u128 {
     l.total_live_accounted_bits() + l.total_burned.bits() as u128
 }
 
+/// Proves CLAIM-SAFE-13.
 /// At the channel's expiry one close pays the payee the voucher rounded down to whole bits and
 /// returns everything else, the fraction of a bit included, to the payer.
 #[test]

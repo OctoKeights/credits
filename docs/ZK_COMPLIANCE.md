@@ -26,6 +26,8 @@ The regulatory side of this is covered in [FINANCIAL_REGULATION.md](FINANCIAL_RE
 
 ## 2. Base-layer privacy
 
+**Private by default (planned).** The agreed design is that every ordinary payment hides its sender, recipient and amount by default, and that only the user can open their own payments to an auditor, tax agent or authority, through viewing keys and per-payment receipts they choose to share. Today an ordinary payment (`FastTransfer`) shows its sender and amount, a stealth address hides only the recipient, and the shielded pool (section 3) hides all three.
+
 ### 2.1 Stealth addresses (`xcrstealth2_`)
 A recipient publishes a reusable stealth address made of three parts: an X25519 scan key, an ML-KEM-768 scan key, and the commitment to a hybrid (Schnorr + ML-DSA-65) spend key. To pay it:
 
@@ -84,7 +86,7 @@ When paying a regulated merchant, payroll provider or institution:
 1. **Clean-deposit sets, published at the edge.** Compliance groups, security researchers or regional institutions publish Merkle roots $R_{\text{clean}}$ of deposits they consider clean, excluding known theft or ransomware proceeds. Validators stay neutral: only the receiving party checks the root.
 2. **The proof.** The code has two forms.
    - **Membership proof** (`xcr_zk::ProofOfInnocence`), which the SDK attaches to a fast-path payment (`build_fast_payment`). The sender's wallet shows, on the device, that a blinded commitment is a leaf of $R_{\text{clean}}$, and produces a domain-separated nullifier and a tag binding the proof to the transaction, so the proof can't be reused. The recipient receives the clean-set root, the nullifier, the binding tag, the blinded commitment and its Merkle path. The path shows which leaf of the set was used; the commitment hides the amount, and the wallet's balances and history stay private.
-   - **Zero-knowledge proof** (`xcr_stark::CleanOriginProof`), for shielded-pool notes. A STARK shows that the prover holds a note whose commitment is in $R_{\text{clean}}$ and binds an exclusion nullifier to the transaction, without revealing the note, its position, its value or its owner. The recipient receives only the root, the exclusion nullifier and the binding tag. This proof is implemented and tested in `xcr-stark`; the wallet and CLI do not yet produce it.
+   - **Zero-knowledge proof** (`xcr_stark::CleanOriginProof`), for shielded-pool notes. A STARK shows that the prover holds a note whose commitment is in $R_{\text{clean}}$ and binds an exclusion nullifier to the transaction, without revealing the note, its position, its value or its owner. The recipient receives only the root, the exclusion nullifier and the binding tag. This proof is implemented and tested in `xcr-stark`; the wallet and CLI do not yet produce it. Making it the proof that wallets attach and recipients verify, in place of the membership proof, is planned.
 
 ---
 

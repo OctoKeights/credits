@@ -4,6 +4,19 @@
 
 use super::*;
 
+/// Drops announcements and memos of stealth outputs that are already claimed, so a restart never
+/// brings spent entries back into the `32,768`-entry announcement cap
+/// (`docs/LONG_TERM_SUSTAINABILITY.md` item 9).
+pub(super) fn prune_spent_stealth_entries(
+    ledger: &PersistentLedger,
+    announcements: &mut BTreeMap<Address, StealthAnnouncement>,
+    memos: &mut BTreeMap<Address, Vec<u8>>,
+) {
+    let unspent = |addr: &Address| ledger.stealth_utxos.get(addr).is_some_and(|a| !a.is_zero());
+    announcements.retain(|addr, _| unspent(addr));
+    memos.retain(|addr, _| unspent(addr));
+}
+
 /// Runs a live distributed P2P Credits node (`xcr-node peer`).
 pub fn run_mesh_peer(cfg: MeshPeerConfig) -> io::Result<()> {
     run_mesh_peer_with_reward_pubkey(cfg, None)
@@ -29,11 +42,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let ledger = PersistentLedger::open(&wal_path)?;
     let mut stealth_announcements = load_stealth_announcements(&cfg.data_dir);
     let mut stealth_memos = load_stealth_memos(&cfg.data_dir);
-    // Prune announcements and memos belonging to already-claimed stealth UTXOs so restarts never
-    // resurrect spent entries into the `32,768` announcement cap (`docs/LONG_TERM_SUSTAINABILITY.md` #9):
-    stealth_announcements
-        .retain(|addr, _| ledger.stealth_utxos.get(addr).is_some_and(|a| !a.is_zero()));
-    stealth_memos.retain(|addr, _| ledger.stealth_utxos.get(addr).is_some_and(|a| !a.is_zero()));
+    prune_spent_stealth_entries(&ledger, &mut stealth_announcements, &mut stealth_memos);
     // Content-addressed directory of published stealth addresses (short codes, `xcrsid1_`).
     let stealth_directory = load_stealth_directory(&cfg.data_dir);
     // Ids recently asked of peers, so a lookup miss is relayed at most every few seconds.

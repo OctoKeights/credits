@@ -405,6 +405,7 @@ fn an_offline_proposer_costs_one_round() {
     assert!(sim.decided.iter().flatten().all(|c| c.round == 1));
 }
 
+/// Proves CLAIM-SAFE-12.
 /// XCR-18: the quorum never steps down. With half the committee gone the survivors vote, hear
 /// no quorum and wait: there is no timer that lets them seal on their own, however long the
 /// outage lasts. Sealing resumes when enough weight returns.

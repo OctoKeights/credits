@@ -44,6 +44,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("xcr-wallet", Layer::Client),
     ("xcr-cli", Layer::Client),
     ("xcr-bench-fuzz", Layer::Client),
+    ("xcr-claims", Layer::Client),
 ];
 
 fn crates_dir() -> PathBuf {

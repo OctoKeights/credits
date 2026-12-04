@@ -50,6 +50,12 @@ jobs:
           btc_genesis::tests::mainnet_bitcoin_genesis_checkpoint_is_pinned
           release_authority::tests::official_release_authority_is_pinned
 
+      # Mainnet ships only when every claim required for launch is active and proven
+      # (docs/TESTING.md, launch readiness).
+      - name: Launch readiness gate (claims ledger)
+        if: ${{ !contains(github.ref_name, 'testnet') }}
+        run: cargo run -q -p xcr-claims -- report --require-launch
+
       - name: Run workspace test suite before packaging
         if: matrix.rust_target != 'aarch64-apple-darwin'
         run: cargo test --workspace --lib
@@ -120,6 +126,10 @@ jobs:
           cargo test -p xcr-consensus -p xcr-release --lib -- --ignored --exact
           btc_genesis::tests::mainnet_bitcoin_genesis_checkpoint_is_pinned
           release_authority::tests::official_release_authority_is_pinned
+
+      - name: Launch readiness gate (claims ledger)
+        if: ${{ !contains(github.ref_name, 'testnet') }}
+        run: cargo run -q -p xcr-claims -- report --require-launch
 
       - name: Test xcr-node
         run: cargo test -p xcr-node

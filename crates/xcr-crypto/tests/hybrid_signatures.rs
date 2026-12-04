@@ -267,6 +267,7 @@ fn ml_dsa_half_is_plain_fips_204_over_the_bound_message() {
     assert!(!ML_DSA_65.verify(bundle.ml_dsa_public_key(), &bound, b"", &ml_dsa_sig));
 }
 
+/// Proves CLAIM-SAFE-27.
 #[test]
 fn hedged_signing_differs_per_call_but_always_verifies() {
     let mut kp = hybrid_kp(9);

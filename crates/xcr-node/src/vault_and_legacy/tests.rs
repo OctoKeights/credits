@@ -491,3 +491,72 @@ fn finalized_legacy_pages_fit_one_packet_and_reach_every_estate() {
         MAX_FINALIZED_LEGACY_PAGE
     );
 }
+
+/// Proves CLAIM-SAFE-19a: the node's legacy-plan handler accepts a 25-year inactivity window on
+/// Mainnet and refuses anything longer, while the practice network keeps its five-year limit.
+#[test]
+fn mainnet_legacy_plans_allow_a_25_year_window_and_no_longer() {
+    use xcr_consensus::{NetworkProfile, RuleSchedule};
+    const TWENTY_FIVE_YEARS: u64 = 13_140_000;
+    let mainnet = *RuleSchedule::for_network(NetworkProfile::Mainnet).rules_at(EpochId(0));
+    let testnet = *RuleSchedule::for_network(NetworkProfile::TestnetBeta).rules_at(EpochId(0));
+
+    let try_plan = |tag: &str, rules: &ProtocolRules, inactivity_epochs: u64| -> bool {
+        let (dir, mut ledger) = temp_ledger(tag);
+        let mut owner_kp =
+            Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x51; 32]);
+        let heir_kp = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x52; 32]);
+        ledger
+            .append(WalRecord::UpsertPocket {
+                address: owner_kp.address(),
+                public_key: owner_kp.public_key(),
+                state: PocketState::new(
+                    Amount::from_credits(100).unwrap(),
+                    Amount::from_credits(50).unwrap(),
+                ),
+            })
+            .unwrap();
+        let policy = LegacySplitPolicy {
+            owner: owner_kp.address(),
+            allocations: vec![build_direct_legacy_allocation(heir_kp.address(), 10_000).unwrap()],
+            inactivity_epochs,
+            grace_epochs: 43_200,
+            deeds_recipient_index: 0,
+            pool_owner_commitment: Hash32([0xAB; 32]),
+        };
+        let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+        let salt = [7u8; 16];
+        let id = legacy_set_policy_digest(&owner_kp.address(), false, Some(&policy), fee, &salt);
+        let (resp, _, _) = execute_vault_and_legacy_rpc(
+            &NodeRpcRequest::SetLegacySplitPolicy(LegacySetPolicyWire {
+                tx_id: id,
+                owner: owner_kp.address(),
+                owner_pubkey: owner_kp.public_key(),
+                clear: false,
+                policy: Some(policy),
+                fee,
+                salt,
+                sig: sign_hybrid(&mut owner_kp, &id),
+            }),
+            &mut ledger,
+            &mut BTreeMap::new(),
+            Some(&dir),
+            &mut 0i64,
+            EpochId(10),
+            2_000,
+            rules,
+        )
+        .unwrap()
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        match resp {
+            NodeRpcResponse::ContractReceipt { accepted, .. } => accepted,
+            other => panic!("{other:?}"),
+        }
+    };
+
+    assert!(try_plan("main25", &mainnet, TWENTY_FIVE_YEARS));
+    assert!(!try_plan("main25p", &mainnet, TWENTY_FIVE_YEARS + 1));
+    assert!(!try_plan("test25", &testnet, TWENTY_FIVE_YEARS));
+    assert!(try_plan("test5", &testnet, 2_628_000));
+}

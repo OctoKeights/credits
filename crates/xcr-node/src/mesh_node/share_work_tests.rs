@@ -26,6 +26,7 @@ fn earn_only_share(seed: &Hash32, author: Address) -> ComputeShare {
     }
 }
 
+/// Proves CLAIM-MINE-01.
 /// Mining is for nodes. No network, the practice and local ones included, takes earn-only work:
 /// not from a peer's gossip, not in catch-up, and not in a seal, even next to a node's own work.
 #[test]
@@ -90,6 +91,7 @@ fn no_network_accepts_earn_only_work() {
     }
 }
 
+/// Proves CLAIM-SAFE-01.
 #[test]
 fn stateless_q8_difficulty_scaling() {
     let survivor_kp = Keypair::from_seed(SignatureScheme::Ed25519, [0x20; 32]);

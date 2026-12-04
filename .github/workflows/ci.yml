@@ -56,6 +56,16 @@ jobs:
             echo "::warning title=Not ready for Mainnet::The Bitcoin genesis checkpoint or the release authority key is not pinned yet. A Mainnet release cannot be published until both are (docs/RELEASE_AND_OPERATIONS.md)."
           fi
 
+      # The claims ledger (docs/CLAIMS.md) is checked by `cargo test` above. This prints the
+      # launch-readiness report and warns while claims required for launch are not active yet.
+      - name: Launch readiness (claims ledger)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          cargo run -q -p xcr-claims -- report --require-launch > launch-readiness.md || \
+            echo "::warning title=Not ready for Mainnet::Some claims required for launch are not active yet (docs/CLAIMS.md)."
+          cat launch-readiness.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Run release-optimized build & smoke simulation
         run: cargo run --release -p xcr-node --example genesis_simulation
 

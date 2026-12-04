@@ -339,6 +339,7 @@ mod tests {
     use super::*;
     use std::env;
 
+    /// Proves CLAIM-SAFE-22.
     #[test]
     fn raid6_wal_parity_scrub_detects_and_heals_dual_sector_ssd_bit_rot() {
         let mut dir = env::temp_dir();

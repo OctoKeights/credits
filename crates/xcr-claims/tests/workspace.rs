@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Claims about the workspace itself: no third-party crates, how many crates there are, and which
+//! of them may use `unsafe` code.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn members() -> Vec<String> {
+    let manifest = fs::read_to_string(root().join("Cargo.toml")).unwrap();
+    let start = manifest.find("members = [").expect("workspace members");
+    let end = start + manifest[start..].find(']').unwrap();
+    manifest[start..end]
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("\"crates/"))
+        .map(|l| l.trim_end_matches("\",").trim_end_matches('"').to_owned())
+        .collect()
+}
+
+/// Proves CLAIM-INV-05: `Cargo.lock` lists no third-party crate, and every document that counts
+/// the workspace's crates gives the true number.
+#[test]
+fn the_workspace_has_no_third_party_crates_and_the_documents_count_it_right() {
+    let lock = fs::read_to_string(root().join("Cargo.lock")).unwrap();
+    let external: Vec<&str> = lock.lines().filter(|l| l.starts_with("source =")).collect();
+    assert!(
+        external.is_empty(),
+        "third-party crates in Cargo.lock: {external:?}"
+    );
+    let packages = lock.matches("[[package]]").count();
+    let members = members();
+    assert_eq!(
+        packages,
+        members.len(),
+        "Cargo.lock packages are exactly the workspace"
+    );
+    for dir in fs::read_dir(root().join("crates")).unwrap().flatten() {
+        let name = dir.file_name().to_string_lossy().into_owned();
+        if dir.path().join("Cargo.toml").exists() {
+            assert!(members.contains(&name), "{name} is not a workspace member");
+        }
+    }
+    let n = members.len();
+    for (doc, phrase) in [
+        (
+            "README.md",
+            format!("**{n} crates in this core repository**"),
+        ),
+        ("docs/SECURITY.md", format!("All {n} crates in `xcr-core`")),
+        (
+            "docs/LONG_TERM_SUSTAINABILITY.md",
+            format!("All {n} crates in `xcr-core`"),
+        ),
+        (
+            "docs/RELEASE_AND_OPERATIONS.md",
+            format!("{n} crates, no external"),
+        ),
+    ] {
+        let text = fs::read_to_string(root().join(doc)).unwrap();
+        assert!(text.contains(&phrase), "{doc} must say \"{phrase}\"");
+    }
+}
+
+/// Proves CLAIM-INV-06: every crate forbids `unsafe` code except the two that call the operating
+/// system, and the README counts them right.
+#[test]
+fn only_the_two_operating_system_crates_may_use_unsafe_code() {
+    let manifest = fs::read_to_string(root().join("Cargo.toml")).unwrap();
+    assert!(manifest.contains("unsafe_code = \"forbid\""));
+    let mut allowed = Vec::new();
+    for name in members() {
+        let toml =
+            fs::read_to_string(root().join("crates").join(&name).join("Cargo.toml")).unwrap();
+        if toml.contains("unsafe_code = \"allow\"") {
+            allowed.push(name);
+        } else {
+            assert!(
+                toml.contains("[lints]\nworkspace = true"),
+                "{name} must take the workspace lints"
+            );
+        }
+    }
+    allowed.sort();
+    assert_eq!(allowed, ["xcr-gpu-sys", "xcr-os-rng"]);
+    let n = members().len();
+    let readme = fs::read_to_string(root().join("README.md")).unwrap();
+    let phrase = format!("forbidden in {} of the {n} crates", n - allowed.len());
+    assert!(readme.contains(&phrase), "README must say \"{phrase}\"");
+}

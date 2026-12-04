@@ -14,7 +14,7 @@ No independent third-party audit has been completed (§4). The protections below
 
 - **`unsafe` code is forbidden across the protocol, node, gateway, UI and desktop crates** (`unsafe_code = "forbid"` in each workspace's lints). Five crates call operating-system interfaces directly, each behind a safe Rust API:
   - **`xcr-os-rng`** (`xcr-core`) reads randomness from the operating system (`BCryptGenRandom` on Windows, `/dev/urandom` on Unix). If that fails it stops; it has no fallback source.
-  - **`xcr-gpu-sys`** (`xcr-core`) loads OpenCL on headless Linux servers via `dlopen` and falls back to CPU proving when it is absent.
+  - **`xcr-gpu-sys`** (`xcr-core`) loads OpenCL on headless Linux servers via `dlopen` and falls back to CPU proving when it is absent. It does so only in a separate `xcr-node gpu-worker` process with no keys, no node state, an empty environment and `PR_SET_NO_NEW_PRIVS`, never inside the node, so a fault in a vendor OpenCL compiler or driver can crash only that worker; the node re-checks every result on the CPU ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §2.2).
   - **`xcr-secrets`** (`xcr-core`) denies `unsafe` code and allows it in one module, `owner_only::windows_acl`: the Windows calls (`advapi32`, `kernel32`) that create secret files and folders with an owner-only access-control list and check one (§2, `admin.cookie`).
   - **`xcr-ios`** (`xcr-org/xcr-ios`) isolates iOS UIKit, Security.framework Keychain (`BiometryCurrentSet`), and AVFoundation camera bindings (`unsafe_code = "deny"`, with scoped exceptions at those bindings).
   - **`xcr-android`** (`xcr-org/xcr-android`) isolates Android `NativeActivity`, Hardware Keystore JNI, and NDK Camera2 bindings (`unsafe_code = "deny"`, with scoped exceptions at those bindings).

@@ -72,7 +72,6 @@ use xcr_crypto::{
     SpendSignatureError, StealthMetaAddress, domain_hash, handshake_network_id, stealth_address_id,
     verify_account_spend,
 };
-use xcr_gpu_sys::HeadlessLinuxGpu;
 use xcr_kernel::seal_chain::{SealLink, SealProof};
 #[cfg(test)]
 use xcr_net::MAX_EPOCH_SEAL_SHARES;

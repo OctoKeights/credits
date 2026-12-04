@@ -41,6 +41,11 @@
 //! - **Zero X11 / Wayland / OpenGL requirement:** Talks directly to headless Linux compute ICDs.
 //! - **Zero link-time GPU requirement:** CPU-only Linux droplets without `libOpenCL.so.1` return
 //!   `HeadlessLinuxGpu::probe() == None` in `< 0.1 ms` and run pure CPU `PoNC` cleanly.
+//! - **Out of the node's process:** `xcr-node` never calls [`HeadlessLinuxGpu`] itself. It runs
+//!   it in a separate `xcr-node gpu-worker` process ([`worker`]), so a fault in a vendor OpenCL
+//!   compiler or driver can crash only that worker, which holds no keys or node state.
+
+pub mod worker;
 
 /// OpenCL C99 8-round RFC 6234 SHA-256 `RecursiveZkState` folding kernel (bit-identical to
 /// `xcr_ponc::execute_zk_fold_from_context` and the `wgpu` WGSL desktop shader).
@@ -315,6 +320,59 @@ mod imp {
                 let _ = (self.rel_ctx)(self.ctx);
                 let _ = dlclose(self.lib);
             }
+        }
+    }
+
+    unsafe extern "C" {
+        fn prctl(option: i32, ...) -> i32;
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+        fn dup2(old_fd: i32, new_fd: i32) -> i32;
+    }
+
+    /// Lowers what the worker process may do and returns the stream it answers the node on.
+    ///
+    /// - `PR_SET_NO_NEW_PRIVS`: nothing the worker or a driver executes can gain privileges
+    ///   (set-user-ID binaries, file capabilities).
+    /// - `PR_SET_PDEATHSIG`: the kernel kills the worker if the node that started it goes away.
+    /// - The protocol moves to a private copy of file descriptor 1, and descriptor 1 is pointed
+    ///   at descriptor 2 (`/dev/null` from the node), so a driver that prints to standard output
+    ///   cannot corrupt a reply.
+    pub(crate) fn prepare_worker_process() -> std::io::Result<Box<dyn std::io::Write>> {
+        use std::ffi::c_ulong;
+        use std::os::fd::FromRawFd;
+        const PR_SET_PDEATHSIG: i32 = 1;
+        const PR_SET_NO_NEW_PRIVS: i32 = 38;
+        const SIGKILL: c_ulong = 9;
+        const F_DUPFD_CLOEXEC: i32 = 1030;
+        // SAFETY: `prctl`, `fcntl` and `dup2` take integers only; the descriptor returned by
+        // `fcntl` is new, owned by nobody else, and handed to exactly one `File`.
+        unsafe {
+            if prctl(
+                PR_SET_NO_NEW_PRIVS,
+                1 as c_ulong,
+                0 as c_ulong,
+                0 as c_ulong,
+                0 as c_ulong,
+            ) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            let _ = prctl(
+                PR_SET_PDEATHSIG,
+                SIGKILL,
+                0 as c_ulong,
+                0 as c_ulong,
+                0 as c_ulong,
+            );
+            let protocol_fd = fcntl(1, F_DUPFD_CLOEXEC, 3i32);
+            if protocol_fd < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let protocol = std::fs::File::from_raw_fd(protocol_fd);
+            if dup2(2, 1) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(Box::new(protocol))
         }
     }
 
@@ -726,6 +784,11 @@ mod imp {
 
 #[cfg(not(target_os = "linux"))]
 mod imp {
+    /// Other systems have no OpenCL path here: the worker only reports that it has no device.
+    pub(crate) fn prepare_worker_process() -> std::io::Result<Box<dyn std::io::Write>> {
+        Ok(Box::new(std::io::stdout()))
+    }
+
     pub struct HeadlessLinuxGpu {
         _private: (),
     }

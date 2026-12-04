@@ -45,7 +45,7 @@ use xcr_consensus::{
 };
 use xcr_node::{
     AutoUpdateMode, MeshPeerConfig, check_startup_boot_watchdog, current_ponc_miner_threads,
-    execute_local_self_check, gpu_zk_device_name, run_mesh_peer, run_node_daemon,
+    execute_local_self_check, is_gpu_zk_boost_enabled, run_mesh_peer, run_node_daemon,
     set_gpu_zk_boost_enabled, set_node_auto_update_mode, set_ponc_miner_threads,
 };
 use xcr_storage::PersistentLedger;
@@ -68,12 +68,33 @@ Commands:
   repair-wal      Cut a log damaged in the middle at the damage, keeping a copy (--data-dir <dir>)
   self-check      Check that this binary can start on this machine
   version         Print the version
+  gpu-worker      (internal) The process a node starts to run OpenCL outside itself
 
 The end-to-end demonstration that this binary used to run when given no command is now
 `cargo run --release -p xcr-node --example genesis_simulation`.";
 
+/// Starts this binary again as `xcr-node gpu-worker`, the process that loads OpenCL, so that no
+/// vendor GPU driver runs inside the node (`xcr_gpu_sys::worker`). Only Linux has an OpenCL path.
+#[cfg(target_os = "linux")]
+fn start_opencl_gpu_worker() -> Option<String> {
+    // `/proc/self/exe` is the running binary even after a self-update has replaced the file.
+    xcr_node::start_gpu_worker(
+        std::path::Path::new("/proc/self/exe"),
+        &[xcr_gpu_sys::worker::WORKER_COMMAND],
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+fn start_opencl_gpu_worker() -> Option<String> {
+    None
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
+    // The GPU worker: no data folder, no keys, no network; it answers the node on its pipes.
+    if args.first().map(String::as_str) == Some(xcr_gpu_sys::worker::WORKER_COMMAND) {
+        process::exit(xcr_gpu_sys::worker::run_worker_on_stdio());
+    }
     if matches!(
         args.first().map(String::as_str),
         Some("--version" | "-V" | "version")
@@ -303,9 +324,11 @@ fn main() {
             "[PoNC] Active CPU compute threads: {} (proportional difficulty-weighted Share-DAG)",
             current_ponc_miner_threads()
         );
-        if let Some(gpu_name) = gpu_zk_device_name() {
+        if is_gpu_zk_boost_enabled()
+            && let Some(gpu_name) = start_opencl_gpu_worker()
+        {
             eprintln!(
-                "[PoNC-GPU] Headless GPU ZK prover ready: {gpu_name} (0W idle until tx flow)"
+                "[PoNC-GPU] Headless GPU ZK prover ready in its worker process: {gpu_name} (0W idle until tx flow)"
             );
         }
         // `--mainnet` boots directly into the Live Standby Mesh before 2027-01-01T00:00:00Z,

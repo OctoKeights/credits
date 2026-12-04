@@ -66,6 +66,16 @@ The ledger is being filled in document by document. It starts with the long-hori
 - doc: docs/WHITEPAPER.md | "**Forwarding traffic (specified, not yet active).**"
 - note: Specification: CONSENSUS_PONC.md §2.3 and UPGRADES.md §5 item 4. Needs attack tests (forged and colluding receipts, deliberate slowing) and 1,000-year simulations before activation.
 
+## CLAIM-MINE-03: OpenCL GPU drivers run in a separate worker process, never in the node; a worker that crashes, hangs or lies cannot stop the node or earn a share the CPU did not check
+
+- status: active
+- launch: not required
+- proof: wiring
+- doc: docs/CONSENSUS_PONC.md | "**OpenCL runs outside the node.**"
+- test: crates/xcr-node/src/mesh_node/gpu_prover.rs::a_gpu_worker_that_crashes_is_stopped_restarted_after_a_pause_then_given_up
+- test: crates/xcr-node/src/mesh_node/gpu_prover.rs::a_gpu_worker_that_hangs_or_answers_nonsense_is_stopped
+- test: crates/xcr-node/src/mesh_node/gpu_prover.rs::a_nonce_from_the_gpu_earns_only_if_the_cpu_finds_the_work_in_it
+
 # Privacy
 
 ## CLAIM-PRIV-01: Ordinary payments are private by default: they hide sender, recipient and amount, and only the user can open their own payments to an auditor through viewing keys and receipts

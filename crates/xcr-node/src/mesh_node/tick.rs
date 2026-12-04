@@ -302,6 +302,7 @@ impl NodeState {
             self.dial_peers()?;
             self.drive_sync()?;
             self.mine_and_seal()?;
+            self.tend_handovers()?;
             self.gossip_peers()?;
             self.reconcile_and_retry()?;
             self.tend_contract_ops();

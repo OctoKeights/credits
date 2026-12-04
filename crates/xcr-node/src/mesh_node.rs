@@ -113,6 +113,7 @@ mod frames;
 mod genesis;
 mod gossip_outbox;
 mod gpu_prover;
+mod handovers;
 mod identity;
 mod mine_and_vote;
 mod payment_guards;
@@ -249,6 +250,8 @@ struct NodeState {
     seal: seal_agreement::SealAgreement,
     /// Every seal this node applied, with what proves it (`seal_chain.bin`).
     seal_chain: seal_chain_store::SealChainStore,
+    /// Handovers to checkpoint seals heard and not yet certified (`handovers.rs`).
+    handovers: handovers::HandoverGossip,
     /// Epoch 0's seed, where a chain of seals from a peer starts when this node holds none.
     epoch0_seed: Hash32,
     /// The ledger as it stood right after each of the last two seals this node applied, for
@@ -308,6 +311,8 @@ mod paged_sync_tests;
 mod payment_rejection_tests;
 #[cfg(test)]
 mod reward_binding_tests;
+#[cfg(test)]
+mod seal_chain_store_tests;
 #[cfg(test)]
 mod seal_clock_tests;
 #[cfg(test)]

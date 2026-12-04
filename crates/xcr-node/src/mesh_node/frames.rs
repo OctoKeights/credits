@@ -122,6 +122,12 @@ impl NodeState {
                 msg @ P2pMessage::SealCommit { .. } => return self.on_seal_commit(src, msg),
                 msg @ P2pMessage::RequestSeal { .. } => return self.on_request_seal(src, msg),
                 msg @ P2pMessage::GenesisSeal { .. } => return self.on_genesis_seal(src, msg),
+                msg @ P2pMessage::SealHandoverVote { .. } => {
+                    return self.on_seal_handover_vote(src, msg);
+                }
+                msg @ P2pMessage::SealHandover { .. } => return self.on_seal_handover(src, msg),
+                // Asked for by nodes catching up; used from the next release on.
+                P2pMessage::SealLinkProof { .. } => {}
                 msg @ P2pMessage::QuorumVoteRequest { .. } => {
                     return self.on_quorum_vote_request(src, msg);
                 }

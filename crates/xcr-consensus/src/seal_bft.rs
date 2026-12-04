@@ -209,10 +209,12 @@ fn verify_member_signature(
 
 mod engine;
 mod engine_rounds;
+mod handover;
 mod messages;
 mod state;
 
 pub use engine::*;
+pub use handover::*;
 pub use messages::*;
 pub use state::*;
 

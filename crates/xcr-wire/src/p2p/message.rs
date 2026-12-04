@@ -262,6 +262,24 @@ pub enum P2pMessage {
         time_unix: u64,
         shares: Vec<(ComputeShare, PublicKey, PublicKey)>,
     },
+    /// A checkpoint committee member's handover to the checkpoint seal just applied (`tag 48`):
+    /// a member of the committee the previous checkpoint seal elected vouches for it, so
+    /// joiners can skip the seals in between (`xcr_kernel::seal_chain`).
+    SealHandoverVote {
+        vote: HandoverVote,
+    },
+    /// A checkpoint committee's handover to a checkpoint seal, signed by members holding a
+    /// quorum of its weight (`tag 49`), passed on to nodes that missed the votes.
+    SealHandover {
+        certificate: HandoverCertificate,
+    },
+    /// The answer to a [`P2pMessage::RequestSeal`] for a seal this node no longer keeps whole
+    /// (`tag 50`): one link of its chain of certified seals, a
+    /// [`SyncItem::SealLink`] or a [`SyncItem::HandoverSealLink`], which proves that the epoch
+    /// asked about has been sealed. A node far behind starts catching up only on such proof.
+    SealLinkProof {
+        link: SyncItem,
+    },
 }
 
 /// The network commitment carried in [`P2pMessage::Hello`]: the chain id and which run of that

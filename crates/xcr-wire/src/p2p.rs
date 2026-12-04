@@ -42,8 +42,9 @@
 use std::net::SocketAddr;
 
 use xcr_consensus::{
-    BITCOIN_HEADER_BYTES, InclusionProof, MAX_GENESIS_CHAIN_HEADERS, MIN_GENESIS_CHAIN_HEADERS,
-    QuorumCertificate, SealCertificate, SealProposal, SealVote,
+    BITCOIN_HEADER_BYTES, HandoverCertificate, HandoverSignature, HandoverVote, InclusionProof,
+    MAX_GENESIS_CHAIN_HEADERS, MIN_GENESIS_CHAIN_HEADERS, QuorumCertificate, SealCertificate,
+    SealProposal, SealVote,
 };
 use xcr_crypto::{
     HandshakeAuth, HandshakeInit, HandshakeResp, HybridKeyBundle, PublicKey,

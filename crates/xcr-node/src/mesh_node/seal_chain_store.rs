@@ -32,17 +32,27 @@
 //                            :::::::::::                                                         //
 // ============================================================================================== //
 
-//! The node's record of every seal it applied, each with what proves it: Epoch 0's seal with its
-//! shares, every later seal with its committee's certificate (`seal_chain.bin`).
+//! The node's record of the seals it applied, each with what proves it: Epoch 0's seal with its
+//! shares, every later seal with its committee's certificate, and each checkpoint seal's
+//! handover from the previous checkpoint (`seal_chain.bin`).
 //!
 //! A restarted node resumes from the last seal recorded here, and a node serving catch-up hands
-//! the whole chain to joiners, who check it from a point they already trust
+//! joiners a chain of seals they check from a point they already trust
 //! (`xcr_kernel::seal_chain`). A seal is recorded, on disk, before its effects reach the ledger,
 //! so the record is never behind the ledger; a record ahead of it after a crash is dropped on
 //! the next start.
+//!
+//! **What is kept.** Once the checkpoints up to some checkpoint seal `F` all have their
+//! handovers, the seals between them are no longer needed by anyone: a joiner goes from
+//! checkpoint to checkpoint, and from `F` on seal by seal. The store keeps Epoch 0's seal, each
+//! checkpoint seal (with its handover in place of its certificate once it has one), and every
+//! seal after `F`, where `F` is the latest such checkpoint at least a few seals behind the last
+//! one. Memory and disk grow by one checkpoint link per checkpoint interval (a day on the
+//! public networks) instead of by one certificate per epoch.
 
 use super::*;
-use xcr_kernel::seal_chain::{ChainTip, SealLink, SealProof};
+use xcr_consensus::HandoverCertificate;
+use xcr_kernel::seal_chain::{ChainTip, SealLink, SealProof, checkpoint_interval, is_checkpoint};
 
 /// The file holding the chain of applied seals.
 pub(super) const SEAL_CHAIN_FILE: &str = "seal_chain.bin";
@@ -50,17 +60,24 @@ const SEAL_CHAIN_MAGIC: [u8; 8] = *b"XCRSCH01";
 /// Longest record accepted: a link with Epoch 0's shares or a full certificate, a root and the
 /// key bundles of a whole committee.
 const MAX_RECORD_BYTES: usize = 512 * 1024;
+/// Seals after the last fully handed-over checkpoint that are always kept whole: the seals the
+/// snapshots a node serves were taken after, and the one after each.
+const RECENT_SEALS_KEPT: u64 = 3;
 
 /// The chain of seals this node has applied, as kept on disk and in memory.
 pub(super) struct SealChainStore {
     path: PathBuf,
-    /// Every seal applied, in order from Epoch 0.
-    pub(super) links: Vec<SealLink>,
-    /// Hybrid validator key bundles of every committee in the chain, so its certificates can be
-    /// checked again by anyone this node hands it to.
+    chain: ChainDomain,
+    network: NetworkProfile,
+    /// The seals kept (see the module documentation), by epoch.
+    links: BTreeMap<u64, SealLink>,
+    /// Handovers to checkpoint seals, by the checkpoint's epoch.
+    handovers: BTreeMap<u64, HandoverCertificate>,
+    /// Hybrid validator key bundles of every committee the kept seals elect, so their
+    /// certificates and handovers can be checked again by anyone this node hands them to.
     pub(super) bundles: BTreeMap<Address, HybridKeyBundle>,
-    /// The state root this node's ledger had right after it applied the last seal, which its
-    /// precommits attest (zero if unknown).
+    /// The root this node attested for the state it held right after the last seal (zero if
+    /// unknown).
     last_root: Hash32,
 }
 
@@ -75,6 +92,11 @@ pub(super) fn link_item(link: &SealLink) -> SyncItem {
         SealProof::Certified(certificate) => SyncItem::SealLink {
             header: link.header.clone(),
             certificate: certificate.clone(),
+            next_committee: link.next_committee.clone(),
+        },
+        SealProof::Handover(handover) => SyncItem::HandoverSealLink {
+            header: link.header.clone(),
+            handover: handover.clone(),
             next_committee: link.next_committee.clone(),
         },
     }
@@ -101,19 +123,40 @@ pub(super) fn item_link(item: SyncItem) -> Option<SealLink> {
             proof: SealProof::Certified(certificate),
             next_committee,
         }),
+        SyncItem::HandoverSealLink {
+            header,
+            handover,
+            next_committee,
+        } => Some(SealLink {
+            header,
+            proof: SealProof::Handover(handover),
+            next_committee,
+        }),
         _ => None,
     }
 }
 
-/// A record: a seal (or none, for bundles learnt later) and key bundles, with a checksum.
-fn encode_record(link: Option<&SealLink>, bundles: &[HybridKeyBundle]) -> Vec<u8> {
+/// What a record holds besides key bundles.
+enum Entry {
+    None,
+    Link(Box<SealLink>),
+    Handover(HandoverCertificate),
+}
+
+/// A record: a seal, a handover or nothing (for bundles learnt later), then key bundles, with a
+/// checksum.
+fn encode_record(entry: &Entry, bundles: &[HybridKeyBundle]) -> Vec<u8> {
     let mut body = Vec::new();
-    match link {
-        Some(link) => {
+    match entry {
+        Entry::Link(link) => {
             body.push(1);
             link_item(link).encode_into(&mut body);
         }
-        None => body.push(0),
+        Entry::Handover(handover) => {
+            body.push(2);
+            handover.encode_into(&mut body);
+        }
+        Entry::None => body.push(0),
     }
     body.extend_from_slice(&(bundles.len() as u32).to_le_bytes());
     for bundle in bundles {
@@ -127,10 +170,8 @@ fn encode_record(link: Option<&SealLink>, bundles: &[HybridKeyBundle]) -> Vec<u8
     out
 }
 
-type Record = (Option<SealLink>, Vec<HybridKeyBundle>);
-
 /// Reads one record at `pos`; `None` at the end of the file or at a torn or corrupt record.
-fn decode_record(bytes: &[u8], pos: &mut usize) -> Option<Record> {
+fn decode_record(bytes: &[u8], pos: &mut usize) -> Option<(Entry, Vec<HybridKeyBundle>)> {
     let len = u32::from_le_bytes(bytes.get(*pos..*pos + 4)?.try_into().ok()?) as usize;
     if len > MAX_RECORD_BYTES {
         return None;
@@ -141,9 +182,10 @@ fn decode_record(bytes: &[u8], pos: &mut usize) -> Option<Record> {
         return None;
     }
     let mut at = 1;
-    let link = match body.first()? {
-        1 => Some(item_link(SyncItem::decode_from(body, &mut at)?)?),
-        0 => None,
+    let entry = match body.first()? {
+        1 => Entry::Link(Box::new(item_link(SyncItem::decode_from(body, &mut at)?)?)),
+        2 => Entry::Handover(HandoverCertificate::decode_from(body, &mut at)?),
+        0 => Entry::None,
         _ => return None,
     };
     let count = u32::from_le_bytes(body.get(at..at + 4)?.try_into().ok()?) as usize;
@@ -162,17 +204,25 @@ fn decode_record(bytes: &[u8], pos: &mut usize) -> Option<Record> {
         return None;
     }
     *pos += 4 + len + 32;
-    Some((link, bundles))
+    Some((entry, bundles))
 }
 
 impl SealChainStore {
     /// Opens the chain in `data_dir`, keeping only seals before `active_epoch` (the epoch the
     /// ledger resumes in): a seal recorded just before a crash that kept it from the ledger is
     /// dropped, and is applied again when it arrives again. A torn last record is dropped too.
-    pub(super) fn open(data_dir: &Path, active_epoch: EpochId) -> Self {
+    pub(super) fn open(
+        data_dir: &Path,
+        chain: ChainDomain,
+        network: NetworkProfile,
+        active_epoch: EpochId,
+    ) -> Self {
         let mut store = Self {
             path: data_dir.join(SEAL_CHAIN_FILE),
-            links: Vec::new(),
+            chain,
+            network,
+            links: BTreeMap::new(),
+            handovers: BTreeMap::new(),
             bundles: BTreeMap::new(),
             last_root: Hash32::ZERO,
         };
@@ -180,14 +230,27 @@ impl SealChainStore {
         let mut pos = SEAL_CHAIN_MAGIC.len();
         let mut kept = pos;
         if bytes.get(..pos) == Some(&SEAL_CHAIN_MAGIC[..]) {
-            while let Some((link, bundles)) = decode_record(&bytes, &mut pos) {
-                if let Some(link) = link {
-                    if link.header.epoch >= active_epoch
-                        || link.header.epoch.0 != store.links.len() as u64
-                    {
-                        break;
+            while let Some((entry, bundles)) = decode_record(&bytes, &mut pos) {
+                match entry {
+                    Entry::Link(link) => {
+                        let link = *link;
+                        let epoch = link.header.epoch.0;
+                        let follows = match store.links.last_key_value() {
+                            None => epoch == 0,
+                            Some((&last, _)) => epoch > last,
+                        };
+                        if link.header.epoch >= active_epoch || !follows {
+                            break;
+                        }
+                        if let SealProof::Handover(handover) = &link.proof {
+                            store.handovers.insert(epoch, handover.clone());
+                        }
+                        store.links.insert(epoch, link);
                     }
-                    store.links.push(link);
+                    Entry::Handover(handover) => {
+                        store.handovers.insert(handover.to_epoch.0, handover);
+                    }
+                    Entry::None => {}
                 }
                 for bundle in bundles {
                     store.bundles.insert(bundle_address(&bundle), bundle);
@@ -195,35 +258,123 @@ impl SealChainStore {
                 kept = pos;
             }
         }
+        store.drop_stray_handovers();
         if bytes.len() != kept || bytes.is_empty() {
             let _ = store.rewrite();
         }
         if let Some((epoch, root)) = load_last_root(data_dir)
-            && store.links.len() as u64 == epoch.0 + 1
+            && store.last().is_some_and(|l| l.header.epoch == epoch)
         {
             store.last_root = root;
         }
         store
     }
 
+    /// Forgets handovers to checkpoint seals this node does not hold.
+    fn drop_stray_handovers(&mut self) {
+        let ids: BTreeMap<u64, Hash32> = self
+            .links
+            .iter()
+            .map(|(&epoch, link)| (epoch, link.seal_id(&self.chain)))
+            .collect();
+        self.handovers
+            .retain(|epoch, handover| ids.get(epoch) == Some(&handover.to_seal_id));
+    }
+
+    fn interval(&self) -> u64 {
+        checkpoint_interval(self.network)
+    }
+
+    /// The last seal recorded.
+    pub(super) fn last(&self) -> Option<&SealLink> {
+        self.links.last_key_value().map(|(_, link)| link)
+    }
+
+    /// Epoch 0's seal, if recorded.
+    pub(super) fn genesis(&self) -> Option<&SealLink> {
+        self.links.get(&0)
+    }
+
+    /// The seal of `epoch`, if it is kept.
+    pub(super) fn get(&self, epoch: EpochId) -> Option<&SealLink> {
+        self.links.get(&epoch.0)
+    }
+
     /// The last seal recorded, as the point a chain from a peer must lead from.
     pub(super) fn tip(&self, chain: &ChainDomain, epoch0_seed: Hash32) -> ChainTip {
-        match self.links.last() {
+        match self.last() {
             Some(link) => ChainTip::after(chain, link),
             None => ChainTip::genesis(epoch0_seed),
         }
     }
 
-    /// The id of the last seal recorded (zero before Epoch 0 is sealed).
-    pub(super) fn last_seal_id(&self, chain: &ChainDomain) -> Hash32 {
-        self.links
-            .last()
-            .map_or(Hash32::ZERO, |link| link.seal_id(chain))
+    /// The points this node trusts, latest first, for `xcr_kernel::seal_chain::check_seal_chain`:
+    /// its last seal, its last checkpoint seal, and Epoch 0.
+    pub(super) fn trusted_tips(&self, chain: &ChainDomain, epoch0_seed: Hash32) -> Vec<ChainTip> {
+        let mut tips = Vec::with_capacity(3);
+        if let Some(last) = self.last() {
+            tips.push(ChainTip::after(chain, last));
+        }
+        if let Some((_, checkpoint)) = self
+            .links
+            .iter()
+            .rev()
+            .find(|(epoch, _)| is_checkpoint(self.network, EpochId(**epoch)))
+            && self.last().map(|l| l.header.epoch) != Some(checkpoint.header.epoch)
+        {
+            tips.push(ChainTip::after(chain, checkpoint));
+        }
+        tips.push(ChainTip::genesis(epoch0_seed));
+        tips
     }
 
-    /// The state root this node held right after the last seal (zero if unknown).
+    /// The id of the last seal recorded (zero before Epoch 0 is sealed).
+    pub(super) fn last_seal_id(&self, chain: &ChainDomain) -> Hash32 {
+        self.last().map_or(Hash32::ZERO, |link| link.seal_id(chain))
+    }
+
+    /// The root this node attested for the state it held right after the last seal (zero if
+    /// unknown).
     pub(super) fn last_root(&self) -> Hash32 {
         self.last_root
+    }
+
+    /// The handover to the checkpoint seal of `epoch`, if this node holds it.
+    pub(super) fn handover(&self, epoch: EpochId) -> Option<&HandoverCertificate> {
+        self.handovers.get(&epoch.0)
+    }
+
+    /// The latest checkpoint seal up to which every checkpoint has its handover, so a chain can
+    /// reach it from Epoch 0 one checkpoint at a time (Epoch 0 when none has one), no later
+    /// than `epoch`.
+    fn handed_over_up_to(&self, epoch: u64) -> u64 {
+        let interval = self.interval();
+        let mut covered = 0;
+        while covered + interval <= epoch && self.handovers.contains_key(&(covered + interval)) {
+            covered += interval;
+        }
+        covered
+    }
+
+    /// The chain a joiner needs to check a snapshot taken right after the seal of `at`: Epoch
+    /// 0's seal, the checkpoint seals as far as they are handed over (each by its handover),
+    /// and every seal after the last of them through the seal after `at`, whose certificate
+    /// attests the snapshot. `None` if a seal it needs is not kept.
+    pub(super) fn chain_for(&self, at: EpochId) -> Option<Vec<SealLink>> {
+        let covered = self.handed_over_up_to(at.0);
+        let interval = self.interval();
+        let mut out = vec![self.links.get(&0)?.clone()];
+        let mut checkpoint = interval;
+        while checkpoint <= covered {
+            let mut link = self.links.get(&checkpoint)?.clone();
+            link.proof = SealProof::Handover(self.handovers.get(&checkpoint)?.clone());
+            out.push(link);
+            checkpoint += interval;
+        }
+        for epoch in covered + 1..=at.0 + 1 {
+            out.push(self.links.get(&epoch)?.clone());
+        }
+        Some(out)
     }
 
     /// Records the seal this node is about to apply, with the key bundles of the committee it
@@ -233,7 +384,8 @@ impl SealChainStore {
         link: SealLink,
         validator_bundles: &BTreeMap<Address, HybridKeyBundle>,
     ) -> io::Result<()> {
-        if link.header.epoch.0 != self.links.len() as u64 {
+        let expected = self.last().map_or(0, |l| l.header.epoch.0 + 1);
+        if link.header.epoch.0 != expected {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "a seal recorded out of order",
@@ -245,13 +397,59 @@ impl SealChainStore {
             .filter(|(address, _, _)| !self.bundles.contains_key(address))
             .filter_map(|(address, _, _)| validator_bundles.get(address).cloned())
             .collect();
-        self.append_record(&encode_record(Some(&link), &new_bundles))?;
+        self.append_record(&encode_record(
+            &Entry::Link(Box::new(link.clone())),
+            &new_bundles,
+        ))?;
         for bundle in new_bundles {
             self.bundles.insert(bundle_address(&bundle), bundle);
         }
-        self.links.push(link);
+        self.links.insert(link.header.epoch.0, link);
         self.last_root = Hash32::ZERO;
+        self.prune();
         Ok(())
+    }
+
+    /// Records `handover`, which the caller has checked against the committee the previous
+    /// checkpoint seal elected. `false` if it is not for two checkpoint seals this node holds,
+    /// or this node already holds one.
+    pub(super) fn add_handover(
+        &mut self,
+        chain: &ChainDomain,
+        handover: HandoverCertificate,
+    ) -> io::Result<bool> {
+        let to = handover.to_epoch.0;
+        let fits = is_checkpoint(self.network, handover.to_epoch)
+            && handover.from_epoch.0.checked_add(self.interval()) == Some(to)
+            && !self.handovers.contains_key(&to)
+            && self
+                .links
+                .get(&to)
+                .is_some_and(|l| l.seal_id(chain) == handover.to_seal_id)
+            && self
+                .links
+                .get(&handover.from_epoch.0)
+                .is_some_and(|l| l.seal_id(chain) == handover.from_seal_id);
+        if !fits {
+            return Ok(false);
+        }
+        self.append_record(&encode_record(&Entry::Handover(handover.clone()), &[]))?;
+        self.handovers.insert(to, handover);
+        self.prune();
+        Ok(true)
+    }
+
+    /// The earliest checkpoint seal this node holds without a handover, with the seal of the
+    /// checkpoint before it (the one whose committee signs the handover). Until it has one, the
+    /// node keeps every seal after it.
+    pub(super) fn checkpoint_awaiting_handover(&self) -> Option<(&SealLink, &SealLink)> {
+        let interval = self.interval();
+        let (_, to) = self.links.iter().find(|(epoch, _)| {
+            **epoch > 0
+                && is_checkpoint(self.network, EpochId(**epoch))
+                && !self.handovers.contains_key(epoch)
+        })?;
+        Some((self.links.get(&(to.header.epoch.0 - interval))?, to))
     }
 
     fn append_record(&self, record: &[u8]) -> io::Result<()> {
@@ -266,12 +464,36 @@ impl SealChainStore {
         file.sync_data()
     }
 
-    /// Notes the state root this node held right after applying the last seal, on disk, so a
-    /// restarted validator still attests it.
-    pub(super) fn note_root(&mut self, data_dir: &Path, root: Hash32) {
-        self.last_root = root;
-        if let Some(link) = self.links.last() {
-            save_last_root(data_dir, link.header.epoch, root);
+    /// Drops the seals no joiner needs any more (see the module documentation), and the key
+    /// bundles only they named, and rewrites the file if anything went.
+    fn prune(&mut self) {
+        let Some(last) = self.last().map(|l| l.header.epoch.0) else {
+            return;
+        };
+        let floor = self.handed_over_up_to(last.saturating_sub(RECENT_SEALS_KEPT));
+        let network = self.network;
+        let before = self.links.len();
+        self.links
+            .retain(|&epoch, _| epoch >= floor || is_checkpoint(network, EpochId(epoch)));
+        // A handed-over checkpoint travels with its handover; its own certificate is not needed.
+        for (epoch, handover) in &self.handovers {
+            if let Some(link) = self.links.get_mut(epoch)
+                && *epoch <= floor
+            {
+                link.proof = SealProof::Handover(handover.clone());
+            }
+        }
+        if self.links.len() == before {
+            return;
+        }
+        let named: BTreeSet<Address> = self
+            .links
+            .values()
+            .flat_map(|link| link.next_committee.iter().map(|(address, _, _)| *address))
+            .collect();
+        self.bundles.retain(|address, _| named.contains(address));
+        if let Err(e) = self.rewrite() {
+            eprintln!("[seal] could not rewrite {SEAL_CHAIN_FILE} after pruning it ({e})");
         }
     }
 
@@ -280,13 +502,13 @@ impl SealChainStore {
     pub(super) fn learn_bundle(&mut self, bundle: &HybridKeyBundle) {
         let address = bundle_address(bundle);
         if self.bundles.contains_key(&address)
-            || !self.links.iter().rev().any(|link| {
+            || !self.links.values().rev().any(|link| {
                 link.next_committee
                     .iter()
                     .any(|(member, _, _)| *member == address)
             })
             || self
-                .append_record(&encode_record(None, std::slice::from_ref(bundle)))
+                .append_record(&encode_record(&Entry::None, std::slice::from_ref(bundle)))
                 .is_err()
         {
             return;
@@ -295,8 +517,8 @@ impl SealChainStore {
     }
 
     /// Replaces the chain with `links` (checked by the caller from a point this node trusted)
-    /// once the node adopted the state taken right after the last of them, whose root is
-    /// `root`.
+    /// once the node adopted the state taken right after the last of them, whose attested root
+    /// is `root`.
     pub(super) fn adopt(
         &mut self,
         data_dir: &Path,
@@ -304,29 +526,60 @@ impl SealChainStore {
         root: Hash32,
         bundles: &BTreeMap<Address, HybridKeyBundle>,
     ) -> io::Result<()> {
-        self.links = links;
+        // Seals this node kept from before that the chain skips stay: they are its own.
+        let last_adopted = links.last().map_or(0, |l| l.header.epoch.0);
+        self.links.retain(|&epoch, _| epoch < last_adopted);
+        for link in links {
+            if let SealProof::Handover(handover) = &link.proof {
+                self.handovers.insert(link.header.epoch.0, handover.clone());
+            }
+            self.links.insert(link.header.epoch.0, link);
+        }
+        self.drop_stray_handovers();
         for (address, bundle) in bundles {
             self.bundles
                 .entry(*address)
                 .or_insert_with(|| bundle.clone());
         }
         self.rewrite()?;
+        self.prune();
         self.note_root(data_dir, root);
         Ok(())
+    }
+
+    /// Notes the root this node attested for the state it held right after applying the last
+    /// seal, on disk, so a restarted validator still attests it.
+    pub(super) fn note_root(&mut self, data_dir: &Path, root: Hash32) {
+        self.last_root = root;
+        if let Some(link) = self.last() {
+            save_last_root(data_dir, link.header.epoch, root);
+        }
     }
 
     /// Writes the whole chain to the file again.
     fn rewrite(&self) -> io::Result<()> {
         let mut out = SEAL_CHAIN_MAGIC.to_vec();
         let mut written: BTreeSet<Address> = BTreeSet::new();
-        for link in &self.links {
+        for link in self.links.values() {
             let bundles: Vec<HybridKeyBundle> = link
                 .next_committee
                 .iter()
                 .filter(|(address, _, _)| written.insert(*address))
                 .filter_map(|(address, _, _)| self.bundles.get(address).cloned())
                 .collect();
-            out.extend_from_slice(&encode_record(Some(link), &bundles));
+            out.extend_from_slice(&encode_record(
+                &Entry::Link(Box::new(link.clone())),
+                &bundles,
+            ));
+        }
+        for (epoch, handover) in &self.handovers {
+            if self
+                .links
+                .get(epoch)
+                .is_some_and(|l| !matches!(l.proof, SealProof::Handover(_)))
+            {
+                out.extend_from_slice(&encode_record(&Entry::Handover(handover.clone()), &[]));
+            }
         }
         let tmp = self.path.with_extension("bin.tmp");
         let mut file = fs::File::create(&tmp)?;

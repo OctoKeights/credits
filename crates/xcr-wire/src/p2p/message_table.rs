@@ -51,8 +51,9 @@ use xcr_contracts::wire::{
 use xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES;
 
 use super::fields::{
-    BtcHeaders, FastTx, FramedItem, GossipPayload, NonEmptyStr, PacketBounded, PacketBoundedBytes,
-    Peer, Proof, Proposal, QuorumCert, Reserves, SealCert, SealShares, Share, SockAddr, Vote,
+    BtcHeaders, FastTx, FramedItem, GossipPayload, HandoverCert, HandoverVoteCodec, NonEmptyStr,
+    PacketBounded, PacketBoundedBytes, Peer, Proof, Proposal, QuorumCert, Reserves, SealCert,
+    SealShares, Share, SockAddr, Vote,
 };
 use super::*;
 use crate::rpc_node_update::{
@@ -120,6 +121,9 @@ wire_table! {
     47 => RequestStealthFunding {
         one_time_addresses: Unique32(1..=MAX_REQUESTED_STEALTH_FUNDING, Addr),
     },
+    48 => SealHandoverVote { vote: HandoverVoteCodec },
+    49 => SealHandover { certificate: HandoverCert },
+    50 => SealLinkProof { link: FramedItem },
     26 | 44 => [Hello, GenesisSeal] via super::message_special,
 }
 

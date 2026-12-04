@@ -212,8 +212,15 @@ impl NodeState {
         // its precommits in the next seal attest this root, and joiners are served this state
         // once that seal's certificate does.
         let ledger_root = self.ledger.state_merkle_root();
-        let root =
-            self.pin_seal_snapshot(epoch, ledger_root, time_unix, ops, reserves, settled_fees, shares);
+        let root = self.pin_seal_snapshot(
+            epoch,
+            ledger_root,
+            time_unix,
+            ops,
+            reserves,
+            settled_fees,
+            shares,
+        );
         self.seal_chain.note_root(&self.cfg.data_dir, root);
         self.seal.round = None;
         self.seal.last_seal_time_unix = time_unix;
@@ -280,7 +287,7 @@ impl NodeState {
         }
     }
 
-    pub(super) fn sign_seal_message(&mut self, message: &Hash32) -> Vec<u8> {
+    pub(in crate::mesh_node) fn sign_seal_message(&mut self, message: &Hash32) -> Vec<u8> {
         self.identity
             .validator_keypair_mut()
             .sign(message.as_bytes())

@@ -47,10 +47,22 @@
 //! seal, and a snapshot is adopted only when precommits holding more than a third of that
 //! committee's weight name its root ([`check_certified_snapshot`]). Members holding less than a
 //! third may be faulty, so at least one honest member held exactly that state.
+//!
+//! **Checkpoints.** Walking every seal from Epoch 0 grows without bound (each certificate holds
+//! up to 21 hybrid signatures, about 50 KB). Every [`checkpoint_interval`] epochs, the members of
+//! the committee that the previous checkpoint seal elected also sign a handover to the new
+//! checkpoint seal ([`HandoverCertificate`]). A chain may then go from one checkpoint to the
+//! next with a single link proven by that handover ([`SealProof::Handover`]), so a joiner checks
+//! one link per checkpoint interval plus the seals since the last checkpoint, and a node keeps
+//! only those. Trust still passes only from a committee to the committee it elected or vouched
+//! for, starting from a seal the joiner already trusts.
 
 use std::collections::BTreeMap;
 
-use xcr_consensus::{QuorumCommittee, QuorumMember, RuleSchedule, SealCertificate};
+use xcr_consensus::{
+    HandoverCertificate, NetworkProfile, QuorumCommittee, QuorumMember, RuleSchedule,
+    SealCertificate,
+};
 use xcr_crypto::{HybridKeyBundle, PublicKey};
 use xcr_types::{Address, Amount, ChainDomain, EpochId, Hash32, SecurityEndurancePool};
 use xcr_wire::p2p::{SealHeader, SealReserves};
@@ -69,6 +81,21 @@ impl core::fmt::Display for ChainRejected {
     }
 }
 
+/// Epochs between two checkpoints: a checkpoint seal is the seal of an epoch that is a
+/// multiple of this (Epoch 0's seal is the first). About a day on the public networks (one
+/// epoch a minute) and a few seconds on a development network.
+pub const fn checkpoint_interval(network: NetworkProfile) -> u64 {
+    match network {
+        NetworkProfile::Mainnet | NetworkProfile::TestnetBeta => 1_440,
+        NetworkProfile::LocalDevnet => 8,
+    }
+}
+
+/// Whether the seal of `epoch` is a checkpoint seal on `network`.
+pub const fn is_checkpoint(network: NetworkProfile, epoch: EpochId) -> bool {
+    epoch.0.is_multiple_of(checkpoint_interval(network))
+}
+
 /// What proves one seal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SealProof {
@@ -76,6 +103,9 @@ pub enum SealProof {
     Genesis(SealShares),
     /// A later seal: precommits of its epoch's committee worth a quorum.
     Certified(SealCertificate),
+    /// A checkpoint seal, vouched for by the committee the previous checkpoint seal elected
+    /// (see the module documentation). It follows that previous checkpoint seal directly.
+    Handover(HandoverCertificate),
 }
 
 /// One seal in the chain: its header, what proves it, and the committee it elects for the next
@@ -183,14 +213,28 @@ pub fn check_seal_link(
     bundles: &BTreeMap<Address, HybridKeyBundle>,
 ) -> Result<ChainTip, ChainRejected> {
     let header = &link.header;
-    if header.epoch != tip.next_epoch {
-        return Err(ChainRejected("a seal is missing from the chain"));
-    }
-    if header.prev_seal_id != tip.seal_id {
-        return Err(ChainRejected("a seal does not follow the seal before it"));
-    }
-    if header.epoch_seed != tip.next_epoch_seed {
-        return Err(ChainRejected("a seal names the wrong epoch seed"));
+    if let SealProof::Handover(_) = &link.proof {
+        // A skip link: from the checkpoint seal the tip is at to the next checkpoint seal. Its
+        // previous seal and seed belong to seals it skips, so the handover vouches for them.
+        let interval = checkpoint_interval(rules.network());
+        let Some(from) = tip.next_epoch.0.checked_sub(1) else {
+            return Err(ChainRejected("only Epoch 0's seal is proven by work"));
+        };
+        if !from.is_multiple_of(interval) || Some(header.epoch.0) != from.checked_add(interval) {
+            return Err(ChainRejected(
+                "a handover does not lead from one checkpoint to the next",
+            ));
+        }
+    } else {
+        if header.epoch != tip.next_epoch {
+            return Err(ChainRejected("a seal is missing from the chain"));
+        }
+        if header.prev_seal_id != tip.seal_id {
+            return Err(ChainRejected("a seal does not follow the seal before it"));
+        }
+        if header.epoch_seed != tip.next_epoch_seed {
+            return Err(ChainRejected("a seal names the wrong epoch seed"));
+        }
     }
     if header.time_unix < tip.time_unix {
         return Err(ChainRejected("a seal is dated before the seal before it"));
@@ -272,43 +316,74 @@ pub fn check_seal_link(
                 ));
             }
         }
+        (SealProof::Handover(handover), Some(committee)) => {
+            if handover.from_epoch.0 + 1 != tip.next_epoch.0
+                || handover.from_seal_id != tip.seal_id
+                || handover.to_epoch != header.epoch
+                || handover.to_seal_id != id
+            {
+                return Err(ChainRejected("a handover is for another seal"));
+            }
+            let mut committee = committee.clone();
+            attach_bundles(&mut committee, bundles);
+            if !handover.verify(chain, &committee) {
+                return Err(ChainRejected(
+                    "a handover is not signed by a quorum of the checkpoint committee",
+                ));
+            }
+        }
         (SealProof::Genesis(_), Some(_)) => {
             return Err(ChainRejected("only Epoch 0's seal is proven by work"));
         }
-        (SealProof::Certified(_), None) => {
+        (SealProof::Certified(_) | SealProof::Handover(_), None) => {
             return Err(ChainRejected("Epoch 0's seal must be proven by its work"));
         }
     }
     Ok(ChainTip::after(chain, link))
 }
 
-/// Checks a chain of seals from `from`, a point this node already trusts, and returns the tips
-/// after each seal it had not yet reached. Links before `from` must lead to it: the link that
-/// opened `from.next_epoch` must have `from.seal_id` as its id. A gap, a link out of order or a
-/// fork refuses the whole chain.
+/// Checks a chain of seals from a point this node already trusts, and returns the tips after
+/// each seal it had not yet reached.
+///
+/// `trusted` lists the points this node trusts, latest first: the last seal it applied, the
+/// last checkpoint seal it holds, and Epoch 0 ([`ChainTip::genesis`]). The chain is checked
+/// from the latest of them it reaches: the link that opened that tip's epoch must have the
+/// tip's seal id (a different one is a fork, which refuses the whole chain). A chain that keeps
+/// only checkpoints and recent seals may skip a node's last seal; it must then reach the node's
+/// last checkpoint seal instead. A gap, a link out of order or a fork refuses the whole chain.
 pub fn check_seal_chain(
     chain: &ChainDomain,
     rules: &RuleSchedule,
     min_genesis_authors: usize,
-    from: &ChainTip,
+    trusted: &[ChainTip],
     links: &[SealLink],
     bundles: &BTreeMap<Address, HybridKeyBundle>,
 ) -> Result<Vec<ChainTip>, ChainRejected> {
-    let mut start = 0;
-    if from.next_epoch > EpochId(0) {
-        let joined = links
+    let mut start = None;
+    for from in trusted {
+        if from.next_epoch == EpochId(0) {
+            start = Some((0, from));
+            break;
+        }
+        let Some(joined) = links
             .iter()
             .position(|link| link.header.epoch.0 + 1 == from.next_epoch.0)
-            .ok_or(ChainRejected(
-                "the chain does not reach the last seal this node trusts",
-            ))?;
+        else {
+            continue;
+        };
         if links[joined].seal_id(chain) != from.seal_id {
             return Err(ChainRejected(
                 "the chain forks from the seals this node has applied",
             ));
         }
-        start = joined + 1;
+        start = Some((joined + 1, from));
+        break;
     }
+    let Some((start, from)) = start else {
+        return Err(ChainRejected(
+            "the chain does not reach the last seal this node trusts",
+        ));
+    };
     let mut tip = from.clone();
     let mut tips = Vec::with_capacity(links.len() - start);
     for link in &links[start..] {
@@ -318,9 +393,9 @@ pub fn check_seal_chain(
     Ok(tips)
 }
 
-/// Checks a peer's catch-up snapshot: `links` from `from`, a point this node trusts, through the
-/// seal the snapshot was taken right after and one more seal, whose certificate attests the
-/// snapshot's state root. `staged_root` is the root this node computed itself from the
+/// Checks a peer's catch-up snapshot: `links` from a point this node trusts (`trusted`, as for
+/// [`check_seal_chain`]), through the seal the snapshot was taken right after and one more seal,
+/// whose certificate attests the snapshot's state root. `staged_root` is the root this node computed itself from the
 /// snapshot's state. Returns the tip at the snapshot (the seal it was taken after) and the
 /// tips after every seal this node had not reached.
 ///
@@ -330,12 +405,12 @@ pub fn check_certified_snapshot(
     chain: &ChainDomain,
     rules: &RuleSchedule,
     min_genesis_authors: usize,
-    from: &ChainTip,
+    trusted: &[ChainTip],
     links: &[SealLink],
     bundles: &BTreeMap<Address, HybridKeyBundle>,
     staged_root: &Hash32,
 ) -> Result<(ChainTip, Vec<ChainTip>), ChainRejected> {
-    let tips = check_seal_chain(chain, rules, min_genesis_authors, from, links, bundles)?;
+    let tips = check_seal_chain(chain, rules, min_genesis_authors, trusted, links, bundles)?;
     let (Some(last), true) = (links.last(), tips.len() >= 2) else {
         return Err(ChainRejected(
             "the chain does not reach past the seals this node has applied",

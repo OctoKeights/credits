@@ -65,6 +65,15 @@ impl NodeState {
             // The decision first, so the peer knows which contents to keep.
             replies.extend(seal.commit.clone());
             replies.push(seal.body.clone());
+        } else if let Some(certificate) = self
+            .seal_chain
+            .handover(epoch)
+            .filter(|handover| handover.to_seal_id == seal_id)
+        {
+            // A checkpoint seal's handover, for a node that missed it.
+            replies.push(P2pMessage::SealHandover {
+                certificate: certificate.clone(),
+            });
         } else if epoch == self.active_epoch
             && let Some(body) = self
                 .seal

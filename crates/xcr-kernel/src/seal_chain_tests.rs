@@ -38,8 +38,8 @@
 use std::collections::BTreeMap;
 
 use xcr_consensus::{
-    NetworkProfile, QuorumCommittee, RuleSchedule, SealCertificate, SealPrecommit, SealVoteKind,
-    seal_vote_message,
+    HandoverCertificate, HandoverVote, NetworkProfile, QuorumCommittee, RuleSchedule,
+    SealCertificate, SealPrecommit, SealVoteKind, seal_handover_message, seal_vote_message,
 };
 use xcr_crypto::{HybridKeyBundle, Keypair, SignatureScheme, domain_hash};
 use xcr_ponc::{ComputeShare, WorkProof};
@@ -49,6 +49,7 @@ use xcr_wire::p2p::{SealHeader, SealReserves};
 use crate::seal::{SealShares, committee_root, seal_header, seal_outcome, verify_seal_shares};
 use crate::seal_chain::{
     ChainRejected, ChainTip, SealLink, SealProof, check_certified_snapshot, check_seal_chain,
+    checkpoint_interval,
 };
 
 const CHAIN: ChainDomain = ChainDomain::new("xcr-chain-test", Hash32::ZERO);
@@ -211,7 +212,22 @@ impl Fixture {
     }
 
     fn chain(&self, from: &ChainTip, links: &[SealLink]) -> Result<Vec<ChainTip>, ChainRejected> {
-        check_seal_chain(&CHAIN, &self.rules, MIN_AUTHORS, from, links, &self.bundles)
+        self.chain_from(std::slice::from_ref(from), links)
+    }
+
+    fn chain_from(
+        &self,
+        trusted: &[ChainTip],
+        links: &[SealLink],
+    ) -> Result<Vec<ChainTip>, ChainRejected> {
+        check_seal_chain(
+            &CHAIN,
+            &self.rules,
+            MIN_AUTHORS,
+            trusted,
+            links,
+            &self.bundles,
+        )
     }
 
     fn snapshot(
@@ -224,7 +240,7 @@ impl Fixture {
             &CHAIN,
             &self.rules,
             MIN_AUTHORS,
-            from,
+            std::slice::from_ref(from),
             links,
             &self.bundles,
             root,
@@ -525,4 +541,233 @@ fn a_state_whose_root_differs_from_the_certified_root_is_refused() {
         f.snapshot(&f.genesis(), &f.links[..1], &root).unwrap_err(),
         ChainRejected("the chain does not reach past the seals this node has applied")
     );
+}
+
+/// The handover from checkpoint link `from` to checkpoint link `to`, signed by `signers`.
+fn handover(
+    keys: &mut BTreeMap<Address, Keypair>,
+    signers: &[Address],
+    from: &SealLink,
+    to: &SealLink,
+) -> HandoverCertificate {
+    let votes: Vec<HandoverVote> = signers
+        .iter()
+        .map(|address| {
+            let message = seal_handover_message(
+                &CHAIN,
+                from.header.epoch,
+                &from.seal_id(&CHAIN),
+                to.header.epoch,
+                &to.seal_id(&CHAIN),
+            );
+            HandoverVote {
+                from_epoch: from.header.epoch,
+                from_seal_id: from.seal_id(&CHAIN),
+                to_epoch: to.header.epoch,
+                to_seal_id: to.seal_id(&CHAIN),
+                validator: *address,
+                signature: keys
+                    .get_mut(address)
+                    .expect("a signer's key")
+                    .sign(message.as_bytes())
+                    .to_bytes(),
+            }
+        })
+        .collect();
+    HandoverCertificate {
+        from_epoch: votes[0].from_epoch,
+        from_seal_id: votes[0].from_seal_id,
+        to_epoch: votes[0].to_epoch,
+        to_seal_id: votes[0].to_seal_id,
+        signatures: votes
+            .into_iter()
+            .map(|vote| xcr_consensus::HandoverSignature {
+                validator: vote.validator,
+                signature: vote.signature,
+            })
+            .collect(),
+    }
+}
+
+impl Fixture {
+    /// The chain a server keeps once every checkpoint has its handover: Epoch 0's seal, one
+    /// skip link per later checkpoint up to `last_checkpoint`, then every seal after it.
+    fn skip_chain(&mut self, last_checkpoint: u64) -> Vec<SealLink> {
+        let interval = checkpoint_interval(self.rules.network());
+        let members: Vec<Address> = self
+            .committee()
+            .members()
+            .iter()
+            .map(|m| m.address)
+            .collect();
+        let mut out = vec![self.links[0].clone()];
+        let mut at = interval;
+        while at <= last_checkpoint {
+            let from = self.links[(at - interval) as usize].clone();
+            let mut to = self.links[at as usize].clone();
+            to.proof = SealProof::Handover(handover(
+                &mut self.keys,
+                &members,
+                &from,
+                &self.links[at as usize],
+            ));
+            out.push(to);
+            at += interval;
+        }
+        out.extend(self.links[last_checkpoint as usize + 1..].iter().cloned());
+        out
+    }
+}
+
+/// A node far behind, even a brand-new one starting from Epoch 0, checks one link per
+/// checkpoint interval and the seals since the last checkpoint, not every seal.
+#[test]
+fn a_joiner_far_behind_checks_one_link_per_checkpoint() {
+    let root = hash("the ledger after seal 42");
+    let mut f = fixture(43, root);
+    let interval = checkpoint_interval(f.rules.network());
+    assert_eq!(interval, 8);
+    let skip = f.skip_chain(40);
+    assert_eq!(
+        skip.len(),
+        1 + 5 + 3,
+        "Epoch 0, five checkpoints, seals 41 to 43"
+    );
+    assert!(skip.len() * 4 < f.links.len());
+
+    let (at, tips) = f
+        .snapshot(&f.genesis(), &skip, &root)
+        .expect("the skip chain proves the snapshot");
+    assert_eq!(at.next_epoch, EpochId(43));
+    assert_eq!(at.seal_id, f.links[42].seal_id(&CHAIN));
+    let full = f.chain(&f.genesis(), &f.links).expect("the full chain");
+    let last = tips.last().expect("tips");
+    let full_last = full.last().expect("tips");
+    assert_eq!(
+        (last.next_epoch, last.seal_id, last.next_epoch_seed),
+        (
+            full_last.next_epoch,
+            full_last.seal_id,
+            full_last.next_epoch_seed
+        )
+    );
+    assert_eq!(
+        last.committee.as_ref().map(committee_root),
+        full_last.committee.as_ref().map(committee_root)
+    );
+
+    // A node that applied seal 19 itself, which the skip chain does not hold, checks it from
+    // its last checkpoint (seal 16) instead, never from Epoch 0.
+    let own = ChainTip::after(&CHAIN, &f.links[19]);
+    let own_checkpoint = ChainTip::after(&CHAIN, &f.links[16]);
+    let tips = f
+        .chain_from(&[own.clone(), own_checkpoint, f.genesis()], &skip)
+        .expect("from its own checkpoint");
+    assert_eq!(tips.first().map(|t| t.next_epoch), Some(EpochId(25)));
+    // A node whose own checkpoint seal differs from the chain's refuses it.
+    let forked_checkpoint = ChainTip {
+        seal_id: hash("another seal 16"),
+        ..ChainTip::after(&CHAIN, &f.links[16])
+    };
+    assert_eq!(
+        f.chain_from(&[own.clone(), forked_checkpoint, f.genesis()], &skip)
+            .unwrap_err(),
+        ChainRejected("the chain forks from the seals this node has applied")
+    );
+    // A node that applied seal 41 checks only the seals after it.
+    let recent = ChainTip::after(&CHAIN, &f.links[41]);
+    let tips = f
+        .chain_from(&[recent, f.genesis()], &skip)
+        .expect("from its own seal");
+    assert_eq!(tips.len(), 2);
+}
+
+/// A skip link is refused unless a quorum of the committee the previous checkpoint elected
+/// signed a handover to exactly that seal, from exactly that checkpoint.
+#[test]
+fn a_forged_skip_link_is_refused() {
+    let root = hash("root");
+    let mut f = fixture(27, root);
+    let skip = f.skip_chain(24);
+    assert!(f.snapshot(&f.genesis(), &skip, &root).is_ok());
+    let members: Vec<Address> = f.committee().members().iter().map(|m| m.address).collect();
+
+    // Signed by keys outside the checkpoint committee.
+    let outsiders: Vec<Keypair> = (20..24).map(keypair).collect();
+    let addresses: Vec<Address> = outsiders.iter().map(Keypair::address).collect();
+    f.keys
+        .extend(outsiders.into_iter().map(|kp| (kp.address(), kp)));
+    let mut forged = skip.clone();
+    forged[2].proof =
+        SealProof::Handover(handover(&mut f.keys, &addresses, &f.links[8], &f.links[16]));
+    assert_eq!(
+        f.chain(&f.genesis(), &forged).unwrap_err(),
+        ChainRejected("a handover is not signed by a quorum of the checkpoint committee")
+    );
+
+    // Members short of a quorum.
+    let committee = f.committee();
+    let mut weight = 0;
+    let short: Vec<Address> = members
+        .iter()
+        .copied()
+        .take_while(|a| {
+            weight += committee.get_member(a).expect("member").weight;
+            weight < committee.quorum_threshold()
+        })
+        .collect();
+    let mut forged = skip.clone();
+    forged[2].proof = SealProof::Handover(handover(&mut f.keys, &short, &f.links[8], &f.links[16]));
+    assert!(f.chain(&f.genesis(), &forged).is_err());
+
+    // A forged checkpoint seal: its header changed (another committee, another seed) after
+    // the handover was signed, or a handover the committee signed for another seal.
+    let mut forged = skip.clone();
+    forged[2].header.next_epoch_seed = hash("a seed the forger likes");
+    assert_eq!(
+        f.chain(&f.genesis(), &forged).unwrap_err(),
+        ChainRejected("a handover is for another seal")
+    );
+    let mut forged = skip.clone();
+    let mut fake = f.links[16].clone();
+    fake.header.body_digest = hash("a body the committee never decided");
+    forged[2] = fake.clone();
+    forged[2].proof =
+        SealProof::Handover(handover(&mut f.keys, &members, &f.links[8], &f.links[16]));
+    assert_eq!(
+        f.chain(&f.genesis(), &forged).unwrap_err(),
+        ChainRejected("a handover is for another seal")
+    );
+    // A handover from another checkpoint seal than the one the chain is at.
+    let mut other_from = f.links[8].clone();
+    other_from.header.time_unix += 1;
+    let mut forged = skip.clone();
+    forged[2].proof =
+        SealProof::Handover(handover(&mut f.keys, &members, &other_from, &f.links[16]));
+    assert_eq!(
+        f.chain(&f.genesis(), &forged).unwrap_err(),
+        ChainRejected("a handover is for another seal")
+    );
+
+    // A skip that does not go from one checkpoint to the next: over two intervals, or from a
+    // seal that is not a checkpoint.
+    let mut forged = vec![skip[0].clone(), skip[2].clone()];
+    forged[1].proof =
+        SealProof::Handover(handover(&mut f.keys, &members, &f.links[0], &f.links[16]));
+    assert_eq!(
+        f.chain(&f.genesis(), &forged).unwrap_err(),
+        ChainRejected("a handover does not lead from one checkpoint to the next")
+    );
+    let mut forged: Vec<SealLink> = f.links[..=9].to_vec();
+    let mut to = f.links[17].clone();
+    to.proof = SealProof::Handover(handover(&mut f.keys, &members, &f.links[9], &f.links[17]));
+    forged.push(to);
+    assert_eq!(
+        f.chain(&f.genesis(), &forged).unwrap_err(),
+        ChainRejected("a handover does not lead from one checkpoint to the next")
+    );
+    // Epoch 0's seal cannot be replaced by a handover.
+    let mut forged = skip.clone();
+    forged[0].proof = forged[1].proof.clone();
+    assert!(f.chain(&f.genesis(), &forged).is_err());
 }

@@ -86,6 +86,9 @@ const ENV_PEER_EPOCH_MS: &str = "XCR_TEST_MESH_EPOCH_MS";
 /// Epoch at which the peer's test rule schedule raises the minimum fee to `RAISED_MIN_FEE_BITS`.
 const ENV_PEER_FEE_ACTIVATION: &str = "XCR_TEST_MESH_FEE_ACTIVATION_EPOCH";
 const RAISED_MIN_FEE_BITS: u64 = 5_000;
+/// Set to `devnet` to run the peer on the development network's profile (checkpoints every
+/// eight epochs) instead of the practice network's.
+const ENV_PEER_NETWORK: &str = "XCR_TEST_MESH_NETWORK";
 
 struct RunningPeer {
     child: Option<Child>,
@@ -128,10 +131,24 @@ fn spawn_mesh_peer_full(
     epoch_ms: u64,
     fee_activation_epoch: Option<u64>,
 ) -> RunningPeer {
+    let envs: Vec<(&str, String)> = fee_activation_epoch
+        .map(|e| (ENV_PEER_FEE_ACTIVATION, e.to_string()))
+        .into_iter()
+        .collect();
+    spawn_mesh_peer_env(data_dir, seed, min_quorum_peers, epoch_ms, &envs)
+}
+
+fn spawn_mesh_peer_env(
+    data_dir: &Path,
+    seed: Option<SocketAddr>,
+    min_quorum_peers: usize,
+    epoch_ms: u64,
+    envs: &[(&str, String)],
+) -> RunningPeer {
     let exe = env::current_exe().expect("locate test binary");
     let mut cmd = Command::new(exe);
-    if let Some(e) = fee_activation_epoch {
-        cmd.env(ENV_PEER_FEE_ACTIVATION, e.to_string());
+    for (key, value) in envs {
+        cmd.env(key, value);
     }
     cmd.arg("--exact")
         .arg("four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync")
@@ -240,6 +257,11 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
             .and_then(|v| v.parse().ok())
             .unwrap_or(60_000);
         let bind_addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
+        let network = if env::var(ENV_PEER_NETWORK).is_ok_and(|v| v == "devnet") {
+            xcr_node::NetworkProfile::LocalDevnet
+        } else {
+            xcr_node::NetworkProfile::TestnetBeta
+        };
         let rules = env::var(ENV_PEER_FEE_ACTIVATION)
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
@@ -251,7 +273,7 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
                     .expect("test activation on testnet")
             });
         run_mesh_peer(MeshPeerConfig {
-            network: xcr_node::NetworkProfile::TestnetBeta,
+            network,
             bind_addr,
             data_dir: PathBuf::from(dir_str),
             seed_peers,
@@ -1055,6 +1077,89 @@ fn a_committee_without_its_quorum_seals_nothing_until_its_members_return() {
         stalled_at.0 + 3,
         Duration::from_secs(60),
         "the committee did not seal again after its members returned",
+    );
+
+    for peer in [peer1, peer2, peer3, peer4] {
+        peer.shutdown_and_wait();
+    }
+    let _ = fs::remove_dir_all(&base_dir);
+}
+
+/// The epochs of the seals a node keeps in `seal_chain.bin`, read from the file: each record
+/// is `length (4) ‖ body ‖ check (32)`, and a seal's body is `1 ‖ item tag ‖ header`, whose
+/// first field is the epoch.
+fn kept_seal_epochs(data_dir: &Path) -> Vec<u64> {
+    let bytes = fs::read(data_dir.join("seal_chain.bin")).unwrap_or_default();
+    let mut epochs = Vec::new();
+    let mut pos = 8;
+    while pos + 4 <= bytes.len() {
+        let len = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+        let body = &bytes[pos + 4..pos + 4 + len];
+        if body[0] == 1 {
+            epochs.push(u64::from_le_bytes(body[2..10].try_into().unwrap()));
+        }
+        pos += 4 + len + 32;
+    }
+    epochs
+}
+
+/// Every eight epochs on the development network, the committee the previous checkpoint
+/// elected hands over to the new checkpoint seal. The nodes then keep only the checkpoints and
+/// the latest seals, and a node joining late checks one link per checkpoint instead of every
+/// seal since Epoch 0, and still adopts the network's state.
+#[test]
+fn checkpoint_handovers_bound_the_chain_nodes_keep_and_joiners_check() {
+    if env::var(ENV_PEER_DATADIR).is_ok() {
+        return;
+    }
+    let _cluster_guard = CLUSTER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut base_dir = env::temp_dir();
+    base_dir.push(format!("xcr_checkpoints_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base_dir);
+    fs::create_dir_all(&base_dir).unwrap();
+
+    const EPOCH_MS: u64 = 400;
+    let devnet = [(ENV_PEER_NETWORK, "devnet".to_owned())];
+    let spawn =
+        |name: &str, seed| spawn_mesh_peer_env(&base_dir.join(name), seed, 3, EPOCH_MS, &devnet);
+    let peer1 = spawn("peer1", None);
+    let peer2 = spawn("peer2", Some(peer1.addr));
+    let peer3 = spawn("peer3", Some(peer1.addr));
+    wait_until_all_reach(
+        &[&peer1, &peer2, &peer3],
+        30,
+        Duration::from_secs(120),
+        "the cluster did not reach Epoch 30",
+    );
+    // Checkpoints 8, 16 and 24 are handed over: the seals between them are gone.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let kept = kept_seal_epochs(&base_dir.join("peer1"));
+        if [8, 16, 24].iter().all(|c| kept.contains(c))
+            && !kept.iter().any(|e| (1..24).contains(e) && e % 8 != 0)
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the node still keeps the seals between handed-over checkpoints: {kept:?}"
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
+
+    let peer4 = spawn("peer4", Some(peer2.addr));
+    let (reached, _) = epoch_and_supply(peer2.addr).expect("peer2 answers");
+    wait_until_all_reach(
+        &[&peer1, &peer2, &peer3, &peer4],
+        reached.0 + 2,
+        Duration::from_secs(60),
+        "the late joiner did not catch up through the checkpoints",
+    );
+    wait_for_agreement(&[peer1.addr, peer2.addr, peer3.addr, peer4.addr], 0);
+    let joined = kept_seal_epochs(&base_dir.join("peer4"));
+    assert!(
+        !joined.iter().any(|e| (1..24).contains(e) && e % 8 != 0),
+        "the joiner was sent seals between handed-over checkpoints: {joined:?}"
     );
 
     for peer in [peer1, peer2, peer3, peer4] {

@@ -63,17 +63,20 @@ impl NodeState {
             let _ = send_encrypted(&mut self.endpoint, &mut self.sessions, src, &not_ready);
             return Ok(Flow::Continue);
         };
-        // The chain through the seal after the snapshot's, whose certificate attests it.
-        let chain_len = at.0 as usize + 2;
+        // The chain through the seal after the snapshot's, whose certificate attests it: from
+        // Epoch 0 one checkpoint at a time as far as handovers reach, then seal by seal.
+        let Some(links) = self.seal_chain.chain_for(at) else {
+            return Ok(Flow::Continue);
+        };
+        let chain_key = links.len();
         let served = self.sync_snapshots.serve(
             snapshot_id,
             Instant::now(),
-            || (at, root, chain_len),
+            || (at, root, chain_key),
             || {
-                let links = &self.seal_chain.links[..chain_len];
-                let mut all = Vec::with_capacity(chain_len + items.len() + 32);
+                let mut all = Vec::with_capacity(links.len() + items.len() + 32);
                 let mut named = BTreeSet::new();
-                for link in links {
+                for link in &links {
                     named.extend(link.next_committee.iter().map(|(address, _, _)| *address));
                     all.push(seal_chain_store::link_item(link));
                 }
@@ -104,8 +107,8 @@ impl NodeState {
     /// the epoch of the seal it was taken after, its root and its items.
     fn attested_seal_snapshot(&self) -> Option<(EpochId, Hash32, Arc<Vec<SyncItem>>)> {
         self.seal_snapshots.iter().rev().find_map(|snapshot| {
-            let next = self.seal_chain.links.get(snapshot.epoch.0 as usize + 1)?;
-            let at = self.seal_chain.links.get(snapshot.epoch.0 as usize)?;
+            let next = self.seal_chain.get(EpochId(snapshot.epoch.0 + 1))?;
+            let at = self.seal_chain.get(snapshot.epoch)?;
             let SealProof::Certified(certificate) = &next.proof else {
                 return None;
             };
@@ -244,6 +247,7 @@ impl NodeState {
         }
         // Nothing newer than what this node holds: no need to look further.
         let from = self.seal_chain.tip(&self.chain, self.epoch0_seed);
+        let trusted = self.seal_chain.trusted_tips(&self.chain, self.epoch0_seed);
         let newer = finished.active_epoch > self.active_epoch
             || (self.committee.is_none() && finished.active_epoch >= self.active_epoch);
         if !newer || finished.active_epoch <= from.next_epoch {
@@ -321,13 +325,17 @@ impl NodeState {
             &self.chain,
             &self.rules,
             self.cfg.min_quorum_peers,
-            &from,
+            &trusted,
             &finished.links,
             &finished.validator_bundles,
             &staged_root,
         )
         .and_then(|(at, _)| {
-            let link = &finished.links[at.next_epoch.0 as usize - 1];
+            let link = finished
+                .links
+                .iter()
+                .find(|link| link.header.epoch.0 + 1 == at.next_epoch.0)
+                .ok_or(ChainRejected("the snapshot's seal is not in its chain"))?;
             if body_epoch.0 + 1 != at.next_epoch.0
                 || seal_body_digest(&ops, &reserves, settled_fees, &body_shares)
                     != link.header.body_digest
@@ -354,7 +362,7 @@ impl NodeState {
         // Proven: record the chain first (a crash before the ledger is adopted drops the
         // links past the ledger again), then adopt the state.
         let mut links = finished.links;
-        links.truncate(at.next_epoch.0 as usize);
+        links.retain(|link| link.header.epoch < at.next_epoch);
         if let Err(e) = self.seal_chain.adopt(
             &self.cfg.data_dir,
             links,
@@ -400,7 +408,7 @@ impl NodeState {
         if let Some(before) = body_epoch
             .0
             .checked_sub(1)
-            .and_then(|e| self.seal_chain.links.get(e as usize))
+            .and_then(|e| self.seal_chain.get(EpochId(e)))
         {
             self.commit_tracker
                 .note_epoch_opened(body_epoch, before.header.time_unix);

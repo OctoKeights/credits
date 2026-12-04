@@ -100,6 +100,7 @@ impl SnapshotDigest {
                 | SyncItem::ValidatorKeyBundle(_)
                 | SyncItem::GenesisSealLink { .. }
                 | SyncItem::SealLink { .. }
+                | SyncItem::HandoverSealLink { .. }
                 | SyncItem::Unrecognized { .. }
         )
     }
@@ -327,7 +328,9 @@ impl InFlightWanSync {
                 } => {
                     self.seal_body = Some((epoch, ops, reserves, settled_fees, shares));
                 }
-                link @ (SyncItem::GenesisSealLink { .. } | SyncItem::SealLink { .. }) => {
+                link @ (SyncItem::GenesisSealLink { .. }
+                | SyncItem::SealLink { .. }
+                | SyncItem::HandoverSealLink { .. }) => {
                     self.links.extend(seal_chain_store::item_link(link));
                 }
                 // State this release can't read: importing without it would leave this node

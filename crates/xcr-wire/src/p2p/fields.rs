@@ -604,3 +604,33 @@ consensus_codec!(
             .collect(),
     }
 );
+consensus_codec!(
+    /// A checkpoint committee member's handover to the next checkpoint seal.
+    HandoverVoteCodec,
+    HandoverVote,
+    |s| HandoverVote {
+        from_epoch: EpochId(s.next() >> 1),
+        from_seal_id: Hash.sample(s),
+        to_epoch: EpochId(u64::MAX),
+        to_seal_id: Hash.sample(s),
+        validator: Addr.sample(s),
+        signature: sample_seal_signature(s),
+    }
+);
+consensus_codec!(
+    /// A checkpoint committee's handover to the next checkpoint seal: one to 21 signatures.
+    HandoverCert,
+    HandoverCertificate,
+    |s| HandoverCertificate {
+        from_epoch: EpochId(s.next() >> 1),
+        from_seal_id: Hash.sample(s),
+        to_epoch: EpochId(u64::MAX),
+        to_seal_id: Hash.sample(s),
+        signatures: (0..s.count(1, xcr_consensus::MAX_COMMITTEE_MEMBERS))
+            .map(|_| HandoverSignature {
+                validator: Addr.sample(s),
+                signature: sample_seal_signature(s),
+            })
+            .collect(),
+    }
+);

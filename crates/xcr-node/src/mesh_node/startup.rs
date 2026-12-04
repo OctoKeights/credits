@@ -286,14 +286,19 @@ pub fn run_mesh_peer_with_reward_pubkey(
     // Pool holds. A node whose ledger is past Epoch 0 with no certified record of the seal that
     // opened its epoch (a data folder from before seals were recorded, or a damaged one) has no
     // committee it can trust and syncs the network's state, checking it from Epoch 0.
-    let seal_chain = seal_chain_store::SealChainStore::open(&cfg.data_dir, active_epoch);
-    let epoch0_seed = match seal_chain.links.first() {
+    let seal_chain = seal_chain_store::SealChainStore::open(
+        &cfg.data_dir,
+        cfg.network.chain_domain(),
+        cfg.network,
+        active_epoch,
+    );
+    let epoch0_seed = match seal_chain.genesis() {
         Some(genesis) => genesis.header.epoch_seed,
         None if active_epoch == EpochId(0) => active_epoch_seed,
         None => derive_epoch_seed(cfg.network, EpochId(0), &Hash32::ZERO),
     };
     if active_epoch > EpochId(0) {
-        match seal_chain.links.last() {
+        match seal_chain.last() {
             Some(last) if last.header.epoch.0 + 1 == active_epoch.0 => {
                 active_epoch_seed = last.header.next_epoch_seed;
                 endurance_pool.balance = last.header.endurance_after;
@@ -471,6 +476,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         saved_epoch_state,
         seal: seal_agreement::SealAgreement::new(last_seal_time_unix),
         seal_chain,
+        handovers: handovers::HandoverGossip::default(),
         epoch0_seed,
         seal_snapshots: VecDeque::new(),
         sessions,

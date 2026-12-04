@@ -116,6 +116,14 @@ pub enum SyncItem {
         certificate: SealCertificate,
         next_committee: Vec<(Address, PublicKey, u64)>,
     },
+    /// A checkpoint seal reached from the previous checkpoint seal in one step: its header, the
+    /// handover the committee elected by the previous checkpoint seal signed to it, and the
+    /// committee it elects for the next epoch. The seals in between are skipped.
+    HandoverSealLink {
+        header: SealHeader,
+        handover: HandoverCertificate,
+        next_committee: Vec<(Address, PublicKey, u64)>,
+    },
     /// The contents of the seal the snapshot was taken right after, which the joiner checks
     /// against that seal's header. The shares set the next epoch's difficulty.
     SealBody {

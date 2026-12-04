@@ -48,7 +48,7 @@ use xcr_contracts::wire::{
     Addr, Amt, Bundle, Epoch, Hash, I64, List32, NonEmptyBytes, Pubkey, U64, Unique32,
 };
 
-use super::fields::{Header, Pocket, Reserves, SEAT, SealCert, SealShares, Share};
+use super::fields::{HandoverCert, Header, Pocket, Reserves, SEAT, SealCert, SealShares, Share};
 use super::*;
 
 wire_table! {
@@ -79,6 +79,10 @@ wire_table! {
     18 => SealBody {
         epoch: Epoch, ops: Unique32(0..=MAX_SEAL_OPS, Hash), reserves: Reserves,
         settled_fees: Amt, shares: SealShares,
+    },
+    19 => HandoverSealLink {
+        header: Header, handover: HandoverCert,
+        next_committee: List32(0..=COMMITTEE_DECODE_BOUND, SEAT),
     },
     // An unrecognised item has no tag of its own: it is the bytes it arrived as. `0` is
     // never read here, because a frame with an unknown tag is kept before the table is asked.

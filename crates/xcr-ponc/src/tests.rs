@@ -385,6 +385,20 @@ fn cpu_reward_scales_with_computational_work_and_rejects_forged_weight() {
         Err(ShareError::InvalidWeight { .. })
     ));
 
+    // A lighter copy of the same share is not stored, so it cannot fix the weight the
+    // miner's own copy is paid at. The id does not cover the weight.
+    let honest =
+        ComputeShare::mine_cpu_share(EpochId(1), &seed, laptop_1x, None, vec![], 0, 3, &cfg);
+    let mut light = honest.clone();
+    light.verified_weight = 1;
+    assert!(matches!(
+        dag.upsert_best_cpu_share(light),
+        Err(ShareError::InvalidWeight { .. })
+    ));
+    assert!(dag.shares().is_empty());
+    assert_eq!(dag.upsert_best_cpu_share(honest.clone()), Ok(true));
+    assert_eq!(dag.worker_weight(&laptop_1x), honest.verified_weight);
+
     // Laptop runs 64 PoNC VM evaluations; 16-core server runs 1,024 PoNC VM evaluations (16x compute):
     for n in 0..64u64 {
         if let Some(sh) = ComputeShare::try_cpu_share_at_nonce(

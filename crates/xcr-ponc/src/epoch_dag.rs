@@ -112,6 +112,20 @@ pub struct EpochShareDag {
     worker_index: BTreeMap<Address, WorkerShareIndex>,
 }
 
+/// The weight of a share is the one its work digest gives. A copy that claims less is not
+/// that share: the id does not cover the weight, so the first copy a node stores would
+/// otherwise be the one that is paid.
+fn require_exact_weight(claimed: u64, canonical: u64) -> Result<(), ShareError> {
+    if claimed == canonical && claimed != 0 {
+        Ok(())
+    } else {
+        Err(ShareError::InvalidWeight {
+            claimed,
+            max_allowed: canonical,
+        })
+    }
+}
+
 impl EpochShareDag {
     pub const fn new(
         epoch: EpochId,
@@ -227,12 +241,7 @@ impl EpochShareDag {
                     });
                 }
                 let max_allowed = canonical_cpu_share_weight_at_q8(digest, self.min_difficulty_q8);
-                if share.verified_weight == 0 || share.verified_weight > max_allowed {
-                    return Err(ShareError::InvalidWeight {
-                        claimed: share.verified_weight,
-                        max_allowed,
-                    });
-                }
+                require_exact_weight(share.verified_weight, max_allowed)?;
             }
             WorkProof::RecursiveZkState {
                 verified_tx_count,
@@ -255,12 +264,7 @@ impl EpochShareDag {
                 }
                 let max_allowed =
                     canonical_zk_share_weight(proof_digest, *verified_tx_count, MIN_ZK_ZERO_BITS);
-                if share.verified_weight == 0 || share.verified_weight > max_allowed {
-                    return Err(ShareError::InvalidWeight {
-                        claimed: share.verified_weight,
-                        max_allowed,
-                    });
-                }
+                require_exact_weight(share.verified_weight, max_allowed)?;
             }
             WorkProof::EdgeRelay {
                 relayed_packets,
@@ -296,12 +300,7 @@ impl EpochShareDag {
                     });
                 }
                 let max_allowed = canonical_cpu_share_weight_at_q8(digest, self.min_difficulty_q8);
-                if share.verified_weight == 0 || share.verified_weight > max_allowed {
-                    return Err(ShareError::InvalidWeight {
-                        claimed: share.verified_weight,
-                        max_allowed,
-                    });
-                }
+                require_exact_weight(share.verified_weight, max_allowed)?;
                 let expected = execute_ponc_vm(
                     &self.epoch_seed,
                     &worker,
@@ -335,12 +334,7 @@ impl EpochShareDag {
                 }
                 let max_allowed =
                     canonical_zk_share_weight(proof_digest, *verified_tx_count, MIN_ZK_ZERO_BITS);
-                if share.verified_weight == 0 || share.verified_weight > max_allowed {
-                    return Err(ShareError::InvalidWeight {
-                        claimed: share.verified_weight,
-                        max_allowed,
-                    });
-                }
+                require_exact_weight(share.verified_weight, max_allowed)?;
                 let expected = execute_zk_fold_vm(
                     self.epoch,
                     &self.epoch_seed,

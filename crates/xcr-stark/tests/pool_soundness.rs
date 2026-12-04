@@ -44,7 +44,9 @@ use xcr_stark::pool_tx::{
     PoolTx, Withdrawal, build_legacy_sweep_pool_tx, build_pool_tx, note_from_bytes,
 };
 use xcr_stark::{FieldElement, Fp, Fp3, StarkProof};
-use xcr_types::Address;
+use xcr_types::{Address, ChainDomain, Hash32};
+
+const CHAIN: ChainDomain = ChainDomain::new("xcr-stark-pool-test", Hash32([0x5a; 32]));
 
 /// A transfer with one input, two outputs and a withdrawal: every optional part a spend can
 /// carry except a deposit (whose signature the node checks, not the proof).
@@ -68,6 +70,7 @@ fn transfer() -> PoolTx {
         amount: 90,
     };
     let tx = build_pool_tx(
+        &CHAIN,
         tree.root(),
         &[input],
         &[to_bob, change],
@@ -78,7 +81,7 @@ fn transfer() -> PoolTx {
     )
     .unwrap();
     let tx = PoolTx::from_bytes(&tx.to_bytes()).unwrap();
-    assert_eq!(tx.verify_proof(), Ok(()));
+    assert_eq!(tx.verify_proof(&CHAIN), Ok(()));
     tx
 }
 
@@ -154,7 +157,7 @@ fn every_public_field_of_a_pool_transaction_is_bound_to_its_proof() {
         t.fee += t.withdrawal.take().unwrap().amount
     });
     for (name, bad) in &mutations {
-        assert!(bad.verify_proof().is_err(), "{name} is not bound");
+        assert!(bad.verify_proof(&CHAIN).is_err(), "{name} is not bound");
     }
     assert_eq!(mutations.len(), 30);
 }
@@ -178,6 +181,7 @@ fn every_public_field_of_a_legacy_sweep_is_bound_to_its_proof() {
     };
     let dummy = create_note(&key.dummy_address(), 0, b"", &[0x13; 32]).unwrap();
     let tx = build_legacy_sweep_pool_tx(
+        &CHAIN,
         tree.root(),
         Address::from_bytes([0x55; 32]),
         &[input],
@@ -187,7 +191,7 @@ fn every_public_field_of_a_legacy_sweep_is_bound_to_its_proof() {
     )
     .unwrap();
     let tx = PoolTx::from_bytes(&tx.to_bytes()).unwrap();
-    assert_eq!(tx.verify_proof(), Ok(()));
+    assert_eq!(tx.verify_proof(&CHAIN), Ok(()));
 
     let mut mutations: Vec<(String, PoolTx)> = Vec::new();
     let mut add = |name: String, f: &dyn Fn(&mut PoolTx)| {
@@ -222,7 +226,7 @@ fn every_public_field_of_a_legacy_sweep_is_bound_to_its_proof() {
     });
     add("dummy payload".into(), &|t| t.outputs[0].payload[0] ^= 1);
     for (name, bad) in &mutations {
-        assert!(bad.verify_proof().is_err(), "{name} is not bound");
+        assert!(bad.verify_proof(&CHAIN).is_err(), "{name} is not bound");
     }
     assert_eq!(mutations.len(), 25);
 }
@@ -242,7 +246,7 @@ fn every_flipped_byte_of_an_encoded_pool_transaction_is_caught() {
         bad[pos] ^= 1 << (pos % 8);
         if let Some(t) = PoolTx::from_bytes(&bad) {
             assert!(
-                t.verify_proof().is_err(),
+                t.verify_proof(&CHAIN).is_err(),
                 "byte {pos} of {} not bound",
                 bytes.len()
             );
@@ -419,7 +423,7 @@ fn decoders_and_verifier_never_panic_on_arbitrary_bytes() {
         f(&mut bad.proof);
         let round_tripped = StarkProof::from_bytes(&bad.proof.to_bytes()).unwrap();
         assert_eq!(round_tripped, bad.proof, "{name}");
-        assert!(bad.verify_proof().is_err(), "{name}");
+        assert!(bad.verify_proof(&CHAIN).is_err(), "{name}");
     }
 
     // Random multi-byte damage to the proof that still decodes must still fail cleanly.
@@ -436,7 +440,7 @@ fn decoders_and_verifier_never_panic_on_arbitrary_bytes() {
         if let Some(p) = StarkProof::from_bytes(&b) {
             let mut t = tx.clone();
             t.proof = p;
-            assert!(t.verify_proof().is_err());
+            assert!(t.verify_proof(&CHAIN).is_err());
             decoded += 1;
         }
     }

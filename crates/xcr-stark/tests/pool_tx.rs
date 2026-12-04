@@ -42,7 +42,9 @@ use xcr_stark::pool_tx::{
     Deposit, PoolTx, Withdrawal, address_from_uri, address_to_uri, build_legacy_sweep_pool_tx,
     build_pool_tx,
 };
-use xcr_types::Address;
+use xcr_types::{Address, ChainDomain, Hash32};
+
+const CHAIN: ChainDomain = ChainDomain::new("xcr-stark-pool-test", Hash32([0x5a; 32]));
 
 #[test]
 fn deposit_transfer_withdraw() {
@@ -63,6 +65,7 @@ fn deposit_transfer_withdraw() {
         signature: Vec::new(),
     };
     let mut tx = build_pool_tx(
+        &CHAIN,
         tree.root(),
         &[],
         std::slice::from_ref(&out),
@@ -73,18 +76,17 @@ fn deposit_transfer_withdraw() {
     )
     .unwrap();
     let sig = pocket
-        .sign_publishing_key_bundle(tx.tx_id().as_bytes())
+        .sign_publishing_key_bundle(tx.tx_id(&CHAIN).as_bytes())
         .unwrap();
     tx.deposit.as_mut().unwrap().signature = sig.to_bytes();
     let bytes = tx.to_bytes();
     eprintln!("deposit tx: {} bytes", bytes.len());
     let tx = PoolTx::from_bytes(&bytes).unwrap();
-    assert_eq!(tx.verify_proof(), Ok(()));
-    assert!(
-        pocket
-            .public_key()
-            .verify(tx.tx_id().as_bytes(), &tx.deposit_signature().unwrap())
-    );
+    assert_eq!(tx.verify_proof(&CHAIN), Ok(()));
+    assert!(pocket.public_key().verify(
+        tx.tx_id(&CHAIN).as_bytes(),
+        &tx.deposit_signature().unwrap()
+    ));
     assert_eq!(tx.value_balance(), Some(-990));
     let pos = tree.append(out.1.cm);
     assert_eq!(frontier.append(out.1.cm), Some(pos));
@@ -99,7 +101,7 @@ fn deposit_transfer_withdraw() {
     ] {
         let mut bad = tx.clone();
         f(&mut bad);
-        assert!(bad.verify_proof().is_err());
+        assert!(bad.verify_proof(&CHAIN).is_err());
     }
 
     // Alice sends 600 to Bob and withdraws 380 to a Pocket, paying a 10 fee.
@@ -117,6 +119,7 @@ fn deposit_transfer_withdraw() {
         amount: 380,
     };
     let tx2 = build_pool_tx(
+        &CHAIN,
         tree.root(),
         std::slice::from_ref(&input),
         &[to_bob],
@@ -127,15 +130,27 @@ fn deposit_transfer_withdraw() {
     )
     .unwrap();
     let tx2 = PoolTx::from_bytes(&tx2.to_bytes()).unwrap();
-    assert_eq!(tx2.verify_proof(), Ok(()));
+    assert_eq!(tx2.verify_proof(&CHAIN), Ok(()));
     assert_eq!(tx2.value_balance(), Some(390));
     let mut redirected = tx2.clone();
     redirected.withdrawal.as_mut().unwrap().to = Address::from_bytes([8; 32]);
-    assert!(redirected.verify_proof().is_err());
+    assert!(redirected.verify_proof(&CHAIN).is_err());
 
     // Amounts that don't add up can't be built.
     let to_bob = create_note(&bob.address(), 600, b"", &[6; 32]).unwrap();
-    assert!(build_pool_tx(tree.root(), &[input], &[to_bob], 10, None, None, [8; 32]).is_err());
+    assert!(
+        build_pool_tx(
+            &CHAIN,
+            tree.root(),
+            &[input],
+            &[to_bob],
+            10,
+            None,
+            None,
+            [8; 32]
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -183,6 +198,7 @@ fn legacy_sweep_branch_b_proves_without_ask_and_forbids_nonzero_change() {
     let bad_dummy = create_note(&executor_key.dummy_address(), 1, b"", &[0x33; 32]).unwrap();
     assert!(
         build_legacy_sweep_pool_tx(
+            &CHAIN,
             tree.root(),
             owner_account,
             &inputs,
@@ -196,6 +212,7 @@ fn legacy_sweep_branch_b_proves_without_ask_and_forbids_nonzero_change() {
     // Valid 0-value dummy output routes exact `3,990` to `owner_account`'s LegacySplitPolicy:
     let zero_dummy = create_note(&executor_key.dummy_address(), 0, b"", &[0x34; 32]).unwrap();
     let sweep_tx = build_legacy_sweep_pool_tx(
+        &CHAIN,
         tree.root(),
         owner_account,
         &inputs,
@@ -205,7 +222,7 @@ fn legacy_sweep_branch_b_proves_without_ask_and_forbids_nonzero_change() {
     )
     .unwrap();
     let decoded = PoolTx::from_bytes(&sweep_tx.to_bytes()).unwrap();
-    assert_eq!(decoded.verify_proof(), Ok(()));
+    assert_eq!(decoded.verify_proof(&CHAIN), Ok(()));
     let ls = decoded.legacy_sweep.unwrap();
     assert_eq!(ls.account, owner_account);
     assert_eq!(ls.amount, 3_990);
@@ -217,11 +234,15 @@ fn legacy_sweep_branch_b_proves_without_ask_and_forbids_nonzero_change() {
     // Tampering with `account` or `amount` or `lk` breaks verification:
     let mut redirected = decoded.clone();
     redirected.legacy_sweep.as_mut().unwrap().account = Address::from_bytes([0x99; 32]);
-    assert!(redirected.verify_proof().is_err());
+    assert!(redirected.verify_proof(&CHAIN).is_err());
+
+    // A sweep proven for one network does not verify on another, nor on a later run of it.
+    let other_run = ChainDomain::new(CHAIN.chain_id, Hash32([0x5b; 32]));
+    assert!(decoded.verify_proof(&other_run).is_err());
 
     let mut wrong_lk = decoded;
     wrong_lk.legacy_sweep.as_mut().unwrap().lk[0] += xcr_stark::Fp::ONE;
-    assert!(wrong_lk.verify_proof().is_err());
+    assert!(wrong_lk.verify_proof(&CHAIN).is_err());
 }
 
 /// XCR-21: the largest transaction the pool accepts (two inputs, two outputs with full memos, a
@@ -263,6 +284,7 @@ fn the_largest_pool_transaction_fits_the_size_limit() {
         amount: 100,
     };
     let mut tx = build_pool_tx(
+        &CHAIN,
         tree.root(),
         &inputs,
         &[o1, o2],
@@ -273,7 +295,7 @@ fn the_largest_pool_transaction_fits_the_size_limit() {
     )
     .unwrap();
     let sig = pocket
-        .sign_publishing_key_bundle(tx.tx_id().as_bytes())
+        .sign_publishing_key_bundle(tx.tx_id(&CHAIN).as_bytes())
         .unwrap();
     tx.deposit.as_mut().unwrap().signature = sig.to_bytes();
     let bytes = tx.to_bytes();
@@ -284,5 +306,54 @@ fn the_largest_pool_transaction_fits_the_size_limit() {
     );
     assert!(bytes.len() <= MAX_POOL_TX_BYTES * 9 / 10, "{}", bytes.len());
     let back = PoolTx::from_bytes(&bytes).unwrap();
-    assert_eq!(back.verify_proof(), Ok(()));
+    assert_eq!(back.verify_proof(&CHAIN), Ok(()));
+}
+
+/// A pool transaction is bound to its network and to the run of it (chain id and genesis hash):
+/// its proof does not verify, and its deposit signature does not cover its id, on any other.
+#[test]
+fn a_pool_transaction_is_bound_to_its_network_and_genesis() {
+    let alice = SpendingKey::from_seed(&[0x31; 32]);
+    let mut pocket = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x32; 32]);
+    let tree = NoteTree::new();
+    let out = create_note(&alice.address(), 990, b"", &[0x33; 32]).unwrap();
+    let deposit = Deposit {
+        from: pocket.address(),
+        amount: 1_000,
+        public_key: pocket.public_key(),
+        signature: Vec::new(),
+    };
+    let mut tx = build_pool_tx(
+        &CHAIN,
+        tree.root(),
+        &[],
+        std::slice::from_ref(&out),
+        10,
+        Some(deposit),
+        None,
+        [0x34; 32],
+    )
+    .unwrap();
+    let sig = pocket
+        .sign_publishing_key_bundle(tx.tx_id(&CHAIN).as_bytes())
+        .unwrap();
+    tx.deposit.as_mut().unwrap().signature = sig.to_bytes();
+    let tx = PoolTx::from_bytes(&tx.to_bytes()).unwrap();
+    assert_eq!(tx.verify_proof(&CHAIN), Ok(()));
+    assert!(pocket.public_key().verify(
+        tx.tx_id(&CHAIN).as_bytes(),
+        &tx.deposit_signature().unwrap()
+    ));
+
+    let other_network = ChainDomain::new("xcr-stark-pool-other", CHAIN.genesis_hash);
+    let other_run = ChainDomain::new(CHAIN.chain_id, Hash32([0x5b; 32]));
+    for other in [other_network, other_run] {
+        assert_ne!(tx.binding(&other), tx.binding(&CHAIN));
+        assert_ne!(tx.tx_id(&other), tx.tx_id(&CHAIN));
+        assert!(tx.verify_proof(&other).is_err());
+        assert!(!pocket.public_key().verify(
+            tx.tx_id(&other).as_bytes(),
+            &tx.deposit_signature().unwrap()
+        ));
+    }
 }

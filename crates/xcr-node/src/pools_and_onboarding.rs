@@ -205,6 +205,7 @@ pub fn execute_pools_and_onboarding_rpc_at(
         }
 
         _ => Ok(crate::pq_pool::execute_pq_pool_rpc(
+            chain,
             req,
             ledger,
             unsettled_fee_bits,

@@ -42,12 +42,14 @@
 //!
 //! `value_balance = withdrawal + fee - deposit = sum(inputs) - sum(outputs)`.
 //!
-//! The proof's `binding` is a hash of everything else (fee, deposit and withdrawal details, and
-//! every ciphertext byte), so none of it can be changed without a new proof. A deposit is also
-//! signed by the depositing Pocket's hybrid key over [`PoolTx::tx_id`].
+//! The proof's `binding` is a hash of the network ([`ChainDomain`]: chain id and genesis hash)
+//! and everything else (fee, deposit and withdrawal details, and every ciphertext byte), so none
+//! of it can be changed without a new proof, and a transaction proven for one network, or for an
+//! earlier run of it, never verifies on another. A deposit is also signed by the depositing
+//! Pocket's hybrid key over [`PoolTx::tx_id`], which commits to the network too.
 
-use xcr_crypto::{PublicKey, Signature, SignatureScheme, domain_hash};
-use xcr_types::{Address, Hash32};
+use xcr_crypto::{PublicKey, Signature, SignatureScheme, chain_domain_hash};
+use xcr_types::{Address, ChainDomain, Hash32};
 
 use crate::pool::{
     EncryptedNote, MAX_MEMO_BYTES, Note, compute_legacy_pool_commitment, digest_bytes,
@@ -193,9 +195,10 @@ impl PoolTx {
         i64::try_from(w + i128::from(self.fee) - d).ok()
     }
 
-    /// Everything outside the proof's statement, hashed into the statement.
-    pub fn binding(&self) -> [u8; 32] {
+    /// The network and everything outside the proof's statement, hashed into the statement.
+    pub fn binding(&self, chain: &ChainDomain) -> [u8; 32] {
         binding_of(
+            chain,
             &self.outputs,
             self.fee,
             self.deposit.as_ref(),
@@ -204,7 +207,7 @@ impl PoolTx {
         )
     }
 
-    pub fn statement(&self) -> Option<SpendStatement> {
+    pub fn statement(&self, chain: &ChainDomain) -> Option<SpendStatement> {
         if self.legacy_sweep.is_some() {
             return None;
         }
@@ -213,11 +216,11 @@ impl PoolTx {
             nullifiers: self.nullifiers.clone(),
             commitments: self.outputs.iter().map(|o| o.cm).collect(),
             value_balance: self.value_balance()?,
-            binding: self.binding(),
+            binding: self.binding(chain),
         })
     }
 
-    pub fn legacy_statement(&self) -> Option<LegacySweepStatement> {
+    pub fn legacy_statement(&self, chain: &ChainDomain) -> Option<LegacySweepStatement> {
         let ls = self.legacy_sweep?;
         if self.deposit.is_some()
             || self.withdrawal.is_some()
@@ -233,12 +236,13 @@ impl PoolTx {
             nullifiers: self.nullifiers.clone(),
             commitments: self.outputs.iter().map(|o| o.cm).collect(),
             value_balance: self.value_balance()?,
-            binding: self.binding(),
+            binding: self.binding(chain),
         })
     }
 
-    /// The transaction's identity: its statement (including the binding). Deposits sign it.
-    pub fn tx_id(&self) -> Hash32 {
+    /// The transaction's identity on the network `chain`: its statement (including the binding).
+    /// Deposits sign it.
+    pub fn tx_id(&self, chain: &ChainDomain) -> Hash32 {
         let mut b = Vec::new();
         b.extend_from_slice(&digest_bytes(&self.root));
         for d in self
@@ -248,17 +252,19 @@ impl PoolTx {
         {
             b.extend_from_slice(&digest_bytes(d));
         }
-        domain_hash("XCR.POOL.TX.ID.V1", &[&b, &self.binding()])
+        chain_domain_hash("XCR.POOL.TX.ID.V2", chain, &[&b, &self.binding(chain)])
     }
 
-    /// Checks the proof against the statement (not ledger state: roots, nullifiers, balances
-    /// and the deposit signature are the node's job).
-    pub fn verify_proof(&self) -> Result<(), VerifyError> {
+    /// Checks the proof against the statement on the network `chain` (not ledger state: roots,
+    /// nullifiers, balances and the deposit signature are the node's job).
+    pub fn verify_proof(&self, chain: &ChainDomain) -> Result<(), VerifyError> {
         if self.legacy_sweep.is_some() {
-            let st = self.legacy_statement().ok_or(VerifyError::BadStatement)?;
+            let st = self
+                .legacy_statement(chain)
+                .ok_or(VerifyError::BadStatement)?;
             verify_legacy_sweep(&st, &self.proof)
         } else {
-            let st = self.statement().ok_or(VerifyError::BadStatement)?;
+            let st = self.statement(chain).ok_or(VerifyError::BadStatement)?;
             verify_spend(&st, &self.proof)
         }
     }
@@ -396,6 +402,7 @@ impl PoolTx {
 }
 
 fn binding_of(
+    chain: &ChainDomain,
     outputs: &[EncryptedNote],
     fee: u64,
     deposit: Option<&Deposit>,
@@ -427,12 +434,14 @@ fn binding_of(
     } else {
         b.push(0);
     }
-    domain_hash("XCR.POOL.TX.BINDING.V1", &[&b]).0
+    chain_domain_hash("XCR.POOL.TX.BINDING.V2", chain, &[&b]).0
 }
 
-/// Builds and proves a transaction. For a deposit, sign [`PoolTx::tx_id`] with the Pocket key
-/// and put the signature in `deposit.signature` afterwards.
+/// Builds and proves a transaction for the network `chain`. For a deposit, sign
+/// [`PoolTx::tx_id`] with the Pocket key and put the signature in `deposit.signature` afterwards.
+#[allow(clippy::too_many_arguments)]
 pub fn build_pool_tx(
+    chain: &ChainDomain,
     root: Digest,
     inputs: &[SpendInput],
     outputs: &[(Note, EncryptedNote)],
@@ -443,7 +452,14 @@ pub fn build_pool_tx(
 ) -> Result<PoolTx, StarkError> {
     let enc: Vec<EncryptedNote> = outputs.iter().map(|(_, e)| e.clone()).collect();
     let notes: Vec<Note> = outputs.iter().map(|(n, _)| n.clone()).collect();
-    let binding = binding_of(&enc, fee, deposit.as_ref(), withdrawal.as_ref(), None);
+    let binding = binding_of(
+        chain,
+        &enc,
+        fee,
+        deposit.as_ref(),
+        withdrawal.as_ref(),
+        None,
+    );
     let (statement, proof) = prove_spend(root, inputs, &notes, binding, seed)?;
     let tx = PoolTx {
         root,
@@ -468,6 +484,7 @@ pub fn build_pool_tx(
 /// using only a [`crate::pool::LegacySweepKey`] (without `ask`). `100%` of `sum(inputs) - fee` is
 /// forced into `LegacyPoolSweep.amount`, with a zero-value dummy note to satisfy circuit arity.
 pub fn build_legacy_sweep_pool_tx(
+    chain: &ChainDomain,
     root: Digest,
     account: Address,
     inputs: &[LegacySweepInput],
@@ -499,7 +516,7 @@ pub fn build_legacy_sweep_pool_tx(
         amount,
     };
     let enc = vec![dummy_output.1];
-    let binding = binding_of(&enc, fee, None, None, Some(&ls));
+    let binding = binding_of(chain, &enc, fee, None, None, Some(&ls));
     let (statement, proof) = prove_legacy_sweep(root, inputs, &dummy_output.0, binding, seed)?;
     let tx = PoolTx {
         root,

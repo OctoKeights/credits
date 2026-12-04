@@ -474,6 +474,7 @@ pub fn build_shield_tx(
         signature: Vec::new(),
     };
     let mut tx = build_pool_tx(
+        &crate::cli_chain(),
         root,
         &[],
         &[out],
@@ -483,7 +484,7 @@ pub fn build_shield_tx(
         entropy("XCR.WALLET.POOL.PROVE.V1"),
     )
     .map_err(|e| bad(e.to_string()))?;
-    let sig = xcr_sdk::sign_self_contained(&mut pocket, tx.tx_id().as_bytes());
+    let sig = xcr_sdk::sign_self_contained(&mut pocket, tx.tx_id(&crate::cli_chain()).as_bytes());
     tx.deposit.as_mut().unwrap().signature = sig;
     Ok(tx)
 }
@@ -562,6 +563,7 @@ pub fn build_spend_tx(
         amount: a.bits(),
     });
     build_pool_tx(
+        &crate::cli_chain(),
         view.tree.root(),
         &inputs,
         &outputs,
@@ -624,6 +626,7 @@ pub fn consolidate_until_covered(
             .collect();
         let out = new_note(&address_from_uri(&self_uri).unwrap(), merged_val, b"merge")?;
         let merge_tx = build_pool_tx(
+            &crate::cli_chain(),
             view.tree.root(),
             &inputs,
             &[out],
@@ -745,6 +748,7 @@ pub fn cli_pool_legacy_sweep(
             .collect();
         let dummy = new_note(&lsk.dummy_address(), 0, b"")?;
         let tx = build_legacy_sweep_pool_tx(
+            &crate::cli_chain(),
             view.tree.root(),
             deceased_account,
             &inputs,

@@ -1042,6 +1042,15 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     id) and an optional withdrawal to a Pocket. `withdrawal + fee - deposit` must equal the
     proven value balance, and the proof's binding covers every other byte. A shield
     transaction is about 53 KB. Deposits use a proof with no inputs.
+  - **Network binding (2026-12-04, external audit):** the binding (`XCR.POOL.TX.BINDING.V2`)
+    and the transaction id (`XCR.POOL.TX.ID.V2`) are hashed with the network's `ChainDomain`
+    (chain id and genesis hash, `chain_domain_hash`). The binding is part of the proof's
+    public statement, so it enters the STARK's Fiat-Shamir transcript, and the deposit
+    signature covers the id. A pool transaction made for one network, or for an earlier run
+    of it, fails its proof and its deposit signature on any other; before, a deposit from a
+    Pocket key used on two networks could be replayed on the second. `build_pool_tx`,
+    `build_legacy_sweep_pool_tx`, `PoolTx::{binding, statement, legacy_statement, tx_id,
+    verify_proof}` take the network; the node passes its own, the wallet `cli_chain()`.
   - **Ledger** (`xcr-storage`): a new `UpsertPqPool` WAL record (tag 24) holds the new notes,
     nullifiers, the new root and the tree frontier, the pool balance, Pocket updates and the
     burned fee. Nullifiers live in the ledger's existing spent set under their own domain key.

@@ -78,6 +78,7 @@ pub(super) fn run_contract_request(
         return Ok(outcome);
     }
     if let Some(outcome) = crate::pq_pool::execute_pq_pool_rpc_full(
+        chain,
         req,
         ledger,
         stealth_announcements,

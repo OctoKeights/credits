@@ -47,7 +47,7 @@ use xcr_net::{
 use xcr_stark::pool::{NoteFrontier, digest_bytes};
 use xcr_stark::pool_tx::{PoolTx, note_bytes};
 use xcr_storage::{PersistentLedger, StoredLegacyState, WalRecord, pq_nullifier_key};
-use xcr_types::{Address, Amount, FeeSplit, Hash32};
+use xcr_types::{Address, Amount, ChainDomain, FeeSplit, Hash32};
 
 use crate::mesh_node::StealthAnnouncement;
 use crate::vault_and_legacy::distribute_amount_to_legacy_allocations;
@@ -83,6 +83,7 @@ fn decode_frontier(ledger: &PersistentLedger) -> Option<NoteFrontier> {
 /// Handles the pool's RPCs, for callers that keep no stealth announcements. A deposit is
 /// charged to its Pocket's daily limit by the ledger, on the day of the seal it runs in.
 pub fn execute_pq_pool_rpc(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -90,6 +91,7 @@ pub fn execute_pq_pool_rpc(
 ) -> io::Result<Option<(NodeRpcResponse, bool)>> {
     let mut dummy_anns = BTreeMap::new();
     Ok(execute_pq_pool_rpc_full(
+        chain,
         req,
         ledger,
         &mut dummy_anns,
@@ -106,6 +108,7 @@ pub type PoolRpcOutcome = (NodeRpcResponse, bool, Vec<(Address, StealthAnnouncem
 /// Full quantum-safe pool RPC handler, supporting Branch-B `LegacyPoolSweep` stealth
 /// announcements.
 pub fn execute_pq_pool_rpc_full(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
@@ -115,6 +118,7 @@ pub fn execute_pq_pool_rpc_full(
 ) -> io::Result<Option<PoolRpcOutcome>> {
     crate::conserving(ledger, unsettled_fee_bits, |ledger, unsettled_fee_bits| {
         execute_pq_pool_rpc_full_unchecked(
+            chain,
             req,
             ledger,
             stealth_announcements,
@@ -126,6 +130,7 @@ pub fn execute_pq_pool_rpc_full(
 }
 
 fn execute_pq_pool_rpc_full_unchecked(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
@@ -135,6 +140,7 @@ fn execute_pq_pool_rpc_full_unchecked(
 ) -> io::Result<Option<PoolRpcOutcome>> {
     Ok(Some(match req {
         NodeRpcRequest::PqPoolTransact { tx_bytes } => apply_pool_tx(
+            chain,
             tx_bytes,
             ledger,
             stealth_announcements,
@@ -189,6 +195,7 @@ fn execute_pq_pool_rpc_full_unchecked(
 
 #[allow(clippy::too_many_arguments)]
 fn apply_pool_tx(
+    chain: &ChainDomain,
     tx_bytes: &[u8],
     ledger: &mut PersistentLedger,
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
@@ -209,7 +216,9 @@ fn apply_pool_tx(
             Vec::new(),
         ));
     };
-    let id = tx.tx_id();
+    // The id, the proof's statement and the deposit signature all commit to this network and
+    // its genesis, so a pool transaction made for another network or run is refused here.
+    let id = tx.tx_id(chain);
     let no = |ledger: &PersistentLedger, msg: &str| {
         Ok((
             receipt(ledger, id, false, Amount::ZERO, msg.into()),
@@ -337,7 +346,7 @@ fn apply_pool_tx(
     );
 
     // Verify STARK proof (`SpendAir` Branch A or `LegacySweepAir` Branch B).
-    if let Err(e) = tx.verify_proof() {
+    if let Err(e) = tx.verify_proof(chain) {
         return no(ledger, &format!("invalid spend proof: {e}"));
     }
 
@@ -401,4 +410,117 @@ fn apply_pool_tx(
         true,
         new_announcements,
     ))
+}
+
+/// The node's side of the pool against a cheating client.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xcr_crypto::{Keypair, SignatureScheme};
+    use xcr_stark::pool::{NoteTree, SpendingKey, create_note};
+    use xcr_stark::pool_tx::{Deposit, build_pool_tx};
+    use xcr_types::PocketState;
+
+    const FEE: u64 = 10;
+
+    struct World {
+        _dir: std::path::PathBuf,
+        ledger: PersistentLedger,
+        fees: i64,
+        pocket: Keypair,
+        alice: SpendingKey,
+        /// The note tree as the node holds it.
+        tree: NoteTree,
+    }
+
+    fn world(name: &str) -> World {
+        let dir = std::env::temp_dir().join(format!("xcr_pq_pool_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut ledger = PersistentLedger::open(dir.join("credit.wal")).unwrap();
+        let pocket = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x91; 32]);
+        ledger
+            .append(WalRecord::UpsertPocket {
+                address: pocket.address(),
+                public_key: pocket.public_key(),
+                state: PocketState::new(
+                    Amount::from_credits(100).unwrap(),
+                    Amount::from_credits(100).unwrap(),
+                ),
+            })
+            .unwrap();
+        World {
+            _dir: dir,
+            ledger,
+            fees: 0,
+            pocket,
+            alice: SpendingKey::from_seed(&[0x92; 32]),
+            tree: NoteTree::new(),
+        }
+    }
+
+    fn submit(w: &mut World, chain: &ChainDomain, tx: &PoolTx) -> (bool, String) {
+        let req = NodeRpcRequest::PqPoolTransact {
+            tx_bytes: tx.to_bytes(),
+        };
+        match execute_pq_pool_rpc(chain, &req, &mut w.ledger, &mut w.fees, FEE)
+            .unwrap()
+            .unwrap()
+            .0
+        {
+            NodeRpcResponse::ContractReceipt {
+                accepted, message, ..
+            } => (accepted, message),
+            other => panic!("unexpected response {other:?}"),
+        }
+    }
+
+    /// A deposit of `amount` into a note for Alice, proven and signed for `chain`.
+    fn deposit_tx(w: &mut World, chain: &ChainDomain, amount: u64, seed: u8) -> PoolTx {
+        let out = create_note(&w.alice.address(), amount - FEE, b"", &[seed; 32]).unwrap();
+        let deposit = Deposit {
+            from: w.pocket.address(),
+            amount,
+            public_key: w.pocket.public_key(),
+            signature: Vec::new(),
+        };
+        let mut tx = build_pool_tx(
+            chain,
+            w.tree.root(),
+            &[],
+            &[out],
+            FEE,
+            Some(deposit),
+            None,
+            [seed; 32],
+        )
+        .unwrap();
+        let sig = w
+            .pocket
+            .sign_publishing_key_bundle(tx.tx_id(chain).as_bytes())
+            .unwrap();
+        tx.deposit.as_mut().unwrap().signature = sig.to_bytes();
+        tx
+    }
+
+    #[test]
+    fn a_pool_transaction_for_another_network_or_run_is_refused() {
+        let mut w = world("network");
+        let here = crate::test_chain();
+        let other_network = ChainDomain::new("xcr-other-network", here.genesis_hash);
+        let other_run = ChainDomain::new(here.chain_id, Hash32([0xee; 32]));
+        for other in [other_network, other_run] {
+            let tx = deposit_tx(&mut w, &other, 1_000, 0x10);
+            let before = (w.ledger.pq_pool_balance, w.ledger.record_count());
+            let (accepted, msg) = submit(&mut w, &here, &tx);
+            assert!(!accepted, "{msg}");
+            assert_eq!((w.ledger.pq_pool_balance, w.ledger.record_count()), before);
+            // The same transaction is accepted on the network it was made for.
+            let mut there = world("network_there");
+            assert!(submit(&mut there, &other, &tx).0);
+        }
+        let tx = deposit_tx(&mut w, &here, 1_000, 0x11);
+        assert!(submit(&mut w, &here, &tx).0);
+        assert_eq!(w.ledger.pq_pool_balance, Amount::from_bits(1_000 - FEE));
+    }
 }

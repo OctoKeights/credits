@@ -46,6 +46,25 @@ impl AutoUpdateMode {
     }
 }
 
+/// Environment variable choosing the [`AutoUpdateMode`] when `--auto-update` isn't given.
+pub const AUTO_UPDATE_ENV: &str = "XCR_AUTO_UPDATE";
+
+/// Reads the mode an operator set in [`AUTO_UPDATE_ENV`]: `Ok(None)` if it is unset or empty.
+///
+/// A value that isn't a mode is an error, not a silent fall back to the default. The default
+/// for `xcr-node peer` installs updates by itself, so an operator who meant to turn that off
+/// and mistyped the value must be told, not updated anyway.
+pub fn auto_update_mode_from_env_value(
+    value: Option<&str>,
+) -> Result<Option<AutoUpdateMode>, String> {
+    match value.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(raw) => AutoUpdateMode::parse(raw).map(Some).ok_or_else(|| {
+            format!("invalid {AUTO_UPDATE_ENV} '{raw}' (expected canary|eager|locked-in|stage|off)")
+        }),
+    }
+}
+
 pub(super) static AUTO_UPDATE_MODE_OVERRIDE: OnceLock<Mutex<Option<AutoUpdateMode>>> =
     OnceLock::new();
 pub(super) static RELEASE_AUTHORITY_OVERRIDE: OnceLock<Mutex<Option<ReleaseAuthority>>> =
@@ -68,7 +87,7 @@ pub fn current_node_auto_update_mode() -> AutoUpdateMode {
     {
         return m;
     }
-    if let Ok(raw) = env::var("XCR_AUTO_UPDATE")
+    if let Ok(raw) = env::var(AUTO_UPDATE_ENV)
         && let Some(m) = AutoUpdateMode::parse(&raw)
     {
         return m;

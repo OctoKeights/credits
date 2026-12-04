@@ -187,3 +187,25 @@ fn a_binary_that_reports_another_build_than_its_manifest_is_not_staged() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A mistyped `XCR_AUTO_UPDATE` is an error: it must not leave the node on the default, which
+/// installs updates by itself.
+#[test]
+fn a_mistyped_auto_update_setting_is_an_error_not_the_default() {
+    assert_eq!(auto_update_mode_from_env_value(None), Ok(None));
+    assert_eq!(auto_update_mode_from_env_value(Some("  ")), Ok(None));
+    assert_eq!(
+        auto_update_mode_from_env_value(Some("off")),
+        Ok(Some(AutoUpdateMode::Off))
+    );
+    assert_eq!(
+        auto_update_mode_from_env_value(Some(" Stage ")),
+        Ok(Some(AutoUpdateMode::StageOnly))
+    );
+    for typo in ["of", "disabled", "no-thanks", "canary,off"] {
+        assert!(
+            auto_update_mode_from_env_value(Some(typo)).is_err(),
+            "{typo}"
+        );
+    }
+}

@@ -254,6 +254,10 @@ threshold change only through a signalled deployment in a release (§3).
        the operator to restart manually.
      - `eager`: installs immediately once pre-flight `--self-check` passes.
      - `off`: disables binary downloads while keeping protocol version warnings active.
+     - A value that is none of these stops the node at start with an error, in the flag and in
+       the variable alike, so a mistyped `off` never leaves a node on `canary`.
+     - A staged binary is installed only if its `--self-check` reports the build number its
+       signed manifest names.
 2. **Credits Desktop** updates itself against the pinned classical + post-quantum V3 release keys
    and SHA-256 hash before installing.
 3. **Manual / Scripted Installs:** operators who prefer `--auto-update=off` or `stage` can still

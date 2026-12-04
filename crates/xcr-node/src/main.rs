@@ -331,10 +331,14 @@ fn main() {
         // Default `xcr-node peer` to automatic `1% -> 10% -> 100%` Canary P2P swarm self-updates
         // unless overridden by `--auto-update` or `XCR_AUTO_UPDATE`:
         let chosen_mode = auto_update_mode.unwrap_or_else(|| {
-            env::var("XCR_AUTO_UPDATE")
-                .ok()
-                .and_then(|v| AutoUpdateMode::parse(&v))
-                .unwrap_or(AutoUpdateMode::Canary)
+            let from_env = env::var(xcr_node::self_update::AUTO_UPDATE_ENV).ok();
+            match xcr_node::self_update::auto_update_mode_from_env_value(from_env.as_deref()) {
+                Ok(mode) => mode.unwrap_or(AutoUpdateMode::Canary),
+                Err(why) => {
+                    eprintln!("{why}");
+                    process::exit(2);
+                }
+            }
         });
         set_node_auto_update_mode(chosen_mode);
 

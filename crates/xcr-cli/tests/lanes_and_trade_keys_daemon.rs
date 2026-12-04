@@ -681,8 +681,10 @@ fn lanes_and_trade_keys_on_a_real_daemon() {
         salt(4),
         node,
     ));
-    let why = refused(trade(true, 1, 1_000, 23));
-    assert!(why.contains("no active RestrictedKey"), "{why}");
+    // The key's wallet finds no bind in force to sign under, so it sends nothing (an order
+    // signed under the old bind would be refused by the node: E16).
+    let why = trade(true, 1, 1_000, 23).unwrap_err().to_string();
+    assert!(why.contains("not bound to that owner"), "{why}");
 
     assert_eq!(
         cli_shutdown_daemon(node).unwrap(),

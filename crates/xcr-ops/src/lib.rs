@@ -50,6 +50,7 @@
 #![forbid(unsafe_code)]
 
 pub mod account_ops;
+pub mod burns;
 pub mod cancel_copilot;
 pub mod cancellable_sends;
 pub mod checks;
@@ -298,6 +299,7 @@ pub fn execute(
         | NodeRpcRequest::GetFamilyPocket { .. } => {
             guardian_and_family::execute(chain, req, state, ctx)
         }
+        NodeRpcRequest::BurnWithReceipt { .. } => burns::burn_with_receipt(chain, req, state, ctx),
         NodeRpcRequest::RegisterCopilot { .. } => cancel_copilot::register(chain, req, state, ctx),
         NodeRpcRequest::CopilotCancelSend { .. } => cancel_copilot::cancel(chain, req, state, ctx),
         NodeRpcRequest::CreateCancellableSend { .. } => {
@@ -388,6 +390,8 @@ pub fn execute(
 
 #[cfg(test)]
 mod account_ops_tests;
+#[cfg(test)]
+mod burns_tests;
 #[cfg(test)]
 mod cancel_copilot_tests;
 #[cfg(test)]

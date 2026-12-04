@@ -37,7 +37,7 @@
 //! 2. **Reference prices** (trimmed median of reports) and **local-currency invoices**
 //! 3. **Free daily transfers** (3 a day per funded Pocket)
 //! 4. **Held payments** for recipients not registered yet, **drops** (`xcrdrop1_`) and
-//!    **burn receipts**
+//!    **burn receipts** (`xcr_ops::burns`)
 //! 5. **Restricted keys** that can never withdraw (`PollOnly` / `TradeOnly`)
 
 use std::collections::BTreeMap;
@@ -51,8 +51,8 @@ use xcr_contracts::free_transfers::{
     verify_free_transfer_sig,
 };
 use xcr_contracts::held_payments_and_drops::{
-    burn_receipt_digest, drop_create_digest, drop_reclaim_digest, held_payment_claim_digest,
-    held_payment_create_digest, verify_drop_claim, verify_gift_or_burn_sig,
+    drop_create_digest, drop_reclaim_digest, held_payment_claim_digest, held_payment_create_digest,
+    verify_drop_claim, verify_gift_or_burn_sig,
 };
 use xcr_contracts::liquidity_pools::{
     best_price_swap_digest, isqrt_u128, pool_liquidity_digest, pool_swap_out, verify_pool_sig,
@@ -136,6 +136,7 @@ pub fn execute_pools_and_onboarding_rpc_at(
         now_unix,
         polls_enabled: rules.polls_enabled,
     };
+    let ops_ctx = xcr_ops::Ctx::new(rules, now_unix);
     match req {
         // ====================================================================
         // 1. Liquidity pools (`x * y = k`) and best-price swaps
@@ -193,9 +194,11 @@ pub fn execute_pools_and_onboarding_rpc_at(
             handle_reclaim_drop(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
-        req @ NodeRpcRequest::BurnWithReceipt { .. } => {
-            handle_burn_with_receipt(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
+        req @ NodeRpcRequest::BurnWithReceipt { .. } => crate::contracts::write_outcome(
+            ledger,
+            unsettled_fee_bits,
+            xcr_ops::burns::burn_with_receipt(chain, req, ledger, &ops_ctx),
+        ),
 
         // ====================================================================
         // 5. Restricted keys that can never withdraw (`PollOnly` / `TradeOnly`)
@@ -226,7 +229,6 @@ pub fn execute_pools_and_onboarding_rpc_at(
 }
 
 mod best_price_swap;
-mod burns;
 mod drops;
 mod free_transfers;
 mod held_payments;
@@ -236,7 +238,6 @@ mod prices;
 mod restricted_keys;
 
 use best_price_swap::*;
-use burns::*;
 use drops::*;
 use free_transfers::*;
 pub use held_payments::*;

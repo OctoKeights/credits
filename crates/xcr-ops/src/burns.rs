@@ -42,7 +42,6 @@ use xcr_wire::rpc::NodeRpcRequest;
 
 use crate::{Change, Ctx, Outcome, charge_split, reject, unchanged};
 
-
 pub fn burn_with_receipt(
     chain: &ChainDomain,
     req: &NodeRpcRequest,

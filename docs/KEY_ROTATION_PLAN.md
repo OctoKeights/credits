@@ -90,7 +90,7 @@ No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the ex
 | `xcr-ops/src/polls.rs` | `polls::action` | `verify_gov_or_shield_sig` |
 | `xcr-ops/src/deposit_filter.rs` | `deposit_filter::set` | `verify_gov_or_shield_sig` |
 
-### 2.4 `xcr-node/src/pools_and_onboarding/`
+### 2.4 Pools and onboarding: `xcr-node/src/pools_and_onboarding/` (paths there are relative to it) and `xcr-ops/src/`
 
 | File | Function | Helper or comparison |
 | :--- | :--- | :--- |
@@ -101,7 +101,7 @@ No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the ex
 | `held_payments.rs` | `handle_create_held_payment`, `handle_claim_or_reclaim_held_payment` | `verify_gift_or_burn_sig` |
 | `drops.rs` | `handle_create_drop` | `verify_gift_or_burn_sig` |
 | `drops.rs` | `handle_claim_or_reclaim_drop` | `actor_pubkey.to_address() != *actor` |
-| `burns.rs` | `handle_burn_with_receipt` | `verify_gift_or_burn_sig` (two accepted forms) |
+| `xcr-ops/src/burns.rs` | `burns::burn_with_receipt` | `verify_gift_or_burn_sig` (two accepted forms) |
 | `restricted_keys.rs` | `handle_bind_or_use_restricted_key` | bind: `actor_pubkey.to_address() != *owner` with `verify_restricted_key_sig`. Use: the delegate is looked up by `actor_pubkey.to_address()` in `role_proxies` and compared with the bound key (a delegated key that rotation does not affect, but see §3) |
 | `restricted_keys.rs` | `handle_bind_trade_key` | `verify_trade_key_bind` |
 
@@ -120,8 +120,8 @@ No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the ex
 | `xcr-node/src/offline_allowance.rs` | `open` | `verify_allowance_open`; the handler stores `owner_pubkey` on the allowance (§3) |
 | `xcr-node/src/offline_allowance.rs` | `claim` | `OfflinePayment::verify_signature` and `p.terms.owner_pubkey != a.owner_pubkey`; also `recipient_pubkey ... to_address() == p.recipient`, which opens the recipient's Pocket with that key |
 | `xcr-node/src/pq_pool.rs` | `apply_pool_tx` | `verify_pocket_sig` on a deposit |
-| `xcr-node/src/account_ops.rs` | `register_pocket` | `public_key.to_address() != address` (opening a Pocket: stays as it is, an address is still born from its first key) |
-| `xcr-node/src/account_ops.rs` | `apply_verified_stealth_claim` | `claimant_pubkey.to_address() != claimant_pocket` |
+| `xcr-ops/src/account_ops.rs` | `account_ops::register` | `public_key.to_address() != address` (opening a Pocket: stays as it is, an address is still born from its first key) |
+| `xcr-ops/src/account_ops.rs` | `account_ops::claim_stealth` | `claimant_pubkey.to_address() != claimant_pocket` |
 | `xcr-node/src/mesh_node/payment_verify.rs` | `SenderKey::of` | **The payment path.** A `FastTransfer` is checked against `ledger.pockets[from].public_key` and `ledger.key_bundles[from]`, copied for a worker thread. The comment says "An address is the hash of its key, so neither changes while the check runs", which rotation makes false |
 | `xcr-node/src/mesh_node/fast_pay.rs` | `check_fast_transfer_signature` | `verify_account_spend` with that copied key |
 | `xcr-node/src/mesh_node/sync_handlers.rs` | `on_sync_chunk_response` | **State sync.** Refuses a peer's whole state if any Pocket has `public_key.to_address() != addr`. A node catching up would refuse every honest peer once one account has rotated |

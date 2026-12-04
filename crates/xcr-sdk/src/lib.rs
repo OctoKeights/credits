@@ -217,8 +217,9 @@ pub use history::{
     format_utc_minute, kind_for_private_payment, tax_csv, utc_date_string,
 };
 pub use htlc_offers::{
-    AtomicSwapOffer, generate_htlc_secret, htlc_lock_signing_digest, sign_htlc_lock,
-    verify_htlc_preimage,
+    AtomicSwapOffer, EVM_SWAP_CONTRACT_AUDITED, EVM_SWAPS_CLOSED_ON_MAINNET,
+    counter_asset_is_script_htlc, generate_htlc_secret, htlc_lock_signing_digest, sign_htlc_lock,
+    swap_offer_open_on_mainnet, verify_htlc_preimage,
 };
 pub use keystore::{
     ENCRYPTED_WALLET_LEN, ENCRYPTED_WALLET_MAGIC, KEYSTORE_KDF, KeystoreError, ONE_SLOT_WALLET_LEN,

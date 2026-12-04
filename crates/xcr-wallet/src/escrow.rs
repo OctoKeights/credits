@@ -433,6 +433,14 @@ pub fn cli_post_swap_offer_with_seed(
     let hl = Hash32::from_bytes(decode_hex32_cli(hashlock_hex).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "hashlock must be 64 hex chars")
     })?);
+    if crate::cli_network() == xcr_consensus::NetworkProfile::Mainnet
+        && !xcr_sdk::swap_offer_open_on_mainnet(counter_asset)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            xcr_sdk::EVM_SWAPS_CLOSED_ON_MAINNET,
+        ));
+    }
     let offer = AtomicSwapOffer::sign_new(
         &crate::cli_chain(),
         seed,

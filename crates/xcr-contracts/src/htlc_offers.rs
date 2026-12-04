@@ -117,6 +117,38 @@ pub fn sign_htlc_lock(
     (sender, pk, escrow_id, sig65)
 }
 
+/// Whether `CreditAtomicSwap.sol` (the EVM swap contract in the `xcr-gateway` repository) has
+/// had its independent audit. Until it has, the project deploys it nowhere and Mainnet lists
+/// no swap offer that needs it ([`swap_offer_open_on_mainnet`]). Set to `true` in the release
+/// that follows a clean audit report, together with the deployed addresses
+/// (`docs/BITCOIN_ETHEREUM_XRP.md` §5).
+pub const EVM_SWAP_CONTRACT_AUDITED: bool = false;
+
+/// Whether a swap against `counter_asset` settles with a script HTLC that needs no contract of
+/// ours on the other chain: Bitcoin, Lightning or Litecoin (`BTC`, `BTC-LN`, `LTC`, ...). Every
+/// other asset (ETH, ERC-20 tokens, rollups, and any code not recognised) needs the EVM swap
+/// contract. The reading matches the gateway's (`CounterChain::of_asset`).
+pub fn counter_asset_is_script_htlc(counter_asset: &str) -> bool {
+    let code = counter_asset.trim().to_ascii_uppercase();
+    let mut parts = code
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|p| !p.is_empty())
+        .peekable();
+    parts.peek().is_some()
+        && parts.all(|p| ["BTC", "LN", "LTC", "BITCOIN", "LIGHTNING"].contains(&p))
+}
+
+/// Whether Mainnet lists a swap offer against `counter_asset`: always for Bitcoin, Lightning and
+/// Litecoin; for anything that needs the EVM swap contract only once that contract has been
+/// audited ([`EVM_SWAP_CONTRACT_AUDITED`]). Practice networks list every offer, so the swap
+/// keeps being exercised there.
+pub fn swap_offer_open_on_mainnet(counter_asset: &str) -> bool {
+    EVM_SWAP_CONTRACT_AUDITED || counter_asset_is_script_htlc(counter_asset)
+}
+
+/// Why Mainnet refuses an offer that [`swap_offer_open_on_mainnet`] rejects.
+pub const EVM_SWAPS_CLOSED_ON_MAINNET: &str = "swaps against Ethereum and other EVM chains open on Mainnet after the swap contract's independent audit; Bitcoin, Lightning and Litecoin swaps are open";
+
 /// Cryptographically signed, non-custodial P2P Atomic Swap Order Intent (`xcroffer1_`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AtomicSwapOffer {
@@ -356,5 +388,38 @@ mod tests {
         let parsed =
             AtomicSwapOffer::from_uri(&crate::TEST_CHAIN, &uri).expect("valid swap offer URI");
         assert_eq!(parsed, offer);
+    }
+
+    /// Until the EVM swap contract has had its audit, Mainnet lists only swaps that settle with
+    /// a script HTLC; anything else, including a code it doesn't recognise, needs the contract.
+    #[test]
+    fn mainnet_lists_only_script_htlc_swaps_until_the_evm_contract_is_audited() {
+        for asset in ["BTC", "btc-ln", "BTC-LN", "LTC", " Bitcoin ", "LIGHTNING"] {
+            assert!(counter_asset_is_script_htlc(asset), "{asset}");
+            assert!(swap_offer_open_on_mainnet(asset), "{asset}");
+        }
+        for asset in [
+            "ETH",
+            "USDC-ERC20",
+            "USDT",
+            "USDC-BASE",
+            "ETH-ARB",
+            "WBTC",
+            "BTC-ERC20",
+            "XRP",
+            "",
+            "-",
+        ] {
+            assert!(!counter_asset_is_script_htlc(asset), "{asset}");
+            assert_eq!(
+                swap_offer_open_on_mainnet(asset),
+                EVM_SWAP_CONTRACT_AUDITED,
+                "{asset}"
+            );
+        }
+        assert!(
+            !EVM_SWAP_CONTRACT_AUDITED,
+            "flip only with the audit report and addresses"
+        );
     }
 }

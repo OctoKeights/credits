@@ -537,3 +537,62 @@ fn cashing_a_cheque_opens_the_payees_pocket_in_the_same_record() {
     assert_eq!(ledger.pockets[&payee].state.balance, amount);
     let _ = fs::remove_dir_all(dir);
 }
+
+/// Mainnet's offer book refuses swaps that need the unaudited EVM swap contract and lists
+/// Bitcoin and Lightning swaps; a practice network lists both.
+/// Proves CLAIM-SWAP-02.
+#[test]
+fn mainnet_refuses_evm_swap_offers_until_the_contract_is_audited() {
+    let mut wal_path = std::env::temp_dir();
+    wal_path.push(format!("xcr_evm_offer_gate_{}.wal", std::process::id()));
+    let _ = std::fs::remove_file(&wal_path);
+    let mut ledger = PersistentLedger::open(&wal_path).unwrap();
+    let rules = crate::test_genesis_rules();
+    let now = 1_900_000_000;
+    let (_, hashlock) = generate_htlc_secret(&[0x5A; 32]);
+    for (network, asset, listed) in [
+        (xcr_consensus::NetworkProfile::Mainnet, "ETH", false),
+        (xcr_consensus::NetworkProfile::Mainnet, "USDC-BASE", false),
+        (xcr_consensus::NetworkProfile::Mainnet, "BTC-LN", true),
+        (xcr_consensus::NetworkProfile::TestnetBeta, "ETH", true),
+    ] {
+        let chain = network.chain_domain();
+        let offer = xcr_contracts::htlc_offers::AtomicSwapOffer::sign_new(
+            &chain,
+            &[0x33; 32],
+            Amount::from_credits(10).unwrap(),
+            asset,
+            "1",
+            hashlock,
+            3_600,
+            now + 3_600,
+        )
+        .unwrap();
+        let mut offers = BTreeMap::new();
+        let mut fees = 0i64;
+        let (resp, _) = execute_contract_rpc_at(
+            &chain,
+            &NodeRpcRequest::PostSwapOffer {
+                offer_bytes: offer.to_bytes(),
+            },
+            &mut ledger,
+            &mut offers,
+            &mut fees,
+            &rules,
+            now,
+        )
+        .unwrap();
+        let NodeRpcResponse::ContractReceipt {
+            accepted, message, ..
+        } = resp
+        else {
+            panic!("a receipt");
+        };
+        assert_eq!(accepted, listed, "{network:?} {asset}: {message}");
+        assert_eq!(offers.len(), usize::from(listed), "{network:?} {asset}");
+        if !listed {
+            assert!(message.contains("independent audit"), "{message}");
+        }
+    }
+    let _ = std::fs::remove_file(&wal_path);
+}

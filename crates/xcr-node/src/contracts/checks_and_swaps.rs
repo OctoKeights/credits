@@ -57,6 +57,18 @@ pub(super) fn handle_post_swap_offer(
                 false,
             ));
         };
+        if chain.chain_id == xcr_consensus::NetworkProfile::Mainnet.chain_id()
+            && !xcr_contracts::htlc_offers::swap_offer_open_on_mainnet(&offer.counter_asset)
+        {
+            return Ok((
+                reject(
+                    ledger,
+                    offer.offer_id,
+                    xcr_contracts::htlc_offers::EVM_SWAPS_CLOSED_ON_MAINNET,
+                ),
+                false,
+            ));
+        }
         if offer.expiry_unix <= now_unix {
             return Ok((
                 reject(ledger, offer.offer_id, "swap offer expiry is in the past"),

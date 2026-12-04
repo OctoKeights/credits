@@ -236,6 +236,14 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 - proof: unit
 - doc: docs/BITCOIN_ETHEREUM_XRP.md | "**Where it is enforced.**" | "planned"
 
+## CLAIM-SWAP-02: Mainnet lists no swap that needs the EVM swap contract until that contract has had its independent audit; Bitcoin and Lightning swaps are open
+
+- status: active
+- launch: required
+- proof: wiring
+- doc: docs/BITCOIN_ETHEREUM_XRP.md | "**The EVM contract opens after its audit**"
+- test: crates/xcr-node/src/contracts/tests.rs::mainnet_refuses_evm_swap_offers_until_the_contract_is_audited
+
 # Releases
 
 ## CLAIM-REL-01: The node installs releases signed by k of n keyholders, follows replacement policies they sign (with Shamir succession) from its pinned authority, and once the handover starts retires the keys for good and installs only builds 85% of compute signalled for, after a grace period

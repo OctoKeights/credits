@@ -16,7 +16,7 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
 | **Units** | 1 XCR = 100 Chips = 1,000,000 bits, using exact integer arithmetic |
 | **Mainnet launch** | 1 January 2027 at 00:00 UTC, or earlier if the network is ready (chain ID `xcr-mainnet-2027`). Until then, the public practice network `xcr-testnet-beta-2027` runs. |
 | **Initial allocation** | None. Every XCR is earned by taking part in the network. |
-| **Settlement** | About 150–250 ms for ordinary payments. Contract operations, new accounts and claims confirm when the 60-second epoch is sealed. |
+| **Settlement** | About 150–250 ms for ordinary payments, and for private payments through the shielded pool once the wallet has made its proof (private by default from pool activation, decided by Sam on 2026-12-04). Contract operations, new accounts and claims confirm when the 60-second epoch is sealed. |
 | **Fees** | A fraction of a cent, after 3 free transfers a day. 70% goes to network workers, 15% to a long-term security pool and 15% is burned. |
 | **Quantum security** | Accounts, validator votes, multisig, network encryption and stealth addresses all combine classical and post-quantum cryptography (ML-DSA-65, ML-KEM-768). |
 | **Safety and licence** | `unsafe` code is forbidden in 24 of the 27 crates · Zero external dependencies · Rust 2024 edition · Apache-2.0 |

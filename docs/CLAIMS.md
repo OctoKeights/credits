@@ -84,6 +84,7 @@ The ledger is being filled in document by document. It starts with the long-hori
 - launch: not required
 - proof: network
 - doc: docs/ZK_COMPLIANCE.md | "**Private by default (planned).**"
+- note: Decided by Sam on 2026-12-04: private by default from pool activation. Shielded-pool deposits stay closed at Mainnet launch and open by a signed epoch activation after an external audit of xcr-stark, so this claim does not block launch. The pool fast path it builds on is CLAIM-PRIV-10 and CLAIM-PRIV-11.
 
 ## CLAIM-PRIV-02: Proof of Innocence is zero-knowledge: wallets attach the STARK clean-origin proof and recipients verify it
 

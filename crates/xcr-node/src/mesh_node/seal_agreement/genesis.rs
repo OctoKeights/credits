@@ -68,10 +68,17 @@ impl NodeState {
     /// every epoch, so that every miner that started with this node has been heard; then
     /// authors take turns in address order, a few seconds apart, so that one seal is made and
     /// passed on before a second.
+    ///
+    /// A node that runs a network alone (`xcr-node daemon`: Epoch 0 needs its own work only,
+    /// and it has no peers and no seeds) has nobody to agree with, so it seals at once: a
+    /// development node confirms within a second (`docs/CONSENSUS_PONC.md` §4.2.1).
     pub(super) fn genesis_seal_turn(&self) -> bool {
         let Some(rank) = genesis_seal_rank(&self.local_address, &self.share_meta) else {
             return false;
         };
+        if self.runs_alone() {
+            return true;
+        }
         self.epoch_started_at.elapsed()
             >= self.cfg.epoch_interval
                 + Duration::from_secs((rank as u64).saturating_mul(GENESIS_TURN_STAGGER_SECS))
@@ -84,7 +91,7 @@ impl NodeState {
         let needed = self.cfg.min_quorum_peers.max(1);
         if self.share_meta.len() < needed
             || !self.genesis_seal_turn()
-            || !self.seal.known_work.all_settled()
+            || !(self.runs_alone() || self.seal.known_work.all_settled())
             || self.seal.proven_behind.is_some()
             || self.wan_sync.peer.is_some()
         {
@@ -212,6 +219,12 @@ impl NodeState {
 }
 
 impl NodeState {
+    /// Whether this node runs a network by itself: Epoch 0 needs work from one author only,
+    /// and it has no seed peers and no peer sessions.
+    pub(in crate::mesh_node) fn runs_alone(&self) -> bool {
+        self.cfg.min_quorum_peers <= 1 && self.cfg.seed_peers.is_empty() && self.sessions.is_empty()
+    }
+
     /// Whether this node holds an Epoch 0 seal that no certificate has followed yet: its only
     /// seal is Epoch 0's, and it is in Epoch 1.
     pub(in crate::mesh_node) fn holds_provisional_genesis(&self) -> bool {

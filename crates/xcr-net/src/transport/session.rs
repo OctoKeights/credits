@@ -11,6 +11,11 @@ pub(crate) struct PeerSession {
     /// anchor ([`super::UdpQuicEndpoint::set_peer_protected`]).
     pub(super) protected: bool,
     pub(super) last_active: Instant,
+    /// The return-routability cookie this peer handed us, and when: echoed in every fragment we
+    /// send it, and readable through [`super::UdpQuicEndpoint::peer_cookie`].
+    pub(super) send_cookie: Option<([u8; 8], Instant)>,
+    /// When we last asked this peer for a cookie, so a dialler can't flood it with requests.
+    pub(super) cookie_requested: Option<Instant>,
 }
 
 impl PeerSession {
@@ -20,6 +25,8 @@ impl PeerSession {
             established: false,
             protected: false,
             last_active: now,
+            send_cookie: None,
+            cookie_requested: None,
         }
     }
 }

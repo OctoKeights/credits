@@ -155,7 +155,28 @@ fn a_node_gives_a_session_only_to_a_proven_hybrid_identity() {
     send(&mut endpoint, node.addr, &version1);
     assert!(next_handshake_packet(&mut endpoint, node.addr, quiet).is_none());
 
-    // 2. Nor does a current flight 1 for another network, or another run of this one.
+    // 2. Flight 1 must echo the cookie the node hands this address: without one, or with one
+    //    made up, it gets no answer. With the node's cookie it can be sent.
+    let (_, init) = InitiatorHandshake::start(&me, &network_id, &os_random_32());
+    for cookie in [[0u8; 8], [0x17; 8]] {
+        let init = init.clone();
+        send(
+            &mut endpoint,
+            node.addr,
+            &P2pHandshakePacket::Init { cookie, init }.encode(),
+        );
+        assert!(next_handshake_packet(&mut endpoint, node.addr, quiet).is_none());
+    }
+    assert!(endpoint.request_cookie(node.addr).unwrap());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while endpoint.peer_cookie(&node.addr).is_none() && Instant::now() < deadline {
+        let _ = endpoint.recv_packet();
+    }
+    let cookie = endpoint
+        .peer_cookie(&node.addr)
+        .expect("the node answers a cookie request");
+
+    // 2b. A current flight 1 for another network, or another run of this one, gets no answer.
     for other in [
         handshake_network_id(NetworkProfile::Mainnet.chain_id(), 1),
         handshake_network_id(NETWORK.chain_id(), NETWORK.run() + 1),
@@ -164,7 +185,7 @@ fn a_node_gives_a_session_only_to_a_proven_hybrid_identity() {
         send(
             &mut endpoint,
             node.addr,
-            &P2pHandshakePacket::Init(init).encode(),
+            &P2pHandshakePacket::Init { cookie, init }.encode(),
         );
         assert!(next_handshake_packet(&mut endpoint, node.addr, quiet).is_none());
     }
@@ -172,7 +193,7 @@ fn a_node_gives_a_session_only_to_a_proven_hybrid_identity() {
     // 3. A flight 1 for this network is answered with flight 2 and nothing else: it names no
     //    identity, so the node has no new peer. The same flight again gets the same answer.
     let (_, init) = InitiatorHandshake::start(&me, &network_id, &os_random_32());
-    let flight1 = P2pHandshakePacket::Init(init).encode();
+    let flight1 = P2pHandshakePacket::Init { cookie, init }.encode();
     send(&mut endpoint, node.addr, &flight1);
     let Some(P2pHandshakePacket::Resp(resp)) =
         next_handshake_packet(&mut endpoint, node.addr, Duration::from_secs(5))
@@ -190,7 +211,7 @@ fn a_node_gives_a_session_only_to_a_proven_hybrid_identity() {
     send(
         &mut endpoint,
         node.addr,
-        &P2pHandshakePacket::Init(init).encode(),
+        &P2pHandshakePacket::Init { cookie, init }.encode(),
     );
     let Some(P2pHandshakePacket::Resp(resp)) =
         next_handshake_packet(&mut endpoint, node.addr, Duration::from_secs(5))

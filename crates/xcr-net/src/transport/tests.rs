@@ -38,7 +38,7 @@ fn hybrid_sized_frames_cross_real_udp_as_fragments() {
 #[test]
 fn fragments_reassemble_out_of_order_with_duplicates() {
     let packet: Vec<u8> = (0..9_000u32).map(|i| (i * 7) as u8).collect();
-    let frags = fragment_packet(42, &packet).unwrap();
+    let frags = fragment_packet(42, FragmentCookies::default(), &packet).unwrap();
     assert_eq!(frags.len(), packet.len().div_ceil(FRAG_CHUNK_BYTES));
     assert!(frags.iter().all(|f| f.len() <= MAX_DATAGRAM_BYTES));
 
@@ -56,7 +56,7 @@ fn fragments_reassemble_out_of_order_with_duplicates() {
     r.clear();
 
     // The same message id from another sender is kept apart.
-    let other = fragment_packet(42, &[9u8; 3_000]).unwrap();
+    let other = fragment_packet(42, FragmentCookies::default(), &[9u8; 3_000]).unwrap();
     assert!(r.absorb(addr(2), false, &other[0], now).is_none());
     assert!(r.absorb(addr(1), false, &frags[0], now).is_none());
     assert_eq!(r.pending_count(), 2);
@@ -65,20 +65,37 @@ fn fragments_reassemble_out_of_order_with_duplicates() {
 #[test]
 fn small_packets_are_not_fragmented_and_oversized_ones_are_refused() {
     let small = vec![1u8; MAX_DATAGRAM_BYTES];
-    assert_eq!(fragment_packet(1, &small).unwrap(), vec![small]);
-    assert!(fragment_packet(1, &vec![0u8; MAX_FRAGMENTED_PACKET_BYTES + 1]).is_err());
-    assert!(fragment_packet(1, &vec![0u8; MAX_FRAGMENTED_PACKET_BYTES]).is_ok());
+    assert_eq!(
+        fragment_packet(1, FragmentCookies::default(), &small).unwrap(),
+        vec![small]
+    );
+    assert!(
+        fragment_packet(
+            1,
+            FragmentCookies::default(),
+            &vec![0u8; MAX_FRAGMENTED_PACKET_BYTES + 1]
+        )
+        .is_err()
+    );
+    assert!(
+        fragment_packet(
+            1,
+            FragmentCookies::default(),
+            &vec![0u8; MAX_FRAGMENTED_PACKET_BYTES]
+        )
+        .is_ok()
+    );
 }
 
 #[test]
 fn malformed_fragments_are_ignored() {
-    let frags = fragment_packet(7, &[5u8; 4_000]).unwrap();
+    let frags = fragment_packet(7, FragmentCookies::default(), &[5u8; 4_000]).unwrap();
     let now = Instant::now();
     let mut r = Reassembler::default();
     let mut bad_count = frags[0].clone();
-    bad_count[14..16].copy_from_slice(&(MAX_FRAGMENTS as u16 + 1).to_le_bytes());
+    bad_count[30..32].copy_from_slice(&(MAX_FRAGMENTS as u16 + 1).to_le_bytes());
     let mut bad_index = frags[0].clone();
-    bad_index[12..14].copy_from_slice(&9u16.to_le_bytes());
+    bad_index[28..30].copy_from_slice(&9u16.to_le_bytes());
     let mut short_middle = frags[1].clone();
     short_middle.truncate(FRAG_HEADER_LEN + 10);
     for f in [
@@ -94,7 +111,7 @@ fn malformed_fragments_are_ignored() {
     // A fragment claiming a different count than its message's first fragment is dropped.
     assert!(r.absorb(addr(1), false, &frags[0], now).is_none());
     let mut wrong_count = frags[1].clone();
-    wrong_count[14..16].copy_from_slice(&9u16.to_le_bytes());
+    wrong_count[30..32].copy_from_slice(&9u16.to_le_bytes());
     assert!(r.absorb(addr(1), false, &wrong_count, now).is_none());
     assert!(r.absorb(addr(1), false, &frags[1], now).is_none());
     let (last, middle) = frags[2..].split_last().unwrap();
@@ -113,19 +130,19 @@ fn incomplete_reassemblies_are_bounded_and_expire() {
     let mut r = Reassembler::default();
     // One flooding sender can hold at most MAX_PENDING_PER_PEER messages.
     for id in 0..100u64 {
-        let f = fragment_packet(id, &[0u8; 3_000]).unwrap();
+        let f = fragment_packet(id, FragmentCookies::default(), &[0u8; 3_000]).unwrap();
         r.absorb(addr(1), false, &f[0], now);
     }
     assert_eq!(r.pending_count(), MAX_PENDING_PER_PEER);
     // Many senders together are capped at MAX_PENDING_REASSEMBLIES.
     for port in 2..200u16 {
-        let f = fragment_packet(1, &[0u8; 3_000]).unwrap();
+        let f = fragment_packet(1, FragmentCookies::default(), &[0u8; 3_000]).unwrap();
         r.absorb(addr(port), false, &f[0], now);
     }
     assert_eq!(r.pending_count(), MAX_PENDING_REASSEMBLIES);
     // Stale entries are dropped once the timeout passes.
     let later = now + REASSEMBLY_TIMEOUT + Duration::from_millis(1);
-    let f = fragment_packet(999, &[0u8; 3_000]).unwrap();
+    let f = fragment_packet(999, FragmentCookies::default(), &[0u8; 3_000]).unwrap();
     r.absorb(addr(500), false, &f[0], later);
     assert_eq!(r.pending_count(), 1);
 }
@@ -205,7 +222,7 @@ fn spoofed_xqf1_flood_from_200_random_ips_cannot_evict_established_peer_40kb_pac
     peer_b.mark_peer_authenticated(addr_a);
     assert!(peer_b.is_known_peer(&addr_a));
 
-    // 2. Build a 40 KB packet from `peer_a`, split into `XQF1` fragments (~34 chunks),
+    // 2. Build a 40 KB packet from `peer_a`, split into `XQF2` fragments (~34 chunks),
     // and deliver the first half so it sits in-flight inside `peer_b.reassembler.known_pending`:
     let big_frame = WireFrame {
         channel: ChannelTag::FinalityCertificate,
@@ -217,7 +234,7 @@ fn spoofed_xqf1_flood_from_200_random_ips_cannot_evict_established_peer_40kb_pac
         frame: big_frame.clone(),
     }
     .encode();
-    let frags = fragment_packet(0x7788_99aa, &raw_quic).unwrap();
+    let frags = fragment_packet(0x7788_99aa, FragmentCookies::default(), &raw_quic).unwrap();
     assert!(frags.len() > 30);
     let mid = frags.len() / 2;
 
@@ -228,10 +245,11 @@ fn spoofed_xqf1_flood_from_200_random_ips_cannot_evict_established_peer_40kb_pac
     assert!(peer_b.recv_packet().is_err());
     assert_eq!(peer_b.reassembler.known_pending.len(), 1);
 
-    // 3. Flood 200 spoofed `XQF1` fragments from 200 distinct random IPs while `peer_a`'s
+    // 3. Flood 200 spoofed `XQF2` fragments from 200 distinct random IPs while `peer_a`'s
     // 40 KB packet is still half-assembled in flight:
     let now = Instant::now();
-    let spoof_frags = fragment_packet(0xdead_0001, &[0xaa; 8_000]).unwrap();
+    let spoof_frags =
+        fragment_packet(0xdead_0001, FragmentCookies::default(), &[0xaa; 8_000]).unwrap();
     for i in 0..200u16 {
         let spoof_ip = SocketAddr::from(([198, 51, 100, (i % 250) as u8], 20_000 + i));
         assert!(!peer_b.is_known_peer(&spoof_ip));
@@ -376,7 +394,7 @@ fn hostile_datagrams_never_panic() {
     let mut fragments = Vec::new();
     for id in 0..6u64 {
         let packet = rng.bytes_between(1_500, 20_000);
-        fragments.extend(fragment_packet(id, &packet).unwrap());
+        fragments.extend(fragment_packet(id, FragmentCookies::default(), &packet).unwrap());
     }
     let mut inputs = Vec::new();
     for f in &fragments {
@@ -444,4 +462,184 @@ fn protected_peers_are_never_evicted_for_newcomers() {
     assert!(!ep.set_peer_protected(anchor, false));
     assert!(ep.ensure_peer_capacity(newcomer(MAX_TRACKED_PEERS + 100)));
     assert!(!ep.peers.contains_key(&anchor));
+}
+
+fn fragments_from(ep: &UdpQuicEndpoint, src: SocketAddr, id: u64, now: Instant) -> Vec<Vec<u8>> {
+    let packet = QuicPacket {
+        connection_id: 0x77,
+        packet_number: 1,
+        frame: WireFrame {
+            channel: ChannelTag::P2pHandshake,
+            payload: vec![0x42; 3_000],
+        },
+    }
+    .encode();
+    let cookies = FragmentCookies {
+        echo: ep.cookie_guard.cookie_for_at(src, now),
+        ret: [9; 8],
+    };
+    fragment_packet(id, cookies, &packet).unwrap()
+}
+
+/// Fragments from senders that are not authenticated peers and don't echo their address's
+/// cookie, whatever else they carry, leave no reassembly state and no peer entry behind.
+#[test]
+fn spoofed_fragments_without_a_cookie_leave_the_reassembly_pool_empty() {
+    let mut ep = UdpQuicEndpoint::bind_loopback(0x6001, Duration::from_millis(50)).unwrap();
+    let now = Instant::now();
+    let packet = vec![0x5au8; 8_000];
+    for i in 0..3_000u32 {
+        let src = SocketAddr::from(([198, 18, (i >> 8) as u8, i as u8], 30_000 + (i % 7) as u16));
+        let cookies = FragmentCookies {
+            echo: (i as u64).to_le_bytes(),
+            ret: [1; 8],
+        };
+        for f in fragment_packet(u64::from(i), cookies, &packet).unwrap() {
+            assert!(ep.on_datagram(src, &f, now).is_none());
+        }
+    }
+    assert_eq!(ep.reassembler.pending_count(), 0);
+    assert!(ep.peers.is_empty());
+    // A whole packet over one datagram that isn't fragmented is dropped too.
+    let oversized = QuicPacket {
+        connection_id: 1,
+        packet_number: 1,
+        frame: WireFrame {
+            channel: ChannelTag::P2pHandshake,
+            payload: vec![1; 1_300],
+        },
+    }
+    .encode();
+    assert!(ep.on_datagram(addr(9), &oversized, now).is_none());
+}
+
+/// A cookie is bound to the address it was handed to: echoed from another address, even one
+/// differing only in its port, it opens nothing.
+#[test]
+fn a_cookie_from_another_address_is_refused() {
+    let mut ep = UdpQuicEndpoint::bind_loopback(0x6002, Duration::from_millis(50)).unwrap();
+    let now = Instant::now();
+    let owner = SocketAddr::from(([203, 0, 113, 5], 40_000));
+    let frags = fragments_from(&ep, owner, 1, now);
+    for thief in [
+        SocketAddr::from(([203, 0, 113, 5], 40_001)),
+        SocketAddr::from(([203, 0, 113, 6], 40_000)),
+    ] {
+        for f in &frags {
+            assert!(ep.on_datagram(thief, f, now).is_none());
+        }
+        assert_eq!(ep.reassembler.pending_count(), 0);
+    }
+    // From its own address the same fragments reassemble, and the sender's return cookie is
+    // kept for answering it.
+    let (last, rest) = frags.split_last().unwrap();
+    for f in rest {
+        assert!(ep.on_datagram(owner, f, now).is_none());
+    }
+    assert_eq!(ep.reassembler.pending_count(), 1);
+    let pkt = ep.on_datagram(owner, last, now).unwrap();
+    assert_eq!(pkt.frame.payload, vec![0x42; 3_000]);
+    assert_eq!(ep.peer_cookie(&owner), Some([9; 8]));
+}
+
+/// The cookie secret rotates every 60 seconds and the previous secret stays valid, so a cookie
+/// opens reassembly for between 60 and 120 seconds, never longer.
+#[test]
+fn a_cookie_survives_secret_rotation_within_its_window() {
+    let mut ep = UdpQuicEndpoint::bind_loopback(0x6003, Duration::from_millis(50)).unwrap();
+    let src = SocketAddr::from(([203, 0, 113, 9], 41_000));
+    let t0 = Instant::now();
+    let frags = fragments_from(&ep, src, 1, t0);
+    let later_frags = fragments_from(&ep, src, 2, t0);
+    let t1 = t0 + COOKIE_ROTATION_WINDOW + Duration::from_secs(30);
+    assert!(ep.on_datagram(src, &frags[0], t1).is_none());
+    assert_eq!(
+        ep.reassembler.pending_count(),
+        1,
+        "refused after one rotation"
+    );
+    ep.reassembler.clear();
+    ep.peers.clear();
+
+    let late = t0 + COOKIE_ROTATION_WINDOW * 2 + Duration::from_secs(5);
+    assert!(ep.on_datagram(src, &later_frags[0], late).is_none());
+    assert_eq!(
+        ep.reassembler.pending_count(),
+        0,
+        "accepted after two rotations"
+    );
+}
+
+/// A cookie request must be one full datagram of zeros after its cookie, and the answer is 20
+/// bytes: a sender with a forged address gets back a sixtieth of what it sent.
+#[test]
+fn cookie_requests_are_padded_and_answered_small() {
+    let mut ep = UdpQuicEndpoint::bind_loopback(0x6004, Duration::from_millis(100)).unwrap();
+    let asker = UdpSocket::bind("127.0.0.1:0").unwrap();
+    asker
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    let full = super::retry_cookie::encode_cookie_request([7; 8]);
+    assert_eq!(full.len(), MAX_DATAGRAM_BYTES);
+    let mut short = full.clone();
+    short.truncate(600);
+    let mut not_zero = full.clone();
+    not_zero[700] = 1;
+    let mut reply = [0u8; 64];
+    for bad in [&short, &not_zero] {
+        asker.send_to(bad, ep.local_addr()).unwrap();
+        assert!(ep.recv_packet().is_err());
+        assert!(
+            asker.recv_from(&mut reply).is_err(),
+            "answered a bad request"
+        );
+    }
+    asker.send_to(&full, ep.local_addr()).unwrap();
+    assert!(ep.recv_packet().is_err());
+    let (len, _) = asker.recv_from(&mut reply).unwrap();
+    assert_eq!(len, 20);
+    assert!(len * 60 <= MAX_DATAGRAM_BYTES);
+    let (echo, cookie) = super::retry_cookie::decode_cookie_reply(&reply[..len]).unwrap();
+    assert_eq!(echo, [7; 8]);
+    assert!(ep.verify_cookie(asker.local_addr().unwrap(), &cookie));
+    // Answering keeps no state.
+    assert!(ep.peers.is_empty());
+}
+
+/// Two endpoints that are not each other's authenticated peers and have never exchanged a
+/// cookie: the first fragmented packet is answered with a cookie and goes out again at once
+/// with it, and the receiver can answer with fragments straight away, on the cookie the
+/// sender's fragments carried.
+#[test]
+fn a_fragmented_packet_without_a_cookie_is_sent_again_with_one() {
+    let timeout = Duration::from_millis(200);
+    let mut a = UdpQuicEndpoint::bind_loopback(0x7001, timeout).unwrap();
+    let mut b = UdpQuicEndpoint::bind_loopback(0x7002, timeout).unwrap();
+    let (addr_a, addr_b) = (a.local_addr(), b.local_addr());
+    let request = WireFrame {
+        channel: ChannelTag::ClientRpcRequest,
+        payload: (0..5_600usize).map(|i| (i % 253) as u8).collect(),
+    };
+    a.send_1rtt_datagram(addr_b, &request).unwrap();
+    assert!(b.recv_packet().is_err(), "kept without a cookie");
+    assert_eq!(b.reassembler.pending_count(), 0);
+    assert!(a.recv_packet().is_err()); // takes in b's cookie and sends the packet again
+    assert!(a.peer_cookie(&addr_b).is_some());
+    let (from, pkt) = b.recv_packet().unwrap();
+    assert_eq!(from, addr_a);
+    assert_eq!(pkt.frame, request);
+
+    let reply = WireFrame {
+        channel: ChannelTag::ClientRpcResponse,
+        payload: vec![0x33; 20_000],
+    };
+    b.send_1rtt_datagram(addr_a, &reply).unwrap();
+    let (from, pkt) = a.recv_packet().unwrap();
+    assert_eq!(from, addr_b);
+    assert_eq!(pkt.frame, reply);
+    // A forged cookie reply, one that doesn't echo a's cookie for b, changes nothing.
+    let cookie = a.peer_cookie(&addr_b).unwrap();
+    let forged = super::retry_cookie::encode_cookie_reply([0; 8], [0xee; 8]);
+    assert!(a.on_datagram(addr_b, &forged, Instant::now()).is_none());
+    assert_eq!(a.peer_cookie(&addr_b), Some(cookie));
 }

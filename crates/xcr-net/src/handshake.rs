@@ -367,47 +367,61 @@ mod tests {
 
         // The four flights and the hole-punch probe round-trip, each under its own tag.
         let packets = [
-            P2pHandshakePacket::HolePunchProbe {
-                sender: alice.address(),
-            },
-            P2pHandshakePacket::Init(init),
-            P2pHandshakePacket::Resp(resp),
-            P2pHandshakePacket::InitiatorAuth(flight3),
-            P2pHandshakePacket::ResponderAuth(flight4),
+            (
+                3u8,
+                P2pHandshakePacket::HolePunchProbe {
+                    sender: alice.address(),
+                },
+            ),
+            (
+                8,
+                P2pHandshakePacket::Init {
+                    cookie: [0xc0; 8],
+                    init: init.clone(),
+                },
+            ),
+            (5, P2pHandshakePacket::Resp(resp)),
+            (6, P2pHandshakePacket::InitiatorAuth(flight3)),
+            (7, P2pHandshakePacket::ResponderAuth(flight4)),
         ];
-        for (packet, tag) in packets.iter().zip(3u8..) {
+        for (tag, packet) in &packets {
+            let tag = *tag;
             let bytes = packet.encode();
             assert_eq!(bytes[0], tag);
             assert_eq!(P2pHandshakePacket::decode(&bytes).as_ref(), Some(packet));
             if tag == 3 {
                 continue;
             }
-            // A flight is never read as another flight, and never under a version-1 tag.
+            // A flight is never read as another flight, and never under a retired tag.
             // (Flights 3 and 4 share a layout; what tells them apart is what was signed.)
-            for other in (1u8..=8).filter(|t| *t != tag) {
+            for other in (1u8..=12).filter(|t| *t != tag) {
                 let mut retagged = bytes.clone();
                 retagged[0] = other;
-                let both_auth = tag >= 6 && (6..=7).contains(&other);
+                let both_auth = (6..=7).contains(&tag) && (6..=7).contains(&other);
                 assert_eq!(P2pHandshakePacket::decode(&retagged).is_some(), both_auth);
             }
-            // Nor with any other version in its first byte.
+            // Nor with any other version in its version byte (after flight 1's cookie).
+            let version_at = if tag == 8 { 9 } else { 1 };
             for version in [0u8, 1, 3] {
                 let mut reversioned = bytes.clone();
-                reversioned[1] = version;
+                reversioned[version_at] = version;
                 assert!(P2pHandshakePacket::decode(&reversioned).is_none());
             }
         }
 
         // Version-1 flights (tags 1 and 2, 6,674 and 6,578 bytes) are dropped whatever they
-        // hold, as is any packet under those tags.
-        assert_eq!(P2pHandshakePacket::RETIRED_TAGS, [1, 2]);
+        // hold, as is any packet under those tags, and flight 1 without a cookie (tag 4).
+        assert_eq!(P2pHandshakePacket::RETIRED_TAGS, [1, 2, 4]);
+        let mut uncookied = vec![4u8];
+        uncookied.extend_from_slice(&init.to_bytes());
+        assert!(P2pHandshakePacket::decode(&uncookied).is_none());
         for (tag, len) in [(1u8, 6_674usize), (2, 6_578)] {
             for fill in [0u8, 2, 0x5a] {
                 let mut old = vec![fill; 1 + len];
                 old[0] = tag;
                 assert!(P2pHandshakePacket::decode(&old).is_none());
             }
-            for packet in &packets {
+            for (_, packet) in &packets {
                 let mut as_old = packet.encode();
                 as_old[0] = tag;
                 assert!(P2pHandshakePacket::decode(&as_old).is_none());
@@ -415,9 +429,34 @@ mod tests {
         }
     }
 
+    /// Receives until the endpoint has been quiet for its read timeout, handling the cookie
+    /// requests and replies that never surface as packets.
+    fn pump(at: &mut UdpQuicEndpoint) {
+        while at.recv_packet().is_ok() {}
+    }
+
+    /// Flight 1 from `src` as the node handles it: dropped unless it echoes the cookie the
+    /// endpoint hands `src`, and only then answered.
+    fn responder_on_flight1(
+        endpoint: &UdpQuicEndpoint,
+        inbound: &mut InboundHandshakes,
+        local: &PeerIdentity,
+        src: SocketAddr,
+        packet: &P2pHandshakePacket,
+        entropy: &[u8; 32],
+    ) -> Option<HandshakeResp> {
+        let P2pHandshakePacket::Init { cookie, init } = packet else {
+            return None;
+        };
+        if !endpoint.verify_cookie(src, cookie) {
+            return None;
+        }
+        inbound.on_init(local, src, init, entropy, Instant::now())
+    }
+
     #[test]
     fn the_four_flights_cross_real_udp_with_fragmentation() {
-        let timeout = Duration::from_millis(1_000);
+        let timeout = Duration::from_millis(300);
         let mut a = UdpQuicEndpoint::bind_loopback(0xa11c, timeout).unwrap();
         let mut b = UdpQuicEndpoint::bind_loopback(0xb0b0, timeout).unwrap();
         let (addr_a, addr_b) = (a.local_addr(), b.local_addr());
@@ -437,18 +476,25 @@ mod tests {
             P2pHandshakePacket::decode(&frame.payload).unwrap()
         };
 
-        // Flight 1 is two datagrams, flight 2 is one, and smaller than flight 1.
+        // Alice first asks Bob for a cookie: one full datagram out, 20 bytes back.
+        assert!(a.peer_cookie(&addr_b).is_none());
+        assert!(a.request_cookie(addr_b).unwrap());
+        assert!(!a.request_cookie(addr_b).unwrap(), "asked again at once");
+        pump(&mut b);
+        pump(&mut a);
+        let cookie = a.peer_cookie(&addr_b).expect("Bob's cookie");
+
+        // Flight 1 is two datagrams, flight 2 is one, and smaller than flight 1. Neither side
+        // is an authenticated peer of the other until the handshake is done: every fragment
+        // gets through on cookies alone.
         let (mut state, init) = InitiatorHandshake::start(&alice, &net(), &[1; 32]);
-        let flight1 = P2pHandshakePacket::Init(init);
+        let flight1 = P2pHandshakePacket::Init { cookie, init };
         assert!(wire_len(&flight1) > MAX_DATAGRAM_BYTES);
         assert!(wire_len(&flight1) <= 2 * MAX_DATAGRAM_BYTES);
         send(&mut a, addr_b, &flight1);
-        let P2pHandshakePacket::Init(init) = recv(&mut b, addr_a) else {
-            panic!("expected flight 1");
-        };
-        let resp = inbound
-            .on_init(&bob, addr_a, &init, &[2; 32], Instant::now())
-            .unwrap();
+        let flight1 = recv(&mut b, addr_a);
+        let resp =
+            responder_on_flight1(&b, &mut inbound, &bob, addr_a, &flight1, &[2; 32]).unwrap();
         let flight2 = P2pHandshakePacket::Resp(resp);
         assert!(wire_len(&flight2) <= MAX_DATAGRAM_BYTES);
         assert!(wire_len(&flight2) < wire_len(&flight1));
@@ -469,15 +515,18 @@ mod tests {
             .on_auth(&bob, addr_a, &auth, Instant::now())
             .unwrap();
         assert_eq!(alice_seen.address(), alice.address());
+        b.mark_peer_authenticated(addr_a);
         let flight4 = P2pHandshakePacket::ResponderAuth(reply);
         // The answer to a proven flight 3 is no bigger than the flight itself.
         assert_eq!(wire_len(&flight4), wire_len(&flight3));
+        // Bob holds Alice's cookie from her fragments, so flight 4 gets through to her at once.
         send(&mut b, addr_a, &flight4);
         let P2pHandshakePacket::ResponderAuth(auth) = recv(&mut a, addr_b) else {
             panic!("expected flight 4");
         };
         let (mut alice_cipher, bob_seen) = state.finish(&alice, &auth).unwrap();
         assert_eq!(bob_seen.address(), bob.address());
+        a.mark_peer_authenticated(addr_b);
 
         // The session carries traffic both ways over the same sockets.
         let sealed = alice_cipher.seal(b"over-the-wire");
@@ -493,5 +542,142 @@ mod tests {
             .unwrap();
         let (_, pkt) = a.recv_packet().unwrap();
         assert_eq!(alice_cipher.open(&pkt.frame.payload).unwrap(), b"and-back");
+    }
+
+    /// A responder flooded with flight 1s from forged addresses spends nothing on them: their
+    /// fragments carry no valid cookie, so no reassembly starts, no packet reaches the
+    /// handshake, and no key exchange runs. A flight 1 that does arrive whole (here, as if from
+    /// an address that is an authenticated peer) still needs the cookie of its address. A real
+    /// handshake completes in the middle of the flood.
+    #[test]
+    fn a_real_handshake_completes_while_thousands_of_forged_flight_ones_arrive() {
+        let timeout = Duration::from_millis(300);
+        let mut a = UdpQuicEndpoint::bind_loopback(0xa15c, timeout).unwrap();
+        let mut b = UdpQuicEndpoint::bind_loopback(0xb15c, timeout).unwrap();
+        let (addr_a, addr_b) = (a.local_addr(), b.local_addr());
+        let alice = PeerIdentity::from_seed([0xa5; 32]);
+        let bob = PeerIdentity::from_seed([0xb5; 32]);
+        let mallory = PeerIdentity::from_seed([0x4e; 32]);
+        let mut inbound = InboundHandshakes::new(net());
+
+        // Mallory's flight 1, behind every cookie she can think of, as the fragments an
+        // endpoint would send without a cookie from Bob.
+        let mut forged_fragments = Vec::new();
+        for i in 0..8u8 {
+            let (_, init) = InitiatorHandshake::start(&mallory, &net(), &[i; 32]);
+            let packet = QuicPacket {
+                connection_id: 0x4e,
+                packet_number: 1,
+                frame: WireFrame {
+                    channel: ChannelTag::P2pHandshake,
+                    payload: P2pHandshakePacket::Init {
+                        cookie: [i; 8],
+                        init,
+                    }
+                    .encode(),
+                },
+            }
+            .encode();
+            let cookies = crate::transport::FragmentCookies {
+                echo: [i; 8],
+                ret: [!i; 8],
+            };
+            forged_fragments
+                .extend(crate::transport::fragment_packet(u64::from(i), cookies, &packet).unwrap());
+        }
+        let flood = |b: &mut UdpQuicEndpoint, round: u32| {
+            for n in 0..1_000u32 {
+                let src = addr(0x10_0000 + round * 1_000 + n, 4000 + (n % 50) as u16);
+                let f = &forged_fragments[n as usize % forged_fragments.len()];
+                assert!(b.on_datagram(src, f, Instant::now()).is_none());
+            }
+            assert_eq!(b.reassembler.pending_count(), 0);
+        };
+
+        flood(&mut b, 0);
+        assert!(a.request_cookie(addr_b).unwrap());
+        pump(&mut b);
+        flood(&mut b, 1);
+        pump(&mut a);
+        let cookie = a.peer_cookie(&addr_b).unwrap();
+
+        let (mut state, init) = InitiatorHandshake::start(&alice, &net(), &[1; 32]);
+        a.send_1rtt_raw(
+            addr_b,
+            ChannelTag::P2pHandshake,
+            &P2pHandshakePacket::Init { cookie, init }.encode(),
+        )
+        .unwrap();
+        flood(&mut b, 2);
+        let (src, pkt) = b.recv_packet().unwrap();
+        assert_eq!(src, addr_a);
+        let flight1 = P2pHandshakePacket::decode(&pkt.frame.payload).unwrap();
+        flood(&mut b, 3);
+
+        // Whole forged flight 1s, as if from authenticated peers' addresses, with the cookie of
+        // another address or none: no answer and no state.
+        let other_cookie = b.cookie_for(addr(1, 1));
+        for n in 0..500u32 {
+            let src = addr(0x20_0000 + n, 9000);
+            let (_, init) = InitiatorHandshake::start(&mallory, &net(), &[n as u8; 32]);
+            for cookie in [other_cookie, [0u8; 8], cookie] {
+                let forged = P2pHandshakePacket::Init {
+                    cookie,
+                    init: init.clone(),
+                };
+                assert!(
+                    responder_on_flight1(&b, &mut inbound, &bob, src, &forged, &[3; 32]).is_none()
+                );
+            }
+        }
+        assert!(inbound.is_empty());
+
+        let resp =
+            responder_on_flight1(&b, &mut inbound, &bob, addr_a, &flight1, &[4; 32]).unwrap();
+        assert_eq!(inbound.len(), 1);
+        b.send_1rtt_raw(
+            addr_a,
+            ChannelTag::P2pHandshake,
+            &P2pHandshakePacket::Resp(resp).encode(),
+        )
+        .unwrap();
+        let (_, pkt) = a.recv_packet().unwrap();
+        let Some(P2pHandshakePacket::Resp(resp)) = P2pHandshakePacket::decode(&pkt.frame.payload)
+        else {
+            panic!("expected flight 2");
+        };
+        let flight3 = state.answer(&alice, &resp).unwrap();
+        a.send_1rtt_raw(
+            addr_b,
+            ChannelTag::P2pHandshake,
+            &P2pHandshakePacket::InitiatorAuth(flight3).encode(),
+        )
+        .unwrap();
+        flood(&mut b, 4);
+        let (_, pkt) = b.recv_packet().unwrap();
+        let Some(P2pHandshakePacket::InitiatorAuth(auth)) =
+            P2pHandshakePacket::decode(&pkt.frame.payload)
+        else {
+            panic!("expected flight 3");
+        };
+        let (_, flight4, seen) = inbound
+            .on_auth(&bob, addr_a, &auth, Instant::now())
+            .unwrap();
+        assert_eq!(seen.address(), alice.address());
+        b.send_1rtt_raw(
+            addr_a,
+            ChannelTag::P2pHandshake,
+            &P2pHandshakePacket::ResponderAuth(flight4).encode(),
+        )
+        .unwrap();
+        let (_, pkt) = a.recv_packet().unwrap();
+        let Some(P2pHandshakePacket::ResponderAuth(auth)) =
+            P2pHandshakePacket::decode(&pkt.frame.payload)
+        else {
+            panic!("expected flight 4");
+        };
+        let (_, bob_seen) = state.finish(&alice, &auth).unwrap();
+        assert_eq!(bob_seen.address(), bob.address());
+        assert_eq!(b.reassembler.pending_count(), 0);
     }
 }

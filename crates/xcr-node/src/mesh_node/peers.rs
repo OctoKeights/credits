@@ -106,6 +106,9 @@ pub(super) fn save_peers(data_dir: &Path, peers: &[SocketAddr]) {
     }
 }
 
+/// Starts a handshake with `target_addr`: flight 1, behind the cookie the target handed us.
+/// Without a fresh cookie it asks for one instead (one full-size datagram, at most once a
+/// second); the dial loop starts the handshake once the cookie has arrived.
 pub(super) fn initiate_handshake(
     endpoint: &mut UdpQuicEndpoint,
     identity: &PeerIdentity,
@@ -114,6 +117,10 @@ pub(super) fn initiate_handshake(
     pending: &mut BTreeMap<SocketAddr, (InitiatorHandshake, Instant)>,
     counter: &mut u64,
 ) -> io::Result<()> {
+    let Some(cookie) = endpoint.peer_cookie(&target_addr) else {
+        endpoint.request_cookie(target_addr)?;
+        return Ok(());
+    };
     *counter = counter.wrapping_add(1);
     let ent = domain_hash(
         "XCR.MESH.HS_INIT.V1",
@@ -126,7 +133,11 @@ pub(super) fn initiate_handshake(
     .0;
     let (state, init_msg) = InitiatorHandshake::start(identity, network_id, &ent);
     pending.insert(target_addr, (state, Instant::now()));
-    let payload = P2pHandshakePacket::Init(init_msg).encode();
+    let payload = P2pHandshakePacket::Init {
+        cookie,
+        init: init_msg,
+    }
+    .encode();
     endpoint.send_1rtt_raw(target_addr, ChannelTag::P2pHandshake, &payload)?;
     Ok(())
 }

@@ -122,7 +122,7 @@ xcr-core/
 │   ├── xcr-wire/                   Every message format: XCR1 framing, peer messages, RPC requests and replies
 │   ├── xcr-kernel/                 Epoch sealing rules: seeds, difficulty, share admission, seal id and seal judgement
 │   │                               Node: how a node talks, stores and updates itself
-│   ├── xcr-net/                    XQ01 UDP transport, Kademlia DHT, NAT traversal, mesh handshake and RPC client
+│   ├── xcr-net/                    XQ02 UDP transport, Kademlia DHT, NAT traversal, mesh handshake and RPC client
 │   ├── xcr-durable-fs/             Crash-safe file replacement (temporary file, fsync, rename, folder fsync)
 │   ├── xcr-storage/                Crash-safe write-ahead log, sparse Merkle state tree and dormant-account archiving
 │   ├── xcr-release/                Release manifests for nodes and apps, and who may sign them

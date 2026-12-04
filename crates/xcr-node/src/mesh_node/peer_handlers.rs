@@ -71,8 +71,16 @@ impl NodeState {
                     }
                 }
                 // Flight 1: a node wants a session. Answer with fresh keys; who it is comes
-                // later, and until then it is only a source address with no session.
-                P2pHandshakePacket::Init(init_msg) => {
+                // later, and until then it is only a source address with no session. Nothing
+                // is spent on it unless it echoes the cookie this address was handed: a sender
+                // with a forged address never sees one.
+                P2pHandshakePacket::Init {
+                    cookie,
+                    init: init_msg,
+                } => {
+                    if !self.endpoint.verify_cookie(src, &cookie) {
+                        return Ok(Flow::Continue);
+                    }
                     // Both dialled at once: the side with the smaller fresh key stays the
                     // initiator, and so does a side that has already sent its proof.
                     if let Some((ours, _)) = self.pending_handshakes.get(&src) {

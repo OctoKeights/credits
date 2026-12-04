@@ -284,7 +284,10 @@ fn hostile_handshake_flights_never_panic() {
     let (_, resp) = ResponderHandshake::accept(&bob, &net, &init, &[4; 32]).expect("flight 2");
     let auth = state.answer(&alice, &resp).expect("flight 3");
     let flights = [
-        P2pHandshakePacket::Init(init),
+        P2pHandshakePacket::Init {
+            cookie: [0x5c; 8],
+            init,
+        },
         P2pHandshakePacket::Resp(resp),
         P2pHandshakePacket::InitiatorAuth(auth.clone()),
         P2pHandshakePacket::ResponderAuth(auth),

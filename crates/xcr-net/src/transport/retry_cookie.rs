@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::transport::COOKIE_ROTATION_WINDOW;
+use crate::transport::{COOKIE_ROTATION_WINDOW, MAX_DATAGRAM_BYTES};
 
 pub(crate) struct CookieSecrets {
     pub(super) current_secret: [u8; 32],
@@ -110,4 +110,52 @@ pub(crate) fn compute_addr_cookie(secret: &[u8; 32], src: SocketAddr) -> [u8; 8]
     let mut out = [0u8; 8];
     out.copy_from_slice(&digest.0[..8]);
     out
+}
+
+/// `XQC1`: a cookie request. Magic, the requester's own cookie for the responder (which the
+/// reply echoes, so the requester can tell a genuine reply from a forged one without keeping
+/// any state), then zeros up to exactly [`MAX_DATAGRAM_BYTES`]: a sender with a forged source
+/// address makes the responder send far less than it sent itself.
+pub(crate) const COOKIE_REQUEST_MAGIC: [u8; 4] = *b"XQC1";
+/// `XQR1`: a cookie reply (magic, echo, cookie): 20 bytes. A responder sends it, keeping no
+/// state, for a cookie request and for a full-size first fragment that came without a valid
+/// cookie.
+pub(crate) const COOKIE_REPLY_MAGIC: [u8; 4] = *b"XQR1";
+pub(crate) const COOKIE_REPLY_LEN: usize = 4 + 8 + 8;
+
+pub(crate) fn encode_cookie_request(requester_cookie: [u8; 8]) -> Vec<u8> {
+    let mut out = vec![0u8; MAX_DATAGRAM_BYTES];
+    out[..4].copy_from_slice(&COOKIE_REQUEST_MAGIC);
+    out[4..12].copy_from_slice(&requester_cookie);
+    out
+}
+
+/// The requester's cookie in a cookie request: exactly one full datagram, padded with zeros.
+pub(crate) fn decode_cookie_request(datagram: &[u8]) -> Option<[u8; 8]> {
+    if datagram.len() != MAX_DATAGRAM_BYTES
+        || datagram[..4] != COOKIE_REQUEST_MAGIC
+        || datagram[12..].iter().any(|&b| b != 0)
+    {
+        return None;
+    }
+    datagram[4..12].try_into().ok()
+}
+
+pub(crate) fn encode_cookie_reply(echo: [u8; 8], cookie: [u8; 8]) -> [u8; COOKIE_REPLY_LEN] {
+    let mut out = [0u8; COOKIE_REPLY_LEN];
+    out[..4].copy_from_slice(&COOKIE_REPLY_MAGIC);
+    out[4..12].copy_from_slice(&echo);
+    out[12..].copy_from_slice(&cookie);
+    out
+}
+
+/// `(echo, cookie)` from a cookie reply.
+pub(crate) fn decode_cookie_reply(datagram: &[u8]) -> Option<([u8; 8], [u8; 8])> {
+    if datagram.len() != COOKIE_REPLY_LEN || datagram[..4] != COOKIE_REPLY_MAGIC {
+        return None;
+    }
+    Some((
+        datagram[4..12].try_into().ok()?,
+        datagram[12..].try_into().ok()?,
+    ))
 }

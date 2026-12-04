@@ -685,7 +685,8 @@ add test coverage at no extra risk.
      bundle only on the first spend (nonce 0). **This changes the contract RPC wire format:**
      testnet nodes and wallets must upgrade together.
   3. **Transport and sync (done 2026-11-29):** `UdpQuicEndpoint` splits any encoded packet
-     larger than 1,200 bytes into `XQF1` fragment datagrams and reassembles them before
+     larger than 1,200 bytes into `XQF1` fragment datagrams (since 2026-12-04 `XQF2`, which carry a
+     return-routability cookie: SECURITY.md §2) and reassembles them before
      decoding, so 3.4–5.4 KB hybrid transactions (and anything up to 64 KB at the time; 128 KiB
      since item 10) no longer depend on IP fragmentation. Small packets are sent exactly as before; retransmission and ACKs work on
      whole packets. Reassembly is bounded (8 incomplete messages per sender, a 5 s

@@ -2,18 +2,24 @@
 
 //! The UDP endpoint: socket, receive thread, peer table and the send and receive paths.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 use std::{io, thread};
 
-use crate::transport::fragments::{FRAG_MAGIC, Reassembler, send_packet};
+use crate::transport::fragments::{
+    FRAG_MAGIC, FragmentCookies, FragmentHeader, MAX_DATAGRAM_BYTES, REASSEMBLY_TIMEOUT,
+    Reassembler, send_packet,
+};
 use crate::transport::packet::{QuicPacket, write_quic_header};
-use crate::transport::retry_cookie::StatelessCookieGuard;
+use crate::transport::retry_cookie::{
+    StatelessCookieGuard, decode_cookie_reply, decode_cookie_request, encode_cookie_reply,
+    encode_cookie_request,
+};
 use crate::transport::session::PeerSession;
-use crate::transport::{HEADER_LEN, MAX_TRACKED_PEERS};
+use crate::transport::{COOKIE_ROTATION_WINDOW, HEADER_LEN, MAX_TRACKED_PEERS};
 use crate::{ChannelTag, WireFrame};
 
 /// UDP endpoint sending and receiving 1-RTT datagrams, fragmented when they don't fit one.
@@ -23,12 +29,27 @@ pub struct UdpQuicEndpoint {
     connection_id: u64,
     pub(super) peers: HashMap<SocketAddr, PeerSession>,
     tx_buf: Vec<u8>,
-    rx_buf: Box<[u8; 65_535]>,
+    rx_buf: Vec<u8>,
     next_fragment_id: u64,
-    pub(super) reassembler: Reassembler,
-    cookie_guard: StatelessCookieGuard,
+    pub(crate) reassembler: Reassembler,
+    pub(super) cookie_guard: StatelessCookieGuard,
+    /// The last fragmented packet sent to each peer that isn't authenticated yet, so that when
+    /// the peer answers it with a cookie (`XQR1`) it goes out again at once, with the cookie.
+    pub(super) retry_stash: VecDeque<StashedPacket>,
     receiver: Option<ReceiveThread>,
 }
+
+pub(crate) struct StashedPacket {
+    pub(super) peer: SocketAddr,
+    pub(super) packet: Vec<u8>,
+    pub(super) sent: Instant,
+}
+
+/// Most fragmented packets kept for sending again with a cookie, and their total size.
+pub(crate) const MAX_STASHED_PACKETS: usize = 64;
+pub(crate) const MAX_STASHED_BYTES: usize = 4 * 1024 * 1024;
+/// How often a node asks one peer for a cookie at most.
+pub(crate) const COOKIE_REQUEST_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Datagrams the most a receive thread queues before it drops new ones (about 20 MB of
 /// full-size datagrams, far more than an operating-system socket buffer holds).
@@ -119,10 +140,7 @@ impl UdpQuicEndpoint {
         let socket = UdpSocket::bind(bind_addr)?;
         socket.set_read_timeout(Some(read_timeout))?;
         let local_addr = socket.local_addr()?;
-        let rx_buf: Box<[u8; 65_535]> = vec![0u8; 65_535]
-            .into_boxed_slice()
-            .try_into()
-            .expect("exact 65_535-byte UDP receive buffer");
+        let rx_buf = vec![0u8; 65_535];
         Ok(Self {
             socket,
             local_addr,
@@ -138,6 +156,7 @@ impl UdpQuicEndpoint {
             },
             reassembler: Reassembler::default(),
             cookie_guard: StatelessCookieGuard::new(),
+            retry_stash: VecDeque::new(),
             receiver: None,
         })
     }
@@ -170,6 +189,86 @@ impl UdpQuicEndpoint {
         self.cookie_guard.verify_cookie(src, cookie)
     }
 
+    /// The cookie `peer` handed this endpoint, while it is certainly still valid there (it was
+    /// received within one [`COOKIE_ROTATION_WINDOW`]); `None` means ask for one
+    /// ([`Self::request_cookie`]). A handshake initiator echoes it in flight 1.
+    pub fn peer_cookie(&self, peer: &SocketAddr) -> Option<[u8; 8]> {
+        let (cookie, at) = self.peers.get(peer)?.send_cookie?;
+        (at.elapsed() < COOKIE_ROTATION_WINDOW).then_some(cookie)
+    }
+
+    /// Asks `peer` for a return-routability cookie with one full-size datagram (`XQC1`), at
+    /// most once per [`COOKIE_REQUEST_INTERVAL`]. The answer is taken in by
+    /// [`Self::recv_packet`] and is then readable with [`Self::peer_cookie`]. Returns whether
+    /// a request went out.
+    pub fn request_cookie(&mut self, peer: SocketAddr) -> io::Result<bool> {
+        if !Self::is_unicast_peer(&peer) || !self.ensure_peer_capacity(peer) {
+            return Ok(false);
+        }
+        let now = Instant::now();
+        let session = self
+            .peers
+            .entry(peer)
+            .or_insert_with(|| PeerSession::new(now));
+        if session
+            .cookie_requested
+            .is_some_and(|t| now.saturating_duration_since(t) < COOKIE_REQUEST_INTERVAL)
+        {
+            return Ok(false);
+        }
+        session.cookie_requested = Some(now);
+        session.last_active = now;
+        let request = encode_cookie_request(self.cookie_guard.cookie_for(peer));
+        self.socket.send_to(&request, peer)?;
+        Ok(true)
+    }
+
+    /// Records the cookie `peer` handed us. Only called once the cookie came with proof that
+    /// it answers something we sent (our own cookie echoed back).
+    fn store_send_cookie(&mut self, peer: SocketAddr, cookie: [u8; 8], now: Instant) {
+        if Self::is_unicast_peer(&peer) && self.ensure_peer_capacity(peer) {
+            self.peers
+                .entry(peer)
+                .or_insert_with(|| PeerSession::new(now))
+                .send_cookie = Some((cookie, now));
+        }
+    }
+
+    fn fragment_cookies(&self, peer: SocketAddr) -> FragmentCookies {
+        FragmentCookies {
+            echo: self
+                .peers
+                .get(&peer)
+                .and_then(|s| s.send_cookie)
+                .map_or([0u8; 8], |(c, _)| c),
+            ret: self.cookie_guard.cookie_for(peer),
+        }
+    }
+
+    /// Keeps `packet` to send again once `peer` hands us a cookie: the latest one per peer,
+    /// within [`MAX_STASHED_PACKETS`] and [`MAX_STASHED_BYTES`], the oldest going first.
+    fn stash_for_retry(&mut self, peer: SocketAddr, packet: &[u8], now: Instant) {
+        self.retry_stash.retain(|p| {
+            p.peer != peer && now.saturating_duration_since(p.sent) < REASSEMBLY_TIMEOUT
+        });
+        let mut bytes: usize = self.retry_stash.iter().map(|p| p.packet.len()).sum();
+        while !self.retry_stash.is_empty()
+            && (self.retry_stash.len() >= MAX_STASHED_PACKETS
+                || bytes + packet.len() > MAX_STASHED_BYTES)
+        {
+            if let Some(old) = self.retry_stash.pop_front() {
+                bytes -= old.packet.len();
+            }
+        }
+        if packet.len() <= MAX_STASHED_BYTES {
+            self.retry_stash.push_back(StashedPacket {
+                peer,
+                packet: packet.to_vec(),
+                sent: now,
+            });
+        }
+    }
+
     /// Lets this endpoint send to a broadcast address, for finding nodes on the local network.
     pub fn set_broadcast(&self, on: bool) -> io::Result<()> {
         self.socket.set_broadcast(on)
@@ -190,6 +289,7 @@ impl UdpQuicEndpoint {
             session.established = true;
             session.last_active = now;
         }
+        self.retry_stash.retain(|p| p.peer != peer);
     }
 
     /// Protects `peer` from eviction when the peer table is full, or lifts that protection.
@@ -274,7 +374,23 @@ impl UdpQuicEndpoint {
         self.tx_buf.reserve(HEADER_LEN + 18 + payload.len());
         write_quic_header(&mut self.tx_buf, self.connection_id, pkt_num);
         WireFrame::encode_raw_into(channel, payload, &mut self.tx_buf);
-        send_packet(&self.socket, &mut self.next_fragment_id, &self.tx_buf, peer)?;
+        let cookies = if self.tx_buf.len() > MAX_DATAGRAM_BYTES {
+            if !self.is_known_peer(&peer) {
+                let packet = std::mem::take(&mut self.tx_buf);
+                self.stash_for_retry(peer, &packet, now);
+                self.tx_buf = packet;
+            }
+            self.fragment_cookies(peer)
+        } else {
+            FragmentCookies::default()
+        };
+        send_packet(
+            &self.socket,
+            &mut self.next_fragment_id,
+            &self.tx_buf,
+            peer,
+            cookies,
+        )?;
         Ok(pkt_num)
     }
 
@@ -312,15 +428,15 @@ impl UdpQuicEndpoint {
     }
 
     /// Receives the next packet, reassembling fragments; malformed datagrams are dropped.
+    /// Cookie requests and replies are answered and taken in on the way.
     pub fn recv_packet(&mut self) -> io::Result<(SocketAddr, QuicPacket)> {
         loop {
-            let (len, src) = if let Some(r) = &self.receiver {
+            let (src, pkt, now) = if let Some(r) = &self.receiver {
                 match r.rx.recv_timeout(r.read_timeout) {
                     Ok((datagram, src)) => {
                         r.queued.fetch_sub(1, Ordering::Relaxed);
-                        let len = datagram.len().min(self.rx_buf.len());
-                        self.rx_buf[..len].copy_from_slice(&datagram[..len]);
-                        (len, src)
+                        let now = Instant::now();
+                        (src, self.on_datagram(src, &datagram, now), now)
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         return Err(io::ErrorKind::TimedOut.into());
@@ -330,28 +446,26 @@ impl UdpQuicEndpoint {
                     }
                 }
             } else {
-                match self.socket.recv_from(&mut *self.rx_buf) {
-                    Ok(pair) => pair,
+                let mut buf = std::mem::take(&mut self.rx_buf);
+                let received = self.socket.recv_from(&mut buf);
+                let out = match received {
+                    Ok((len, src)) => {
+                        let now = Instant::now();
+                        Ok((src, self.on_datagram(src, &buf[..len], now), now))
+                    }
+                    Err(e) => Err(e),
+                };
+                self.rx_buf = buf;
+                match out {
+                    Ok(triple) => triple,
                     // On Windows, Winsock surfaces ICMP Port Unreachable from a closed remote UDP
                     // peer as `ConnectionReset` (WSAECONNRESET / 10054) on `recv_from`; ignore it.
                     Err(e) if e.kind() == io::ErrorKind::ConnectionReset => continue,
                     Err(e) => return Err(e),
                 }
             };
-
-            let now = Instant::now();
-            let decoded = if self.rx_buf[..len].starts_with(&FRAG_MAGIC) {
-                let known = self.is_known_peer(&src);
-                let fragment = self.rx_buf[..len].to_vec();
-                match self.reassembler.absorb(src, known, &fragment, now) {
-                    Some(packet) => QuicPacket::decode(&packet),
-                    None => continue, // more fragments to come, or a fragment we ignore
-                }
-            } else {
-                QuicPacket::decode(&self.rx_buf[..len])
-            };
-            let Some(pkt) = decoded else {
-                continue; // Drop malformed datagrams silently
+            let Some(pkt) = pkt else {
+                continue;
             };
             if !self.ensure_peer_capacity(src) {
                 continue;
@@ -361,6 +475,89 @@ impl UdpQuicEndpoint {
                 .or_insert_with(|| PeerSession::new(now))
                 .last_active = now;
             return Ok((src, pkt));
+        }
+    }
+
+    /// One datagram from `src`: a whole packet, the packet its last fragment completes, or
+    /// `None` (more fragments to come, a cookie exchange handled here, or something dropped).
+    ///
+    /// A fragment from a sender that is not an authenticated peer is kept only if it echoes the
+    /// cookie this endpoint hands `src`; it is checked before any reassembly state exists. A
+    /// full-size first fragment without one is answered with a cookie (`XQR1`), which makes the
+    /// sender send the packet again with it. A datagram over [`MAX_DATAGRAM_BYTES`] that isn't
+    /// a fragment is dropped: no sender of this format sends one.
+    pub(crate) fn on_datagram(
+        &mut self,
+        src: SocketAddr,
+        datagram: &[u8],
+        now: Instant,
+    ) -> Option<QuicPacket> {
+        if let Some(requester_cookie) = decode_cookie_request(datagram) {
+            let reply =
+                encode_cookie_reply(requester_cookie, self.cookie_guard.cookie_for_at(src, now));
+            let _ = self.socket.send_to(&reply, src);
+            return None;
+        }
+        if let Some((echo, cookie)) = decode_cookie_reply(datagram) {
+            self.on_cookie_reply(src, echo, cookie, now);
+            return None;
+        }
+        if datagram.starts_with(&FRAG_MAGIC) {
+            let header = FragmentHeader::parse(datagram)?;
+            let known = self.is_known_peer(&src);
+            let stored = self
+                .peers
+                .get(&src)
+                .and_then(|s| s.send_cookie)
+                .map(|(c, _)| c);
+            if !known || stored != Some(header.cookies.ret) {
+                if self
+                    .cookie_guard
+                    .verify_cookie_at(src, &header.cookies.echo, now)
+                {
+                    if stored != Some(header.cookies.ret) {
+                        self.store_send_cookie(src, header.cookies.ret, now);
+                    }
+                } else if !known {
+                    if header.index == 0 && datagram.len() == MAX_DATAGRAM_BYTES {
+                        let reply = encode_cookie_reply(
+                            header.cookies.ret,
+                            self.cookie_guard.cookie_for_at(src, now),
+                        );
+                        let _ = self.socket.send_to(&reply, src);
+                    }
+                    return None;
+                }
+            }
+            let packet = self.reassembler.absorb(src, known, datagram, now)?;
+            return QuicPacket::decode(&packet);
+        }
+        if datagram.len() > MAX_DATAGRAM_BYTES {
+            return None;
+        }
+        QuicPacket::decode(datagram)
+    }
+
+    /// A cookie from `src`, valid only if it echoes the cookie we hand `src`: proof that it
+    /// answers a request or fragment we sent there. The packet kept for `src`, if any, goes out
+    /// again at once with the new cookie.
+    fn on_cookie_reply(&mut self, src: SocketAddr, echo: [u8; 8], cookie: [u8; 8], now: Instant) {
+        if !self.cookie_guard.verify_cookie_at(src, &echo, now) {
+            return;
+        }
+        self.store_send_cookie(src, cookie, now);
+        if let Some(i) = self.retry_stash.iter().position(|p| p.peer == src)
+            && let Some(stashed) = self.retry_stash.remove(i)
+            && now.saturating_duration_since(stashed.sent) < REASSEMBLY_TIMEOUT
+        {
+            let cookies = self.fragment_cookies(src);
+            let _ = send_packet(
+                &self.socket,
+                &mut self.next_fragment_id,
+                &stashed.packet,
+                src,
+                cookies,
+            );
         }
     }
 }

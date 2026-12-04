@@ -416,7 +416,32 @@ impl NodeState {
                 ops.push(id);
             }
         }
+        self.reserve_due_estates(&mut reserves);
         (ops, reserves.finish())
+    }
+
+    /// Reserves the Pocket of each owner whose estate the seal will pay out
+    /// ([`crate::vault_and_legacy::advance_legacy_policies_at_epoch`] pays out only estates
+    /// whose Pocket the seal reserves), as for an operation spending from it. An estate left
+    /// out (a payment from it still unapplied here, or no room) is paid out by a later seal.
+    fn reserve_due_estates(&mut self, reserves: &mut ReservesInProgress) {
+        let next_epoch = EpochId(self.active_epoch.0.saturating_add(1));
+        for owner in crate::vault_and_legacy::estates_due_at(&self.ledger, next_epoch) {
+            if reserves.pockets.contains_key(&owner) {
+                continue;
+            }
+            if reserves.pockets.len() >= xcr_net::p2p::MAX_SEAL_RESERVED_POCKETS {
+                break;
+            }
+            let Some(payments_made) = self.ledger.pockets.get(&owner).map(|p| p.state.nonce) else {
+                continue;
+            };
+            if let Some((number, _)) = self.unapplied_payment_vote(owner, payments_made) {
+                self.adopt_unfinished_payment(owner, number);
+                continue;
+            }
+            reserves.pockets.insert(owner, payments_made);
+        }
     }
 
     /// Adds to `reserves` what one operation needs. Returns whether the seal can take the

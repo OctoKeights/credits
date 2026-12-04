@@ -187,6 +187,7 @@ impl NodeState {
             time_unix,
             shares,
             verified,
+            reserves,
             &mut self.active_epoch,
             &mut self.active_epoch_seed,
             &mut self.share_dag,

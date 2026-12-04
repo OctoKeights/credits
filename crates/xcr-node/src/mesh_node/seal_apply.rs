@@ -107,6 +107,7 @@ pub(super) fn apply_epoch_seal(
         seal_time_unix,
         sealed_shares,
         &verified,
+        &SealReserves::default(),
         active_epoch,
         active_epoch_seed,
         share_dag,
@@ -149,6 +150,7 @@ pub(crate) fn apply_verified_seal(
     seal_time_unix: u64,
     sealed_shares: &[(ComputeShare, PublicKey, PublicKey)],
     verified: &VerifiedSeal,
+    reserves: &SealReserves,
     active_epoch: &mut EpochId,
     active_epoch_seed: &mut Hash32,
     share_dag: &mut EpochShareDag,
@@ -227,11 +229,13 @@ pub(crate) fn apply_verified_seal(
     }
 
     let next_epoch = EpochId(sealing_epoch.0 + 1);
+    let reserved: BTreeSet<Address> = reserves.pockets.iter().map(|(pocket, _)| *pocket).collect();
     crate::vault_and_legacy::advance_legacy_policies_at_epoch(
         ledger,
         stealth_announcements,
         data_dir,
         next_epoch,
+        &reserved,
     )?;
     crate::exchange_and_polls::release_abandoned_handles_at_epoch(
         rules.rules_at(sealing_epoch),

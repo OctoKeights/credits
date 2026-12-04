@@ -483,16 +483,42 @@ fn holds_xcr(ledger: &PersistentLedger, owner: &Address) -> bool {
             .is_some_and(|v| !v.balance.is_zero() || v.pending.iter().any(|w| !w.amount.is_zero()))
 }
 
+/// The owners whose estates the seal opening `next_epoch` pays out: plans whose grace window
+/// has ended, and finalized estates that have received XCR since. A seal pays an estate out
+/// only if it reserves the owner's Pocket (see [`advance_legacy_policies_at_epoch`]), so the
+/// proposer reserves the Pockets of these owners.
+pub fn estates_due_at(ledger: &PersistentLedger, next_epoch: EpochId) -> Vec<Address> {
+    ledger
+        .legacy_states
+        .iter()
+        .filter(|(owner, st)| {
+            st.can_finalize(next_epoch.0)
+                || (st.is_finalized() && st.policy.is_some() && holds_xcr(ledger, owner))
+        })
+        .map(|(&owner, _)| owner)
+        .collect()
+}
+
 /// Deterministically advances due `StoredLegacyState` timers at epoch boundary `next_epoch`.
 ///
 /// Called inside `apply_epoch_seal` on every peer so that even if an owner left 100% to charities,
 /// foundations, or friends who had zero prior knowledge of the plan, the grace window begins and
 /// finalizes automatically once `inactivity_epochs + grace_epochs` elapses!
+///
+/// Paying an estate out empties the owner's Pocket, so it is a spend like a seal's operations,
+/// and payments are not ordered by seals: a payment from that Pocket final at the same moment
+/// would be applied before the payout on some nodes and after it on others, and they would
+/// pay the heirs different sums. An estate is therefore paid out only by a seal that reserves
+/// the owner's Pocket (`reserved`, CONSENSUS_PONC §4.2.2): every node then applies exactly the
+/// payments the seal counted before it, and none that could race it. An owner without a
+/// Pocket has nothing a payment could take. A due estate the seal did not reserve waits for a
+/// later seal, on every node alike.
 pub fn advance_legacy_policies_at_epoch(
     ledger: &mut PersistentLedger,
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
     data_dir: Option<&Path>,
     next_epoch: EpochId,
+    reserved: &BTreeSet<Address>,
 ) -> io::Result<()> {
     let due_claims: Vec<Address> = ledger
         .legacy_states
@@ -507,14 +533,9 @@ pub fn advance_legacy_policies_at_epoch(
     // Due finalizations, and finalized estates that have received XCR since: what reaches a
     // finalized account is paid out to the plan's recipients at the next seal. (Anyone could
     // once ask for either with an unsigned, free RPC; the seal now does both on every node.)
-    let due_finalizations: Vec<Address> = ledger
-        .legacy_states
-        .iter()
-        .filter(|(owner, st)| {
-            st.can_finalize(next_epoch.0)
-                || (st.is_finalized() && st.policy.is_some() && holds_xcr(ledger, owner))
-        })
-        .map(|(&owner, _)| owner)
+    let due_finalizations: Vec<Address> = estates_due_at(ledger, next_epoch)
+        .into_iter()
+        .filter(|owner| reserved.contains(owner) || !ledger.pockets.contains_key(owner))
         .collect();
     for owner in due_finalizations {
         let _ = handle_finalize_legacy_distribution(

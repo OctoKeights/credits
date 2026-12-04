@@ -8,11 +8,11 @@ repository.workspace = true
 description = "Deterministic long-horizon simulations of the Credits (XCR) economic and permanent rules over 1,000 years and more (docs/TESTING.md §5)."
 
 [dependencies]
-xcr-types = { path = "../xcr-types" }
-xcr-ponc = { path = "../xcr-ponc" }
+xcr-types = { path = "../xcr-types", version = "0.5.5" }
+xcr-ponc = { path = "../xcr-ponc", version = "0.5.5" }
 
 [dev-dependencies]
-xcr-consensus = { path = "../xcr-consensus" }
+xcr-consensus = { path = "../xcr-consensus", version = "0.5.5" }
 
 [lints]
 workspace = true

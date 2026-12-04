@@ -8,9 +8,9 @@ repository.workspace = true
 description = "Compute-elected quorum, 1-RTT Single-Owner Fast Path (~150-250 ms), and 3-round BFT DAG."
 
 [dependencies]
-xcr-types = { path = "../xcr-types" }
-xcr-crypto = { path = "../xcr-crypto" }
-xcr-ponc = { path = "../xcr-ponc" }
+xcr-types = { path = "../xcr-types", version = "0.5.5" }
+xcr-crypto = { path = "../xcr-crypto", version = "0.5.5" }
+xcr-ponc = { path = "../xcr-ponc", version = "0.5.5" }
 
 [lints]
 workspace = true

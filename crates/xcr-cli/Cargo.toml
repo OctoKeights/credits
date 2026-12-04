@@ -8,19 +8,19 @@ repository.workspace = true
 description = "Command-line Pocket & Vault wallet client for Credits (XCR) over UDP/QUIC."
 
 [dependencies]
-xcr-types = { path = "../xcr-types" }
-xcr-crypto = { path = "../xcr-crypto" }
-xcr-zk = { path = "../xcr-zk" }
-xcr-consensus = { path = "../xcr-consensus" }
-xcr-net = { path = "../xcr-net" }
-xcr-ponc = { path = "../xcr-ponc" }
-xcr-sdk = { path = "../xcr-sdk" }
-xcr-wallet = { path = "../xcr-wallet" }
-xcr-stark = { path = "../xcr-stark" }
+xcr-types = { path = "../xcr-types", version = "0.5.5" }
+xcr-crypto = { path = "../xcr-crypto", version = "0.5.5" }
+xcr-zk = { path = "../xcr-zk", version = "0.5.5" }
+xcr-consensus = { path = "../xcr-consensus", version = "0.5.5" }
+xcr-net = { path = "../xcr-net", version = "0.5.5" }
+xcr-ponc = { path = "../xcr-ponc", version = "0.5.5" }
+xcr-sdk = { path = "../xcr-sdk", version = "0.5.5" }
+xcr-wallet = { path = "../xcr-wallet", version = "0.5.5" }
+xcr-stark = { path = "../xcr-stark", version = "0.5.5" }
 
 [dev-dependencies]
-xcr-node = { path = "../xcr-node" }
-xcr-storage = { path = "../xcr-storage" }
+xcr-node = { path = "../xcr-node", version = "0.5.5" }
+xcr-storage = { path = "../xcr-storage", version = "0.5.5" }
 
 [lints]
 workspace = true

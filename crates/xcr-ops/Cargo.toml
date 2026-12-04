@@ -8,12 +8,12 @@ repository.workspace = true
 description = "The Credits (XCR) contract operations: what each contract request does to the ledger, as the records a node writes."
 
 [dependencies]
-xcr-types = { path = "../xcr-types" }
-xcr-crypto = { path = "../xcr-crypto" }
-xcr-contracts = { path = "../xcr-contracts" }
-xcr-consensus = { path = "../xcr-consensus" }
-xcr-wire = { path = "../xcr-wire" }
-xcr-state = { path = "../xcr-state" }
+xcr-types = { path = "../xcr-types", version = "0.5.5" }
+xcr-crypto = { path = "../xcr-crypto", version = "0.5.5" }
+xcr-contracts = { path = "../xcr-contracts", version = "0.5.5" }
+xcr-consensus = { path = "../xcr-consensus", version = "0.5.5" }
+xcr-wire = { path = "../xcr-wire", version = "0.5.5" }
+xcr-state = { path = "../xcr-state", version = "0.5.5" }
 
 [lints]
 workspace = true

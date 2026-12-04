@@ -8,9 +8,9 @@ repository.workspace = true
 description = "Layer-1 contract rules for Credits (XCR): types, signing digests and signature checks, with no access to the operating system."
 
 [dependencies]
-xcr-types = { path = "../xcr-types" }
-xcr-crypto = { path = "../xcr-crypto" }
-xcr-codec = { path = "../xcr-codec" }
+xcr-types = { path = "../xcr-types", version = "0.5.5" }
+xcr-crypto = { path = "../xcr-crypto", version = "0.5.5" }
+xcr-codec = { path = "../xcr-codec", version = "0.5.5" }
 
 [lints]
 workspace = true

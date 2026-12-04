@@ -8,12 +8,12 @@ repository.workspace = true
 description = "Every message Credits (XCR) nodes and wallets exchange, byte for byte: framing, peer messages and RPC requests and replies."
 
 [dependencies]
-xcr-types = { path = "../xcr-types" }
-xcr-crypto = { path = "../xcr-crypto" }
-xcr-codec = { path = "../xcr-codec" }
-xcr-contracts = { path = "../xcr-contracts" }
-xcr-ponc = { path = "../xcr-ponc" }
-xcr-consensus = { path = "../xcr-consensus" }
+xcr-types = { path = "../xcr-types", version = "0.5.5" }
+xcr-crypto = { path = "../xcr-crypto", version = "0.5.5" }
+xcr-codec = { path = "../xcr-codec", version = "0.5.5" }
+xcr-contracts = { path = "../xcr-contracts", version = "0.5.5" }
+xcr-ponc = { path = "../xcr-ponc", version = "0.5.5" }
+xcr-consensus = { path = "../xcr-consensus", version = "0.5.5" }
 
 [lints]
 workspace = true

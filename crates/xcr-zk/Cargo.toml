@@ -8,8 +8,8 @@ repository.workspace = true
 description = "Confidential value commitments, Privacy Pool Proofs of Innocence, and ISO-20022 encrypted memos."
 
 [dependencies]
-xcr-types = { path = "../xcr-types" }
-xcr-crypto = { path = "../xcr-crypto" }
+xcr-types = { path = "../xcr-types", version = "0.5.5" }
+xcr-crypto = { path = "../xcr-crypto", version = "0.5.5" }
 
 [lints]
 workspace = true

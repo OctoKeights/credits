@@ -8,12 +8,12 @@ repository.workspace = true
 description = "Stage-3 adversarial wire/crypto fuzzers, 33% Byzantine attacker simulations, and TPS benchmarks."
 
 [dependencies]
-xcr-types = { path = "../xcr-types" }
-xcr-crypto = { path = "../xcr-crypto" }
-xcr-ponc = { path = "../xcr-ponc" }
-xcr-zk = { path = "../xcr-zk" }
-xcr-consensus = { path = "../xcr-consensus" }
-xcr-net = { path = "../xcr-net" }
+xcr-types = { path = "../xcr-types", version = "0.5.5" }
+xcr-crypto = { path = "../xcr-crypto", version = "0.5.5" }
+xcr-ponc = { path = "../xcr-ponc", version = "0.5.5" }
+xcr-zk = { path = "../xcr-zk", version = "0.5.5" }
+xcr-consensus = { path = "../xcr-consensus", version = "0.5.5" }
+xcr-net = { path = "../xcr-net", version = "0.5.5" }
 
 [lints]
 workspace = true

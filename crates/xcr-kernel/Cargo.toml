@@ -8,11 +8,11 @@ repository.workspace = true
 description = "How Credits (XCR) nodes seal an epoch: epoch seeds and difficulty, share admission and rewards, the seal id, and when a validator may vote for a seal."
 
 [dependencies]
-xcr-types = { path = "../xcr-types" }
-xcr-crypto = { path = "../xcr-crypto" }
-xcr-ponc = { path = "../xcr-ponc" }
-xcr-consensus = { path = "../xcr-consensus" }
-xcr-wire = { path = "../xcr-wire" }
+xcr-types = { path = "../xcr-types", version = "0.5.5" }
+xcr-crypto = { path = "../xcr-crypto", version = "0.5.5" }
+xcr-ponc = { path = "../xcr-ponc", version = "0.5.5" }
+xcr-consensus = { path = "../xcr-consensus", version = "0.5.5" }
+xcr-wire = { path = "../xcr-wire", version = "0.5.5" }
 
 [lints]
 workspace = true

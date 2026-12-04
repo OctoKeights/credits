@@ -8,9 +8,9 @@ repository.workspace = true
 description = "Local secrets of a Credits (XCR) node or wallet: the master seed, its per-network seed and the node's admin token."
 
 [dependencies]
-xcr-crypto = { path = "../xcr-crypto" }
-xcr-consensus = { path = "../xcr-consensus" }
-xcr-durable-fs = { path = "../xcr-durable-fs" }
+xcr-crypto = { path = "../xcr-crypto", version = "0.5.5" }
+xcr-consensus = { path = "../xcr-consensus", version = "0.5.5" }
+xcr-durable-fs = { path = "../xcr-durable-fs", version = "0.5.5" }
 
 # The workspace forbids `unsafe` code. Here it is denied instead, so that exactly one module
 # can allow it: `owner_only::windows_acl`, the few Windows calls that give a secret file an

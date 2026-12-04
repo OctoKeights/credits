@@ -8,24 +8,24 @@ repository.workspace = true
 description = "Unified laptop-to-server participant node, WAL-backed UDP daemon, and Genesis simulator."
 
 [dependencies]
-xcr-types = { path = "../xcr-types" }
-xcr-crypto = { path = "../xcr-crypto" }
-xcr-ponc = { path = "../xcr-ponc" }
-xcr-zk = { path = "../xcr-zk" }
-xcr-consensus = { path = "../xcr-consensus" }
-xcr-net = { path = "../xcr-net" }
-xcr-storage = { path = "../xcr-storage" }
-xcr-contracts = { path = "../xcr-contracts" }
-xcr-release = { path = "../xcr-release" }
-xcr-secrets = { path = "../xcr-secrets" }
-xcr-stark = { path = "../xcr-stark" }
-xcr-gpu-sys = { path = "../xcr-gpu-sys" }
-xcr-kernel = { path = "../xcr-kernel" }
-xcr-ops = { path = "../xcr-ops" }
-xcr-durable-fs = { path = "../xcr-durable-fs" }
+xcr-types = { path = "../xcr-types", version = "0.5.5" }
+xcr-crypto = { path = "../xcr-crypto", version = "0.5.5" }
+xcr-ponc = { path = "../xcr-ponc", version = "0.5.5" }
+xcr-zk = { path = "../xcr-zk", version = "0.5.5" }
+xcr-consensus = { path = "../xcr-consensus", version = "0.5.5" }
+xcr-net = { path = "../xcr-net", version = "0.5.5" }
+xcr-storage = { path = "../xcr-storage", version = "0.5.5" }
+xcr-contracts = { path = "../xcr-contracts", version = "0.5.5" }
+xcr-release = { path = "../xcr-release", version = "0.5.5" }
+xcr-secrets = { path = "../xcr-secrets", version = "0.5.5" }
+xcr-stark = { path = "../xcr-stark", version = "0.5.5" }
+xcr-gpu-sys = { path = "../xcr-gpu-sys", version = "0.5.5" }
+xcr-kernel = { path = "../xcr-kernel", version = "0.5.5" }
+xcr-ops = { path = "../xcr-ops", version = "0.5.5" }
+xcr-durable-fs = { path = "../xcr-durable-fs", version = "0.5.5" }
 
 [dev-dependencies]
-xcr-sdk = { path = "../xcr-sdk" }
+xcr-sdk = { path = "../xcr-sdk", version = "0.5.5" }
 
 [[example]]
 name = "genesis_simulation"

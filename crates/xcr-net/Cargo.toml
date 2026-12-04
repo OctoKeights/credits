@@ -8,10 +8,10 @@ repository.workspace = true
 description = "QUIC UDP transport, Kademlia DHT, NAT traversal, and encrypted P2P mesh."
 
 [dependencies]
-xcr-types = { path = "../xcr-types" }
-xcr-crypto = { path = "../xcr-crypto" }
-xcr-wire = { path = "../xcr-wire" }
-xcr-durable-fs = { path = "../xcr-durable-fs" }
+xcr-types = { path = "../xcr-types", version = "0.5.5" }
+xcr-crypto = { path = "../xcr-crypto", version = "0.5.5" }
+xcr-wire = { path = "../xcr-wire", version = "0.5.5" }
+xcr-durable-fs = { path = "../xcr-durable-fs", version = "0.5.5" }
 
 [lints]
 workspace = true

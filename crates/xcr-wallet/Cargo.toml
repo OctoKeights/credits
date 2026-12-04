@@ -8,14 +8,14 @@ repository.workspace = true
 description = "Wallet library for Credits (XCR): holds a wallet file and talks to a node over UDP. Shared by the apps, the gateway and xcr-cli."
 
 [dependencies]
-xcr-types = { path = "../xcr-types" }
-xcr-crypto = { path = "../xcr-crypto" }
-xcr-zk = { path = "../xcr-zk" }
-xcr-consensus = { path = "../xcr-consensus" }
-xcr-net = { path = "../xcr-net" }
-xcr-sdk = { path = "../xcr-sdk" }
-xcr-stark = { path = "../xcr-stark" }
-xcr-durable-fs = { path = "../xcr-durable-fs" }
+xcr-types = { path = "../xcr-types", version = "0.5.5" }
+xcr-crypto = { path = "../xcr-crypto", version = "0.5.5" }
+xcr-zk = { path = "../xcr-zk", version = "0.5.5" }
+xcr-consensus = { path = "../xcr-consensus", version = "0.5.5" }
+xcr-net = { path = "../xcr-net", version = "0.5.5" }
+xcr-sdk = { path = "../xcr-sdk", version = "0.5.5" }
+xcr-stark = { path = "../xcr-stark", version = "0.5.5" }
+xcr-durable-fs = { path = "../xcr-durable-fs", version = "0.5.5" }
 
 [lints]
 workspace = true

@@ -24,7 +24,8 @@ never in a public issue or pull request (see [docs/SECURITY.md](docs/SECURITY.md
   a seal also need a consensus reviewer ([.github/CODEOWNERS](.github/CODEOWNERS)). These rules
   are written down but not enforced on GitHub yet.
 - **Releases** are cut on `release/X.Y` branches and tried on the practice network before they
-  ship. Fixes land on `main` first and are copied to the release branch.
+  ship. Fixes land on `main` first and are copied to the release branch. When changing the
+  workspace package version, update the version requirements on local path dependencies too.
 
 ## Commits made with an AI agent
 

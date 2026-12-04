@@ -514,6 +514,126 @@ fn wal_torn_or_corrupt_tail_is_still_truncated() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Every crash or bit-rot a WAL's last record can suffer: for each byte of that record, the log
+/// cut off there, that byte with each of its bits flipped, and everything from there to the end
+/// zeroed. Each damaged log must open without a panic, keep every earlier record, drop the
+/// damaged one (its MAC no longer verifies, so it is a torn tail, never a record that fails to
+/// decode) and cut the file back to the earlier records, with exactly the state root of a
+/// ledger that only ever held them. Damage that leaves the bytes unchanged (zeroing bytes that
+/// were already zero) must keep the last record.
+#[test]
+fn wal_every_torn_or_flipped_byte_of_the_last_record_drops_only_that_record() {
+    let dir = env::temp_dir().join(format!("xcr_wal_torn_sweep_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let kp1 = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x11; 32]);
+    let kp2 = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x22; 32]);
+    let records = vec![
+        WalRecord::RecordEpochSettlement {
+            epoch: EpochId(0),
+            minted_emission: Amount::from_credits(100).unwrap(),
+            worker_fees: Amount::ZERO,
+            burned_fees: Amount::ZERO,
+            payouts: vec![(kp1.address(), Amount::from_credits(100).unwrap())],
+        },
+        WalRecord::UpsertPocket {
+            address: kp1.address(),
+            public_key: kp1.public_key(),
+            state: PocketState::new(
+                Amount::from_credits(90).unwrap(),
+                Amount::from_credits(25).unwrap(),
+            ),
+        },
+        WalRecord::RecordSpentNullifiers {
+            nullifiers: (0..3u8)
+                .map(|i| domain_hash("TEST.TORN.NF", &[&[i]]))
+                .collect(),
+        },
+        small_settlement(1),
+        // The record whose every byte is damaged in turn.
+        WalRecord::UpsertPocket {
+            address: kp2.address(),
+            public_key: kp2.public_key(),
+            state: PocketState::new(
+                Amount::from_bits(123_456_789),
+                Amount::from_credits(7).unwrap(),
+            ),
+        },
+    ];
+    let (earlier, last) = records.split_at(records.len() - 1);
+
+    // A ledger that only ever held the earlier records, and one that holds them all.
+    let build = |name: &str, recs: &[WalRecord]| {
+        let path = dir.join(name);
+        let mut ledger = PersistentLedger::open(&path).unwrap();
+        for r in recs {
+            ledger.append(r.clone()).unwrap();
+        }
+        let out = (
+            fs::read(&path).unwrap(),
+            ledger.state_merkle_root(),
+            ledger.next_seq,
+        );
+        drop(ledger);
+        out
+    };
+    let (prefix, prefix_root, prefix_next_seq) = build("prefix.wal", earlier);
+    let (full, full_root, full_next_seq) = build("full.wal", &records);
+    assert_ne!(
+        prefix_root, full_root,
+        "the last record must change the state"
+    );
+    assert_eq!(&full[..prefix.len()], &prefix[..]);
+    assert_eq!(full_next_seq, prefix_next_seq + 1);
+    let last_frame_len = full.len() - prefix.len();
+    let mut encoded = Vec::new();
+    last[0]
+        .encode_frame_into(prefix_next_seq, &mut encoded)
+        .unwrap();
+    assert_eq!(encoded.len(), last_frame_len);
+
+    let case_path = dir.join("case.wal");
+    let mut cases = 0usize;
+    let mut check = |damaged: Vec<u8>, what: &str| {
+        fs::write(&case_path, &damaged).unwrap();
+        let ledger = PersistentLedger::open(&case_path).unwrap_or_else(|e| {
+            panic!("{what}: a damaged last record must not stop the node: {e}")
+        });
+        let (root, next_seq) = (ledger.state_merkle_root(), ledger.next_seq);
+        drop(ledger);
+        let after = fs::read(&case_path).unwrap();
+        if damaged == full {
+            assert_eq!(root, full_root, "{what}: unchanged bytes keep the record");
+            assert_eq!(next_seq, full_next_seq, "{what}");
+            assert_eq!(after, full, "{what}");
+        } else {
+            assert_eq!(
+                root, prefix_root,
+                "{what}: only the earlier records survive"
+            );
+            assert_eq!(next_seq, prefix_next_seq, "{what}");
+            assert_eq!(after, prefix, "{what}: the damaged tail is cut off");
+        }
+        cases += 1;
+    };
+
+    for off in prefix.len()..full.len() {
+        check(full[..off].to_vec(), &format!("cut at {off}"));
+        for bit in 0..8 {
+            let mut flipped = full.clone();
+            flipped[off] ^= 1 << bit;
+            check(flipped, &format!("bit {bit} flipped at {off}"));
+        }
+        let mut zeroed = full.clone();
+        zeroed[off..].fill(0);
+        check(zeroed, &format!("zeroed from {off}"));
+    }
+    assert_eq!(cases, last_frame_len * 10);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn wal_compact_checkpoint_preserves_exact_state_root_and_shrinks_file() {
     let mut dir = env::temp_dir();

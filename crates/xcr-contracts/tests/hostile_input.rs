@@ -24,6 +24,10 @@ use xcr_contracts::restricted_keys::TradeKeyBand;
 use xcr_crypto::{PublicKey, SignatureScheme};
 use xcr_types::{Address, Amount, Hash32};
 
+/// Any network will do: decoding must never panic, whatever network it is checked against.
+const CHAIN: xcr_types::ChainDomain =
+    xcr_types::ChainDomain::new("xcr-hostile-input-test", xcr_types::Hash32([0x48; 32]));
+
 struct XorShift(u64);
 
 impl XorShift {
@@ -139,12 +143,9 @@ fn hostile_contract_records_never_panic() {
         salt: [5; 16],
         drawer_sig65: vec![6; 65],
     };
-    never_panics(
-        "check",
-        &mut rng,
-        &check.to_bytes(),
-        DigitalCheck::from_bytes,
-    );
+    never_panics("check", &mut rng, &check.to_bytes(), |b: &[u8]| {
+        DigitalCheck::from_bytes(&CHAIN, b)
+    });
 
     for session_secret in [None, Some([9; 32])] {
         let grant = LimitedKeyGrant {
@@ -159,12 +160,9 @@ fn hostile_contract_records_never_panic() {
             owner_sig65: vec![1; 65],
             session_secret,
         };
-        never_panics(
-            "limited key",
-            &mut rng,
-            &grant.to_bytes(),
-            LimitedKeyGrant::from_bytes,
-        );
+        never_panics("limited key", &mut rng, &grant.to_bytes(), |b: &[u8]| {
+            LimitedKeyGrant::from_bytes(&CHAIN, b)
+        });
     }
 
     let script = CredScript {
@@ -210,12 +208,9 @@ fn hostile_contract_records_never_panic() {
         expiry_unix: 6,
         signature_65: vec![7; 65],
     };
-    never_panics(
-        "swap offer",
-        &mut rng,
-        &offer.to_bytes(),
-        AtomicSwapOffer::from_bytes,
-    );
+    never_panics("swap offer", &mut rng, &offer.to_bytes(), |b: &[u8]| {
+        AtomicSwapOffer::from_bytes(&CHAIN, b)
+    });
 
     let ops = encode_bundle_ops(&[
         BundleOp::TransferXcr {
@@ -258,7 +253,9 @@ fn hostile_contract_records_never_panic() {
         &bytes,
         MeteredCheck::decode_unverified,
     );
-    never_panics("metered check", &mut rng, &bytes, MeteredCheck::from_bytes);
+    never_panics("metered check", &mut rng, &bytes, |b: &[u8]| {
+        MeteredCheck::from_bytes(&CHAIN, b)
+    });
     let reading = MeterReading {
         check_id: id(1),
         cumulative_amount: Amount::from_bits(2),

@@ -331,6 +331,8 @@ pub fn run_mesh_peer_with_reward_pubkey(
     }
     let saved_epoch_state: Option<EpochStateSnapshot> = None;
     let epoch_state_writer = EpochStateWriter::spawn(cfg.data_dir.clone())?;
+    let seal_snapshots = seal_snapshot_store::load_seal_snapshots(&cfg.data_dir, active_epoch);
+    let seal_snapshot_writer = seal_snapshot_store::SealSnapshotWriter::spawn(&cfg.data_dir)?;
     // Ids start at a random point, so a restarted node's gossip isn't taken for duplicates.
     let gossip_outbox = GossipOutbox::new(u64::from_le_bytes(
         xcr_crypto::os_random_32()[..8].try_into().unwrap_or([1; 8]),
@@ -479,7 +481,8 @@ pub fn run_mesh_peer_with_reward_pubkey(
         seal_chain,
         handovers: handovers::HandoverGossip::default(),
         epoch0_seed,
-        seal_snapshots: VecDeque::new(),
+        seal_snapshots,
+        seal_snapshot_writer,
         sessions,
         share_dag,
         share_meta,

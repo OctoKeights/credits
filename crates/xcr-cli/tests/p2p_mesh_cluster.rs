@@ -994,24 +994,31 @@ fn epoch_and_supply(node_addr: SocketAddr) -> Option<(EpochId, Amount)> {
     }
 }
 
+/// Waits until every peer has reached `epoch`, at most `within`. A failure lists the epoch
+/// each peer is at, so it shows which node fell behind.
 fn wait_until_all_reach(peers: &[&RunningPeer], epoch: u64, within: Duration, what: &str) {
     let deadline = Instant::now() + within;
     loop {
-        if peers
+        let epochs: Vec<Option<u64>> = peers
             .iter()
-            .all(|p| epoch_and_supply(p.addr).is_some_and(|(e, _)| e.0 >= epoch))
-        {
+            .map(|p| epoch_and_supply(p.addr).map(|(e, _)| e.0))
+            .collect();
+        if epochs.iter().all(|e| e.is_some_and(|e| e >= epoch)) {
             return;
         }
-        assert!(Instant::now() < deadline, "{what}");
+        assert!(
+            Instant::now() < deadline,
+            "{what}: the peers are at epochs {epochs:?}"
+        );
         thread::sleep(Duration::from_millis(50));
     }
 }
 
 /// An epoch is sealed only by its committee's quorum. When half of a four-member committee
 /// goes offline, the two members left do not step down to a smaller quorum and seal alone,
-/// however long they wait: no epoch closes and nothing is minted. Once the members are back,
-/// the committee seals again.
+/// however long they wait: no epoch closes and nothing is minted. Restarted meanwhile, they
+/// still serve a joiner the network's state from the snapshots they kept on disk. Once the
+/// members are back, the committee seals again.
 #[test]
 fn a_committee_without_its_quorum_seals_nothing_until_its_members_return() {
     if env::var(ENV_PEER_DATADIR).is_ok() {
@@ -1069,17 +1076,37 @@ fn a_committee_without_its_quorum_seals_nothing_until_its_members_return() {
         );
     }
 
+    // Both survivors restart while nothing seals. They come back with the snapshots they
+    // pinned on disk, so a node joining now adopts the network's state from them at once: the
+    // snapshot taken after the last seal whose successor's certificate attests it.
+    peer2.shutdown_and_wait();
+    peer1.shutdown_and_wait();
+    let peer1 = spawn_mesh_peer_with_epoch_ms(&dirs[0], None, 3, EPOCH_MS);
+    let peer2 = spawn_mesh_peer_with_epoch_ms(&dirs[1], Some(peer1.addr), 3, EPOCH_MS);
+    let joiner_dir = base_dir.join("peer5");
+    let peer5 = spawn_mesh_peer_with_epoch_ms(&joiner_dir, Some(peer1.addr), 3, EPOCH_MS);
+    wait_until_all_reach(
+        &[&peer5],
+        stalled_at.0 - 1,
+        Duration::from_secs(20),
+        "a joiner got no snapshot from restarted nodes",
+    );
+    for peer in [&peer1, &peer2] {
+        let (epoch, _) = epoch_and_supply(peer.addr).expect("survivor answers");
+        assert!(epoch <= stalled_at, "the restarted survivors sealed alone");
+    }
+
     // The missing members come back with the keys and votes they had, and sealing resumes.
     let peer3 = spawn_mesh_peer_with_epoch_ms(&dirs[2], Some(peer1.addr), 3, EPOCH_MS);
     let peer4 = spawn_mesh_peer_with_epoch_ms(&dirs[3], Some(peer1.addr), 3, EPOCH_MS);
     wait_until_all_reach(
-        &[&peer1, &peer2, &peer3, &peer4],
+        &[&peer1, &peer2, &peer3, &peer4, &peer5],
         stalled_at.0 + 3,
         Duration::from_secs(60),
         "the committee did not seal again after its members returned",
     );
 
-    for peer in [peer1, peer2, peer3, peer4] {
+    for peer in [peer1, peer2, peer3, peer4, peer5] {
         peer.shutdown_and_wait();
     }
     let _ = fs::remove_dir_all(&base_dir);

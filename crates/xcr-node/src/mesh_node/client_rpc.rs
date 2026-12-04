@@ -497,6 +497,7 @@ impl NodeState {
                 return Ok(Flow::Continue);
             }
             self.ledger.flush_wal()?;
+            self.seal_snapshot_writer.finish();
             self.epoch_state_writer.finish(EpochStateSnapshot::capture(
                 self.active_epoch,
                 self.active_epoch_seed,

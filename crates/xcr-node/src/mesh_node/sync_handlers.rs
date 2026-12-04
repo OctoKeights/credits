@@ -167,6 +167,9 @@ impl NodeState {
         let ledger = &self.ledger;
         self.commit_tracker
             .note_sealed_state(|sender| ledger.pockets.get(sender).map(|p| p.state.nonce));
+        if let Some(pinned) = self.seal_snapshots.back() {
+            self.seal_snapshot_writer.save(pinned, &self.seal_snapshots);
+        }
         root
     }
 
@@ -215,7 +218,8 @@ impl NodeState {
             }
             // Every page is in: check the snapshot and adopt it only if certified seals prove it.
             let finished = std::mem::take(&mut self.wan_sync);
-            match self.adopt_certified_snapshot(finished) {
+            let r = self.adopt_certified_snapshot(finished);
+            match r {
                 Ok(()) | Err(SyncRefused::NotNewer) => {}
                 Err(SyncRefused::Invalid(reason)) => {
                     eprintln!("[sync] not adopting the state {src} sent: {reason}");
@@ -407,6 +411,7 @@ impl NodeState {
         save_last_seal_shares(&self.cfg.data_dir, body_epoch, at.time_unix, &body_shares);
         self.seal.reset_after_sync(at.time_unix);
         self.seal_snapshots.clear();
+        self.seal_snapshot_writer.clear();
         self.prune_payment_guards();
         // Payments certified in the epoch the snapshot's seal closed are dated by the seal
         // before it.

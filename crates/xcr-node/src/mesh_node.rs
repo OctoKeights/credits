@@ -126,6 +126,7 @@ mod rate_limits;
 mod seal_agreement;
 mod seal_apply;
 mod seal_chain_store;
+mod seal_snapshot_store;
 mod side_log;
 mod startup;
 mod stealth_handlers;
@@ -258,6 +259,8 @@ struct NodeState {
     /// The ledger as it stood right after each of the last two seals this node applied, for
     /// joiners: a snapshot is served once the next seal's certificate attests its root.
     seal_snapshots: VecDeque<wan_sync::SealSnapshot>,
+    /// Puts each pinned snapshot on disk, so a restarted node serves joiners at once.
+    seal_snapshot_writer: seal_snapshot_store::SealSnapshotWriter,
     sessions: BTreeMap<SocketAddr, EstablishedPeer>,
     share_dag: EpochShareDag,
     share_meta: BTreeMap<Address, (PublicKey, PublicKey)>,
@@ -316,6 +319,8 @@ mod reward_binding_tests;
 mod seal_chain_store_tests;
 #[cfg(test)]
 mod seal_clock_tests;
+#[cfg(test)]
+mod seal_snapshot_store_tests;
 #[cfg(test)]
 mod share_work_tests;
 #[cfg(test)]

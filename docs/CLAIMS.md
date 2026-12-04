@@ -311,6 +311,18 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 - test: crates/xcr-release/tests/verifier_program.rs::the_verifier_checks_a_desktop_build_against_its_signed_update_manifest
 - note: the installers are in `xcr-desktop` (`scripts/install-desktop.sh`, `.ps1`); its CI runs `scripts/test-install-desktop.sh` against a release made in the job.
 
+## CLAIM-REL-07: A client release never changes which keys and addresses a recovery phrase gives
+
+- status: active
+- launch: required
+- proof: unit
+- doc: docs/UPGRADES.md | "**Golden vectors guard it.**"
+- test: crates/xcr-wallet/tests/frozen_seed_derivation.rs::the_test_phrase_and_the_word_list_are_frozen
+- test: crates/xcr-wallet/tests/frozen_seed_derivation.rs::mainnet_keys_and_addresses_are_frozen
+- test: crates/xcr-wallet/tests/frozen_seed_derivation.rs::practice_network_keys_and_addresses_are_frozen
+- test: crates/xcr-wallet/tests/frozen_seed_derivation.rs::derivation_domain_strings_are_frozen
+- note: Sam's decision (December 2026): derivation is frozen; a new key type gets a new versioned domain string. The seven other chains are frozen in `xcr-ui` (`crates/xcr-multichain/tests/frozen_seed_derivation.rs`, run by that repository's CI).
+
 # Long-horizon safeguards
 
 One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md) §2.

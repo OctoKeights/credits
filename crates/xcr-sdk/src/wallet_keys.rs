@@ -45,6 +45,9 @@ pub use xcr_secrets::network_seed::*;
 /// Domain tag for the private (stealth) receiving key.
 pub const STEALTH_KEY_TAG: &str = "XCR.WALLET.STEALTH_KEY.V1";
 
+/// Domain tag for the Safety Vault's hash-based (WOTS+) guardian key.
+pub const PQ_GUARDIAN_TAG: &str = "XCR.WALLET.PQ_GUARDIAN.V1";
+
 /// An unlocked wallet in an app: its master seed and the seed for the network in use
 /// ([`network_seed`]). [`Self::as_bytes`] is the network's seed, so code that signs, receives or
 /// shows an address uses the right keys without knowing about networks; the master seed is only

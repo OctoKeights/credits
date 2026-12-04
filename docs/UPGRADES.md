@@ -416,8 +416,18 @@ who had not kept their recovery words could not get back in. Decided December 20
   and the keys for the seven other chains (Bitcoin, Litecoin, Ethereum, Base, Arbitrum, Solana and
   XRPL, in `xcr-multichain`) never change. A new key type gets a new domain string.
 - **Golden vectors guard it.** A fixed test phrase must give the same addresses on all eight
-  chains in every release, and a release whose tests give anything else does not ship. These
-  tests are being built.
+  chains in every release, and a release whose tests give anything else does not ship. The
+  phrase is public test data (the seed `01 02 … 20`): `amberborn april grainborn …`. In
+  `xcr-core`, `crates/xcr-wallet/tests/frozen_seed_derivation.rs` pins, for Mainnet and the
+  practice network, the network seed, the Pocket address and key commitment, the legacy Pocket
+  address, the stealth meta-address and view key, the guardian and escape keys and the
+  shielded-pool keys, plus the word list and every `XCR.WALLET.*` domain string and network id.
+  In `xcr-ui`, `crates/xcr-multichain/tests/frozen_seed_derivation.rs` pins the same phrase's
+  Bitcoin, Litecoin, Ethereum, Base, Arbitrum, Solana and XRPL addresses on both networks, the
+  exported keys, and every BIP-32 / SLIP-0010 path and HMAC key. A failing test says "this would
+  lose users' funds; add a new versioned derivation instead". The XCR Pocket and stealth values
+  and every other-chain address were also computed by independent code (Python with hashlib,
+  `cryptography`, dilithium-py, kyber-py, bip_utils and xrpl-py), not only by this code.
 - **Every wallet file says its format.** Each `.wallet` format starts with its own 8-byte header
   (`XCRSEED1` for a plain file, `XCRENC01` to `XCRENC06` for the encrypted ones), and a new format
   gets a new header instead of changing an old one. An app keeps reading every format it ever

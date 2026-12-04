@@ -359,7 +359,7 @@ pub use vault_ledger::{
     apply_vault_ledger, format_vault_ledger, open_vault_ledger, seal_vault_ledger,
 };
 pub use wallet_keys::{
-    ACCOUNT_SCHEME, NETWORK_SEED_TAG, POCKET_KEY_TAG, STEALTH_KEY_TAG, UnlockedSeed,
+    ACCOUNT_SCHEME, NETWORK_SEED_TAG, PQ_GUARDIAN_TAG, POCKET_KEY_TAG, STEALTH_KEY_TAG, UnlockedSeed,
     legacy_pocket_keypair, network_seed, pocket_keypair, pocket_secret, random_salt16,
     sign_fast_transfer, sign_self_contained, stealth_keypair, stealth_view_key, verify_pocket_sig,
 };
@@ -419,7 +419,7 @@ impl CreditWallet {
         vault_timelock_ms: u64,
     ) -> Self {
         let pq_seed =
-            ZeroizingSeed::new(domain_hash("XCR.WALLET.PQ_GUARDIAN.V1", &[&master_seed]).0);
+            ZeroizingSeed::new(domain_hash(crate::wallet_keys::PQ_GUARDIAN_TAG, &[&master_seed]).0);
 
         let pocket_signer = crate::wallet_keys::pocket_keypair(&master_seed);
         let pq_kp = Keypair::from_seed(SignatureScheme::WotsPlusMerkle, *pq_seed.as_bytes());
@@ -452,7 +452,7 @@ impl CreditWallet {
         pq_guardian_root: Hash32,
     ) -> Self {
         let pq_seed =
-            ZeroizingSeed::new(domain_hash("XCR.WALLET.PQ_GUARDIAN.V1", &[&master_seed]).0);
+            ZeroizingSeed::new(domain_hash(crate::wallet_keys::PQ_GUARDIAN_TAG, &[&master_seed]).0);
 
         let pocket_signer = crate::wallet_keys::pocket_keypair(&master_seed);
         let stealth = crate::wallet_keys::stealth_keypair(&master_seed);

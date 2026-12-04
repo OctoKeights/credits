@@ -97,9 +97,12 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// Domain tag for the wallet's shielded-pool keys.
+pub const POOL_KEYS_TAG: &str = "XCR.WALLET.POOL_KEYS.V1";
+
 /// The wallet's pool keys (domain-separated from its Pocket and stealth keys).
 pub fn pool_spending_key(seed: &[u8; 32]) -> SpendingKey {
-    SpendingKey::from_seed(&domain_hash("XCR.WALLET.POOL_KEYS.V1", &[seed]).0)
+    SpendingKey::from_seed(&domain_hash(POOL_KEYS_TAG, &[seed]).0)
 }
 
 /// `(xcrshield1_ address, xcrivk1_ incoming viewing key, xcrfvk1_ full viewing key)`.

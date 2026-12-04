@@ -180,9 +180,9 @@ $$\text{id}_{\text{V2}} = \text{chain\_domain\_hash}(\texttt{"XCR.LANE.PAY.V4"},
 
 **Subscriptions.** `xcr_sdk::presign_subscription_schedule` signs $N \le 120$ V2 payments to one recipient on one lane used for nothing else, with sequence numbers $s, s+1, \dots, s+N-1$ and earliest times $t, t+\Delta, \dots, t+(N-1)\Delta$. The recipient holds the signed codes and sends each when its time has come. Because a lane takes its payments strictly in order and each waits for its time, the recipient can never take a payment early, out of order, twice, or more than $N$ of them. A payment the recipient did not send when it fell due does not expire: it can be sent later, followed at once by every later payment whose time has also come. A payer who wants an end date signs fewer payments.
 
-**In the node.** `ParallelLanePayV2` (request tag 194) carries a V2 payment and `LaneAdvance` (request tag 195) moves a lane forward. Both are contract operations and are handled in `crates/xcr-node/src/exchange_and_polls/lanes_and_bundles.rs`. A lane's next sequence number is stored by `WalRecord::UpsertLaneOrBundle` (`crates/xcr-state/src/ledger_apply.rs`).
+**In the node.** `ParallelLanePayV2` (request tag 194) carries a V2 payment and `LaneAdvance` (request tag 195) moves a lane forward. Both are contract operations and are handled in `crates/xcr-ops/src/lanes_and_bundles.rs`. A lane's next sequence number is stored by `WalRecord::UpsertLaneOrBundle` (`crates/xcr-state/src/ledger_apply.rs`).
 
-**Why a payment alone cannot cancel a schedule.** The lane payment handler (`handle_parallel_lane_pay`) stores `expected_seq + 1` after a payment and moves the lane in no other way:
+**Why a payment alone cannot cancel a schedule.** The lane payment operation (`xcr_ops::lanes_and_bundles::lane_pay`) stores `expected_seq + 1` after a payment and moves the lane in no other way:
 
 - The payer can void the *next* scheduled payment by making any other payment at its sequence number (for example 1 bit to themselves, plus the fee). That number is then used, and the signed payment is refused from then on.
 - The lane then expects the following number, which is the number of the following scheduled payment. That payment stays valid. To cancel a schedule with $k$ payments left this way, the payer must make $k$ payments, one for each remaining number, each with its own fee.

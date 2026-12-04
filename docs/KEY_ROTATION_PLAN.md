@@ -75,15 +75,15 @@ Each of these is `pubkey.to_address() == actor && pubkey.verify(digest, sig)`. T
 
 No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the expiry decides), `script_vaults::spend` (the script's witness decides) or `handle_finalize_group_pledge`.
 
-### 2.3 `xcr-node/src/exchange_and_polls/`
+### 2.3 Exchange, identity and polls: `xcr-ops/src/`, and `xcr-node/src/exchange_and_polls/` for those not yet moved
 
 | File | Function | Helper |
 | :--- | :--- | :--- |
-| `orders.rs` | `handle_place_order` | `LimitOrder::verify` |
-| `orders.rs` | `handle_cancel_order` | `verify_bundle_or_lane_sig` |
-| `token_payments.rs` | `handle_converting_payment`, `handle_token_fee_transfer` | `verify_bundle_or_lane_sig` |
+| `xcr-ops/src/orders.rs` | `orders::place` | `LimitOrder::verify` |
+| `xcr-ops/src/orders.rs` | `orders::cancel` | `verify_bundle_or_lane_sig` |
+| `xcr-ops/src/token_payments.rs` | `token_payments::converting_payment`, `token_payments::token_fee_transfer` | `verify_bundle_or_lane_sig` |
 | `handles.rs` | `handle_register_or_transfer_handle`, `handle_release_handle` | `verify_handle_sig`; the register and transfer handler stores `owner_pubkey` on the handle (§3) |
-| `lanes_and_bundles.rs` | `handle_parallel_lane_pay`, `handle_lane_advance`, `handle_execute_bundle` | `verify_bundle_or_lane_sig` |
+| `xcr-ops/src/lanes_and_bundles.rs` | `lanes_and_bundles::lane_pay`, `lanes_and_bundles::lane_advance`, `lanes_and_bundles::bundle` | `verify_bundle_or_lane_sig` |
 | `deeds_and_endorsements.rs` | `handle_issue_or_transfer_deed`, `handle_issue_or_revoke_endorsement` | `verify_deed_or_endorsement_sig` |
 | `polls.rs` | `handle_poll_action` | `verify_gov_or_shield_sig` |
 | `deposit_filter.rs` | `handle_set_deposit_filter` | `verify_gov_or_shield_sig` |

@@ -74,7 +74,6 @@ struct HandlerCtx {
     now_unix: u64,
     min_fee: Amount,
     hybrid_accounts_only: bool,
-    demo_fiat_mediator_enabled: bool,
 }
 
 /// [`execute_contract_rpc_with_rules`] under the local devnet's genesis rules, for tests.
@@ -160,9 +159,9 @@ fn execute_contract_rpc_unchecked(
         now_unix,
         min_fee,
         hybrid_accounts_only: rules.hybrid_accounts_only,
-        demo_fiat_mediator_enabled: rules.demo_fiat_mediator_enabled,
     };
-    if let Some(outcome) = xcr_ops::execute(chain, req, ledger, &ops_ctx(&ctx)) {
+    if let Some(outcome) = xcr_ops::execute(chain, req, ledger, &xcr_ops::Ctx::new(rules, now_unix))
+    {
         return write_outcome(ledger, unsettled_fee_bits, outcome);
     }
     match req {
@@ -357,21 +356,10 @@ use paychan::*;
 use summary::*;
 pub use xcr_ops::limited_keys::limited_key_states;
 
-/// The context the sealed operations (`xcr-ops`) take.
-const fn ops_ctx(ctx: &HandlerCtx) -> xcr_ops::Ctx {
-    xcr_ops::Ctx {
-        now_unix: ctx.now_unix,
-        min_fee: ctx.min_fee,
-        supply_floor_bps: ctx.supply_floor_bps,
-        hybrid_accounts_only: ctx.hybrid_accounts_only,
-        demo_fiat_mediator_enabled: ctx.demo_fiat_mediator_enabled,
-    }
-}
-
 /// Carries out what a sealed operation decided: writes its records to the log (which applies
 /// them), holds its unburned fees until the seal, and replies with the state root after the
 /// write. Returns `(response, newly_mutated)`.
-fn write_outcome(
+pub(crate) fn write_outcome(
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
     outcome: xcr_ops::Outcome,

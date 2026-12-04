@@ -50,8 +50,12 @@
 #![forbid(unsafe_code)]
 
 pub mod htlc;
+pub mod lanes_and_bundles;
 pub mod limited_keys;
+pub mod orders;
 pub mod script_vaults;
+mod staged_ledger;
+pub mod token_payments;
 pub mod tokens;
 
 use xcr_consensus::ProtocolRules;
@@ -71,6 +75,8 @@ pub struct Ctx {
     pub supply_floor_bps: u16,
     pub hybrid_accounts_only: bool,
     pub demo_fiat_mediator_enabled: bool,
+    /// Advisory polls are accepted ([`ProtocolRules::polls_enabled`]).
+    pub polls_enabled: bool,
 }
 
 impl Ctx {
@@ -82,6 +88,7 @@ impl Ctx {
             supply_floor_bps: rules.supply_floor_bps,
             hybrid_accounts_only: rules.hybrid_accounts_only,
             demo_fiat_mediator_enabled: rules.demo_fiat_mediator_enabled,
+            polls_enabled: rules.polls_enabled,
         }
     }
 }
@@ -201,6 +208,18 @@ pub fn unchanged(state: &LedgerState, id: Hash32, amount: Amount, msg: &str) -> 
     })
 }
 
+/// A repeated request that some operations refuse as already done: a receipt that is not
+/// accepted, with the current state root and `msg` as it is (no `rejected:` prefix).
+pub fn already_done(state: &LedgerState, id: Hash32, amount: Amount, msg: &str) -> Outcome {
+    Outcome::Answer(NodeRpcResponse::ContractReceipt {
+        accepted: false,
+        contract_id: id,
+        amount,
+        new_state_root: state.state_merkle_root(),
+        message: msg.to_owned(),
+    })
+}
+
 /// What `req` does to `state`, or `None` for a request this crate does not handle yet (the
 /// node then runs its own handler).
 pub fn execute(
@@ -220,6 +239,22 @@ pub fn execute(
         NodeRpcRequest::IssueToken { .. } => tokens::issue(chain, req, state, ctx),
         NodeRpcRequest::SendToken { .. } => tokens::send(chain, req, state, ctx),
         NodeRpcRequest::GetTokenBalances { .. } => tokens::balances(req, state),
+        NodeRpcRequest::PlaceOrder { .. } => orders::place(chain, req, state, ctx),
+        NodeRpcRequest::CancelOrder { .. } => orders::cancel(chain, req, state),
+        NodeRpcRequest::GetOrderBook { .. } => orders::book(req, state),
+        NodeRpcRequest::ConvertingPayment { .. } => {
+            token_payments::converting_payment(chain, req, state, ctx)
+        }
+        NodeRpcRequest::TokenFeeTransfer { .. } => {
+            token_payments::token_fee_transfer(chain, req, state, ctx)
+        }
+        NodeRpcRequest::ParallelLanePay { .. } | NodeRpcRequest::ParallelLanePayV2 { .. } => {
+            lanes_and_bundles::lane_pay(chain, req, state, ctx)
+        }
+        NodeRpcRequest::LaneAdvance { .. } => {
+            lanes_and_bundles::lane_advance(chain, req, state, ctx)
+        }
+        NodeRpcRequest::ExecuteBundle { .. } => lanes_and_bundles::bundle(chain, req, state, ctx),
         _ => return None,
     })
 }
@@ -227,7 +262,11 @@ pub fn execute(
 #[cfg(test)]
 mod htlc_tests;
 #[cfg(test)]
+mod lanes_and_bundles_tests;
+#[cfg(test)]
 mod limited_keys_tests;
+#[cfg(test)]
+mod orders_tests;
 #[cfg(test)]
 mod script_vaults_tests;
 #[cfg(test)]

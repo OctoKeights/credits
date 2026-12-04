@@ -32,28 +32,36 @@
 //                            :::::::::::                                                         //
 // ============================================================================================== //
 
-//! A scratch view of the ledger that collects an operation's changes before any of them is written.
+//! A scratch view of the ledger that collects an operation's changes before any of them is
+//! written: the order book, converting payments, fees paid in tokens, lane payments and bundles
+//! compute their whole effect here and then write it as one record, or refuse with nothing
+//! written.
 
-use super::*;
+use std::collections::BTreeMap;
+
+use xcr_contracts::order_book::LimitOrder;
+use xcr_state::{LedgerState, StoredOrder};
+use xcr_types::{Address, Amount, Hash32};
 
 /// Transactional staging buffer ensuring bundle, order-book and fee-in-token operations
 /// either succeed 100% with exact delta conservation or revert with zero partial state.
-pub(super) struct StagedLedger<'a> {
-    pub(super) base: &'a PersistentLedger,
-    pub(super) pockets: BTreeMap<Address, Amount>,
-    pub(super) assets: BTreeMap<(Address, Hash32), u64>,
-    pub(super) orders: BTreeMap<Hash32, StoredOrder>,
-    pub(super) next_seq: u64,
+pub(crate) struct StagedLedger<'a> {
+    pub(crate) base: &'a LedgerState,
+    pub(crate) pockets: BTreeMap<Address, Amount>,
+    pub(crate) assets: BTreeMap<(Address, Hash32), u64>,
+    pub(crate) orders: BTreeMap<Hash32, StoredOrder>,
+    pub(crate) next_seq: u64,
 }
 
-pub(super) type StagedDeltas = (
+/// The order, token-balance and Pocket updates a staged operation writes.
+pub(crate) type StagedDeltas = (
     Vec<StoredOrder>,
     Vec<(Address, Hash32, u64)>,
     Vec<(Address, Amount)>,
 );
 
 impl<'a> StagedLedger<'a> {
-    pub(super) fn new(base: &'a PersistentLedger) -> Self {
+    pub(crate) fn new(base: &'a LedgerState) -> Self {
         Self {
             base,
             pockets: BTreeMap::new(),
@@ -63,13 +71,13 @@ impl<'a> StagedLedger<'a> {
         }
     }
 
-    pub(super) fn get_order(&self, oid: &Hash32) -> Option<&StoredOrder> {
+    pub(crate) fn get_order(&self, oid: &Hash32) -> Option<&StoredOrder> {
         self.orders
             .get(oid)
             .or_else(|| self.base.book_orders.get(oid))
     }
 
-    pub(super) fn get_order_mut(&mut self, oid: &Hash32) -> Option<&mut StoredOrder> {
+    pub(crate) fn get_order_mut(&mut self, oid: &Hash32) -> Option<&mut StoredOrder> {
         if !self.orders.contains_key(oid) {
             let cloned = self.base.book_orders.get(oid)?.clone();
             self.orders.insert(*oid, cloned);
@@ -77,11 +85,11 @@ impl<'a> StagedLedger<'a> {
         self.orders.get_mut(oid)
     }
 
-    pub(super) fn pocket_exists(&self, addr: &Address) -> bool {
+    pub(crate) fn pocket_exists(&self, addr: &Address) -> bool {
         self.base.pockets.contains_key(addr)
     }
 
-    pub(super) fn pocket_bal(&self, addr: &Address) -> Option<Amount> {
+    pub(crate) fn pocket_bal(&self, addr: &Address) -> Option<Amount> {
         if let Some(&b) = self.pockets.get(addr) {
             Some(b)
         } else {
@@ -89,14 +97,14 @@ impl<'a> StagedLedger<'a> {
         }
     }
 
-    pub(super) fn debit_xcr(&mut self, addr: &Address, amt: Amount) -> Result<(), &'static str> {
+    pub(crate) fn debit_xcr(&mut self, addr: &Address, amt: Amount) -> Result<(), &'static str> {
         let cur = self.pocket_bal(addr).ok_or("Pocket not found")?;
         let new_bal = cur.checked_sub(amt).ok_or("insufficient XCR balance")?;
         self.pockets.insert(*addr, new_bal);
         Ok(())
     }
 
-    pub(super) fn credit_xcr(&mut self, addr: &Address, amt: Amount) -> Result<(), &'static str> {
+    pub(crate) fn credit_xcr(&mut self, addr: &Address, amt: Amount) -> Result<(), &'static str> {
         if amt.is_zero() {
             return Ok(());
         }
@@ -106,7 +114,7 @@ impl<'a> StagedLedger<'a> {
         Ok(())
     }
 
-    pub(super) fn asset_bal(&self, owner: &Address, aid: &Hash32) -> u64 {
+    pub(crate) fn asset_bal(&self, owner: &Address, aid: &Hash32) -> u64 {
         if let Some(&u) = self.assets.get(&(*owner, *aid)) {
             u
         } else {
@@ -118,7 +126,7 @@ impl<'a> StagedLedger<'a> {
         }
     }
 
-    pub(super) fn debit_asset(
+    pub(crate) fn debit_asset(
         &mut self,
         owner: &Address,
         aid: &Hash32,
@@ -132,7 +140,7 @@ impl<'a> StagedLedger<'a> {
         Ok(())
     }
 
-    pub(super) fn credit_asset(&mut self, owner: &Address, aid: &Hash32, units: u64) {
+    pub(crate) fn credit_asset(&mut self, owner: &Address, aid: &Hash32, units: u64) {
         if units == 0 {
             return;
         }
@@ -143,7 +151,7 @@ impl<'a> StagedLedger<'a> {
 
     /// Sells up to `units_to_sell` of `asset_id` into resting `Bid`s (`price >= min_price_bits`).
     /// Returns `(units_sold, xcr_proceeds_bits)`.
-    pub(super) fn sell_into_bids(
+    pub(crate) fn sell_into_bids(
         &mut self,
         asset_id: &Hash32,
         mut rem_units: u64,
@@ -204,7 +212,7 @@ impl<'a> StagedLedger<'a> {
 
     /// Buys up to `units_to_buy` of `asset_id` from resting `Ask`s (`price <= max_price_bits`),
     /// spending at most `budget_xcr_bits`. Returns `(units_bought, xcr_spent_bits)`.
-    pub(super) fn buy_from_asks(
+    pub(crate) fn buy_from_asks(
         &mut self,
         asset_id: &Hash32,
         mut rem_units: u64,
@@ -265,7 +273,7 @@ impl<'a> StagedLedger<'a> {
         Ok((total_bought, total_spent_bits))
     }
 
-    pub(super) fn into_deltas(self) -> StagedDeltas {
+    pub(crate) fn into_deltas(self) -> StagedDeltas {
         let order_updates = self.orders.into_values().collect();
         let asset_updates = self
             .assets

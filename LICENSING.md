@@ -5,11 +5,11 @@
 Everything in this repository is free and open-source software, licensed under the
 [Apache License, Version 2.0](LICENSE) (`Apache-2.0`).
 
-- **Copyright & patent grants (Sections 2 & 3):** Anyone—including individuals, wallets,
+- **Copyright and patent grants (Sections 2 and 3):** Anyone, including individuals, wallets,
   exchanges, custodians, payment processors, hardware signers, and mobile or desktop app-store
-  publishers—may use, copy, modify, integrate, and distribute the code in source or binary form
-  under the terms of `Apache-2.0`, which includes an explicit patent licence with defensive
-  termination against patent litigation.
+  publishers, may use, copy, modify, integrate and distribute the code in source or binary form
+  under the terms of `Apache-2.0`. The licence includes an explicit patent grant, which ends for
+  anyone who brings patent litigation over the work.
 - **Contributions (Section 5):** Unless you explicitly state otherwise, any contribution
   intentionally submitted for inclusion in this repository is licensed under `Apache-2.0`,
   without additional terms or a separate contributor licence agreement (CLA). Do not contribute
@@ -20,10 +20,11 @@ Everything in this repository is free and open-source software, licensed under t
 
 ## Third-party code
 
-This core repository builds with zero external Rust crates (`Cargo.lock` contains only the 14
+This core repository builds with zero external Rust crates (`Cargo.lock` contains only the 19
 workspace crates). Reference files and test vectors copied from other projects keep their own
 licences, as noted beside them (for example the
-[RPO reference files](crates/xcr-stark/tests/vectors/rpo/README.md)). Third-party UI and platform
+[RPO reference files](crates/xcr-stark/tests/vectors/rpo/README.md)). The brand-asset renderer in `assets/brand/render` is a separate workspace that uses the
+third-party `resvg` crate; it is not part of the Credits build. Third-party UI and platform
 libraries used by Credits Desktop and Credits Mobile are documented in
 [`xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop),
 [`xcr-org/xcr-ios`](https://github.com/xcr-org/xcr-ios),

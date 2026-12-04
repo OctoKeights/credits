@@ -2,9 +2,9 @@
 
 # Contributing
 
-Code reviews, security reports, bug reports and benchmark results are all welcome through
-GitHub issues and pull requests. Please report security issues privately (see
-[docs/SECURITY.md](docs/SECURITY.md)).
+Thank you for your interest in Credits. Code reviews, security reports, bug reports and benchmark
+results are all welcome through GitHub issues and pull requests. Please report security issues
+privately (see [docs/SECURITY.md](docs/SECURITY.md)).
 
 ## Licence of your contribution
 
@@ -14,18 +14,25 @@ that licence, without additional terms (see [LICENSING.md](LICENSING.md)).
 
 ## Before you open a pull request
 
-```sh
-# 1. Confirm zero third-party crates in Cargo.lock (must return empty)
-rg "source =" Cargo.lock
+Run the same checks that continuous integration runs, with a stable Rust toolchain (1.88 or later):
 
-# 2. Formatting, strict Clippy across all targets, and full test suite
+```sh
+# 1. Confirm that Cargo.lock lists no third-party crates (this must print nothing)
+grep "source =" Cargo.lock
+
+# 2. Check formatting, run Clippy on all targets with warnings as errors, and run the full test suite
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-For multi-repository changes across `xcr-core`, `xcr-gateway`, `xcr-ui`, `xcr-desktop`, `xcr-ios`,
-`xcr-android` and `xcr-web` — including tag ordering (`core-X.Y.Z` -> `ui-X.Y.Z`), preserving
-bundled `assets/licences.txt` notices via `cargo fetch`, and regenerating `xcr-web` reference docs
-(`scripts/dev-site.rs` and `web/org/tools/build.rs`) — see
+A new crate must be given a layer (rules, node or client) in `crates/xcr-contracts/tests/layers.rs`;
+the test suite fails until it is. A change that alters a message or record format that nodes
+already exchange or store needs network coordination; see
+[docs/UPGRADES.md](docs/UPGRADES.md), section 10.
+
+Some changes span several repositories (`xcr-core`, `xcr-gateway`, `xcr-ui`, `xcr-desktop`,
+`xcr-ios`, `xcr-android` and `xcr-web`). For the tag order (`core-X.Y.Z`, then `ui-X.Y.Z`), keeping
+the bundled `assets/licences.txt` notices current with `cargo fetch`, and regenerating the
+`xcr-web` reference documents (`scripts/dev-site.rs` and `web/org/tools/build.rs`), see
 [docs/RELEASE_AND_OPERATIONS.md](docs/RELEASE_AND_OPERATIONS.md).

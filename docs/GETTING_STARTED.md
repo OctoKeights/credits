@@ -1,72 +1,88 @@
 <p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
 
-# Getting Started with Credits
+# Getting started with Credits
 
 Welcome to Credits. This guide walks you through installing Credits Desktop, setting up your wallet, sending and receiving, trading, protecting your savings, and earning by taking part in the network.
+
+Credits Desktop groups its screens in a sidebar: **Home**, **Activity**, **Pay**, **Trade**, **Grow**, **Other assets**, **Together**, **Ownership**, **Mining and proving**, **Node**, **Security and recovery**, **Settings** and **Advanced**. Credits Mobile has five tabs: **Home**, **Pay**, **Trade**, **Grow** and **You**. Some features are available only in the command-line wallet, `xcr-cli`; this guide says so where that is the case. Give `xcr-cli` the network with `--testnet` (or `--devnet` for a local development network); without one it uses mainnet's keys.
 
 ---
 
 ## 1. Install Credits Desktop
 
-On Windows, install from [`xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop) in PowerShell:
+Each release of Credits Desktop has its own installer, which installs that release and no other. Replace `<tag>` with a tag from the [releases page of `xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop/releases).
+
+On Windows (64-bit x86), run this in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/xcr-org/xcr-desktop/main/scripts/install-desktop.ps1 | iex
+irm https://github.com/xcr-org/xcr-desktop/releases/download/<tag>/install-desktop.ps1 | iex
 ```
 
 This installs `xcr-desktop.exe` in `%LOCALAPPDATA%\Programs\Credits` and adds a **Credits Wallet & Miner** shortcut to your desktop and Start menu.
 
-On macOS and Linux, build and run from a checkout of [`xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop):
+On macOS (Apple Silicon or Intel) and Linux (x86-64):
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSL \
+  https://github.com/xcr-org/xcr-desktop/releases/download/<tag>/install-desktop.sh | bash
+```
+
+This installs `xcr-desktop` in `~/.local/bin`. The [`xcr-org/xcr-desktop` README](https://github.com/xcr-org/xcr-desktop#readme) lists what the installers check. To build from source instead, you need Rust 1.88 or later and a checkout of `xcr-org/xcr-desktop`:
 
 ```bash
 cargo run --release -p xcr-desktop
 ```
 
-Dedicated mobile wallets live in [`xcr-org/xcr-ios`](https://github.com/xcr-org/xcr-ios) (iPhone & iPad) and [`xcr-org/xcr-android`](https://github.com/xcr-org/xcr-android) (Android), powered by the shared UI and light-client engine in [`xcr-org/xcr-ui`](https://github.com/xcr-org/xcr-ui).
+The mobile wallets are in [`xcr-org/xcr-ios`](https://github.com/xcr-org/xcr-ios) (iPhone and iPad) and [`xcr-org/xcr-android`](https://github.com/xcr-org/xcr-android) (Android). Both use the shared interface and light-client engine in [`xcr-org/xcr-ui`](https://github.com/xcr-org/xcr-ui).
 
 ---
 
 ## 2. First launch
 
-The first time you open Credits Wallet & Miner, a short three-step guide sets up your wallet:
+The first time you open Credits Desktop, three steps set up your wallet:
 
-1. **Create your wallet.** You can set a password, which encrypts the wallet file and locks spending on a shared computer. Earning carries on in the background while the wallet is locked.
-2. **Save your 24 recovery words.** Write them down, or keep the backup card somewhere safe and offline. Credits has no account server, so these words are the only way to restore your wallet on a new device. Please never share them with anyone.
-3. **Choose whether to take part in the network.** Leave **Join the network & earn Credits automatically in the background** and **Auto-start earning real Mainnet XCR on Jan 1, 2027 (00:00 UTC)** selected if you'd like your computer to earn rewards.
+1. **Set up your wallet.** Choose **Create a new wallet** or **Restore from 24 words**. You can set a password, which encrypts the wallet file and locks spending on a shared computer. Earning carries on in the background while the wallet is locked.
+2. **Save your recovery phrase.** Write the 24 words down on paper, or keep them in an offline password manager. Credits has no account server, so these words are the only way to restore your wallet on a new device. Never share them with anyone.
+3. **Start earning.** Leave **Earn in the background** on if you would like your computer to earn rewards, and **Move to mainnet when it starts** on if you would like earning to switch to mainnet by itself. You can enter a drop code from a friend here too.
+
+**When mainnet starts.** The mainnet launch date will be set when the network is ready. Until then, the app earns on the public practice network. Current releases still show the date in the code, 1 January 2027; it will be updated before launch.
 
 ---
 
 ## 3. Your wallet
 
-The **Wallet** tab shows everything you hold:
+The **Home** screen shows what you hold:
 
-- **XCR**, split into your spendable **Pocket**, and your protected **Safety Vault**.
-- **Other tokens** issued on Credits, with reference prices, their value in XCR, and **Send** and **Trade** buttons.
-- **Hide Figures**, in the top bar, masks every amount in the app, which is useful in public or when sharing your screen.
+- **XCR**, split into what is **Available** to spend (your Pocket) and what is in your **Safety Vault**.
+- **Holdings**, which also lists other tokens issued on Credits and, under **Other assets**, coins on other chains held by the same recovery phrase.
+- **Hide balances**, in the top bar of Credits Desktop (Ctrl+Shift+H) and under **Settings** in both apps, masks every amount in the app. This is useful in public or when you share your screen.
 
 **One set of words, one address per network.** Your 24 recovery words give your wallet a different address on the practice network and on mainnet, so practice payments can never be replayed with real money. Switching networks switches the address the app shows; the words stay the same.
 
-**"Move to a New Wallet Before Mainnet."** Wallets made before 29 November 2026 got their key from the clock, so it could be worked out. If you see this card, make a new wallet from it: write down the 24 new words, review, and move. Your money goes to the new wallet privately in a few seconds, and the old wallet file is kept in the app folder. Empty your Safety Vault first; the card tells you if anything is still in it. Until you move, the app won't use mainnet with the old wallet.
+**Move to a new wallet.** Wallets made before 29 November 2026 got their key from the clock, so it could be worked out. If you see the **Move to a new wallet** card (on **Home** under **Needs you**, and under **Security and recovery**), follow its steps: make the new wallet, write down the 24 new words, and move your money. Your money goes to the new wallet in one private payment, which takes about a minute, and the old wallet file is kept in the app folder. Empty your Safety Vault first; the card tells you if anything is still in it. Until you move, the app does not use mainnet with the old wallet.
 
 ---
 
 ## 4. Send and receive
 
+Sending and receiving are on the **Pay** screen in both apps.
+
 - **Free daily transfers.** Your first three transfers each UTC day have no network fee. After that, a transfer usually costs a fraction of a cent, and it settles in about 200 ms.
-- **Readable names.** Register a name such as `@alice.xcr` on the Home tab, so people can pay you without copying a long address.
-- **Drops.** On the **Send & Receive** tab, you can create a drop (`xcrdrop1_…`) for someone who doesn't have Credits yet. When they install the app and open the link, the funds go straight into their wallet.
-- **Pay in one token, they receive another.** When you send a token (the **Send** form under your tokens on the Wallet tab, or **Send** on Credits Mobile), choose what they receive under **They receive**: XCR, or a different token. Enter what they should get. The app reads the order book and shows the rate, the most you can pay (with the price room you choose: 0.5%, 1% or 3%) and any XCR that comes back to you. The conversion happens in the same step as the payment: they get exactly that much XCR (or at least that many tokens), or the payment is refused and nothing is spent. The network fee is paid in XCR. Payments go to an `@handle` or `xcr1_` address.
-- **Check before you send.** Every payment opens a review screen with the full recipient address, the fee and the total. Please check the whole address, not just the first and last few characters.
+- **What takes longer.** An ordinary payment is final in a fraction of a second. Everything else that changes shared records confirms when the current 60-second epoch closes, so allow up to a minute. This includes registering a name, a swap or an order, a Safety Vault move, claiming a drop or a private payment, and a new wallet's first appearance on the network.
+- **Readable names.** Register a name such as `@alice.xcr` under **Pay → Receive** (**Your @handle**), so people can pay you without copying a long address.
+- **Drops.** Under **Pay → Send**, you can create a drop (`xcrdrop1_…`) for someone who does not have Credits yet. When they install the app and claim it, the funds go into their wallet.
+- **Pay in one token, they receive another.** When you send a token (**Send another token** under **Pay → Send** on the desktop, or **Send** on Credits Mobile), choose what they receive under **They receive**: XCR, or a different token. Enter what they should get. The app reads the order book and shows the rate, the most you can pay (with the price room you choose: 0.5%, 1% or 3%) and any XCR that comes back to you. The conversion happens in the same step as the payment: they get exactly that much XCR (or at least that many tokens), or the payment is refused and nothing is spent. The network fee is paid in XCR. Payments go to an `@handle` or `xcr1_` address.
+- **Check before you send.** Every payment opens a review screen with the full recipient address, the fee and the total. Check the whole address, not only the first and last few characters.
 
 ---
 
-## 5. The Exchange tab
+## 5. Trading
 
-You can trade from your own wallet, without depositing funds with anyone:
+On the **Trade** screen you trade from your own wallet, without depositing funds with anyone. Credits Desktop divides it into **Swap**, **Orders**, **Other coins** and **Cash**.
 
 - **Swap or place orders.** Swaps are routed across the on-chain order book and the liquidity pools for the best price. You can also place limit orders, including immediate-or-cancel.
-- **Bundles: several steps, all or nothing.** On the **Bundle** tab (Desktop: Exchange; Mobile: Trade), add up to 16 steps: pay XCR, send a token, buy or sell a token. For example, sell a token, pay two people from the proceeds and send a third some of what's left, in one go. Buys and sells get a price limit from the order book when you add them, plus the price room you pick. Steps run in the order shown (on Desktop you can move a step up). The app checks each step against what you'll have at that point, then the review lists every step and the most XCR the bundle can take, which is signed into it. Either every step happens or none do, and nothing is spent.
-- **Automated market making (optional).** The app can quote buy and sell prices for you using a restricted key that can trade but can't withdraw.
+- **Bundles: several steps, all or nothing.** Under **Several trades at once** (desktop: **Trade → Swap**) or **Bundle** (mobile: **Trade**), add up to 16 steps: pay XCR, send a token, buy or sell a token. For example, sell a token, pay two people from the proceeds and send a third some of what's left, in one go. Buys and sells get a price limit from the order book when you add them, plus the price room you pick. Steps run in the order shown (on Desktop you can move a step up). The app checks each step against what you'll have at that point, then the review lists every step and the most XCR the bundle can take, which is signed into it. Either every step happens or none do, and nothing is spent.
+- **Automated market making (optional).** Under **Trade → Orders**, Credits Desktop can quote buy and sell prices for you using a restricted key that can trade but cannot withdraw.
 - **Trade-only keys have limits you set.** A key that can trade for you is bound to one token, a lowest price it may sell at, a highest price it may buy at (never above the sell price), and how many units and how much in fees it may use in one order and in one day. The network refuses any order outside those limits, so whoever holds the key can't sell your tokens for nothing, buy at any price or spend your balance on fees. The network no longer accepts a trade-only key without limits. From the command line: `xcr-cli restricted-key-bind --role trade --pubkey <key> --asset <token id> --min-sell-bits <N> --max-buy-bits <N> --max-units-day <N>` (optionally `--max-units-order`, `--max-fee-bits`, `--max-fee-bits-day`); the key's holder places orders with `xcr-cli restricted-key-trade --owner <you> --asset <token id> --sell|--buy --units <N> --price-bits <N>`; `--role revoke` removes the key and its limits. If the market moves far from your limits, change them or revoke the key: the limits are yours, and no price feed adjusts them.
 - **Swaps with other coins.** Trade XCR directly with Bitcoin (on-chain or Lightning), ETH, USDT or USDC through atomic swaps. Either both sides of the trade complete, or both are refunded, and nobody holds your funds in between.
 - **Cash trades.** Buy or sell XCR for a bank transfer through a two-of-three escrow with a security deposit. You and the other trader choose an arbiter you both trust.
@@ -75,28 +91,29 @@ You can trade from your own wallet, without depositing funds with anyone:
 
 ## 6. The Safety Vault
 
-We suggest keeping everyday spending money in your Pocket and moving larger savings into the **Safety Vault**:
+We suggest keeping everyday spending money in your Pocket and moving larger savings into the **Safety Vault**, which is on the **Grow** screen in both apps:
 
-- Every Vault withdrawal waits **24 hours**, with a countdown on the Home and Safety Vault screens.
+- Every Vault withdrawal waits **24 hours**. It is listed under **Withdrawals on their way**, and on **Home** under **Needs you**.
 - Vault funds are never used for exchange orders or automated trading.
-- If a withdrawal you didn't make ever appears, click **Emergency Undo** within the 24 hours. The withdrawal is cancelled and your Vault balance is restored.
+- If a withdrawal you did not make ever appears, choose **Cancel withdrawal** within the 24 hours. The withdrawal is cancelled and your Vault balance is restored.
 
 ---
 
 ## 7. Earning and updates
 
-- **Choose how much of your computer to use.** On the **Home & Earnings** tab you can switch at any time between **Eco** (one CPU core), **Balanced** (half your cores) and **Max** (all cores). Your graphics card stays idle when the network is quiet, and only helps with proofs when there are transactions to prove.
-- **Practice network, then mainnet.** Until launch, the app connects to the public practice network (`xcr-testnet-beta-2027`). Mainnet (`xcr-mainnet-2027`) starts automatically on **Friday 1 January 2027**, about an hour after 00:00 UTC: with the first Bitcoin block of 2027, once six more blocks are built on it.
-- **Signed updates.** Every desktop (`XCR_UPDATE_V1` V3) and P2P swarm node (`XCR_NODE_RELEASE_V1`) update is checked against pinned classical (`5209f3b37291…`) and post-quantum `HybridSchnorr25519MlDsa65` signatures plus SHA-256 / `32 KiB` Merkle proofs before staging or showing **Update Ready — Restart**.
+- **Choose how much of your computer to use.** On the **Mining and proving** screen of Credits Desktop you can switch at any time between **Eco**, **Balanced** and **Max**; the screen shows how many processor threads each uses. Eco keeps the computer quiet, and Max earns most. Your graphics card stays idle when the network is quiet, and only helps with proofs when there are transactions to prove.
+- **Practice network, then mainnet.** Until launch, the app connects to the public practice network (`xcr-testnet-beta-2027`). The mainnet (`xcr-mainnet-2027`) launch date will be set when the network is ready. Mainnet starts with the first Bitcoin block dated at or after the genesis time fixed in the release, once six more blocks are built on it (about an hour later). The genesis time currently in the code is 00:00 UTC on 1 January 2027; it will be updated before launch.
+- **Signed updates.** The app installs only updates signed with the pinned Credits release key. A desktop update (`XCR_UPDATE_V1` manifest) and a node update (`XCR_NODE_RELEASE_V1` manifest, shared between nodes in 32 KiB chunks with Merkle proofs) are each checked against the hybrid classical and post-quantum signature and the SHA-256 of the download before the app offers **Restart to update** (under **Settings → Updates**).
+- **Mining stays on computers.** Credits Mobile is a wallet; see [section 14](#14-earning-on-a-phone).
 
 ---
 
 ## 8. Together: held payments, group pledges, burns and polls
 
-These live on the **Together** tab on the desktop, and behind the **Together** row on the phone's Wallet screen. Each one opens the usual review screen before anything is signed.
+These are on the **Together** screen on the desktop, and under **You → Together** on the phone. Each one opens the usual review screen before anything is signed.
 
-- **Held payments.** Pay someone who may not have a wallet yet. Enter their full address (`xcr1_…`) or @handle, the amount, and how long they have to claim it, then send them the **claim ID** yourself. They paste it under **Claim one sent to you** (it works even in a brand-new wallet). If they haven't claimed it by the deadline, **Take back** returns it to you. Your held payments show whether each is waiting, claimed or taken back. The same claim box on the phone also takes drop links (`xcrdrop1_…`).
-- **Cash links (command line).** Send money as a link in a chat message to someone who has no wallet yet: `xcr-cli cash-link-create --amount 5 --pin <PIN>` prints a link (`https://…/claim#k=…`, or `xcrcash1_…` as plain text). The secret sits after the `#`, which is never sent to a website, so link-preview bots cannot take the money. Tell them the PIN another way, never in the same chat. They run `cash-link-claim --link <link> --pin <PIN>` from any wallet, even a brand-new one (`cash-link-show` looks first). Unclaimed after 7 days (`--expires-in`), the money comes back to you by itself; `cash-link-list` shows each link's state. A short PIN stops bots and passers-by, not someone who has the link and tries every PIN: use a long passphrase for larger amounts. A link without `--pin` belongs to whoever opens it first.
+- **Held payments.** Pay someone who may not have a wallet yet. Enter their full address (`xcr1_…`) or @handle, the amount, and how long they have to claim it, then send them the **claim ID** yourself. They paste it into the claim box (**Claim a drop or held payment** under **Pay → Receive** on the desktop, **Claim one sent to you** on the phone); it works even in a brand-new wallet. If they haven't claimed it by the deadline, **Take back** returns it to you. Your held payments show whether each is waiting, claimed or taken back. The same claim box on the phone also takes drop links (`xcrdrop1_…`).
+- **Cash links (command line).** Send money as a link in a chat message to someone who has no wallet yet: `xcr-cli cash-link-create --amount 5 --pin <PIN>` prints a link (`https://…/claim#k=…`, or `xcrcash1_…` as plain text). The secret sits after the `#`, which is never sent to a website, so link-preview bots cannot take the money. Tell them the PIN another way, never in the same chat. They run `cash-link-claim --link <link> --pin <PIN>` from any wallet, even a brand-new one (`cash-link-show` looks first). A link expires after 7 days (or the time you set with `--expires-in`). After that, `cash-link-take-back` returns an unclaimed link's money to you, and `cash-link-list` shows each link's state. A short PIN stops bots and passers-by, not someone who has the link and tries every PIN: use a long passphrase for larger amounts. A link without `--pin` belongs to whoever opens it first.
 - **Group pledges.** People pool money towards a goal. Start one with a title, the @handle or address that receives it, a goal and a deadline, then share its ID. Backers paste the ID (or tap **Back this**) and pledge an amount; it's held until the pledge closes. Once the goal is met, or the deadline passes, anyone can **Close it**: if the goal was reached everything goes to the receiver, otherwise every backer gets their money back. Nobody can stop a pledge or send the money anywhere else.
 - **Milestone pledges (command line).** A group pledge that pays the receiver in stages, and that its backers can stop. `xcr-cli milestone-pledge-create --to <receiver> --label "Bridge repair" --amount 500 --timelock-secs 2592000 --tranche 2500@funded --tranche 3500@+30d --tranche 4000@+90d` opens one with a goal of 500 XCR and a deadline in 30 days (a deadline can be at most a year away). Each `--tranche` is a share in basis points (they must add up to exactly 10000) and when it is released: `funded` for the first, then times counted from the deadline (`+30d`, `+12h`, `+90s`) or a Unix time, each later than the one before and at most two years after the deadline. There are two to four tranches, and they cannot be changed afterwards. Backers pledge with `group-pledge-join --group-pledge-id <ID> --amount <XCR>`, before the deadline. Nobody closes a milestone pledge: the network pays the first tranche the moment the goal is met, pays each later tranche at its time, and refunds every backer if the goal is missed by the deadline. Until a tranche is paid, its money is held by the network, not by the receiver. If the project goes wrong, a backer runs `milestone-pledge-veto --group-pledge-id <ID>` (it costs the smallest network fee, and `milestone-pledge-unveto` withdraws it). Once the backers who vetoed have pledged **more than half** of the pot, counted by what each pledged and not by head, the tranches not yet paid are cancelled and that money goes back to all backers in proportion to what each pledged; a veto that has passed cannot be withdrawn. What was already paid to the receiver stays paid. `milestone-pledge-show --group-pledge-id <ID>` shows the schedule, what has been released, how much weight has vetoed, and what a veto would send back to you. A receiver who also pledges counts as a backer like any other, so look at who the backers are before trusting the veto to protect you.
 - **Burn receipts.** Burning destroys XCR, or some of a token you hold, for good, with a public memo. Tick **I understand** first; the review says plainly that it can't be undone. You get an `xcrburn1_…` receipt to keep or share. Anyone can paste a receipt (or a bare burn ID) under **Check a receipt** to see whether that exact burn is on chain: a receipt with any detail changed won't match.
@@ -106,7 +123,7 @@ These live on the **Together** tab on the desktop, and behind the **Together** r
 
 ## 9. Deeds and endorsements
 
-Both live under the **Wallet** tab, in Credits Desktop and Credits Mobile.
+Both are on the **Ownership** screen of Credits Desktop, and under **You → Ownership** in Credits Mobile.
 
 - **Deeds** are one-of-a-kind items: a ticket, a warranty, a licence, a bill of lading. A deed has a collection (`EXPO-2027`), a title (`Row A, Seat 12`) and a fixed fingerprint of the text it stands for. Only the holder can send it on; nobody can move it for them.
   - **Issue one** with **Issue a new deed**. Keep the exact text it stands for: anyone checking the deed needs it, and only its fingerprint goes on-chain.
@@ -125,7 +142,7 @@ Both live under the **Wallet** tab, in Credits Desktop and Credits Mobile.
 
 If strangers send your address or `@handle` tiny amounts ("dust"), you can turn them away. The filter is your own choice: only you can set, change or turn it off, and it never takes anything from anyone.
 
-- **Set it** under **Advanced → Deposit Filter** in Credits Desktop, or **Settings → Deposit filter** in Credits Mobile. Choose a minimum payment, and optionally a list of approved senders (`@handles` or addresses, up to 16) whose payments you always accept. You can also accept payments **only** from approved senders.
+- **Set it** under **Ownership → Who can pay you** in Credits Desktop, or **You → Ownership → Deposit filter** in Credits Mobile. Choose a minimum payment, and optionally a list of approved senders (`@handles` or addresses, up to 16) whose payments you always accept. You can also accept payments **only** from approved senders.
 - **Turn it off** with **Turn Off**. You then accept payments of any size from anyone.
 - **When you're the sender.** If someone's filter refuses your payment, nothing is sent and the app tells you why: for example, "@maya doesn't accept payments under 1.00 XCR (their deposit filter)". The network enforces the filter on public payments; private payments hide who they're for, so Credits wallets check the filter before paying an `@handle` or address.
 - On the command line: `deposit-filter --amount <minimum, e.g. 1.00> [--strict] [--allowlist <@a,@b>]`, `deposit-filter-show [--to <@handle>]` and `deposit-filter-clear`.
@@ -134,7 +151,7 @@ If strangers send your address or `@handle` tiny amounts ("dust"), you can turn 
 
 ## 11. More ways to pay
 
-These are under **More ways to pay** at the bottom of the **Send & Receive** tab on the desktop, and under **Send** on your phone. Each one opens a review screen before anything is signed.
+On the desktop these are under **Pay → More** (limited keys, covered fees, pre-signed transfers) and **Pay → Request** (invoices and pay buttons). On the phone they are under **More ways to pay** on the **Pay** tab. Each one opens a review screen before anything is signed.
 
 - **Limited keys.** Give an app, a game or a script its own key (`xcrlimitkey1_…`) instead of your wallet's. You choose a spending limit, the one address or `@handle` it may pay (or anyone), and how long it lasts. Copy the key into the app straight away: it is shown once and never saved. Your list of issued keys shows how much each has spent (network fees count toward the limit), and **Revoke** stops one immediately.
 - **Fee covered by someone else.** A shop or a friend can pay your network fee, so you pay exactly the price. Paste a shop's payment link that offers to cover the fee (it has `cover=` in it) and review the payment: your wallet signs it and sends it to the shop, which adds the fee. To ask a friend, make a request (`xcrfeecover1_…`, valid for an hour) and send it to them; they paste it under **Cover someone's fee**. Either way, if nobody covers the fee, nothing is spent. Shops running the Credits gateway get a covered link from `/api/invoice-uri?…&cover=1`.
@@ -146,7 +163,7 @@ These are under **More ways to pay** at the bottom of the **Send & Receive** tab
 
 ## 12. Receipts, refunds and reserves
 
-These are under **Receipts, refunds and reserves**, below More ways to pay, on the **Send & Receive** tab on the desktop and under **Send** on your phone. Nothing here goes on chain except the payments themselves.
+These are under **Pay → Request** on the desktop, and under **Pay → Merchant tools** on the phone. Nothing here goes on chain except the payments themselves.
 
 - **Pay with a receipt.** Paste a shop's or exchange's payment link, or an address, and review the payment. Your wallet pays, then hands them an encrypted receipt (`xcrreceipt1_…`) that only they can open. When the link has `receipt=` in it, the receipt goes straight to them; otherwise the app shows it for you to copy and send.
 - **Private refunds.** Leave **one-time return address** on and the receipt carries an address made for this payment only. If the shop refunds you, the money arrives like any private payment, labelled with the invoice, and the shop never learns an address you use again. A return address takes one refund.
@@ -162,28 +179,23 @@ For shops running the Credits gateway: add `&receipt=1` to `/api/invoice-uri` (t
 
 For a large payment, or the first one to someone new, you can give yourself a short window to change your mind. Ordinary payments are unchanged: final in about 200 ms.
 
-- **Turn it on in the review.** On the review screen, switch on **Let me cancel this payment for a while** (desktop) or **Let me cancel for a while** (phone), and choose 10 minutes, 30 minutes, 1 hour, 6 hours or 24 hours. It starts switched on for your first payment to someone new above 100 XCR. Change that amount under **Pending payments → Cancel window default** on the desktop, or **Settings → Cancel window** on the phone. It works for `@handle` and `xcr1_` addresses, not private `xcrstealth2_` addresses: the network has to know who the payment goes to, so a cancellable send is public.
-- **While it's pending.** The money leaves your wallet straight away. Under **Pending payments** (Send & Receive tab on the desktop, Wallet and Send on the phone) it shows with a countdown and a **Cancel** button. Cancel within the window and all of it comes back to you.
+- **Turn it on in the review.** On the review screen, switch on **Let me cancel this payment for a while** (desktop) or **Let me cancel for a while** (phone), and choose 10 minutes, 30 minutes, 1 hour, 6 hours or 24 hours. It starts switched on for your first payment to someone new above 100 XCR. Change that amount under **Pay → Send → Pending payments → Cancel window default** on the desktop, or **You → Settings → Cancel window** on the phone. It works for `@handle` and `xcr1_` addresses, not private `xcrstealth2_` addresses: the network has to know who the payment goes to, so a cancellable send is public.
+- **While it's pending.** The money leaves your wallet straight away. Under **Pending payments** (on **Pay → Send** on the desktop, on **Pay** on the phone) it shows with a countdown and a **Cancel** button. Cancel within the window and all of it comes back to you.
 - **What the recipient sees.** "Not yet yours", with when your window ends and when the money becomes theirs. It isn't in their balance and they can't spend it. If you're the one being paid, don't hand anything over until it says it's yours.
 - **The recipient can't accept early.** If they could, someone tricking you would accept at once and the window would protect nothing. If you want a payment final sooner, choose a shorter window, or send without one.
-- **When it becomes final.** Five minutes after the window ends, every node settles the payment by itself; nobody has to do anything. From then on it's final, like any payment, and both apps tell you.
-- **Cancel and settle can never both happen.** A node accepts your cancel only before the window ends; a cancel passed on from another node gets the five extra minutes, to allow for clocks that differ and for the time it takes to travel. Nodes settle only after those five minutes. So a cancel that was accepted reaches every node before any node settles, and each payment ends exactly one way.
+- **When it becomes final.** Every node settles the payment by itself when the network closes the first epoch dated five minutes or more after the window ends; nobody has to do anything. From then on it is final, like any payment, and both apps tell you.
+- **Cancel and settle can never both happen.** A cancel takes effect when the network closes the current epoch, which happens every 60 seconds, and it must be dated before the window ends. Settlement also happens when an epoch closes. Every node applies the same epochs in the same order, so each payment ends exactly one way on every node. Do not leave a cancel to the last minute of the window: it may be too late.
 - **Fees.** The same network fee as an ordinary payment, paid when you send. Cancelling costs nothing, and the fee isn't refunded when you cancel. Free daily transfers don't apply to cancellable sends.
-- **Only you can cancel, or a co-pilot you chose.** Nobody else can cancel, hold or reverse your payment: not the recipient, not a node, not Credits' developers. If you registered a co-pilot (section 22) before you made the send, their key can cancel it too, and the money still comes back only to you. After the window, the payment is final.
+- **Only you can cancel, or a co-pilot you chose.** Nobody else can cancel, hold or reverse your payment: not the recipient, not a node, not Credits' developers. If you registered a co-pilot ([section 22](#22-the-new-recipient-shield-and-a-co-pilot)) before you made the send, their key can cancel it too, and the money still comes back only to you. After the window, the payment is final.
 - **Command line:** `xcr-cli send-cancellable --to <@handle or xcr1_ address> --amount <XCR> --window 1h`, then `xcr-cli cancel-send --send-id <id>` to cancel, and `xcr-cli pending-sends` to see what's pending either way.
 
 ---
 
-## 14. Earning on your phone
+## 14. Earning on a phone
 
-Credits Mobile can earn XCR while your phone charges. Open **Earn** from the Wallet screen and turn on **Mine while charging**.
+Credits Mobile is a wallet. It does not mine: mining and running a node stay in Credits Desktop and `xcr-node`.
 
-- **When it mines.** Only while the phone is plugged in, on Wi-Fi (or on mobile data if you allow it), at or above the battery level you choose (60-90%), at or below the battery temperature you choose (34-40 °C), and not while the phone reports it's warm or the camera is open. If any of these stops being true it pauses at once, and if the phone can't report one of them it doesn't mine. Earn shows what the phone is doing and why.
-- **How hard.** **Gentle** uses one core half the time; **Full** uses two cores all the time the conditions allow.
-- **What you earn.** Your phone does the same work as a computer and is paid the same for each piece of it, into your own Pocket, every epoch (about a minute). A phone does far fewer pieces than a computer, so the amounts are small.
-- **What it costs.** The phone gets warm and charges more slowly, and heat wears batteries out faster: that's why mining stops at your temperature limit. Gentle is easier on the battery.
-- **Phones earn, computers vote.** A phone is never chosen to vote on payments, because it can't stay online the way a computer running a full node does.
-- **Keep Credits open.** Mining runs while the app is open. Android may stop it when the app is in the background; iOS pauses it whenever the app isn't on screen.
+The network itself accepts **earn-only** work for devices that cannot stay online to vote. An earn-only device does the same work as a computer and is paid the same for each piece of it, into its own Pocket, every epoch, but it is never chosen to vote on payments. The wallet library includes this (`xcr_cli::phone_mining`); no released app offers it today.
 
 ---
 
@@ -191,14 +203,14 @@ Credits Mobile can earn XCR while your phone charges. Open **Earn** from the Wal
 
 A duress PIN is a second PIN that opens a **decoy**: a separate, real wallet with a small balance and its own 24 recovery words. If someone forces you to unlock your wallet, type the duress PIN instead of your password. They see the decoy and nothing else: no screen, setting or file shows that a second wallet exists.
 
-- **Turn it on** under **Safeguards → Duress PIN** on the desktop, or **Settings → Safeguards** on your phone. Enter your wallet password, then the duress PIN twice (at least 4 characters, and not your password). The app makes a new decoy, or uses one you already have if you paste its recovery words.
+- **Turn it on** under **Security and recovery → Safeguards → Duress PIN** on the desktop, or **You → Security → Duress** on your phone. Enter your wallet password, then the duress PIN twice (at least 4 characters, and not your password). The app makes a new decoy, or uses one you already have if you paste its recovery words.
 - **Make the decoy believable.** Write down the decoy's recovery words, separately from your real ones. Send it a small amount and use it now and then, so it has a balance and some history of its own.
 - **Turn it off** with your wallet password. The decoy's slot in the wallet file goes back to random bytes; the decoy wallet itself still exists, and its words still open it.
 - **How the wallet file hides it.** Every wallet file the apps save has two sealed slots. Without a duress PIN, the second slot is random bytes; with one, it holds the decoy. A sealed slot looks like random bytes too, and the wallet goes in a random slot, so a file with a decoy looks exactly like one without. Older wallet files are converted the first time you unlock them.
 - **While the decoy is open**, the app shows only the decoy: its balance, address and recovery words. Anything it would save (history, settings, contacts) goes to a temporary folder that's deleted when it locks, so the app's own folder never gains a second wallet's files. Your real wallet keeps earning in the background.
 - **Restoring from recovery words** restores one wallet. On a new device, restore your real wallet, then set the duress PIN again and paste the decoy's words to keep the same decoy.
 
-Honest limits:
+Limits to know about:
 
 - **Forensic access to the device.** Someone with a copy of your disk can try PINs offline as fast as any password, so a short PIN is found quickly, and then they know there are two wallets. Use a PIN as long as you can remember under stress. A disk copy can also show when files were changed, and may hold traces of the decoy's deleted temporary folder.
 - **The decoy keeps no history on the device** between unlocks: each time it opens, its list starts from its current balance. Its network history is real, so use it now and then.
@@ -215,7 +227,7 @@ Scammers make an address that starts and ends like one you've paid, then slip it
 
 - **On the review screen**, the **Recipient** line says who it is: a contact's name, "Paid before", or "New". A first payment to an address gets a warning to check all of it with the person.
 - **A look-alike** of a contact or of anyone you've paid (same first and last characters, different middle, or an `@handle` that differs only by look-alike letters such as `0`/`o` or `rn`/`m`) gets a loud warning naming whose address it resembles, and the button changes to **Send anyway**. Don't send unless you've checked every character with them.
-- **Contacts.** Save people under **Safeguards → Contacts** (desktop) or **Settings → Safeguards** (phone). On the send form, **Pay a contact** fills in their address. Every address you pay is remembered too, so the checks get better as you use the wallet.
+- **Contacts.** Save people under **Security and recovery → Safeguards → Contacts** (desktop) or **You → Security → Contacts** (phone). On the send form, **Pay a contact** fills in their address. Every address you pay is remembered too, so the checks get better as you use the wallet.
 - **Check words.** To confirm each other's address without reading it out, both of you open **Check words**, pick the address you gave the other person, and enter theirs exactly as they gave it. If both addresses are right, both apps show the same four words; read them aloud or compare screens. If they match, mark the contact **confirmed**; the review then says so. If the words differ, one of you has the wrong address: don't pay it.
 - Contacts and the addresses you've paid stay on your device, encrypted with your wallet. Check words carry 44 bits, so making a different address that gives the same words takes trillions of tries.
 
@@ -225,7 +237,7 @@ Scammers make an address that starts and ends like one you've paid, then slip it
 
 **Envelopes** are budget categories for what you send: Food, Rent, Fun. **Alerts** tell you when money comes in or goes out.
 
-- **Make an envelope** under **Safeguards → Envelopes** (desktop) or **Settings → Safeguards** (phone), with an optional monthly limit in XCR.
+- **Make an envelope** under **Security and recovery → Safeguards → Envelopes** (desktop) or **You → Security → Budget** (phone), with an optional monthly limit in XCR.
 - **Put a send in an envelope** by choosing it on the send form before you review. Sends you didn't sort show under **This month's sends without an envelope**, where you can put each one in an envelope later.
 - **Limits.** Each envelope shows what went in it this month (UTC calendar month) against its limit. The review screen warns when a send would take an envelope to 80% of its limit or more, and you get an alert when it does. Practice-network sends are counted separately from mainnet ones.
 - **Alerts** appear while the app is open: money received (payments, private payments, rewards), money you sent, money that left the wallet without a payment from this app (for example from another device holding the same wallet: if that wasn't you, move your money to a new wallet), and envelopes nearing their limits. Choose which you want under **Alerts**.
@@ -236,7 +248,7 @@ Scammers make an address that starts and ends like one you've paid, then slip it
 
 ## 18. Paying without a connection
 
-On the phone these are behind the **Offline** row on the Wallet screen. On the desktop they're under **Without a connection** at the bottom of the **Send & Receive** tab. What each one guarantees, and what it can't, is in [Paying without a connection](OFFLINE.md).
+On the phone these are under **Pay → Offline payments**. On the desktop they are under **Without a connection** on the **Node** screen. What each one guarantees, and what it can't, is in [Paying without a connection](OFFLINE.md).
 
 - **Pay offline.** While you're online, open **Pay** and **set money aside**: up to 100 XCR, usable for 1 to 30 days. Later, with no internet at all, enter the other person's full address (or scan the code on their **Get paid** screen) and the amount, and review it. Your phone shows a series of QR codes; hold it up to their camera until their phone says it has the payment. Whatever you don't spend comes back to you seven days after the last day (the app collects it the next time you're online). Nobody can take it back earlier, not even you: someone you paid may still be on their way to a connection. Pay only from the device that set the money aside.
 - **Get paid offline.** Open **Get paid**, show the payer **your code**, then tap **Scan their payment**. Your phone checks the payer's signature, that the payment is for you, that it fits what they set aside and that it's within **your offline limit** (25 XCR unless you change it), and tells you what it can't check without a connection: that they really set the money aside, and that they haven't given the same money to someone else. Accept or turn it down. It's handed in the next time either phone is online, and **Received offline** shows when it's paid. If the payer did spend the same money twice, your payment is **held** and paid from what's left of their allowance when it closes, which may not be all of it. Keep offline payments small.
@@ -248,21 +260,21 @@ On the phone these are behind the **Offline** row on the Wallet screen. On the d
 
 ## 19. Family Pockets
 
-A Family Pocket lets a child or teen spend from your wallet with **their own key**, up to a cap and until an end date that you set. You see what they spend, approve anything bigger, and can change or end it at any time. Their key stays on their phone, and the money stays in your wallet until they spend it. It's on the **Wallet** tab on the desktop, and behind the **Family** row on the phone's Wallet screen. Setting up, changing or ending a pocket, paying from one and approving a request each open a review screen first.
+A Family Pocket lets a child or teen spend from your wallet with **their own key**, up to a cap and until an end date that you set. You see what they spend, approve anything bigger, and can change or end it at any time. Their key stays on their phone, and the money stays in your wallet until they spend it. It is under **Security and recovery → Family and recovery** on the desktop, and under **You → Family and recovery** on the phone. Setting up, changing or ending a pocket, paying from one and approving a request each open a review screen first.
 
 - **Joining (on the child's phone or computer).** Under **My pocket** (phone) or **Join a parent's Family Pocket** (desktop), enter a name and tap **Make join code**. Send the join code (`xcrfamilyjoin1_…`) to your parent. It shows four groups of characters, such as `3F2A-91C0-7B44-E812`: read them out to each other.
 - **Setting up (on your phone or computer).** Under **Set up a pocket**, paste the join code. Check that the four groups match the ones on your child's screen, so you know the code came from them. Choose the cap (the most they may spend in total, network fees included) and how long it lasts, from a day to a year, then review. You get the pocket text (`xcrlimitkey1_…`) to give your child; it holds no secret, since only their phone can spend with it. They paste it under **Pocket text from your parent** and tap **Add pocket**.
 - **Spending.** Your child pays an `@handle` or an `xcr1_` address from **Pay**. Each payment costs the usual network fee, which counts toward the cap. The network refuses anything past the cap or the end date, whatever app is used.
 - **Seeing the spending.** Each child's pocket shows how much is spent and left, when it ends, and the latest payments: when, how much and to whom.
 - **Something bigger.** Under **Ask for something bigger**, your child enters who it's for, the amount and what it's for, and sends you the request (`xcrfamilyask1_…`). Paste it under **Approve a request**: the app checks it was signed by your child's key and shows what it is. **Review payment** pays it from your own wallet; **Decline** closes it. A request can only be paid once.
-- **Changing the cap or end date.** **Change cap or end date** sets a new cap and end date. Your child keeps the same key, so there's nothing to share again. The cap counts everything spent since you set the pocket up: lowering it below that stops further spending until you raise it.
+- **Changing the cap or end date.** **Change the cap or end date** sets a new cap and end date. Your child keeps the same key, so there's nothing to share again. The cap counts everything spent since you set the pocket up: lowering it below that stops further spending until you raise it.
 - **Ending it.** **End pocket** stops your child's key at once. To give them a pocket again, set up a new one.
 
 ---
 
 ## 20. The vault guardian key
 
-The guardian key is a quantum-safe key that signs vault recoveries. It has 1,024 signatures, and each may be used only once, so the device that holds it keeps count. It's on the **Savings Vault** tab on the desktop, and in **Settings** on the phone.
+The guardian key is a quantum-safe key that signs vault recoveries. It has 1,024 signatures, and each may be used only once, so the device that holds it keeps count. It is on the **Grow** screen with the Safety Vault on the desktop, and under **You → Family and recovery** on the phone.
 
 - **After restoring your wallet from its 24 words,** the new device has no count for the old key, so it won't sign with it: reusing one of its signatures could let someone forge new ones. The card says so. Tap **Register a fresh guardian key** and review: your wallet's own key (from your 24 words) registers a new guardian key made on this device.
 - **When it takes over.** A wallet's first guardian key is in force at once. A replacement takes over **24 hours** after you register it, and the old key stays in force until then. The wait means someone who has stolen your 24 words can't quietly swap your guardian: if a key you didn't make is waiting to take over, the card warns you, and you should move your money to a new wallet.
@@ -273,7 +285,7 @@ The guardian key is a quantum-safe key that signs vault recoveries. It has 1,024
 
 ## 21. Group tabs: splitting costs with friends
 
-A group tab keeps track of who paid for what on a trip, in a flat or at a dinner, and at the end tells everyone the fewest payments that square it all up. There is no server: the members pass codes to each other (a message, a file, a QR code), and it all works without a connection until someone pays. It is in the command line today; `xcr-cli` keeps each wallet's tabs in an encrypted file next to the wallet.
+A group tab keeps track of who paid for what on a trip, in a flat or at a dinner, and at the end tells everyone the fewest payments that square it all up. There is no server: the members pass codes to each other (a message, a file, a QR code), and it all works without a connection until someone pays. It is available in the command-line wallet only; `xcr-cli` keeps each wallet's tabs in an encrypted file next to the wallet.
 
 - **Start a group and invite people.** `xcr-cli group-tab-create --name "Lisbon" --as Alice` prints an invitation code. Each friend runs `xcr-cli group-tab-join --code <invitation> --as Bob` and sends the invitation it prints back, so the others learn of them (`xcr-cli group-tab-import --code <invitation>`). Anyone holding an invitation can join; being in a group never makes you owe anything.
 - **Record what you paid for.** `xcr-cli group-tab-add --amount 9 --memo dinner` splits it equally among everyone. `--split "Bob,Carol"` splits it equally among those named (name yourself to take a share), and `--split "Bob:1,Carol:2"` gives explicit shares, which must add up to the amount exactly. Send the entry it prints to everyone who shares the cost.
@@ -289,9 +301,9 @@ A group tab keeps track of who paid for what on a trip, in a flat or at a dinner
 
 ## 22. The new-recipient shield and a co-pilot
 
-Most theft from ordinary people is a phone call: someone talks you into paying a stranger, right now. The shield takes "right now" away, and a co-pilot gives someone you trust the chance to notice. You keep your keys; nobody else gets any. It is in the command line today; `xcr-cli` keeps the settings in an encrypted file next to the wallet (`<wallet>.copilot`).
+Much theft from ordinary people starts with a phone call: someone talks you into paying a stranger, right now. The shield takes "right now" away, and a co-pilot gives someone you trust the chance to notice. You keep your keys; nobody else gets any. It is available in the command-line wallet only; `xcr-cli` keeps the settings in an encrypted file next to the wallet (`<wallet>.copilot`).
 
-- **Turn the shield on.** `xcr-cli shield-set --amount 100 --window 4h`. From then on a payment of that amount or more to someone this wallet doesn't know yet leaves as a cancellable send (section 13) you can undo for 4 hours, instead of an instant payment. So does any payment, of any size, to a look-alike of someone you know (section 16). People you know and small amounts stay instant. The window can be anything the network accepts: 10 minutes to 24 hours.
+- **Turn the shield on.** `xcr-cli shield-set --amount 100 --window 4h`. From then on a payment of that amount or more to someone this wallet doesn't know yet leaves as a cancellable send ([section 13](#13-cancellable-sends)) that you can undo for 4 hours, instead of an instant payment. So does any payment, of any size, to a look-alike of someone you know ([section 16](#16-look-alike-address-protection)). People you know and small amounts stay instant. The window can be anything the network accepts: 10 minutes to 24 hours.
 - **Knowing someone takes time.** A recipient counts as known once this wallet first paid them, or you marked them trusted (`xcr-cli shield-trust --to <address or @handle> --name Mum`), at least one window ago. Paying a stranger one coin and then everything, or adding them as trusted while they're still on the phone, changes nothing until the window has passed. A payment you undid doesn't count.
 - **It can't be switched off in a hurry.** `xcr-cli shield-off`, a higher amount or a shorter window only take effect one window after you ask; a lower amount or a longer window apply at once. `xcr-cli shield-keep` withdraws a change that is still waiting, and `xcr-cli shield-status` shows where things stand.
 - **Every way of paying goes through it.** `pay`, `pay-free` and `send-cancellable` send a shielded payment as a cancellable send by themselves. Ways of paying that can't be undone (a private `xcrstealth2_` address, a batch, a payment lane, a cash link, a voucher, a check, a held payment, a limited key, a pre-signed or cold-signed transfer) refuse a payment the shield would stop and say so, rather than let it through.
@@ -305,7 +317,7 @@ Most theft from ordinary people is a phone call: someone talks you into paying a
 
 ## 23. Silent SOS: guardians who cancel a forced withdrawal
 
-If someone forces you to move money, you type your duress PIN (section 15) and do what they say. The decoy wallet really does it: a Safety Vault withdrawal is really queued, a payment is really sent. At the same moment, unseen, it tells the people you chose beforehand. Their wallets cancel the forced vault withdrawal while it is still cooling, and the money goes back into the decoy's vault.
+If someone forces you to move money, you type your duress PIN ([section 15](#15-duress-pin)) and do what they say. The decoy wallet really does it: a Safety Vault withdrawal is really queued, a payment is really sent. At the same moment, unseen, it tells the people you chose beforehand. Their wallets cancel the forced vault withdrawal while it is still cooling, and the money goes back into the decoy's vault.
 
 - **Who can cancel.** The network cancels a queued withdrawal only for the vault owner's own signature. So when you enrol a guardian, your wallet signs, ahead of time, a cancellation for each of the decoy vault's next few withdrawal numbers and hands those to the guardian. A guardian holds no key of yours: each cancellation cancels one withdrawal number of one vault and can do nothing else. Cancelling is free, and it uses up nothing.
 - **Set it up** from your real wallet, giving the duress PIN as well: `xcr-cli sos-enrol --to <their private address or @handle> --name Ana --as <your name> --duress-pin <PIN> --out ana.txt`. Send them `ana.txt` by any means: it is sealed to their private address. Up to 5 guardians. `--tickets <1-32>` sets how many withdrawals they can cancel (8 unless you say). Their cancellations start at the decoy vault's next withdrawal number, which `sos-enrol` reads from the network; `--first-id <N>` sets it by hand instead.
@@ -316,7 +328,7 @@ If someone forces you to move money, you type your duress PIN (section 15) and d
 - **What the device keeps.** One file beside the wallet file, always 8,192 bytes, sealed with the decoy's seed. Every wallet has that file from the first time it is opened; with no guardians it holds random bytes. Sending an SOS writes nothing: no history entry, no log, no changed file. Opened with the duress PIN, every `sos-` command answers exactly as it does for a wallet with no decoy.
 - **A forged SOS does nothing.** Each SOS is authenticated with a secret you share with that one guardian, so a stranger who knows a guardian's address can't make one, an old one can't be sent again, and one more than a week old is ignored. A guardian's wallet reports a refused note once and remembers it (the last 512), so the same forgery is not reported on every `sos-watch`.
 
-Honest limits:
+Limits to know about:
 
 - **The note's length shows.** Notes on payments are encrypted but not padded, and most payments carry a short note or none. An SOS is a small private payment with the longest note there is: an ordinary thing to send, not the most common one. Someone watching the whole network who knows this feature can see that such payments were made just after your decoy queued a withdrawal. They can't read them, can't see who they went to, and nothing on the network connects the paying account to the decoy.
 - **The courier can run dry.** Then the SOS is paid from the decoy's own balance, 0.01001 XCR per guardian, which someone comparing the numbers on the screen could notice. Keep the courier filled.
@@ -331,4 +343,16 @@ Honest limits:
 
 ---
 
-Thank you for trying Credits. If you have questions or suggestions, we'd be glad to hear from you on GitHub.
+## 24. Estate seal: an inheritance kit shared among guardians
+
+An estate seal lets your heirs claim what your Legacy Split plan leaves them, without any one person holding the key while you are alive. It is available in the command-line wallet only, and it adds no rule to the network: the network alone decides when each step of a legacy claim is allowed.
+
+- **Save a plan first.** The cards claim nothing until a Legacy Split plan is saved on the network with `xcr-cli legacy-set`. `estate-seal-split` tells you whether it found one.
+- **Make the cards.** `xcr-cli estate-seal-split --threshold 3 --shares 5 --memo "<a letter to your heirs>" --out <folder>` writes five guardian cards (`xcrestate1_…`), any three of which open the estate. You can make 2 to 16 cards. Give each guardian one card. One card alone opens nothing and shows no address, balance or key.
+- **Check a card.** `xcr-cli estate-seal-inspect --cards <card>,<card>` shows which estate each card belongs to and how many are needed, without opening anything.
+- **Claim.** The heirs bring enough cards together and run `xcr-cli estate-seal-claim --cards <card>,<card>,<card>` (each item is a card's text, or `@file` for a card file). It takes the legacy claim as far as the network allows that day: it begins the claim once your inactivity period has passed, finalises it once the grace period has passed, and then moves your shielded-pool notes to the plan's recipients. Run it again later for the next step. While the grace period runs, you can still cancel the claim.
+- **What the cards protect.** The cards hold your account address, your letter and the legacy sweep key. That key cannot spend, but it can view your shielded-pool notes. Guardians who combine enough cards early can view those notes; they cannot move anything until the plan has finalised. Choose people you trust.
+
+---
+
+Thank you for trying Credits. If you have questions or suggestions, please open an issue on [GitHub](https://github.com/xcr-org/xcr-core/issues).

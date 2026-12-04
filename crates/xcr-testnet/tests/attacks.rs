@@ -36,8 +36,9 @@
 //! processes in a test network. Each test passes only if the node refuses the attack, and each
 //! also checks that the honest form of the same request still works.
 //!
-//! The weaknesses come from the external audit of December 2026. All three are fixed on `main`,
-//! so their claims are active (`docs/CLAIMS.md`, `CLAIM-ATK-01` to `CLAIM-ATK-03`).
+//! The first three weaknesses come from the external audit of December 2026; the fourth, a
+//! minority sealing an Epoch 0 of its own, from the network harness. All are fixed on `main`,
+//! so their claims are active (`docs/CLAIMS.md`, `CLAIM-ATK-01` to `CLAIM-ATK-04`).
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -476,4 +477,53 @@ fn hopping_one_coin_through_new_pockets_earns_no_free_transfers() {
         );
         assert_eq!(net.balance(&alice.address, i), Some(xcr(19)), "node {i}");
     }
+}
+
+/// Proves CLAIM-ATK-04: a minority that seals an Epoch 0 of its own cannot pull honest nodes
+/// onto it. Seven nodes start together, split from the first moment into four and three: each
+/// side seals an Epoch 0 from its own miners and certifies seals after it. The split heals at
+/// once, while the four may still hold their Epoch 0 provisionally, and the three keep sending
+/// their certified seals. None of the minority's certificates is signed by the four's committee,
+/// so the four stay on their own chain, agree on one state and keep sealing (the honest case);
+/// no node of the four ever takes the minority's state (the refused case).
+#[test]
+fn a_minority_that_seals_its_own_epoch_0_cannot_pull_honest_nodes_onto_it() {
+    let mut config = Config::new("minority-epoch-0", 7);
+    config.founders = 7;
+    let (honest, minority) = (vec![0, 1, 2, 3], vec![4, 5, 6]);
+    config.split_at_start = vec![honest.clone(), minority.clone()];
+    let net = Testnet::start(config);
+    // Both sides have sealed an Epoch 0 of their own (`Testnet::start` waits for Epoch 1).
+    net.heal();
+
+    // The minority goes on sealing its own chain, which it certifies among itself.
+    net.wait_for_epoch(&minority, 3, WAIT);
+    let theirs = net.wait_for_agreement(&minority, WAIT);
+
+    // The honest nodes keep their Epoch 0, agree on one state and keep sealing.
+    let ours = net.wait_for_agreement(&honest, WAIT);
+    net.wait_for_epoch(&honest, ours.epoch.0 + 3, WAIT);
+    let ours = net.wait_for_agreement(&honest, WAIT);
+    assert_ne!(ours.state_root, theirs.state_root);
+
+    // No honest node ever holds the minority's state: each is read while the minority's nodes
+    // are read too, and no root they report is one an honest node reports.
+    let until = Instant::now() + Duration::from_secs(6);
+    while Instant::now() < until {
+        let minority_roots: Vec<Hash32> = minority
+            .iter()
+            .filter_map(|&i| net.status(i))
+            .map(|s| s.state_root)
+            .collect();
+        for &i in &honest {
+            let status = net.status(i).expect("an honest node answers");
+            assert!(
+                !minority_roots.contains(&status.state_root),
+                "honest node {i} took the minority's state at epoch {}",
+                status.epoch.0
+            );
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    net.wait_for_agreement(&honest, WAIT);
 }

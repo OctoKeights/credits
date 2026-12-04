@@ -290,17 +290,46 @@ fn twenty_nodes_over_lossy_links_keep_one_state() {
     net.wait_for_agreement(&all, long);
 }
 
-/// Open weakness CLAIM-NET-05, expected to fail until it is fixed: seven nodes that start a
-/// network at the same moment, as Mainnet's nodes leave standby together, must all end on one
-/// Epoch 0 and seal on together. Today some of them seal an Epoch 0 of their own and stay at
-/// Epoch 1 for good (`docs/SECURITY.md`, known limitations).
+/// Proves CLAIM-NET-05: seven nodes that start a network at the same moment, as Mainnet's nodes
+/// leave standby together, all end on one Epoch 0 and seal on together: every one of them
+/// reaches Epoch 4 on the same state. Epoch 0 runs its full time before anyone seals it, a node
+/// follows a peer's Epoch 0 only if it credits the work the node knows of, and a node left on
+/// an Epoch 0 of its own moves to the chain its own committee signed. A node never moves to a
+/// chain its committee did not sign (`attacks.rs`).
 #[test]
-#[ignore = "open weakness: CLAIM-NET-05"]
-fn open_weakness_seven_nodes_started_together_agree_on_one_epoch_0() {
+fn seven_nodes_started_together_agree_on_one_epoch_0() {
     let mut config = Config::new("started-together", 7);
     config.founders = 7;
     let net = Testnet::start(config);
     let all = net.all();
     net.wait_for_epoch(&all, 4, WAIT);
     net.wait_for_agreement(&all, WAIT);
+}
+
+/// Twenty nodes started at the same moment end on one Epoch 0 too. Ignored while twenty nodes
+/// on one machine cannot be relied on to keep sealing (the open weakness below); run nightly.
+#[test]
+#[ignore = "long: runs nightly; twenty nodes on one machine may stall"]
+fn twenty_nodes_started_together_agree_on_one_epoch_0() {
+    let mut config = Config::new("twenty-together", 20);
+    config.founders = 20;
+    let net = Testnet::start(config);
+    let all = net.all();
+    let long = Duration::from_secs(300);
+    net.wait_for_epoch(&all, 4, long);
+    net.wait_for_agreement(&all, long);
+}
+
+/// Open weakness CLAIM-NET-07, expected to fail until it is fixed: twenty nodes started the
+/// usual way (three found the network, the rest join) keep sealing epoch after epoch. In a debug
+/// build on a four-core machine they stall after a few epochs: every node finds each round's
+/// proposal valid, yet no round gathers a quorum of votes before it times out.
+#[test]
+#[ignore = "open weakness: CLAIM-NET-07"]
+fn open_weakness_twenty_nodes_keep_sealing() {
+    let net = Testnet::start(Config::new("twenty-sealing", 20));
+    let all = net.all();
+    let long = Duration::from_secs(300);
+    net.wait_for_epoch(&all, 16, long);
+    net.wait_for_agreement(&all, long);
 }

@@ -157,12 +157,13 @@ Proven on a private network of real nodes (`crates/xcr-testnet`, [TESTING.md](TE
 
 ## CLAIM-NET-05: Nodes that start a network at the same moment all agree on one Epoch 0
 
-- status: open
+- status: active
 - launch: required
 - proof: network
-- doc: docs/SECURITY.md | "nodes that start a network together can seal different Epoch 0s" | "known weakness"
-- test: crates/xcr-testnet/tests/network.rs::open_weakness_seven_nodes_started_together_agree_on_one_epoch_0
-- note: Found by the network harness in December 2026: seven nodes started together on one machine leave two to four of them at Epoch 1 on an Epoch 0 of their own, every time. Mainnet's nodes leave standby together.
+- doc: docs/CONSENSUS_PONC.md | "**Nodes that start together seal one Epoch 0**"
+- doc: docs/SECURITY.md | "**Nodes that start a network together end on one Epoch 0.**"
+- test: crates/xcr-testnet/tests/network.rs::seven_nodes_started_together_agree_on_one_epoch_0
+- note: Found by the network harness in December 2026: seven nodes started together on one machine left two to four of them at Epoch 1 on an Epoch 0 of their own, every time. Fixed by Sam's decision of 2026-12-04: Epoch 0 runs its full time and is judged like any seal, and a node on a provisional Epoch 0 joins the certified chain that more than a third of its own committee signed. The twenty-node variant (`twenty_nodes_started_together_agree_on_one_epoch_0`) runs nightly because of CLAIM-NET-07.
 
 ## CLAIM-NET-06: Only the node's own user can read its admin cookie, on Unix and on Windows
 
@@ -175,9 +176,18 @@ Proven on a private network of real nodes (`crates/xcr-testnet`, [TESTING.md](TE
 - test: crates/xcr-secrets/src/admin_cookie.rs::on_windows_the_cookie_has_an_owner_only_list
 - note: Sam's decision (December 2026): on Windows through one small reviewed Windows API module (`owner_only::windows_acl`, the only `unsafe` code in `xcr-secrets`), not `icacls`. The Windows test runs on the CI's Windows job.
 
+## CLAIM-NET-07: Twenty nodes on one machine keep sealing epoch after epoch
+
+- status: open
+- launch: required
+- proof: network
+- doc: docs/SECURITY.md | "twenty nodes on one machine stop sealing after a few epochs" | "known weakness"
+- test: crates/xcr-testnet/tests/network.rs::open_weakness_twenty_nodes_keep_sealing
+- note: Found while fixing CLAIM-NET-05 (December 2026), and present on main before that fix: twenty nodes (three founders, the rest joining) in a debug build on a four-core machine stall within about ten epochs. Every node finds each round's proposal valid and the committee's key bundles are all known, yet no round gathers a quorum of votes before it times out. Not yet known whether it is load (vote verification falling behind the round timeouts) or a vote-propagation fault.
+
 # Attacks
 
-Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4). The three from the external audit of December 2026 are fixed.
+Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4). The three from the external audit of December 2026 are fixed, and so is the fourth, found by the network harness.
 
 ## CLAIM-ATK-01: Catch-up sync never adopts a peer's ledger without certified seals: a forged snapshot for a later epoch is refused whole
 
@@ -206,6 +216,16 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 - doc: docs/CONSENSUS_PONC.md | "The three free transfers a day are counted the same way"
 - test: crates/xcr-testnet/tests/attacks.rs::hopping_one_coin_through_new_pockets_earns_no_free_transfers
 - test: crates/xcr-node/src/mesh_node/seal_clock_tests.rs::a_free_transfer_runs_only_in_a_seal_of_its_own_day
+
+## CLAIM-ATK-04: A minority that seals an Epoch 0 of its own cannot pull honest nodes onto it: a node leaves its Epoch 0 only for a chain more than a third of its own committee signed
+
+- status: active
+- launch: required
+- proof: attack
+- doc: docs/CONSENSUS_PONC.md | "**The one exception: a provisional Epoch 0**"
+- test: crates/xcr-testnet/tests/attacks.rs::a_minority_that_seals_its_own_epoch_0_cannot_pull_honest_nodes_onto_it
+- test: crates/xcr-kernel/src/seal_chain_tests.rs::a_minority_epoch_0_cannot_pull_a_node_off_its_own
+- test: crates/xcr-kernel/src/seal_chain_tests.rs::handover_signatures_of_the_own_committee_back_a_rival_epoch_0
 
 # Swaps
 

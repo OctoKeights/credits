@@ -36,7 +36,9 @@
 
 use super::*;
 use xcr_kernel::seal::seal_body_digest;
-use xcr_kernel::seal_chain::{ChainRejected, check_certified_snapshot};
+use xcr_kernel::seal_chain::{
+    ChainRejected, ChainTip, backs_rival_genesis, check_certified_snapshot,
+};
 
 impl NodeState {
     pub(super) fn on_sync_chunk_request(
@@ -256,7 +258,23 @@ impl NodeState {
         }
         // Nothing newer than what this node holds: no need to look further.
         let from = self.seal_chain.tip(&self.chain, self.epoch0_seed);
-        let trusted = self.seal_chain.trusted_tips(&self.chain, self.epoch0_seed);
+        let mut trusted = self.seal_chain.trusted_tips(&self.chain, self.epoch0_seed);
+        // A node whose only seal is an Epoch 0 that no certificate has followed may take a chain
+        // from another Epoch 0, checked from Epoch 0 on, but only one that members of its own
+        // committee holding more than a third of its weight have signed.
+        if let Some(own) = self.provisional_committee(&finished.validator_bundles)
+            && finished.links.first().is_some_and(|first| {
+                first.header.epoch == EpochId(0)
+                    && Some(first.seal_id(&self.chain))
+                        != self
+                            .seal_chain
+                            .get(EpochId(0))
+                            .map(|l| l.seal_id(&self.chain))
+            })
+            && backs_rival_genesis(&self.chain, &own, &finished.links)
+        {
+            trusted = vec![ChainTip::genesis(self.epoch0_seed)];
+        }
         let newer = finished.active_epoch > self.active_epoch
             || (self.committee.is_none() && finished.active_epoch >= self.active_epoch);
         if !newer || finished.active_epoch <= from.next_epoch {

@@ -160,3 +160,45 @@ pub(super) fn judge_seal(
     };
     xcr_kernel::seal::judge_seal(&seal, first_proposal, &view)
 }
+
+/// A node's verdict on Epoch 0's seal from a peer while the node itself is still in Epoch 0
+/// with no committee, which it would otherwise follow at once. Unless the seal was made before
+/// this node's Epoch 0 opened (`opened_unix`), when this node joined a network already under way
+/// and takes the seal by its work, it is judged as a committee member judges any seal: dated
+/// close to this node's clock, and crediting every author this node has itself known of for a
+/// while with at least the work it knows of. So a minority that seals an Epoch 0 of its own
+/// first, leaving out the miners this node hears, does not take the node with it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn judge_genesis_seal(
+    time_unix: u64,
+    verified: &VerifiedSeal,
+    authors: &BTreeMap<Address, AuthorShares>,
+    now_unix: u64,
+    opened_unix: u64,
+    known: &KnownWork,
+    dag: &EpochShareDag,
+    share_meta: &BTreeMap<Address, (PublicKey, PublicKey)>,
+) -> Verdict {
+    if time_unix < opened_unix {
+        return if time_unix > now_unix.saturating_add(SEAL_TIME_MAX_AHEAD_SECS) {
+            Verdict::Invalid
+        } else {
+            Verdict::Valid
+        };
+    }
+    let seal = SealToJudge {
+        time_unix,
+        settled_fees: Amount::ZERO,
+        verified,
+        authors,
+    };
+    let view = ValidatorView {
+        now_unix,
+        last_seal_time_unix: 0,
+        settled_work: &known.settled(),
+        dag,
+        share_meta,
+        unsettled_fee_bits: 0,
+    };
+    xcr_kernel::seal::judge_seal(&seal, true, &view)
+}

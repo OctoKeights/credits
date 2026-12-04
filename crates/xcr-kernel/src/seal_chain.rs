@@ -344,6 +344,35 @@ pub fn check_seal_link(
     Ok(ChainTip::after(chain, link))
 }
 
+/// Whether a node whose only seal is an Epoch 0 that no certificate has followed yet may leave
+/// it for the chain `links`, which starts from a different Epoch 0.
+///
+/// Epoch 0's seal is valid by work alone, so nodes that start a network together can each seal
+/// one, and a seal elects the next committee from the authors it credits. `own` is the committee
+/// the node's own Epoch 0 seal elected. While no certificate of `own` follows that seal, the node
+/// holds it provisionally: it leaves it only for a chain that members of `own` holding **more
+/// than a third** of its weight have signed, by a precommit in one of the chain's certificates or
+/// a signature in one of its handovers. Members holding a third or less may be faulty, so at
+/// least one honest member of the node's own committee follows that chain; and once that much of
+/// `own` follows another chain, `own` can no longer certify a seal of the node's chain without
+/// some of them signing twice. A minority that seals an Epoch 0 of its own, and certifies seals
+/// after it among itself, therefore cannot pull the node over. The chain itself must still be
+/// checked from Epoch 0 ([`check_seal_chain`]): this only decides whether the node may start
+/// from Epoch 0 rather than from its own seal. "More work" plays no part.
+pub fn backs_rival_genesis(chain: &ChainDomain, own: &QuorumCommittee, links: &[SealLink]) -> bool {
+    let mut signers: BTreeMap<Address, u64> = BTreeMap::new();
+    for link in links {
+        let signed = match &link.proof {
+            SealProof::Genesis(_) => continue,
+            SealProof::Certified(certificate) => certificate.signers_in(chain, own),
+            SealProof::Handover(handover) => handover.signers_in(chain, own),
+        };
+        signers.extend(signed);
+    }
+    let weight: u128 = signers.values().map(|w| u128::from(*w)).sum();
+    weight * 3 > u128::from(own.total_weight())
+}
+
 /// Checks a chain of seals from a point this node already trusts, and returns the tips after
 /// each seal it had not yet reached.
 ///

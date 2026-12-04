@@ -262,6 +262,42 @@ impl SealCertificate {
         weight * 3 > u128::from(committee.total_weight())
     }
 
+    /// The members of `committee` whose precommits in this certificate verify against their
+    /// keys in it, each with its weight there, in address order. Unlike [`Self::verify`],
+    /// `committee` may be any committee: a node that still waits on its own Epoch 0 asks which
+    /// members of the committee that seal elected have signed seals of another chain
+    /// (`xcr_kernel::seal_chain::backs_rival_genesis`). Precommits from anyone else, and ones
+    /// that do not verify, are left out.
+    pub fn signers_in(
+        &self,
+        chain: &ChainDomain,
+        committee: &QuorumCommittee,
+    ) -> BTreeMap<Address, u64> {
+        let mut signers = BTreeMap::new();
+        for precommit in &self.precommits {
+            if signers.contains_key(&precommit.validator) {
+                continue;
+            }
+            let message = seal_vote_message(
+                chain,
+                self.epoch,
+                self.round,
+                SealVoteKind::Precommit,
+                Some(&self.seal_id),
+                &precommit.state_root,
+            );
+            if let Some(weight) = verify_member_signature(
+                committee,
+                &precommit.validator,
+                &message,
+                &precommit.signature,
+            ) {
+                signers.insert(precommit.validator, weight);
+            }
+        }
+        signers
+    }
+
     /// `epoch (8) ‖ round (4) ‖ seal id (32) ‖ count (2) ‖ precommits`, each `validator (32) ‖
     /// state root (32) ‖ signature length (2) ‖ signature`.
     pub fn encode_into(&self, out: &mut Vec<u8>) {

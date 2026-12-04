@@ -242,6 +242,35 @@ impl HandoverCertificate {
         weight >= committee.quorum_threshold()
     }
 
+    /// The members of `committee` whose handover signatures verify against their keys in it,
+    /// each with its weight there. `committee` may be any committee, as for
+    /// [`SealCertificate::signers_in`].
+    pub fn signers_in(
+        &self,
+        chain: &ChainDomain,
+        committee: &QuorumCommittee,
+    ) -> BTreeMap<Address, u64> {
+        let message = seal_handover_message(
+            chain,
+            self.from_epoch,
+            &self.from_seal_id,
+            self.to_epoch,
+            &self.to_seal_id,
+        );
+        let mut signers = BTreeMap::new();
+        for signed in &self.signatures {
+            if signers.contains_key(&signed.validator) {
+                continue;
+            }
+            if let Some(weight) =
+                verify_member_signature(committee, &signed.validator, &message, &signed.signature)
+            {
+                signers.insert(signed.validator, weight);
+            }
+        }
+        signers
+    }
+
     /// `from epoch (8) ‖ from seal id (32) ‖ to epoch (8) ‖ to seal id (32) ‖ count (2) ‖
     /// signatures`, each `validator (32) ‖ signature length (2) ‖ signature`.
     pub fn encode_into(&self, out: &mut Vec<u8>) {

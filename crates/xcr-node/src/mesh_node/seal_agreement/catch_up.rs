@@ -66,6 +66,18 @@ impl NodeState {
             // The decision first, so the peer knows which contents to keep.
             replies.extend(seal.commit.clone());
             replies.push(seal.body.clone());
+            // A node still in Epoch 0 takes a peer's Epoch 0 seal only if it was made while the
+            // node itself was in Epoch 0 and credits the work it knows of. One that started
+            // after the seal was made, or that the seal leaves out, syncs instead, through the
+            // chain of certified seals.
+            if epoch == EpochId(0)
+                && epoch < self.active_epoch
+                && let Some(link) = self.seal_chain.proof_of(epoch)
+            {
+                replies.push(P2pMessage::SealLinkProof {
+                    link: seal_chain_store::link_item(&link),
+                });
+            }
         } else if let Some(certificate) = self
             .seal_chain
             .handover(epoch)
@@ -163,7 +175,7 @@ impl NodeState {
 
     /// Starts syncing the whole state from `peer`, unless a sync is under way or `peer` was
     /// recently set aside. Returns whether it started.
-    fn start_catch_up_sync(&mut self, peer: SocketAddr) -> bool {
+    pub(super) fn start_catch_up_sync(&mut self, peer: SocketAddr) -> bool {
         if self.wan_sync.peer.is_some()
             || self
                 .failed_sync_peers
@@ -244,6 +256,10 @@ impl NodeState {
         {
             self.note_proven_behind(link.header.epoch, src);
             self.start_catch_up_sync(src);
+        } else if link.header.epoch > EpochId(0) {
+            // It does not follow this node's own seals: if those are only an Epoch 0 that no
+            // certificate has followed, the network may have gone on from another one.
+            self.on_rival_genesis_seal(src, &link.proof);
         }
         Ok(Flow::Continue)
     }

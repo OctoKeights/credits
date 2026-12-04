@@ -104,6 +104,9 @@ pub struct Config {
     /// How many nodes start together and seal Epoch 0 (at least one); the rest start once
     /// they have. [`Config::new`] starts [`Config::min_quorum_peers`] of them.
     pub founders: usize,
+    /// Groups the network is split into from the moment it starts, as for
+    /// [`Testnet::partition`]; empty for none. The split lasts until [`Testnet::heal`].
+    pub split_at_start: Vec<Vec<usize>>,
 }
 
 impl Config {
@@ -115,6 +118,7 @@ impl Config {
             epoch_ms: 2_000,
             min_quorum_peers: 3.min(nodes),
             founders: 3.min(nodes),
+            split_at_start: Vec::new(),
         }
     }
 }
@@ -284,6 +288,15 @@ impl Testnet {
         };
         // The genesis miners start together and seal Epoch 0; the rest join the network they
         // made, as nodes join a running network.
+        if !net.config.split_at_start.is_empty() {
+            let groups: Vec<&[usize]> = net
+                .config
+                .split_at_start
+                .iter()
+                .map(Vec::as_slice)
+                .collect();
+            net.relay.partition(&groups);
+        }
         let founders = net.config.founders.clamp(1, net.config.nodes);
         net.add_nodes(0..founders);
         let first: Vec<usize> = (0..founders).collect();

@@ -48,8 +48,8 @@ use xcr_wire::p2p::{SealHeader, SealReserves};
 
 use crate::seal::{SealShares, committee_root, seal_header, seal_outcome, verify_seal_shares};
 use crate::seal_chain::{
-    ChainRejected, ChainTip, SealLink, SealProof, check_certified_snapshot, check_seal_chain,
-    checkpoint_interval,
+    ChainRejected, ChainTip, SealLink, SealProof, backs_rival_genesis, check_certified_snapshot,
+    check_seal_chain, checkpoint_interval,
 };
 
 const CHAIN: ChainDomain = ChainDomain::new("xcr-chain-test", Hash32::ZERO);
@@ -771,4 +771,164 @@ fn a_forged_skip_link_is_refused() {
     let mut forged = skip.clone();
     forged[0].proof = forged[1].proof.clone();
     assert!(f.chain(&f.genesis(), &forged).is_err());
+}
+
+/// A chain from an Epoch 0 mined by `miners` (indexes for [`keypair`]), with `certified`
+/// certified seals after it, each signed by the whole committee that Epoch 0 elected.
+fn chain_mined_by(
+    rules: &RuleSchedule,
+    seed: &Hash32,
+    miners: &[u8],
+    certified: usize,
+) -> Vec<SealLink> {
+    let miners: Vec<Keypair> = miners.iter().map(|&i| keypair(i)).collect();
+    let shares = mine_shares(rules, seed, &miners);
+    let mut keys: BTreeMap<Address, Keypair> =
+        miners.into_iter().map(|kp| (kp.address(), kp)).collect();
+    let mut links = vec![genesis_link(rules, seed, shares)];
+    let mut tip = ChainTip::after(&CHAIN, &links[0]);
+    for i in 0..certified {
+        let link = certified_link(&mut keys, &tip, hash(&format!("rival root {i}")));
+        tip = ChainTip::after(&CHAIN, &link);
+        links.push(link);
+    }
+    links
+}
+
+/// The weight in `committee` of the members among `miners`, as a share of its whole weight.
+fn weight_of(committee: &QuorumCommittee, miners: &[u8]) -> (u128, u128) {
+    let held: u128 = miners
+        .iter()
+        .filter_map(|&i| committee.get_member(&keypair(i).address()))
+        .map(|m| u128::from(m.weight))
+        .sum();
+    (held, u128::from(committee.total_weight()))
+}
+
+/// Proves CLAIM-ATK-04: a node whose only seal is an Epoch 0 that no certificate has followed
+/// leaves it for a chain from another Epoch 0 only when members of its own committee holding
+/// more than a third of that committee's weight signed the chain's seals. A minority that sealed
+/// an Epoch 0 of its own, and certified seals after it among itself, is refused even when one
+/// member of the node's committee signs with it; the chain the node's committee went on with is
+/// taken, checked from Epoch 0 like any chain.
+#[test]
+fn a_minority_epoch_0_cannot_pull_a_node_off_its_own() {
+    let rules = RuleSchedule::for_network(NetworkProfile::LocalDevnet);
+    let seed = hash("epoch 0");
+    // The node's own Epoch 0, mined by miners 0 to 3: their committee is the node's.
+    let own = chain_mined_by(&rules, &seed, &[0, 1, 2, 3], 0);
+    let committee = own[0].elected_committee();
+
+    // Most of the node's committee went on from an Epoch 0 that also credits miner 4.
+    let majority = chain_mined_by(&rules, &seed, &[0, 1, 2, 4], 2);
+    let (held, total) = weight_of(&committee, &[0, 1, 2]);
+    assert!(
+        held * 3 > total,
+        "three of four members hold more than a third"
+    );
+    assert!(backs_rival_genesis(&CHAIN, &committee, &majority));
+    // Checked from Epoch 0, the chain holds; from the node's own seal it is a fork, which is
+    // why the node may start from Epoch 0 only when its committee backs the chain.
+    let genesis = ChainTip::genesis(seed);
+    let bundles = BTreeMap::new();
+    let tips = check_seal_chain(
+        &CHAIN,
+        &rules,
+        MIN_AUTHORS,
+        std::slice::from_ref(&genesis),
+        &majority,
+        &bundles,
+    )
+    .expect("the majority's chain checks from Epoch 0");
+    assert_eq!(tips.len(), 3);
+    let own_tip = ChainTip::after(&CHAIN, &own[0]);
+    assert_eq!(
+        check_seal_chain(
+            &CHAIN,
+            &rules,
+            MIN_AUTHORS,
+            &[own_tip, genesis],
+            &majority,
+            &bundles
+        )
+        .unwrap_err(),
+        ChainRejected("the chain forks from the seals this node has applied")
+    );
+
+    // A minority of its own: miners 7, 8 and 9 seal an Epoch 0 and certify seals after it.
+    // Valid by work, certified by its own committee, and longer than the node's chain, yet none
+    // of the node's committee signed it.
+    let minority = chain_mined_by(&rules, &seed, &[7, 8, 9], 4);
+    tips_check(&rules, &seed, &minority);
+    assert!(!backs_rival_genesis(&CHAIN, &committee, &minority));
+
+    // With one member of the node's committee among them, the minority still holds a third of
+    // its weight or less (no member may hold more than a third).
+    let with_one = chain_mined_by(&rules, &seed, &[3, 7, 8, 9], 4);
+    let (held, total) = weight_of(&committee, &[3]);
+    assert!(held * 3 <= total);
+    assert!(!backs_rival_genesis(&CHAIN, &committee, &with_one));
+
+    // Signatures that do not verify count for nothing: the majority's certificates with their
+    // signatures swapped between members.
+    let mut forged = majority.clone();
+    for link in &mut forged {
+        if let SealProof::Certified(certificate) = &mut link.proof {
+            let first = certificate.precommits[0].signature.clone();
+            let n = certificate.precommits.len();
+            for i in 0..n {
+                let next = if i + 1 < n {
+                    certificate.precommits[i + 1].signature.clone()
+                } else {
+                    first.clone()
+                };
+                certificate.precommits[i].signature = next;
+            }
+        }
+    }
+    assert!(!backs_rival_genesis(&CHAIN, &committee, &forged));
+}
+
+/// The chain checks from Epoch 0.
+fn tips_check(rules: &RuleSchedule, seed: &Hash32, links: &[SealLink]) {
+    check_seal_chain(
+        &CHAIN,
+        rules,
+        MIN_AUTHORS,
+        &[ChainTip::genesis(*seed)],
+        links,
+        &BTreeMap::new(),
+    )
+    .expect("the chain checks from Epoch 0");
+}
+
+/// Proves CLAIM-ATK-04 for handovers: they count as signatures of the node's committee too. A
+/// chain that keeps only a checkpoint link signed by members of the node's committee backs the
+/// move; one signed only by others does not.
+#[test]
+fn handover_signatures_of_the_own_committee_back_a_rival_epoch_0() {
+    let rules = RuleSchedule::for_network(NetworkProfile::LocalDevnet);
+    let seed = hash("epoch 0");
+    let own = chain_mined_by(&rules, &seed, &[0, 1, 2, 3], 0);
+    let committee = own[0].elected_committee();
+    let rival = chain_mined_by(&rules, &seed, &[0, 1, 2, 4], 1);
+    let mut keys: BTreeMap<Address, Keypair> = [0u8, 1, 2, 4]
+        .iter()
+        .map(|&i| (keypair(i).address(), keypair(i)))
+        .collect();
+    let signers: Vec<Address> = [0u8, 1, 2].iter().map(|&i| keypair(i).address()).collect();
+    let mut skip = rival[1].clone();
+    skip.proof = SealProof::Handover(handover(&mut keys, &signers, &rival[0], &rival[1]));
+    assert!(backs_rival_genesis(
+        &CHAIN,
+        &committee,
+        &[rival[0].clone(), skip.clone()]
+    ));
+    let outsiders: Vec<Address> = [4u8].iter().map(|&i| keypair(i).address()).collect();
+    skip.proof = SealProof::Handover(handover(&mut keys, &outsiders, &rival[0], &rival[1]));
+    assert!(!backs_rival_genesis(
+        &CHAIN,
+        &committee,
+        &[rival[0].clone(), skip]
+    ));
 }

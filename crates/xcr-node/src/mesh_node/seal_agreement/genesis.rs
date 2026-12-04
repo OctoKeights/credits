@@ -34,6 +34,23 @@
 
 //! Sealing Epoch 0, which has no committee: authors that run a node take turns, and the seal is
 //! valid by the work it carries.
+//!
+//! Nodes that start a network together must end on one Epoch 0 (`docs/CONSENSUS_PONC.md` §4.2,
+//! "Epoch 0"). Three rules see to it:
+//!
+//! - **Epoch 0 runs its full time.** No node seals it before its own Epoch 0 interval is up, so
+//!   by then every miner that started with it has been heard, and every node knows the same
+//!   authors; and not while a miner it has only just heard of is still new to it. The author
+//!   first in address order seals; the next only after a pause, and only if no seal has
+//!   reached it.
+//! - **Epoch 0 is judged like any seal.** A node still in Epoch 0 follows a peer's seal only if
+//!   it credits every author the node has known of for a while and is dated close to its clock
+//!   ([`judge_genesis_seal`]), unless it was made before the node's Epoch 0 opened.
+//! - **An Epoch 0 is provisional until a certificate follows it.** A node that sealed or
+//!   followed an Epoch 0 that the rest of the network did not leaves it for the other chain
+//!   once members of its own committee holding more than a third of its weight have signed
+//!   that chain's seals (`xcr_kernel::seal_chain::backs_rival_genesis`), and syncs to it through
+//!   certified seals as any node that falls behind does.
 
 use super::*;
 
@@ -47,21 +64,30 @@ pub(in crate::mesh_node) fn genesis_seal_rank(
 }
 
 impl NodeState {
-    /// Whether it is this node's turn to seal Epoch 0: authors take turns in address order, a
-    /// few seconds apart, so that one seal is usually made and passed on before a second.
+    /// Whether it is this node's turn to seal Epoch 0. Epoch 0 runs its full time first, like
+    /// every epoch, so that every miner that started with this node has been heard; then
+    /// authors take turns in address order, a few seconds apart, so that one seal is made and
+    /// passed on before a second.
     pub(super) fn genesis_seal_turn(&self) -> bool {
         let Some(rank) = genesis_seal_rank(&self.local_address, &self.share_meta) else {
             return false;
         };
         self.epoch_started_at.elapsed()
-            >= Duration::from_secs((rank as u64).saturating_mul(GENESIS_TURN_STAGGER_SECS))
+            >= self.cfg.epoch_interval
+                + Duration::from_secs((rank as u64).saturating_mul(GENESIS_TURN_STAGGER_SECS))
     }
 
     /// Seals Epoch 0 once this node holds work from enough distinct authors and its turn has
-    /// come. Epoch 0 settles no fees.
+    /// come, unless a peer has already proven that the network sealed it. Epoch 0 settles no
+    /// fees.
     pub(super) fn try_genesis_seal(&mut self) -> io::Result<()> {
         let needed = self.cfg.min_quorum_peers.max(1);
-        if self.share_meta.len() < needed || !self.genesis_seal_turn() {
+        if self.share_meta.len() < needed
+            || !self.genesis_seal_turn()
+            || !self.seal.known_work.all_settled()
+            || self.seal.proven_behind.is_some()
+            || self.wan_sync.peer.is_some()
+        {
             return Ok(());
         }
         let shares = select_seal_shares(&self.share_dag, &self.share_meta);
@@ -128,8 +154,8 @@ impl NodeState {
     }
 
     /// Epoch 0's seal from a peer. Taken only by a node that is itself still at Epoch 0 with no
-    /// committee, and only with work from the configured number of distinct authors: there is
-    /// no smaller number it steps down to.
+    /// committee, only with work from the configured number of distinct authors (there is no
+    /// smaller number it steps down to), and only if it passes [`judge_genesis_seal`].
     pub(in crate::mesh_node) fn on_genesis_seal(
         &mut self,
         src: SocketAddr,
@@ -159,6 +185,22 @@ impl NodeState {
         if verified.voting_author_count() < needed {
             return Ok(Flow::Continue);
         }
+        let now_unix = current_unix_secs();
+        let opened_unix = now_unix.saturating_sub(self.epoch_started_at.elapsed().as_secs());
+        let authors = author_shares(&shares, |author| verified.author_weight(author));
+        if judge_genesis_seal(
+            time_unix,
+            &verified,
+            &authors,
+            now_unix,
+            opened_unix,
+            &self.seal.known_work,
+            &self.share_dag,
+            &self.share_meta,
+        ) != Verdict::Valid
+        {
+            return Ok(Flow::Continue);
+        }
         let message = P2pMessage::GenesisSeal {
             time_unix,
             shares: shares.clone(),
@@ -166,5 +208,67 @@ impl NodeState {
         self.apply_genesis_seal(time_unix, &shares, &verified, message.clone())?;
         broadcast_encrypted(&mut self.endpoint, &mut self.sessions, Some(src), &message);
         Ok(Flow::Continue)
+    }
+}
+
+impl NodeState {
+    /// Whether this node holds an Epoch 0 seal that no certificate has followed yet: its only
+    /// seal is Epoch 0's, and it is in Epoch 1.
+    pub(in crate::mesh_node) fn holds_provisional_genesis(&self) -> bool {
+        self.active_epoch == EpochId(1)
+            && self
+                .seal_chain
+                .last()
+                .is_some_and(|link| link.header.epoch == EpochId(0))
+    }
+
+    /// The committee this node's own Epoch 0 seal elected, with every key bundle this node
+    /// holds for its members and those in `extra`.
+    pub(in crate::mesh_node) fn provisional_committee(
+        &self,
+        extra: &BTreeMap<Address, HybridKeyBundle>,
+    ) -> Option<QuorumCommittee> {
+        if !self.holds_provisional_genesis() {
+            return None;
+        }
+        let mut committee = self.committee.clone()?;
+        for member in committee.members_missing_key_bundles() {
+            if let Some(bundle) = self
+                .validator_bundles
+                .get(&member)
+                .or_else(|| self.seal_chain.bundles.get(&member))
+                .or_else(|| extra.get(&member))
+            {
+                committee.attach_key_bundle(bundle);
+            }
+        }
+        Some(committee)
+    }
+
+    /// A seal of epoch 1 or later that does not follow this node's provisional Epoch 0
+    /// arrived from `src`, proven by `proof`. If members of this node's own committee signed
+    /// it, the network may have gone on from another Epoch 0: sync from `src`. One proof holds
+    /// the signatures of only some members, so whether the node may take that chain is decided
+    /// on the whole chain the peer sends with its snapshot (`backs_rival_genesis`, in
+    /// `adopt_certified_snapshot`): more than a third of this node's committee must have signed
+    /// it. A peer whose chain falls short is set aside like any peer whose snapshot is refused.
+    pub(in crate::mesh_node) fn on_rival_genesis_seal(
+        &mut self,
+        src: SocketAddr,
+        proof: &SealProof,
+    ) {
+        let Some(committee) = self.provisional_committee(&BTreeMap::new()) else {
+            return;
+        };
+        let signers = match proof {
+            SealProof::Genesis(_) => return,
+            SealProof::Certified(certificate) => certificate.signers_in(&self.chain, &committee),
+            SealProof::Handover(handover) => handover.signers_in(&self.chain, &committee),
+        };
+        if !signers.is_empty() && self.start_catch_up_sync(src) {
+            eprintln!(
+                "[seal] members of this node's Epoch 1 committee signed seals that follow another Epoch 0; checking that chain"
+            );
+        }
     }
 }

@@ -69,6 +69,14 @@ impl KnownWork {
             .collect()
     }
 
+    /// Whether this node has known of every author for the grace period: no miner is new to
+    /// it.
+    pub(super) fn all_settled(&self) -> bool {
+        self.authors
+            .values()
+            .all(|work| work.settled > 0 || work.latest == 0)
+    }
+
     /// Records each author's weight in `dag` at `now`. A weight counts as settled once it has
     /// been known for `grace`.
     pub(super) fn refresh(

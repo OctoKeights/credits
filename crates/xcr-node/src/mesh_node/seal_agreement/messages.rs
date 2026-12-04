@@ -378,6 +378,11 @@ impl NodeState {
             .is_some_and(|round| certificate.verify(&self.chain, round.engine.committee()))
         {
             self.note_proven_behind(certificate.epoch, src);
+        } else if self.holds_provisional_genesis() {
+            // A decision this node's committee did not make: the seal may follow another
+            // Epoch 0 than this node's.
+            self.on_rival_genesis_seal(src, &SealProof::Certified(certificate));
+            return Ok(Flow::Continue);
         }
         let Some(state) = self.seal.round.as_mut() else {
             return Ok(Flow::Continue);

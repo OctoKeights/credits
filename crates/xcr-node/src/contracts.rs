@@ -161,23 +161,6 @@ fn execute_contract_rpc_unchecked(
             Ok((NodeRpcResponse::SwapOfferList { offers }, false))
         }
 
-        req @ (NodeRpcRequest::OpenOfflineAllowance { .. }
-        | NodeRpcRequest::ClaimOfflinePayment { .. }
-        | NodeRpcRequest::CloseOfflineAllowance { .. }) => crate::offline_allowance::execute_at(
-            chain,
-            req,
-            ledger,
-            unsettled_fee_bits,
-            rules,
-            now_unix,
-        )
-        .map(|out| {
-            out.unwrap_or((
-                NodeRpcResponse::Error("unsupported contract RPC".to_owned()),
-                false,
-            ))
-        }),
-
         _ => crate::exchange_and_polls::execute_exchange_and_polls_rpc_at(
             chain,
             req,

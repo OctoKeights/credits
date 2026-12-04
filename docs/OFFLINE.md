@@ -248,12 +248,12 @@ payments need no consensus change: they are ordinary lane payments.
 
 ### Tests
 
-- `xcr-node`, `offline_allowance::tests`: honest payments settle in any order; replaying the
-  log gives the same state root; nobody can close early; late payments are refused; **a double
-  spend never pays out more than the allowance** (held, then shared in proportion at close,
-  nothing back to the cheat); a partial reuse is made whole from what's left; bad opens and
-  tampered payments are refused; a claim counts only if its seal is dated inside the claim
-  window.
+- `xcr-ops`, `offline_allowance_tests` (the rules as pure functions): honest payments settle in
+  any order; replaying the records gives the same state root; nobody can close early; late
+  payments are refused; **a double spend never pays out more than the allowance** (held, then
+  shared in proportion at close, nothing back to the cheat); a partial reuse is made whole from
+  what's left; bad opens and tampered payments are refused; a claim counts only if its seal is
+  dated inside the claim window.
 - `xcr-storage`: the record round-trips, and compaction and replay keep open allowances and
   the state root.
 - `xcr-cli/tests/offline_daemon.rs` (real daemon): payments made and accepted with no network

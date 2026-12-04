@@ -70,6 +70,7 @@ pub mod limited_keys;
 pub mod liquidity_pools;
 pub mod metered_checks;
 pub mod milestone_pledges;
+pub mod offline_allowance;
 pub mod orders;
 pub mod paychan;
 pub mod polls;
@@ -117,6 +118,9 @@ pub struct Ctx {
     /// A full pool note tree starts a new era instead of refusing the note
     /// ([`ProtocolRules::pool_note_eras`]).
     pub pool_note_eras: bool,
+    /// The most an offline allowance may lock; zero turns offline allowances off
+    /// ([`ProtocolRules::max_offline_allowance_bits`]).
+    pub max_offline_allowance: Amount,
 }
 
 impl Ctx {
@@ -134,6 +138,7 @@ impl Ctx {
             legacy_window: rules.legacy_window,
             stateless_guardian_keys: rules.stateless_guardian_keys,
             pool_note_eras: rules.pool_note_eras,
+            max_offline_allowance: Amount::from_bits(rules.max_offline_allowance_bits),
         }
     }
 }
@@ -396,6 +401,13 @@ pub fn execute(
         }
         NodeRpcRequest::GetCheckStatus { .. } => checks::status(req, state),
         NodeRpcRequest::GetSupplyAndContractsSummary => summary::supply_and_contracts(state),
+        NodeRpcRequest::OpenOfflineAllowance { .. } => {
+            offline_allowance::open(chain, req, state, ctx)
+        }
+        NodeRpcRequest::ClaimOfflinePayment { .. } => {
+            offline_allowance::claim(chain, req, state, ctx)
+        }
+        NodeRpcRequest::CloseOfflineAllowance { .. } => offline_allowance::close(req, state, ctx),
         NodeRpcRequest::IssueToken { .. } => tokens::issue(chain, req, state, ctx),
         NodeRpcRequest::SendToken { .. } => tokens::send(chain, req, state, ctx),
         NodeRpcRequest::GetTokenBalances { .. } => tokens::balances(req, state),
@@ -478,6 +490,8 @@ mod liquidity_pools_tests;
 mod metered_checks_tests;
 #[cfg(test)]
 mod milestone_pledges_tests;
+#[cfg(test)]
+mod offline_allowance_tests;
 #[cfg(test)]
 mod orders_tests;
 #[cfg(test)]

@@ -8,7 +8,8 @@
 force today and parts are not active yet:
 
 - **In force:** improvement proposals (§3), the branch and tag names (§5), the release order in
-  [RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) and the private security route (§9).
+  [RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) and the private security route (§9),
+  which every website also publishes in its `security.txt`.
 - **Not active yet:** branch protection on `main` and `release/*` (signed commits, green CI,
   two approvals, code-owner review). Until it is switched on, the maintainer commits directly to
   `main`. §10 lists the exact GitHub settings that switch it on.
@@ -253,7 +254,9 @@ change activates at an epoch: after 85% compute signalling and 30 days of grace 
 
 Vulnerabilities are reported privately through
 [GitHub Security Advisories](https://github.com/xcr-org/xcr-core/security/advisories/new), as
-[SECURITY.md](SECURITY.md) §5 describes, never in a public issue or pull request.
+[SECURITY.md](SECURITY.md) §5 describes, never in a public issue or pull request. Each of the
+four websites names the same channel in `/.well-known/security.txt` (RFC 9116), for example
+`https://xcr-credits.org/.well-known/security.txt`.
 
 1. **Acknowledge** within 3 days, and agree a severity with the reporter.
 2. **Fix in private.** The fix is written in the advisory's temporary private fork, not on a

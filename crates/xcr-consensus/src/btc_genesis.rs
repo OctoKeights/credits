@@ -769,7 +769,12 @@ mod tests {
 
     /// The release is not ready for Mainnet until the real checkpoint is pinned. This test
     /// fails until then, on purpose, and afterwards checks the pinned value.
+    ///
+    /// It is a Mainnet readiness gate, not an everyday test: the block it needs only exists a
+    /// day or two before genesis. Ordinary CI runs it as a warning; the release workflow runs it
+    /// with `--ignored` and refuses to publish a Mainnet release while it fails.
     #[test]
+    #[ignore = "mainnet readiness gate: run with --ignored (release.yml enforces it)"]
     fn mainnet_bitcoin_genesis_checkpoint_is_pinned() {
         let Some(checkpoint) = MAINNET_BTC_GENESIS_CHECKPOINT else {
             panic!(

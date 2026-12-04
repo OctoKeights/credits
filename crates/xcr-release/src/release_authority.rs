@@ -255,7 +255,12 @@ mod tests {
 
     /// Releases can't ship until the real key is pinned: with the all-zero placeholder no update
     /// would ever verify.
+    ///
+    /// A Mainnet readiness gate like `mainnet_bitcoin_genesis_checkpoint_is_pinned`: ordinary CI
+    /// runs it as a warning; the release workflow runs it with `--ignored` and refuses to publish
+    /// a Mainnet release while it fails.
     #[test]
+    #[ignore = "mainnet readiness gate: run with --ignored (release.yml enforces it)"]
     fn official_release_authority_is_pinned() {
         let official = ReleaseAuthority::official();
         assert_ne!(

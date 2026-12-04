@@ -43,6 +43,19 @@ jobs:
       - name: Run full unit, Byzantine fuzz, and multi-process P2P test suite
         run: cargo test --workspace
 
+      # The Mainnet readiness gates (pinned Bitcoin genesis checkpoint, pinned release authority)
+      # can only pass shortly before launch. Here they are a warning on every run; release.yml
+      # runs the same tests as a hard gate and will not publish a Mainnet release while they fail.
+      - name: Mainnet readiness gates (warning until pinned)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          if ! cargo test -p xcr-consensus -p xcr-release --lib -- --ignored --exact \
+              btc_genesis::tests::mainnet_bitcoin_genesis_checkpoint_is_pinned \
+              release_authority::tests::official_release_authority_is_pinned; then
+            echo "::warning title=Not ready for Mainnet::The Bitcoin genesis checkpoint or the release authority key is not pinned yet. A Mainnet release cannot be published until both are (docs/RELEASE_AND_OPERATIONS.md)."
+          fi
+
       - name: Run release-optimized build & smoke simulation
         run: cargo run --release -p xcr-node --example genesis_simulation
 

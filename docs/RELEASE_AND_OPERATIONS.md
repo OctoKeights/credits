@@ -149,7 +149,15 @@ A node that has started Epoch 0 never changes its seed: a later proof is checked
 
 ### Pinning the Bitcoin genesis checkpoint (final readiness release, about 2026-12-30)
 
-`MAINNET_BTC_GENESIS_CHECKPOINT` in `crates/xcr-consensus/src/btc_genesis.rs` is `None` until this is done. While it is `None`, Mainnet cannot be unlocked by anyone and the test `mainnet_bitcoin_genesis_checkpoint_is_pinned` fails. There is no flag, file or environment variable that stands in for it.
+`MAINNET_BTC_GENESIS_CHECKPOINT` in `crates/xcr-consensus/src/btc_genesis.rs` is `None` until this is done. While it is `None`, Mainnet cannot be unlocked by anyone and the readiness test `mainnet_bitcoin_genesis_checkpoint_is_pinned` fails. There is no flag, file or environment variable that stands in for it.
+
+That test and `official_release_authority_is_pinned` are Mainnet readiness gates, marked `#[ignore]` so everyday `cargo test` stays meaningful. CI runs them on every push and shows a "Not ready for Mainnet" warning while they fail. `release.yml` runs them with `--ignored` before packaging any release whose tag does not contain `testnet`, so a Mainnet release cannot be published until both are pinned. Run them yourself with:
+
+```bash
+cargo test -p xcr-consensus -p xcr-release --lib -- --ignored --exact \
+  btc_genesis::tests::mainnet_bitcoin_genesis_checkpoint_is_pinned \
+  release_authority::tests::official_release_authority_is_pinned
+```
 
 Choose a block that is:
 

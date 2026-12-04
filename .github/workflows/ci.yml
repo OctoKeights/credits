@@ -133,6 +133,55 @@ jobs:
       - name: Network scenarios and attack tests
         run: cargo test -p xcr-testnet
 
+  # Statistical constant-time tests (docs/TESTING.md, "Constant-time and differential tests"):
+  # dudect-style fixed-versus-random timing of the secret-handling code in xcr-crypto
+  # (crates/xcr-bench-fuzz/src/bin/ct_timing.rs). Shared runners are noisy, so a target fails
+  # only above |t| = 10 in two runs one after the other; the ML-KEM leak this found gave |t|
+  # near 70 at a third of these samples. Evidence of constant time, not a proof.
+  constant-time:
+    name: Constant-time timing tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-12-04
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Timing of secret-dependent operations
+        run: cargo run --release -p xcr-bench-fuzz --bin ct_timing -- --samples 50000 --threshold 10
+
+  # Differential tests (docs/TESTING.md): xcr-crypto against independent implementations
+  # (RustCrypto ml-kem, ml-dsa, sha2, sha3, blake2, chacha20poly1305, argon2; dalek) on random
+  # inputs and on the NIST ACVP key-generation vectors. tools/differential is its own Cargo
+  # workspace with its own Cargo.lock, so these crates never enter xcr-core's build.
+  differential:
+    name: Differential tests against reference crates (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-12-04
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tools/differential
+
+      - name: xcr-crypto agrees with the reference implementations
+        run: cargo run --release --locked --manifest-path tools/differential/Cargo.toml -- 300
+
   # xcr-core takes no crates from outside the workspace. cargo-deny (rules in deny.toml) fails
   # the build if one comes in from a registry or a git repository, and checks every crate's
   # licence. A job of its own, so a supply-chain change shows up as this job failing.

@@ -440,7 +440,12 @@ who had not kept their recovery words could not get back in. Decided December 20
 - **Every wallet file says its format.** Each `.wallet` format starts with its own 8-byte header
   (`XCRSEED1` for a plain file, `XCRENC01` to `XCRENC06` for the encrypted ones), and a new format
   gets a new header instead of changing an old one. An app keeps reading every format it ever
-  wrote, and never rewrites a file in an older app's format.
+  wrote, and never rewrites a file in an older app's format. It moves an older file to the
+  current format only after the file has opened, keeping the old file beside it as
+  `<name>.v<old>.bak` until the next open, and it refuses a file from a newer version, asking
+  the user to upgrade, instead of opening or overwriting it. One file of every format is kept as
+  a test fixture, and a test fails if the current format's bytes change
+  ([SECURITY.md](SECURITY.md), "Wallet file versions").
 
 **Checklist for a consensus change:**
 

@@ -42,28 +42,91 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use xcr_sdk::key_file::{self, SEALED_WALLET};
 use xcr_sdk::{
-    DuressError, OpenedWallet, clear_decoy, decode_mnemonic_24, is_paired_wallet_bytes,
-    open_and_pair, set_decoy,
+    DuressError, KeystoreError, OpenedWallet, clear_decoy, decode_mnemonic_24,
+    is_paired_wallet_bytes, keystore_needs_upgrade, newer_wallet_format, open_and_pair, set_decoy,
 };
 
-/// Writes a wallet file through a temp file and a rename, so a crash never leaves half a file.
-pub fn write_wallet_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    xcr_durable_fs::write_synced(&tmp, bytes)?;
-    xcr_durable_fs::rename_durably(&tmp, path)
+/// The error for a wallet file a newer version of Credits wrote, if `raw` (read from `path`) is
+/// one ([`newer_wallet_format`]).
+fn refuse_newer_wallet(path: &Path, raw: &[u8]) -> io::Result<()> {
+    match newer_wallet_format(raw) {
+        Some(magic) => Err(key_file::newer_format_error(
+            path,
+            SEALED_WALLET.what,
+            &String::from_utf8_lossy(&magic),
+        )),
+        None => Ok(()),
+    }
 }
 
-/// Opens the wallet file at `path` with `passphrase`. A one-slot (`XCRENC01`) file is rewritten
-/// in the two-slot form first, so every wallet the apps hold looks the same on disk.
-pub fn unlock_and_pair(path: &Path, passphrase: &str) -> io::Result<OpenedWallet> {
+/// Reads the wallet file at `path`. A file a newer version of Credits wrote is refused (kind
+/// [`io::ErrorKind::Unsupported`], telling the user to upgrade), so nothing here opens it or
+/// writes over it.
+pub fn read_wallet_file(path: &Path) -> io::Result<Vec<u8>> {
     let raw = fs::read(path)?;
-    let (opened, converted) = open_and_pair(&raw, passphrase)
-        .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e.to_string()))?;
-    if let Some(file) = converted {
-        write_wallet_file(path, &file)?;
+    refuse_newer_wallet(path, &raw)?;
+    Ok(raw)
+}
+
+/// Writes a wallet file so a crash never leaves half a file and no other user can read it: a
+/// new owner-only temporary file, `fsync`, a rename over `path`, and the folder synced
+/// ([`xcr_sdk::owner_only::write_owner_only_file`]). A wallet file a newer version of Credits
+/// wrote is never replaced: that is refused like [`read_wallet_file`].
+pub fn write_wallet_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    // A file that cannot be read is left to the write itself to report.
+    if let Ok(raw) = fs::read(path) {
+        refuse_newer_wallet(path, &raw)?;
+    }
+    xcr_sdk::owner_only::write_owner_only_file(path, bytes)
+}
+
+/// Moves the wallet file at `path` from an older format to the current one, after `old` (its
+/// bytes) has opened with its passphrase: `old` is kept beside it as `<name>.v<old>.bak`
+/// (owner-only) and `new` replaces the file atomically ([`key_file::replace_keeping_backup`]).
+/// The backup is deleted at the next successful open ([`forget_migration_backups`]).
+pub fn migrate_wallet_file(path: &Path, old: &[u8], new: &[u8]) -> io::Result<()> {
+    key_file::replace_keeping_backup(path, &SEALED_WALLET, old, new).map(|_| ())
+}
+
+/// Deletes the backups an earlier migration left beside `path`. Call it only once the wallet
+/// file at `path` has opened in the current format. Failing to delete one is not an error.
+pub fn forget_migration_backups(path: &Path) {
+    let _ = key_file::remove_migration_backups(path);
+}
+
+/// The `io::Error` for a keystore error: [`io::ErrorKind::Unsupported`] for a file a newer
+/// version wrote, [`io::ErrorKind::PermissionDenied`] otherwise.
+pub(crate) fn keystore_io_err(e: KeystoreError) -> io::Error {
+    let kind = match e {
+        KeystoreError::NewerFormat(_) => io::ErrorKind::Unsupported,
+        _ => io::ErrorKind::PermissionDenied,
+    };
+    io::Error::new(kind, e.to_string())
+}
+
+/// Opens the wallet file at `path` with `passphrase`. An older file (one-slot, or an older KDF)
+/// is moved to the current two-slot form first, keeping the old file as a backup
+/// ([`migrate_wallet_file`]), so every wallet the apps hold looks the same on disk. A file a
+/// newer version wrote is refused and left as it is.
+pub fn unlock_and_pair(path: &Path, passphrase: &str) -> io::Result<OpenedWallet> {
+    let raw = read_wallet_file(path)?;
+    let (opened, converted) = open_and_pair(&raw, passphrase).map_err(keystore_io_err)?;
+    match converted {
+        Some(file) => migrate_wallet_file(path, &raw, &file)?,
+        None if !keystore_needs_upgrade(&raw) => forget_migration_backups(path),
+        None => {}
     }
     Ok(opened)
+}
+
+/// Reads the wallet file for a duress-PIN change, in the apps' wording.
+fn read_for_duress(path: &Path) -> Result<Vec<u8>, String> {
+    read_wallet_file(path).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => "No wallet on this device.".to_owned(),
+        _ => e.to_string(),
+    })
 }
 
 /// Sets up a duress PIN for the wallet at `path`. `password` must open the real wallet
@@ -75,7 +138,7 @@ pub fn set_duress_pin(
     pin: &str,
     decoy_words: Option<&str>,
 ) -> Result<[u8; 32], String> {
-    let raw = fs::read(path).map_err(|_| "No wallet on this device.".to_owned())?;
+    let raw = read_for_duress(path)?;
     let raw = if is_paired_wallet_bytes(&raw) {
         raw
     } else {
@@ -97,7 +160,7 @@ pub fn set_duress_pin(
 /// Removes the duress PIN: the decoy's slot becomes random bytes again. The decoy wallet itself
 /// still exists on the network; its recovery words still open it.
 pub fn remove_duress_pin(path: &Path, password: &str) -> Result<(), String> {
-    let raw = fs::read(path).map_err(|_| "No wallet on this device.".to_owned())?;
+    let raw = read_for_duress(path)?;
     let file = clear_decoy(&raw, password).map_err(|e| e.to_string())?;
     write_wallet_file(path, &file).map_err(|e| format!("Couldn't save the wallet: {e}"))
 }

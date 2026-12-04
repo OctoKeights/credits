@@ -16,6 +16,9 @@ Thumbs.db
 *.log
 *.tmp
 *.wallet
+*.wallet.v*.bak
+# One wallet file of every format version ever written: test fixtures, kept forever.
+!/crates/xcr-sdk/tests/vectors/wallet_files/*.wallet
 *.wal
 /credit-data/
 /peer-data/

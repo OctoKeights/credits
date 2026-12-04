@@ -5,3 +5,6 @@ crates/xcr-crypto/tests/vectors/wycheproof/LICENSE -text -diff linguist-vendored
 
 # Upstream RPO sources used as test data, stored byte-for-byte.
 crates/xcr-stark/tests/vectors/**/*.txt -text -diff linguist-vendored
+
+# Wallet files of every format version ever written (fixtures, never regenerated): binary, byte-for-byte.
+crates/xcr-sdk/tests/vectors/wallet_files/*.wallet binary

@@ -50,12 +50,18 @@ use xcr_sdk::{
     ZeroizingSeed, is_encrypted_wallet_bytes, is_paired_wallet_bytes, keystore_needs_upgrade,
     open_and_pair, open_any_wallet, reseal_slot, seal_paired_wallet,
 };
+
+use crate::duress_pin::{
+    forget_migration_backups, keystore_io_err as keystore_err, migrate_wallet_file,
+    read_wallet_file,
+};
 use xcr_types::{Address, Amount};
 
 use crate::node_rpc::DEFAULT_RPC_TIMEOUT;
 use crate::safe_send::{SafeSendError, cli_move_to_new_wallet_with_seeds};
 
-/// Persisted 32-byte wallet master seed stored locally on disk (`XCRSEED1` + 32 bytes).
+/// Persisted 32-byte wallet master seed stored locally on disk (`XCRSEED1` + 32 bytes). The
+/// magic is the plain format and its version ([`xcr_sdk::key_file::PLAIN_WALLET`]).
 pub const WALLET_FILE_MAGIC: [u8; 8] = *b"XCRSEED1";
 
 /// Asks for the passphrase of the wallet file at the path given, when it turns out to be
@@ -233,12 +239,9 @@ impl WalletSource for PathBuf {
     }
 }
 
-fn keystore_err(e: xcr_sdk::KeystoreError) -> io::Error {
-    io::Error::new(io::ErrorKind::PermissionDenied, e.to_string())
-}
-
 /// Writes `bytes` to `path` through a temporary file and a rename, so a crash never leaves half a
-/// wallet file, creating the folder first.
+/// wallet file, creating the folder first. A wallet file a newer version wrote is never replaced
+/// ([`crate::duress_pin::write_wallet_file`]).
 pub(crate) fn write_wallet_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -275,22 +278,33 @@ pub fn save_wallet_seed(wallet: &WalletFile, seed: &[u8; 32]) -> io::Result<()> 
     )
 }
 
-/// Opens the wallet file `wallet` and, if it is an older format ([`keystore_needs_upgrade`]),
-/// writes it again as a two-slot `XCRENC06` file first (keeping a decoy where the old file has
-/// one: see [`xcr_sdk::open_and_pair`]).
+/// Opens the wallet file `wallet`.
+///
+/// - An older format ([`keystore_needs_upgrade`]) is written again as a two-slot `XCRENC06` file
+///   once it has opened (a legacy file with a decoy stays until its duress PIN is set again: see
+///   [`xcr_sdk::open_and_pair`]). The old file is kept beside it as `<name>.v<old>.bak`,
+///   owner-only ([`migrate_wallet_file`]).
+/// - A current encrypted file that opens deletes any such backup ([`forget_migration_backups`]).
+/// - A file a newer version of Credits wrote is refused and left as it is ([`read_wallet_file`]).
 pub fn open_wallet_file<W: WalletSource + ?Sized>(wallet: &W) -> io::Result<OpenedWallet> {
     let path = wallet.wallet_path();
-    let raw = fs::read(path)?;
+    let raw = read_wallet_file(path)?;
     let pass = wallet.passphrase_for(&raw)?;
     match pass {
         Some(pw) if keystore_needs_upgrade(&raw) => {
             let (opened, upgraded) = open_and_pair(&raw, pw).map_err(keystore_err)?;
             if let Some(file) = upgraded {
-                write_wallet_bytes(path, &file)?;
+                migrate_wallet_file(path, &raw, &file)?;
             }
             Ok(opened)
         }
-        _ => open_any_wallet(&raw, pass).map_err(keystore_err),
+        _ => {
+            let opened = open_any_wallet(&raw, pass).map_err(keystore_err)?;
+            if pass.is_some() {
+                forget_migration_backups(path);
+            }
+            Ok(opened)
+        }
     }
 }
 
@@ -403,7 +417,7 @@ pub fn load_wallet_seed_with_password(
     path: &Path,
     password: Option<&str>,
 ) -> io::Result<ZeroizingSeed> {
-    let raw = fs::read(path)?;
+    let raw = read_wallet_file(path)?;
     open_any_wallet(&raw, password)
         .map(|o| o.seed)
         .map_err(keystore_err)
@@ -422,7 +436,7 @@ pub fn cli_encrypt_wallet_file(wallet: &WalletFile, new_password: &str) -> io::R
             "the new passphrase must not be empty",
         ));
     }
-    let raw = fs::read(wallet.path())?;
+    let raw = read_wallet_file(wallet.path())?;
     let opened = open_any_wallet(&raw, wallet.passphrase_for(&raw)?).map_err(keystore_err)?;
     let file = match opened.slot {
         Some(slot) if is_paired_wallet_bytes(&raw) => reseal_slot(
@@ -447,7 +461,7 @@ pub fn cli_encrypt_wallet_file(wallet: &WalletFile, new_password: &str) -> io::R
 /// encrypted original, is overwritten); it is written through a temporary file and a rename and,
 /// on Unix, readable by its owner only.
 pub fn cli_decrypt_wallet_file(wallet: &WalletFile, out: &Path) -> io::Result<()> {
-    let raw = fs::read(wallet.path())?;
+    let raw = read_wallet_file(wallet.path())?;
     if !is_encrypted_wallet_bytes(&raw) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -550,7 +564,7 @@ pub struct SeedCheck {
 /// Checks whether the wallet at `wallet_path` was made by this version or by an earlier build
 /// whose seeds can be guessed.
 pub fn cli_check_seed(wallet_path: &WalletFile) -> io::Result<SeedCheck> {
-    let raw = fs::read(wallet_path)?;
+    let raw = read_wallet_file(wallet_path)?;
     let seed = load_master_seed(wallet_path)?;
     Ok(SeedCheck {
         address: xcr_sdk::pocket_keypair(&cli_keys_seed(&seed)).address(),

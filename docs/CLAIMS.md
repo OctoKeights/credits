@@ -248,6 +248,23 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 - test: crates/xcr-kernel/src/seal_chain_tests.rs::a_minority_epoch_0_cannot_pull_a_node_off_its_own
 - test: crates/xcr-kernel/src/seal_chain_tests.rs::handover_signatures_of_the_own_committee_back_a_rival_epoch_0
 
+# Wallets
+
+## CLAIM-WAL-01: Every wallet file names its format version; older versions open and migrate with a backup kept, and a file from a newer version is refused, never written over
+
+- status: active
+- launch: required
+- proof: unit
+- doc: docs/SECURITY.md | "**Wallet file versions.**"
+- doc: docs/UPGRADES.md | "**Every wallet file says its format.**"
+- test: crates/xcr-sdk/tests/wallet_file_formats.rs::every_wallet_file_version_ever_written_still_opens
+- test: crates/xcr-sdk/tests/wallet_file_formats.rs::a_wallet_file_from_a_newer_version_is_refused
+- test: crates/xcr-sdk/src/duress.rs::the_current_wallet_file_format_has_not_changed
+- test: crates/xcr-wallet/tests/wallet_file_versions.rs::an_older_wallet_file_is_migrated_with_a_backup_kept_until_the_next_open
+- test: crates/xcr-wallet/tests/wallet_file_versions.rs::a_wallet_file_from_a_newer_version_is_never_opened_or_written_over
+- test: crates/xcr-wallet/tests/wallet_file_versions.rs::the_plain_wallet_format_has_not_changed
+- note: From Sam's audit findings (December 2026): a client update that overwrites an unversioned keystore loses funds for anyone without their recovery words. The fixtures in `crates/xcr-sdk/tests/vectors/wallet_files/` are one file of every version ever written (XCRSEED1 and XCRENC01 from 7eba071, XCRENC02 a7eef5a, XCRENC03 7cd32aa, XCRENC04 119e73f, XCRENC05/06 a7a5d5d) and are never regenerated.
+
 # Swaps
 
 ## CLAIM-SWAP-01: Wallets refuse to answer a cross-chain swap lock whose timeout leaves less than the safe gap, or that is not yet final on its chain

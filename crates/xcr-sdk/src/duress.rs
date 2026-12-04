@@ -74,8 +74,8 @@ use xcr_crypto::{ct_eq_slice, domain_hash, os_random_fill};
 use crate::keystore::{
     ENCRYPTED_WALLET_MAGIC, KEYSTORE_HEADER_LEN, KEYSTORE_KDF, KEYSTORE_SLOT_LEN, KeystoreError,
     PLAIN_WALLET_MAGIC, ZeroizingSeed, derive_passphrase_kek, derive_passphrase_kek_v3,
-    is_encrypted_wallet_bytes, keystore_header, keystore_needs_upgrade, open_keystore_slot,
-    open_wallet_bytes, parse_keystore_header, seal_keystore_slot,
+    is_encrypted_wallet_bytes, keystore_header, keystore_needs_upgrade, newer_wallet_format,
+    open_keystore_slot, open_wallet_bytes, parse_keystore_header, seal_keystore_slot,
 };
 
 /// Header of the current two-slot wallet file (Argon2id per slot, cost in the header).
@@ -378,6 +378,9 @@ fn seal_alone_in_slot(
 /// Opens a two-slot wallet file (`XCRENC06`, or legacy `XCRENC04` / `XCRENC02`). Tries both slots
 /// every time. If both somehow open, the wallet wins over the decoy.
 pub fn open_paired_wallet(raw: &[u8], passphrase: &str) -> Result<OpenedWallet, KeystoreError> {
+    if let Some(magic) = newer_wallet_format(raw) {
+        return Err(KeystoreError::NewerFormat(magic));
+    }
     if !is_paired_wallet_bytes(raw) {
         return Err(KeystoreError::MalformedHeader);
     }
@@ -556,7 +559,8 @@ const _: () = assert!(PAIRED_WALLET_LEN != LEGACY_PAIRED_WALLET_LEN);
 mod tests {
     use super::*;
     use crate::keystore::{
-        ONE_SLOT_WALLET_LEN, is_argon2_one_slot_wallet_bytes, seal_keystore, seal_legacy_xcrenc03,
+        ONE_SLOT_WALLET_LEN, ONE_SLOT_WALLET_MAGIC, is_argon2_one_slot_wallet_bytes, seal_keystore,
+        seal_legacy_xcrenc03,
     };
 
     /// A legacy two-slot file as earlier builds wrote it.
@@ -798,5 +802,131 @@ mod tests {
             &DECOY
         );
         assert!(open_paired_wallet(&moved, "pw-one").is_err());
+    }
+
+    /// The fixtures in `tests/vectors/wallet_files/`: one file of every version ever written.
+    const FIXTURE_SEED: [u8; 32] = *b"credits wallet fixture seed 0001";
+    const FIXTURE_DECOY: [u8; 32] = *b"credits wallet fixture decoy 001";
+    const FIXTURE_PASS: &str = "correct horse battery staple";
+    const FIXTURE_PIN: &str = "2580";
+
+    const FROZEN: &str = "The current wallet file format (XCRENC06 / XCRENC05) no longer \
+        serialises the fixed fixture to the same bytes. Wallet files in this format are on \
+        users' disks: never change a format in place. Give the change the next version \
+        (XCRENC07: raise xcr_secrets::key_file::SEALED_WALLET.newest), keep reading XCRENC06, \
+        migrate it on open with a backup, and add a fixture for the new version \
+        (docs/SECURITY.md, \"Wallet file versions\"). Never regenerate the existing fixtures.";
+
+    /// Rebuilds a fixture's slot with the production sealing code and the salt it was sealed
+    /// with.
+    fn reseal(
+        header: &[u8; KEYSTORE_HEADER_LEN],
+        slot: &[u8],
+        seed: &[u8; 32],
+        pass: &str,
+        role: u8,
+    ) -> [u8; KEYSTORE_SLOT_LEN] {
+        let salt: [u8; 16] = slot[..16].try_into().unwrap();
+        crate::keystore::seal_keystore_slot_with_salt(header, seed, role, pass, salt).unwrap()
+    }
+
+    /// Proves CLAIM-WAL-01: the current format's serialisation of a fixed wallet never changes
+    /// in place.
+    #[test]
+    fn the_current_wallet_file_format_has_not_changed() {
+        use xcr_secrets::key_file::{PLAIN_WALLET, SEALED_WALLET};
+        // The newest version each family knows is the one this build writes.
+        assert_eq!(
+            SEALED_WALLET.magic(SEALED_WALLET.newest).as_bytes(),
+            PAIRED_ARGON2_WALLET_MAGIC,
+            "{FROZEN}"
+        );
+        assert_eq!(
+            PLAIN_WALLET.magic(PLAIN_WALLET.newest).as_bytes(),
+            PLAIN_WALLET_MAGIC,
+            "{FROZEN}"
+        );
+        assert_eq!(
+            (KEYSTORE_HEADER_LEN, KEYSTORE_SLOT_LEN, PAIRED_WALLET_LEN),
+            (20, 65, 150),
+            "{FROZEN}"
+        );
+
+        for (fixture, decoy) in [
+            (
+                &include_bytes!("../tests/vectors/wallet_files/xcrenc06.wallet")[..],
+                false,
+            ),
+            (
+                &include_bytes!("../tests/vectors/wallet_files/xcrenc06-decoy.wallet")[..],
+                true,
+            ),
+        ] {
+            let (header, params) = crate::keystore::parse_keystore_header(fixture).unwrap();
+            assert_eq!(
+                header,
+                keystore_header(&PAIRED_ARGON2_WALLET_MAGIC, params),
+                "{FROZEN}"
+            );
+            let mut rebuilt = [0u8; PAIRED_WALLET_LEN];
+            rebuilt[..KEYSTORE_HEADER_LEN].copy_from_slice(&header);
+            if decoy {
+                let s0 = &fixture[slot_range(0)];
+                let s1 = &fixture[slot_range(1)];
+                rebuilt[slot_range(0)].copy_from_slice(&reseal(
+                    &header,
+                    s0,
+                    &FIXTURE_SEED,
+                    FIXTURE_PASS,
+                    SlotRole::Guarded.code(),
+                ));
+                rebuilt[slot_range(1)].copy_from_slice(&reseal(
+                    &header,
+                    s1,
+                    &FIXTURE_DECOY,
+                    FIXTURE_PIN,
+                    SlotRole::Decoy.code(),
+                ));
+            } else {
+                // Slot 0 is random bytes; the wallet is in slot 1.
+                rebuilt[slot_range(0)].copy_from_slice(&fixture[slot_range(0)]);
+                let s1 = &fixture[slot_range(1)];
+                rebuilt[slot_range(1)].copy_from_slice(&reseal(
+                    &header,
+                    s1,
+                    &FIXTURE_SEED,
+                    FIXTURE_PASS,
+                    SlotRole::Alone.code(),
+                ));
+            }
+            assert!(rebuilt[..] == fixture[..], "{FROZEN}");
+            let opened = open_paired_wallet(fixture, FIXTURE_PASS).expect(FROZEN);
+            assert_eq!(opened.seed.as_bytes(), &FIXTURE_SEED, "{FROZEN}");
+            assert!(!keystore_needs_upgrade(fixture), "{FROZEN}");
+        }
+
+        // The one-slot form, still written by `seal_keystore`.
+        let one = include_bytes!("../tests/vectors/wallet_files/xcrenc05.wallet");
+        let (header, params) = crate::keystore::parse_keystore_header(one).unwrap();
+        assert_eq!(
+            header,
+            keystore_header(&ONE_SLOT_WALLET_MAGIC, params),
+            "{FROZEN}"
+        );
+        let mut rebuilt = header.to_vec();
+        rebuilt.extend_from_slice(&reseal(
+            &header,
+            &one[KEYSTORE_HEADER_LEN..],
+            &FIXTURE_SEED,
+            FIXTURE_PASS,
+            0,
+        ));
+        assert!(rebuilt[..] == one[..], "{FROZEN}");
+        assert_eq!(
+            open_wallet_bytes(one, Some(FIXTURE_PASS))
+                .expect(FROZEN)
+                .as_bytes(),
+            &FIXTURE_SEED
+        );
     }
 }

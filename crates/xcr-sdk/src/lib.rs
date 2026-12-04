@@ -225,8 +225,8 @@ pub use keystore::{
     ENCRYPTED_WALLET_LEN, ENCRYPTED_WALLET_MAGIC, KEYSTORE_KDF, KeystoreError, ONE_SLOT_WALLET_LEN,
     ONE_SLOT_WALLET_MAGIC, PLAIN_WALLET_MAGIC, ZeroizingPassphrase, ZeroizingSeed,
     derive_passphrase_kek, encrypt_wallet_seed, is_encrypted_wallet_bytes,
-    is_one_slot_wallet_bytes, keystore_needs_upgrade, open_wallet_bytes, seal_keystore,
-    seal_legacy_xcrenc01, seal_legacy_xcrenc03,
+    is_one_slot_wallet_bytes, keystore_needs_upgrade, newer_wallet_format, open_wallet_bytes,
+    seal_keystore, seal_legacy_xcrenc01, seal_legacy_xcrenc03,
 };
 pub use lanes_and_bundles::{
     BundleOp, LaneAdvanceError, LanePayTimeError, MAX_LANE_ADVANCE_SEQ, MAX_LANE_ID, SignedBundle,

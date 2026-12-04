@@ -59,6 +59,11 @@
 //!   scratchpad KDF is not memory-hard in practice) still open, read-only: nothing writes them, and
 //!   [`keystore_needs_upgrade`] tells a caller to write the file again in the current format
 //!   ([`crate::duress::open_and_pair`] does that on unlock).
+//! - **Versions:** the 8-byte magic is the format version (`XCRSEED` + 1 digit, `XCRENC` + 2
+//!   digits; [`xcr_secrets::key_file`]). A format never changes in place: a change gets the next
+//!   number. A file whose number is above the newest this build knows is refused with
+//!   [`KeystoreError::NewerFormat`] and never written over. The fixtures in
+//!   `tests/vectors/wallet_files/` hold one file of every version ever written.
 //! - **`ZeroizingSeed`:** overwrites the 32-byte master secret in RAM on `Drop`.
 
 use core::fmt;
@@ -66,6 +71,7 @@ use core::hint::black_box;
 
 use xcr_crypto::chacha20poly1305::{open_in_place, seal_in_place};
 use xcr_crypto::{Argon2Params, ct_eq_slice, domain_hash, os_random_fill};
+use xcr_secrets::key_file::{PLAIN_WALLET, SEALED_WALLET};
 
 pub use xcr_secrets::passphrase::ZeroizingPassphrase;
 pub use xcr_secrets::zeroizing_seed::*;
@@ -127,6 +133,9 @@ pub enum KeystoreError {
     /// format when both slots are sealed again, which needs the duress PIN too: set the duress
     /// PIN again ([`crate::duress::set_decoy`]) or remove it ([`crate::duress::clear_decoy`]).
     LegacyDecoyNeedsPin,
+    /// A wallet file written by a newer version of Credits (its magic, such as `XCRENC07`). This
+    /// build cannot read it, and must not write over it: the user upgrades instead.
+    NewerFormat([u8; 8]),
 }
 
 impl fmt::Display for KeystoreError {
@@ -141,8 +150,23 @@ impl fmt::Display for KeystoreError {
             Self::LegacyDecoyNeedsPin => f.write_str(
                 "this wallet file is in an older format and has a duress PIN; set the duress PIN again (or remove it) to move the file to the current format before changing the password",
             ),
+            Self::NewerFormat(magic) => write!(
+                f,
+                "this wallet file was written by a newer version of Credits (format {}); upgrade Credits to open it. The file was left as it is",
+                String::from_utf8_lossy(magic)
+            ),
         }
     }
+}
+
+/// The magic of a wallet file written by a newer version of Credits than this one: `XCRSEED`
+/// above 1 or `XCRENC` above 06 ([`xcr_secrets::key_file::PLAIN_WALLET`] and
+/// [`xcr_secrets::key_file::SEALED_WALLET`]). `None` for every file this build reads, and for
+/// anything that is not a wallet file.
+pub fn newer_wallet_format(raw: &[u8]) -> Option<[u8; 8]> {
+    let newer =
+        PLAIN_WALLET.newer_version(raw).is_some() || SEALED_WALLET.newer_version(raw).is_some();
+    newer.then(|| raw[..8].try_into().expect("an 8-byte magic"))
 }
 
 /// Returns `true` if `raw` is a passphrase-encrypted wallet file of any version: one-slot
@@ -251,12 +275,24 @@ pub fn seal_keystore_slot(
     role: u8,
     passphrase: &str,
 ) -> Result<[u8; KEYSTORE_SLOT_LEN], KeystoreError> {
+    let mut salt = [0u8; 16];
+    os_random_fill(&mut salt);
+    seal_keystore_slot_with_salt(header, seed, role, passphrase, salt)
+}
+
+/// [`seal_keystore_slot`] with the salt given. Only the frozen-format tests choose the salt: a
+/// salt must be fresh for every seal.
+pub(crate) fn seal_keystore_slot_with_salt(
+    header: &[u8; KEYSTORE_HEADER_LEN],
+    seed: &[u8; 32],
+    role: u8,
+    passphrase: &str,
+    salt: [u8; 16],
+) -> Result<[u8; KEYSTORE_SLOT_LEN], KeystoreError> {
     if passphrase.is_empty() {
         return Err(KeystoreError::EmptyPassword);
     }
     let (_, params) = parse_keystore_header(header).ok_or(KeystoreError::MalformedHeader)?;
-    let mut salt = [0u8; 16];
-    os_random_fill(&mut salt);
     let mut key = derive_keystore_key(passphrase, &salt, params)?;
     let mut body = [0u8; 33];
     body[..32].copy_from_slice(seed);
@@ -562,6 +598,9 @@ pub fn open_wallet_bytes(
     raw: &[u8],
     passphrase: Option<&str>,
 ) -> Result<ZeroizingSeed, KeystoreError> {
+    if let Some(magic) = newer_wallet_format(raw) {
+        return Err(KeystoreError::NewerFormat(magic));
+    }
     if raw.len() == 40 && raw[..8] == PLAIN_WALLET_MAGIC {
         let mut s = [0u8; 32];
         s.copy_from_slice(&raw[8..40]);

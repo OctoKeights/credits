@@ -230,7 +230,7 @@ pub(super) fn held_gift_or_burn(m: &mut Maker) -> WalRecord {
             creator: m.addr(),
             each_amount: m.amt(),
             remaining_claims: m.u64() as u16,
-            secret_hash: m.hash(),
+            claim_key_root: m.hash(),
             expiry_unix: m.u64(),
             claimants: m.addrs(m.few()),
         }),

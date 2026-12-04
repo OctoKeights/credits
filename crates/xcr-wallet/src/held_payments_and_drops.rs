@@ -9,8 +9,8 @@ use std::net::SocketAddr;
 use crate::node_rpc::rpc_call;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
-    decode_drop_uri, sign_burn_receipt, sign_drop_create, sign_held_payment_claim,
-    sign_held_payment_create,
+    decode_drop_uri, sign_burn_receipt, sign_drop_claim, sign_drop_create, sign_drop_reclaim,
+    sign_held_payment_claim, sign_held_payment_create,
 };
 use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
 
@@ -138,7 +138,7 @@ pub fn cli_drop_create_with_seed(
         Amount::from_bits(each_amount.bits().saturating_mul(u64::from(max_claims))),
     )?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (creator, creator_pubkey, drop_id, secret_hash, uri, sig65) = sign_drop_create(
+    let (creator, creator_pubkey, drop_id, claim_key_root, uri, sig65) = sign_drop_create(
         &crate::cli_chain(),
         seed,
         each_amount,
@@ -156,7 +156,7 @@ pub fn cli_drop_create_with_seed(
             creator_pubkey,
             each_amount,
             max_claims,
-            secret_hash,
+            claim_key_root,
             expiry_unix,
             fee,
             sig65,
@@ -183,14 +183,55 @@ pub fn cli_drop_claim_with_seed(
 ) -> io::Result<NodeRpcResponse> {
     let (drop_id, drop_secret) = decode_drop_uri(drop_uri)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid `xcrdrop1_...` URI"))?;
-    let kp = xcr_sdk::pocket_keypair(seed);
+    // The secret stays here: the node gets only the claim key's signature for this Pocket.
+    let c = sign_drop_claim(&crate::cli_chain(), &drop_secret, &drop_id, seed);
     rpc_call(
         node_addr,
-        &NodeRpcRequest::ClaimOrReclaimDrop {
+        &NodeRpcRequest::ClaimDrop {
             drop_id,
-            actor: kp.address(),
-            actor_pubkey: kp.public_key(),
-            drop_secret,
+            claimant: c.claimant,
+            claimant_pubkey: c.claimant_pubkey,
+            claimant_sig: c.claimant_sig,
+            claim_pubkey: c.claim_pubkey,
+            claim_sig: c.claim_sig,
+        },
+        DEFAULT_RPC_TIMEOUT,
+    )
+}
+
+/// Takes back the unclaimed shares of an expired drop this wallet created. `drop` is the
+/// `xcrdrop1_...` link or the 64-hex drop id.
+pub fn cli_drop_reclaim(
+    wallet_path: &WalletFile,
+    drop: &str,
+    node_addr: SocketAddr,
+) -> io::Result<NodeRpcResponse> {
+    let seed = load_wallet_seed(wallet_path)?;
+    cli_drop_reclaim_with_seed(&seed, drop, node_addr)
+}
+
+pub fn cli_drop_reclaim_with_seed(
+    seed: &[u8; 32],
+    drop: &str,
+    node_addr: SocketAddr,
+) -> io::Result<NodeRpcResponse> {
+    let drop_id = match decode_drop_uri(drop) {
+        Some((id, _)) => id,
+        None => Hash32::from_bytes(decode_hex32_cli(drop.trim()).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "give the `xcrdrop1_...` link or the 64-hex drop id",
+            )
+        })?),
+    };
+    let (creator, creator_pubkey, sig65) = sign_drop_reclaim(&crate::cli_chain(), seed, &drop_id);
+    rpc_call(
+        node_addr,
+        &NodeRpcRequest::ReclaimDrop {
+            drop_id,
+            creator,
+            creator_pubkey,
+            sig65,
         },
         DEFAULT_RPC_TIMEOUT,
     )

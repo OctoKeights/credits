@@ -210,7 +210,8 @@ pub struct StoredDrop {
     pub creator: Address,
     pub each_amount: Amount,
     pub remaining_claims: u16,
-    pub secret_hash: Hash32,
+    /// Hash of the claim public key the link's secret derives; claims are signed by that key.
+    pub claim_key_root: Hash32,
     pub expiry_unix: u64,
     pub claimants: Vec<Address>,
 }

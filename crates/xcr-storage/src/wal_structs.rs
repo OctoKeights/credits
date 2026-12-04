@@ -143,7 +143,7 @@ struct_codec! {
 struct_codec! {
     pub(crate) DropEntry for StoredDrop {
         drop_id: Hash, creator: Addr, each_amount: Amt, remaining_claims: U16,
-        secret_hash: Hash, expiry_unix: U64, claimants: Counted16(ANY, Addr),
+        claim_key_root: Hash, expiry_unix: U64, claimants: Counted16(ANY, Addr),
     }
 }
 

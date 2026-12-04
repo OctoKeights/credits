@@ -263,8 +263,16 @@ fn vectors_for(chain: ChainDomain) -> Vec<(&'static str, Hash32)> {
             xcr_sdk::held_payments_and_drops::held_payment_claim_digest(&chain, &h32(1), &addr(2)),
         ),
         (
-            "held_payments_and_drops::drop_secret_hash",
-            xcr_sdk::held_payments_and_drops::drop_secret_hash(&[177u8; 32]),
+            "held_payments_and_drops::drop_claim_key_root_of_secret",
+            xcr_sdk::held_payments_and_drops::drop_claim_key_root_of_secret(&[177u8; 32]),
+        ),
+        (
+            "held_payments_and_drops::drop_claim_digest",
+            xcr_sdk::held_payments_and_drops::drop_claim_digest(&chain, &h32(5), &addr(2)),
+        ),
+        (
+            "held_payments_and_drops::drop_reclaim_digest",
+            xcr_sdk::held_payments_and_drops::drop_reclaim_digest(&chain, &h32(5), &addr(1)),
         ),
         (
             "held_payments_and_drops::drop_create_digest",
@@ -928,7 +936,7 @@ const NOT_SIGNED: &[&str] = &[
     "deeds_and_endorsements::compute_claim_commitment",
     "deeds_and_endorsements::deed_content_hash",
     "family_pockets::FamilyAsk::digest",
-    "held_payments_and_drops::drop_secret_hash",
+    "held_payments_and_drops::drop_claim_key_root_of_secret",
     "held_payments_and_drops::burn_receipt_digest",
     "metered_checks::meter_keypair(address)",
 ];

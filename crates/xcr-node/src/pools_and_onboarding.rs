@@ -19,8 +19,8 @@ use xcr_contracts::free_transfers::{
     verify_free_transfer_sig,
 };
 use xcr_contracts::held_payments_and_drops::{
-    burn_receipt_digest, drop_create_digest, drop_secret_hash, held_payment_claim_digest,
-    held_payment_create_digest, verify_gift_or_burn_sig,
+    burn_receipt_digest, drop_create_digest, drop_reclaim_digest, held_payment_claim_digest,
+    held_payment_create_digest, verify_drop_claim, verify_gift_or_burn_sig,
 };
 use xcr_contracts::liquidity_pools::{
     best_price_swap_digest, isqrt_u128, pool_liquidity_digest, pool_swap_out, verify_pool_sig,
@@ -149,8 +149,12 @@ pub fn execute_pools_and_onboarding_rpc_at(
             handle_create_drop(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
-        req @ NodeRpcRequest::ClaimOrReclaimDrop { .. } => {
-            handle_claim_or_reclaim_drop(req, ledger, unsettled_fee_bits, &ctx)
+        req @ NodeRpcRequest::ClaimDrop { .. } => {
+            handle_claim_drop(chain, req, ledger, unsettled_fee_bits, &ctx)
+        }
+
+        req @ NodeRpcRequest::ReclaimDrop { .. } => {
+            handle_reclaim_drop(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::BurnWithReceipt { .. } => {

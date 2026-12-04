@@ -196,9 +196,12 @@ wire_table! {
     },
     61 => CreateDrop {
         drop_id: Hash, creator: Addr, creator_pubkey: Pubkey, each_amount: Amt, max_claims: U16,
-        secret_hash: Hash, expiry_unix: U64, fee: Amt, sig65: Sig,
+        claim_key_root: Hash, expiry_unix: U64, fee: Amt, sig65: Sig,
     },
-    62 => ClaimOrReclaimDrop { drop_id: Hash, actor: Addr, actor_pubkey: Pubkey, drop_secret: Raw },
+    62 => ClaimDrop {
+        drop_id: Hash, claimant: Addr, claimant_pubkey: Pubkey, claimant_sig: Sig,
+        claim_pubkey: Pubkey, claim_sig: Sig,
+    },
     63 => BurnWithReceipt {
         burn_id: Hash, burner: Addr, burner_pubkey: Pubkey, asset_id: Opt(Hash),
         amount_bits_or_units: U64, memo: Str(64), fee: Amt, salt: Raw, sig65: Sig,
@@ -214,6 +217,7 @@ wire_table! {
     68 => GetPqPoolNotes { start_index: U32 },
     69 => CheckPqNullifiers { nullifiers: List8(0..=MAX_PQ_NULLIFIER_QUERY, Raw) },
     70 => GetStealthOutputsAfter { after: Addr },
+    71 => ReclaimDrop { drop_id: Hash, creator: Addr, creator_pubkey: Pubkey, sig65: Sig },
     90 => LookupDeedOrEndorsement { id: Hash },
     91 => GetDepositFilter { owner: Addr },
     92 => GetHtlcById { escrow_id: Hash },

@@ -130,7 +130,8 @@ pub(super) fn is_contract_request(req: &NodeRpcRequest) -> bool {
             | NodeRpcRequest::CreateHeldPayment { .. }
             | NodeRpcRequest::ClaimOrReclaimHeldPayment { .. }
             | NodeRpcRequest::CreateDrop { .. }
-            | NodeRpcRequest::ClaimOrReclaimDrop { .. }
+            | NodeRpcRequest::ClaimDrop { .. }
+            | NodeRpcRequest::ReclaimDrop { .. }
             | NodeRpcRequest::BurnWithReceipt { .. }
             | NodeRpcRequest::BindOrUseRestrictedKey { .. }
             | NodeRpcRequest::BindTradeKey { .. }

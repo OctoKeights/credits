@@ -303,7 +303,7 @@ pub(crate) fn drop_leaf_hash(rp: &StoredDrop) -> Hash32 {
             rp.creator.as_bytes(),
             &rp.each_amount.bits().to_le_bytes(),
             &rp.remaining_claims.to_le_bytes(),
-            rp.secret_hash.as_bytes(),
+            rp.claim_key_root.as_bytes(),
             &rp.expiry_unix.to_le_bytes(),
             &claimants_buf,
         ],

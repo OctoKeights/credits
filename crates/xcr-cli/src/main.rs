@@ -1248,6 +1248,7 @@ fn main() {
         "held-payment-claim" => cmd_held_payment_claim(&opts),
         "drop-create" => cmd_drop_create(&opts),
         "drop-claim" => cmd_drop_claim(&opts),
+        "drop-reclaim" => cmd_drop_reclaim(&opts),
         "burn-xcr" | "burn-token" => cmd_burn_xcr(&opts),
         "presigned-prepare" => cmd_presigned_prepare(&opts),
         "presigned-sign" => match cli_presigned_sign_offline(&wallet, &unsigned_uri) {

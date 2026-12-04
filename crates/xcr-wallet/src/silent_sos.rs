@@ -616,7 +616,8 @@ pub const SOS_UNCOVERED_REQUESTS: &[(&str, &str)] = &[
     ("RefundHtlc", "returns the wallet's own money"),
     ("ClaimOfflinePayment", "receives"),
     ("CloseOfflineAllowance", "returns the wallet's own money"),
-    ("ClaimOrReclaimDrop", "receives or takes back"),
+    ("ClaimDrop", "receives"),
+    ("ReclaimDrop", "returns the wallet's own money"),
     ("ClaimOrReclaimHeldPayment", "receives or takes back"),
     (
         "CashOrCancelCheck",

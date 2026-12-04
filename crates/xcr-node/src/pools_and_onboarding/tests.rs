@@ -6,8 +6,8 @@ use std::fs;
 
 use xcr_contracts::free_transfers::sign_free_transfer;
 use xcr_contracts::held_payments_and_drops::{
-    decode_drop_uri, sign_burn_receipt, sign_drop_create, sign_held_payment_claim,
-    sign_held_payment_create,
+    SignedDropClaim, decode_drop_uri, sign_burn_receipt, sign_drop_claim, sign_drop_create,
+    sign_drop_reclaim, sign_held_payment_claim, sign_held_payment_create,
 };
 use xcr_contracts::liquidity_pools::{sign_best_price_swap, sign_pool_liquidity};
 use xcr_contracts::polls_and_deposit_filter::sign_poll_create;
@@ -313,7 +313,7 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
             creator_pubkey: rp_pk,
             each_amount: Amount::from_credits(2).unwrap(),
             max_claims: 1,
-            secret_hash: rp_sh,
+            claim_key_root: rp_sh,
             expiry_unix: 1_999_999_999,
             fee,
             sig65: rp_sig,
@@ -324,13 +324,9 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
     .unwrap();
 
     let (_, decoded_sec) = decode_drop_uri(&rp_uri).unwrap();
+    let bob_claim = sign_drop_claim(&crate::test_chain(), &decoded_sec, &rp_id, &bob_seed);
     execute_pools_and_onboarding_rpc(
-        &NodeRpcRequest::ClaimOrReclaimDrop {
-            drop_id: rp_id,
-            actor: bkp.address(),
-            actor_pubkey: bkp.public_key(),
-            drop_secret: decoded_sec,
-        },
+        &claim_request(rp_id, bob_claim),
         &mut ledger,
         &mut unsettled_fees,
     )
@@ -650,6 +646,178 @@ fn an_expired_held_payment_is_refunded_at_the_seal_and_only_once() {
     drop(ledger);
     let reopened = PersistentLedger::open(dir.join("ledger.wal")).unwrap();
     assert_eq!(reopened.state_merkle_root(), root);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn claim_request(drop_id: Hash32, c: SignedDropClaim) -> NodeRpcRequest {
+    NodeRpcRequest::ClaimDrop {
+        drop_id,
+        claimant: c.claimant,
+        claimant_pubkey: c.claimant_pubkey,
+        claimant_sig: c.claimant_sig,
+        claim_pubkey: c.claim_pubkey,
+        claim_sig: c.claim_sig,
+    }
+}
+
+/// A drop claim is the claim key's signature for one claimant: a copy redirected to another
+/// Pocket, a claim after expiry, and a reclaim by anyone but the creator are refused; the
+/// creator's signed reclaim after expiry returns exactly the unclaimed shares, and a replay of
+/// the log agrees.
+#[test]
+fn a_drop_claim_cannot_be_redirected_and_only_its_creator_reclaims_it_after_expiry() {
+    const T0: u64 = 1_900_000_000;
+    let dir = env::temp_dir().join(format!(
+        "xcr-drop-claims-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let mut ledger = PersistentLedger::open(dir.join("ledger.wal")).unwrap();
+    let rules = crate::test_genesis_rules();
+    let chain = crate::test_chain();
+    let alice_seed = [0x11; 32];
+    let bob_seed = [0x22; 32];
+    let mallory_seed = [0x66; 32];
+    let akp = xcr_contracts::keys::pocket_keypair(&alice_seed);
+    let bkp = xcr_contracts::keys::pocket_keypair(&bob_seed);
+    let mkp = xcr_contracts::keys::pocket_keypair(&mallory_seed);
+    let xcr = |n: u64| Amount::from_credits(n).unwrap();
+    ledger
+        .append(WalRecord::RecordEpochSettlement {
+            epoch: xcr_types::EpochId(1),
+            minted_emission: xcr(100),
+            worker_fees: Amount::ZERO,
+            burned_fees: Amount::ZERO,
+            payouts: Vec::new(),
+        })
+        .unwrap();
+    ledger
+        .append(WalRecord::UpsertPocket {
+            address: akp.address(),
+            public_key: akp.public_key(),
+            state: PocketState::new(xcr(100), xcr(200)),
+        })
+        .unwrap();
+    let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+    let mut fees = 0i64;
+    let secret = [0x7a; 32];
+    let expiry = T0 + 1_000;
+    let (c, cpk, drop_id, root, _, csig) =
+        sign_drop_create(&chain, &alice_seed, xcr(2), 3, secret, expiry, fee).unwrap();
+    let mut run = |ledger: &mut PersistentLedger, req: NodeRpcRequest, now: u64| {
+        execute_pools_and_onboarding_rpc_at(&chain, &req, ledger, &mut fees, &rules, now)
+            .unwrap()
+            .1
+    };
+    assert!(run(
+        &mut ledger,
+        NodeRpcRequest::CreateDrop {
+            drop_id,
+            creator: c,
+            creator_pubkey: cpk,
+            each_amount: xcr(2),
+            max_claims: 3,
+            claim_key_root: root,
+            expiry_unix: expiry,
+            fee,
+            sig65: csig,
+        },
+        T0,
+    ));
+    let after_create = ledger.pockets[&akp.address()].state.balance;
+
+    // Bob's claim, seen in transit and retargeted to Mallory (with Mallory's own key): refused.
+    let bob = sign_drop_claim(&chain, &secret, &drop_id, &bob_seed);
+    let mallory = sign_drop_claim(&chain, &[0x01; 32], &drop_id, &mallory_seed);
+    let stolen = SignedDropClaim {
+        claim_pubkey: bob.claim_pubkey,
+        claim_sig: bob.claim_sig.clone(),
+        ..mallory
+    };
+    assert!(!run(&mut ledger, claim_request(drop_id, stolen), T0 + 1));
+    // Bob's claim with Bob as claimant but no valid claimant signature: refused.
+    let unsigned = SignedDropClaim {
+        claimant_sig: Vec::new(),
+        claimant: bob.claimant,
+        claimant_pubkey: bob.claimant_pubkey,
+        claim_pubkey: bob.claim_pubkey,
+        claim_sig: bob.claim_sig.clone(),
+    };
+    assert!(!run(&mut ledger, claim_request(drop_id, unsigned), T0 + 1));
+    // A claim signed by a key the drop did not commit to: refused.
+    let wrong = sign_drop_claim(&chain, &[0x7b; 32], &drop_id, &mallory_seed);
+    assert!(!run(&mut ledger, claim_request(drop_id, wrong), T0 + 1));
+    assert!(!ledger.pockets.contains_key(&mkp.address()));
+    // Bob's honest claim pays Bob.
+    let bob_claim = claim_request(drop_id, bob);
+    assert!(run(&mut ledger, bob_claim.clone(), T0 + 2));
+    assert_eq!(ledger.pockets[&bkp.address()].state.balance, xcr(2));
+    // Sent again: answered as done, pays nothing more.
+    assert!(!run(&mut ledger, bob_claim, T0 + 3));
+    assert_eq!(ledger.pockets[&bkp.address()].state.balance, xcr(2));
+
+    // Reclaim before expiry: refused.
+    let (ra, rpk, rsig) = sign_drop_reclaim(&chain, &alice_seed, &drop_id);
+    let reclaim = NodeRpcRequest::ReclaimDrop {
+        drop_id,
+        creator: ra,
+        creator_pubkey: rpk,
+        sig65: rsig.clone(),
+    };
+    assert!(!run(&mut ledger, reclaim.clone(), expiry - 1));
+
+    // After expiry a claim is refused, even a correctly signed one.
+    let late = sign_drop_claim(&chain, &secret, &drop_id, &mallory_seed);
+    assert!(!run(&mut ledger, claim_request(drop_id, late), expiry));
+    // A reclaim by someone else, or unsigned, or with the creator's name and another's key:
+    // refused.
+    let (fa, fpk, fsig) = sign_drop_reclaim(&chain, &mallory_seed, &drop_id);
+    assert!(!run(
+        &mut ledger,
+        NodeRpcRequest::ReclaimDrop {
+            drop_id,
+            creator: fa,
+            creator_pubkey: fpk,
+            sig65: fsig.clone(),
+        },
+        expiry,
+    ));
+    assert!(!run(
+        &mut ledger,
+        NodeRpcRequest::ReclaimDrop {
+            drop_id,
+            creator: ra,
+            creator_pubkey: rpk,
+            sig65: Vec::new(),
+        },
+        expiry,
+    ));
+    assert!(!run(
+        &mut ledger,
+        NodeRpcRequest::ReclaimDrop {
+            drop_id,
+            creator: ra,
+            creator_pubkey: fpk,
+            sig65: fsig,
+        },
+        expiry,
+    ));
+    assert_eq!(ledger.pockets[&akp.address()].state.balance, after_create);
+    // The creator's signed reclaim returns the two unclaimed shares, once.
+    assert!(run(&mut ledger, reclaim.clone(), expiry));
+    let refunded = after_create.checked_add(xcr(4)).unwrap();
+    assert_eq!(ledger.pockets[&akp.address()].state.balance, refunded);
+    assert!(!run(&mut ledger, reclaim, expiry + 1));
+    assert_eq!(ledger.pockets[&akp.address()].state.balance, refunded);
+
+    let root = ledger.state_merkle_root();
+    drop(ledger);
+    let reopened = PersistentLedger::open(dir.join("ledger.wal")).unwrap();
+    assert_eq!(reopened.state_merkle_root(), root);
+    assert_eq!(reopened.pockets[&akp.address()].state.balance, refunded);
+    assert_eq!(reopened.drops[&drop_id].remaining_claims, 0);
     let _ = fs::remove_dir_all(&dir);
 }
 

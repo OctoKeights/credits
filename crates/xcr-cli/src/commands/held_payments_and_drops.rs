@@ -3,8 +3,8 @@
 //! Held payments, drops and burns.
 
 use xcr_cli::{
-    cli_burn_with_receipt, cli_drop_claim, cli_drop_create, cli_held_payment_claim,
-    cli_held_payment_create,
+    cli_burn_with_receipt, cli_drop_claim, cli_drop_create, cli_drop_reclaim,
+    cli_held_payment_claim, cli_held_payment_create,
 };
 use xcr_crypto::domain_hash;
 use xcr_net::NodeRpcResponse;
@@ -157,6 +157,31 @@ pub(crate) fn cmd_drop_claim(opts: &CliOpts) {
         }
         Ok(other) => println!("Unexpected reply: {other:?}"),
         Err(e) => fail(&format!("drop-claim failed: {e}")),
+    };
+}
+
+/// `xcr-cli drop-reclaim`: the creator takes back an expired drop's unclaimed shares.
+pub(crate) fn cmd_drop_reclaim(opts: &CliOpts) {
+    let CliOpts {
+        node_addr,
+        wallet_path,
+        voucher_uri,
+        ..
+    } = opts.clone();
+    match cli_drop_reclaim(&wallet_path, &voucher_uri, node_addr) {
+        Ok(NodeRpcResponse::ContractReceipt {
+            accepted,
+            amount,
+            new_state_root,
+            message,
+            ..
+        }) => {
+            println!("Drop reclaimed : {accepted} ({message})");
+            println!("Returned       : {}", amount.format_symbolic());
+            println!("WAL State Root : {new_state_root}");
+        }
+        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Err(e) => fail(&format!("drop-reclaim failed: {e}")),
     };
 }
 

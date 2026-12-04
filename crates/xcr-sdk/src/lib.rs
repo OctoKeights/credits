@@ -190,11 +190,12 @@ pub use group_tabs::{
 pub use guardian_keys::StatelessGuardianKey;
 pub use handles::{LocalHandleBook, format_well_known_pay_json, resolve_remote_handle};
 pub use held_payments_and_drops::{
-    BURN_RECEIPT_PREFIX, BurnReceipt, SignedDrop, burn_receipt_digest, burn_receipt_signing_digest,
-    decode_drop_uri, drop_create_digest, drop_secret_hash, encode_drop_uri,
-    held_payment_claim_digest, held_payment_create_digest, sign_burn_receipt,
-    sign_burn_receipt_with_fee, sign_drop_create, sign_held_payment_claim,
-    sign_held_payment_create, verify_gift_or_burn_sig,
+    BURN_RECEIPT_PREFIX, BurnReceipt, SignedDrop, SignedDropClaim, burn_receipt_digest,
+    burn_receipt_signing_digest, decode_drop_uri, drop_claim_digest, drop_claim_key_root,
+    drop_claim_key_root_of_secret, drop_claim_keypair, drop_create_digest, drop_reclaim_digest,
+    encode_drop_uri, held_payment_claim_digest, held_payment_create_digest, sign_burn_receipt,
+    sign_burn_receipt_with_fee, sign_drop_claim, sign_drop_create, sign_drop_reclaim,
+    sign_held_payment_claim, sign_held_payment_create, verify_drop_claim, verify_gift_or_burn_sig,
 };
 pub use hex::{
     hex_decode, hex_decode_array, hex_decode_into, hex_encode, hex_encode_into,

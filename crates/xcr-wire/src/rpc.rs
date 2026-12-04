@@ -478,16 +478,30 @@ pub enum NodeRpcRequest {
         creator_pubkey: PublicKey,
         each_amount: Amount,
         max_claims: u16,
-        secret_hash: Hash32,
+        /// Hash of the claim public key the drop secret derives
+        /// (`held_payments_and_drops::drop_claim_key_root`).
+        claim_key_root: Hash32,
         expiry_unix: u64,
         fee: Amount,
         sig65: Vec<u8>,
     },
-    ClaimOrReclaimDrop {
+    /// One share of a drop for `claimant`, signed over (drop, claimant, chain) by the claim key
+    /// the link's secret derives and by the claimant. The secret never leaves the claimant's
+    /// device.
+    ClaimDrop {
         drop_id: Hash32,
-        actor: Address,
-        actor_pubkey: PublicKey,
-        drop_secret: [u8; 32],
+        claimant: Address,
+        claimant_pubkey: PublicKey,
+        claimant_sig: Vec<u8>,
+        claim_pubkey: PublicKey,
+        claim_sig: Vec<u8>,
+    },
+    /// The creator takes back an expired drop's unclaimed shares, signed by the creator.
+    ReclaimDrop {
+        drop_id: Hash32,
+        creator: Address,
+        creator_pubkey: PublicKey,
+        sig65: Vec<u8>,
     },
     BurnWithReceipt {
         burn_id: Hash32,

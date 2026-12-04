@@ -1119,7 +1119,7 @@ fn incremental_o1_totals_and_cached_root_match_full_scans_across_mutations() {
                 creator: addr_a,
                 each_amount: Amount::from_credits(1).unwrap(),
                 remaining_claims: 3,
-                secret_hash: Hash32::from_bytes([0x1b; 32]),
+                claim_key_root: Hash32::from_bytes([0x1b; 32]),
                 expiry_unix: 9_999,
                 claimants: Vec::new(),
             }),

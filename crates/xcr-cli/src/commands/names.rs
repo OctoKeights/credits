@@ -36,7 +36,9 @@
 
 use std::time::Duration;
 
-use xcr_cli::{cli_register_handle, cli_resolve_onchain_handle, cli_transfer_handle};
+use xcr_cli::{
+    cli_register_handle, cli_release_handle, cli_resolve_onchain_handle, cli_transfer_handle,
+};
 use xcr_crypto::domain_hash;
 use xcr_net::NodeRpcResponse;
 use xcr_sdk::{LocalHandleBook, resolve_remote_handle};
@@ -165,6 +167,34 @@ pub(crate) fn cmd_handle_transfer(opts: &CliOpts) {
     }
 }
 
+/// `xcr-cli handle-release`.
+pub(crate) fn cmd_handle_release(opts: &CliOpts) {
+    let CliOpts {
+        node_addr,
+        wallet_path,
+        handle_arg,
+        ..
+    } = opts.clone();
+    let h = domain_hash("XCR.CLI.HND_RELEASE.V1", &[&xcr_crypto::os_random_32()]).0;
+    let mut salt = [0u8; 16];
+    salt.copy_from_slice(&h[..16]);
+    match cli_release_handle(&wallet_path, &handle_arg, salt, node_addr) {
+        Ok(NodeRpcResponse::ContractReceipt {
+            accepted,
+            contract_id,
+            new_state_root,
+            message,
+            ..
+        }) => {
+            println!("Released       : {accepted} ({message})");
+            println!("Tx ID          : {contract_id}");
+            println!("WAL State Root : {new_state_root}");
+        }
+        Ok(other) => println!("Unexpected reply: {other:?}"),
+        Err(e) => fail(&format!("handle-release failed: {e}")),
+    }
+}
+
 /// `xcr-cli handle-resolve`.
 pub(crate) fn cmd_handle_resolve(opts: &CliOpts) {
     let CliOpts {
@@ -178,13 +208,15 @@ pub(crate) fn cmd_handle_resolve(opts: &CliOpts) {
             normalized_name,
             owner,
             stealth_uri,
-            registered_epoch,
+            owner_since_epoch,
         }) => {
             println!("Found          : {found}");
             println!("Handle         : @{normalized_name}.xcr");
             println!("Owner Pocket   : {}", owner.short_hex());
             println!("Stealth URI    : {stealth_uri}");
-            println!("Epoch Bound    : {registered_epoch}");
+            // Apps warn when this is recent: the handle may have been released or freed and
+            // taken by someone else.
+            println!("Owner Since    : epoch {owner_since_epoch}");
         }
         Ok(other) => println!("Unexpected reply: {other:?}"),
         Err(e) => fail(&format!("handle-resolve failed: {e}")),

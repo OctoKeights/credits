@@ -174,11 +174,14 @@ One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SU
 
 ## CLAIM-SAFE-09b: A handle stays with its wallet until released, and is freed only from an empty wallet with no signed activity for five years plus a grace period
 
-- status: planned
+- status: active
 - launch: required
 - proof: wiring
-- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **9** | Namespaces |" | "planned"
-- note: Plus a voluntary release request; apps warn when a handle changed owner recently.
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **9** | Namespaces |" | "Active"
+- note: Plus a voluntary release request (`ReleaseHandle`); the lookup reply's `owner_since_epoch` lets apps warn when a handle changed owner recently. On the practice network from `PRACTICE_SUPPLY_FLOOR_EPOCH` (its rule version 2).
+- test: crates/xcr-node/src/exchange_and_polls/handle_expiry_tests.rs::a_funded_dormant_wallet_keeps_its_handle_and_an_empty_one_frees_it_after_five_years_and_grace
+- test: crates/xcr-node/src/exchange_and_polls/handle_expiry_tests.rs::an_empty_wallet_with_recent_signed_activity_keeps_its_handle
+- test: crates/xcr-node/src/exchange_and_polls/handle_expiry_tests.rs::an_owner_can_release_its_handle_and_nobody_else_can
 
 ## CLAIM-SAFE-10: Seal times are checked against a compute-weighted median-time-past clock
 

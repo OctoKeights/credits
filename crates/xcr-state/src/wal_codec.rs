@@ -125,4 +125,5 @@ pub const fn is_known_wal_tag(tag: u8) -> bool {
         || tag == crate::cancel_copilots::TAG_UPSERT_COPILOT
         || tag == crate::milestone_pledges::TAG_UPSERT_MILESTONE_PLEDGE
         || tag == crate::wal_record::TAG_OPEN_SEAL
+        || tag == crate::wal_record::TAG_RELEASE_HANDLE
 }

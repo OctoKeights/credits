@@ -94,6 +94,8 @@ pub const TAG_KEEP_STEALTH_REMAINDER: u8 = 48;
 pub const TAG_UPSERT_TRADE_KEY: u8 = 49;
 /// WAL record tag for [`WalRecord::OpenSeal`].
 pub const TAG_OPEN_SEAL: u8 = 54;
+/// WAL record tag for [`WalRecord::ReleaseHandle`].
+pub const TAG_RELEASE_HANDLE: u8 = 55;
 // A new tag goes after the last one; extend `is_known_wal_tag` to cover it.
 /// Most nullifiers in one `RecordSpentNullifiers` record (64 KiB).
 pub const MAX_NULLIFIERS_PER_RECORD: usize = 2_048;
@@ -220,6 +222,15 @@ pub enum WalRecord {
     UpsertHandle {
         tx_id: Hash32,
         handle: StoredOnchainHandle,
+        pocket_updates: Vec<(Address, Amount)>,
+        fee_burned: Amount,
+    },
+    /// Returns `@name.xcr` to the open namespace: released by its owner (who pays the fee in
+    /// `pocket_updates`), or freed at a seal because its wallet was empty and dormant
+    /// (`docs/LONG_TERM_SUSTAINABILITY.md` #9).
+    ReleaseHandle {
+        tx_id: Hash32,
+        name: String,
         pocket_updates: Vec<(Address, Amount)>,
         fee_burned: Amount,
     },
@@ -413,6 +424,7 @@ impl WalRecord {
             | Self::UpsertGroupPledge { pocket_updates, .. }
             | Self::UpsertOrderBook { pocket_updates, .. }
             | Self::UpsertHandle { pocket_updates, .. }
+            | Self::ReleaseHandle { pocket_updates, .. }
             | Self::UpsertLaneOrBundle { pocket_updates, .. }
             | Self::UpsertDeedOrEndorsement { pocket_updates, .. }
             | Self::UpsertGovOrShield { pocket_updates, .. }

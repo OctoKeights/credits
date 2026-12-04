@@ -160,8 +160,17 @@ pub(super) fn handle(m: &mut Maker) -> WalRecord {
             owner: m.addr(),
             owner_pubkey: m.pubkey(),
             stealth_uri: m.text(0, xcr_crypto::STEALTH_URI_MAX_LEN),
-            registered_epoch: m.u64(),
+            owner_since_epoch: m.u64(),
         },
+        pocket_updates: m.pockets(m.many()),
+        fee_burned: m.amt(),
+    }
+}
+
+pub(super) fn release_handle(m: &mut Maker) -> WalRecord {
+    WalRecord::ReleaseHandle {
+        tx_id: m.hash(),
+        name: m.text(3, 24),
         pocket_updates: m.pockets(m.many()),
         fee_burned: m.amt(),
     }

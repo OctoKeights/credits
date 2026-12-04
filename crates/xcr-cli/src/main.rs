@@ -1182,6 +1182,7 @@ fn main() {
         "token-send-fee-in-token" => cmd_token_send_fee_in_token(&opts),
         "handle-register" => cmd_handle_register(&opts),
         "handle-transfer" => cmd_handle_transfer(&opts),
+        "handle-release" => cmd_handle_release(&opts),
         "handle-resolve" => cmd_handle_resolve(&opts),
         "lane-pay" => cmd_lane_pay(&opts),
         "lane-advance" => cmd_lane_advance(&opts),

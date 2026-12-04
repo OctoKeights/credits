@@ -92,7 +92,7 @@ pub use reserve_vault::{
     ReserveVault, ReserveVaultEngine,
 };
 pub use rules::{
-    Activation, COMMITTEE_DECODE_BOUND, CancelWindowRules, LegacyWindowRules,
+    Activation, COMMITTEE_DECODE_BOUND, CancelWindowRules, HandleExpiryRules, LegacyWindowRules,
     PRACTICE_SUPPLY_FLOOR_EPOCH, ProtocolRules, RuleEntry, RuleSchedule, SIGNAL_VERSION_SHIFT,
     SUPPLY_FLOOR_BPS, SignalledDeploymentStatus, signalled_protocol_version,
 };

@@ -50,6 +50,7 @@ pub mod archival;
 pub mod cancel_copilots;
 pub mod cancellable_sends;
 pub mod guardian_and_family;
+pub mod handle_expiry;
 pub mod ledger_apply;
 pub mod ledger_queries;
 pub mod ledger_state;

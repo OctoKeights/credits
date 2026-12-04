@@ -545,12 +545,13 @@ fn vectors_for(chain: ChainDomain) -> Vec<(&'static str, Hash32)> {
             ),
         ),
         (
-            "onchain_names::handle_renew_digest",
-            xcr_sdk::onchain_names::handle_renew_digest(
+            "onchain_names::handle_release_digest",
+            xcr_sdk::onchain_names::handle_release_digest(
                 &chain,
                 "normalized_name-1",
                 &addr(2),
-                1700000039,
+                Amount::from_bits(1028),
+                &[166u8; 16],
             ),
         ),
         (

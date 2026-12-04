@@ -175,47 +175,56 @@ pub fn verify_handle_sig(
         && Signature::from_bytes(sig65).is_some_and(|s| pubkey.verify(digest.as_bytes(), &s))
 }
 
-/// Default `@name.xcr` proof-of-life lease (`5 years` = `2,628,000` 1-minute epochs) before a
-/// zero-burn renewal is required (`docs/LONG_TERM_SUSTAINABILITY.md` #9).
+/// Epochs without signed activity (`5 years` = `2,628,000` 1-minute epochs) after which the
+/// handle of a wallet holding no XCR becomes due to be freed. A wallet with funds keeps its handle
+/// indefinitely and never renews (`docs/LONG_TERM_SUSTAINABILITY.md` #9). The rule table holds
+/// the value in force (`xcr_consensus::HandleExpiryRules`).
 pub const DEFAULT_HANDLE_LEASE_EPOCHS: u64 = 2_628_000;
 
-/// Additional grace window (`6 months` = `262,800` epochs) during which only the current owner may
-/// renew before an unrenewed handle returns to the open namespace.
-pub const DEFAULT_HANDLE_GRACE_EPOCHS: u64 = 262_800;
+/// Grace period (`30 days` = `43,200` epochs) after [`DEFAULT_HANDLE_LEASE_EPOCHS`] before a due
+/// handle is actually freed.
+pub const DEFAULT_HANDLE_GRACE_EPOCHS: u64 = 43_200;
 
-/// Domain-separated zero-burn proof-of-life renewal digest extending `@name.xcr` at `renewal_epoch`.
-pub fn handle_renew_digest(
+/// What the owner signs to release `@name.xcr` back to the open namespace. Also the request's id;
+/// `salt` lets an owner who takes the handle again release it again later.
+pub fn handle_release_digest(
     chain: &ChainDomain,
     normalized_name: &str,
     owner: &Address,
-    renewal_epoch: u64,
+    fee: Amount,
+    salt: &[u8; 16],
 ) -> Hash32 {
     chain_domain_hash(
-        "XCR.HANDLE.RENEW.V2",
+        "XCR.HANDLE.RELEASE.V1",
         chain,
         &[
             normalized_name.as_bytes(),
             owner.as_bytes(),
-            &renewal_epoch.to_le_bytes(),
+            &fee.bits().to_le_bytes(),
+            salt,
         ],
     )
 }
 
-/// Signs a zero-burn `@name.xcr` proof-of-life heartbeat renewal.
-pub fn sign_handle_renew(
+/// A signed release: `(normalized_name, owner, owner_pubkey, tx_id, sig65)`.
+pub type SignedHandleRelease = (String, Address, PublicKey, Hash32, Vec<u8>);
+
+/// Signs the release of `raw_handle` with the account key derived from `owner_seed`.
+pub fn sign_handle_release(
     chain: &ChainDomain,
     owner_seed: &[u8; 32],
     raw_handle: &str,
-    renewal_epoch: u64,
-) -> Result<(String, Address, PublicKey, Hash32, Vec<u8>), &'static str> {
+    fee: Amount,
+    salt: [u8; 16],
+) -> Result<SignedHandleRelease, &'static str> {
     let Some(name) = normalize_xcr_handle(raw_handle) else {
         return Err("invalid handle name");
     };
     let mut kp = crate::keys::pocket_keypair(owner_seed);
     let owner = kp.address();
-    let digest = handle_renew_digest(chain, &name, &owner, renewal_epoch);
-    let sig = crate::keys::sign_self_contained(&mut kp, digest.as_bytes());
-    Ok((name, owner, kp.public_key(), digest, sig))
+    let tx_id = handle_release_digest(chain, &name, &owner, fee, &salt);
+    let sig = crate::keys::sign_self_contained(&mut kp, tx_id.as_bytes());
+    Ok((name, owner, kp.public_key(), tx_id, sig))
 }
 
 #[cfg(test)]
@@ -250,5 +259,15 @@ mod tests {
         .unwrap();
         assert_eq!(name, "sam");
         assert!(verify_handle_sig(&pk, &owner, &digest, &sig));
+
+        let fee = Amount::from_bits(10);
+        let (name, owner, pk, digest, sig) =
+            sign_handle_release(&crate::TEST_CHAIN, &[0x77; 32], "@Sam.xcr", fee, [3; 16]).unwrap();
+        assert_eq!(name, "sam");
+        assert!(verify_handle_sig(&pk, &owner, &digest, &sig));
+        assert_ne!(
+            digest,
+            handle_release_digest(&crate::TEST_CHAIN, "sam", &owner, fee, &[4; 16])
+        );
     }
 }

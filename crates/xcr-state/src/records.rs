@@ -148,26 +148,12 @@ pub struct StoredOnchainHandle {
     pub owner: Address,
     pub owner_pubkey: PublicKey,
     pub stealth_uri: String,
-    pub registered_epoch: u64,
-}
-
-impl StoredOnchainHandle {
-    /// Returns `true` once `current_epoch >= registered_epoch + lease_epochs + grace_epochs`,
-    /// releasing handles abandoned by dead/lost keys back into the human-readable namespace
-    /// (`docs/LONG_TERM_SUSTAINABILITY.md` #9).
-    #[inline]
-    pub const fn is_lease_expired(
-        &self,
-        current_epoch: u64,
-        lease_epochs: u64,
-        grace_epochs: u64,
-    ) -> bool {
-        current_epoch
-            >= self
-                .registered_epoch
-                .saturating_add(lease_epochs)
-                .saturating_add(grace_epochs)
-    }
+    /// The epoch the current owner took the handle: by registering it (including re-registering
+    /// a handle that was released or freed) or by a transfer from another owner. An owner who
+    /// only changes the handle's stealth address keeps it. Under the practice network's genesis
+    /// rules every update set it. Apps compare it with the current epoch to warn when a handle
+    /// changed owner recently (`docs/LONG_TERM_SUSTAINABILITY.md` #9).
+    pub owner_since_epoch: u64,
 }
 
 /// Materialized deed: a unique, one-of-a-kind bearer item.

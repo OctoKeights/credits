@@ -117,6 +117,52 @@ pub struct ProtocolRules {
     /// issued, the `15%` burn goes to the Security Endurance Pool instead. `0`: no floor, and
     /// each fee's burn is taken when it is charged.
     pub supply_floor_bps: u16,
+    /// When the network frees an `@name.xcr` handle held by an abandoned wallet, and whether an
+    /// owner may release one (`docs/LONG_TERM_SUSTAINABILITY.md` #9).
+    pub handle_expiry: HandleExpiryRules,
+}
+
+/// How `@name.xcr` handles return to the open namespace (`docs/LONG_TERM_SUSTAINABILITY.md` #9).
+///
+/// A handle stays with its wallet until the owner releases it. The network frees it only when
+/// the wallet holding it has no XCR in its Pocket or Savings Vault **and** has shown no signed
+/// activity for `dormancy_epochs + grace_epochs`. A wallet with funds, including one kept in
+/// cold storage, keeps its handle indefinitely without renewing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HandleExpiryRules {
+    /// Epochs without signed activity after which an empty wallet's handle becomes due to be
+    /// freed. `0` turns handle expiry and release requests off (the practice network's genesis
+    /// rules, which predate them).
+    pub dormancy_epochs: u64,
+    /// Further epochs after `dormancy_epochs` before the handle is actually freed, so an owner
+    /// who returns at the last moment, or a payment on its way, still keeps it.
+    pub grace_epochs: u64,
+}
+
+impl HandleExpiryRules {
+    /// No expiry and no release request: the practice network before its second rule entry.
+    pub const OFF: Self = Self {
+        dormancy_epochs: 0,
+        grace_epochs: 0,
+    };
+    /// Five years of dormancy (`2,628,000` epochs, `DEFAULT_HANDLE_LEASE_EPOCHS`) plus a 30-day
+    /// grace period (`43,200` epochs).
+    pub const FIVE_YEARS: Self = Self {
+        dormancy_epochs: 2_628_000,
+        grace_epochs: 43_200,
+    };
+
+    /// Whether handles can be released and freed under these rules.
+    #[inline]
+    pub const fn is_on(&self) -> bool {
+        self.dormancy_epochs != 0
+    }
+
+    /// Epochs without signed activity, grace included, before an empty wallet's handle is freed.
+    #[inline]
+    pub const fn total_epochs(&self) -> u64 {
+        self.dormancy_epochs.saturating_add(self.grace_epochs)
+    }
 }
 
 /// Allowed inactivity and live-cancel grace epoch bounds for multi-recipient `LegacySplitPolicy`.
@@ -268,6 +314,7 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     dynamic_ponc_difficulty: false,
     max_zk_work_share_bps: 10_000,
     supply_floor_bps: 0,
+    handle_expiry: HandleExpiryRules::OFF,
 };
 
 /// The supply floor Mainnet launches with and the practice network takes at
@@ -275,8 +322,9 @@ const V1_BASE: ProtocolRules = ProtocolRules {
 /// (`docs/CONSENSUS_PONC.md` §5, proposed).
 pub const SUPPLY_FLOOR_BPS: u16 = 5_000;
 
-/// The epoch from which the practice network's seals take the fee burn and keep the supply
-/// floor (its rule version 2). Every practice node must run a release that knows it by then.
+/// The epoch from which the practice network runs its rule version 2: its seals take the fee
+/// burn and keep the supply floor, and handles can be released and freed (`handle_expiry`).
+/// Every practice node must run a release that knows it by then.
 pub const PRACTICE_SUPPLY_FLOOR_EPOCH: EpochId = EpochId(1_000_000);
 
 /// The offline allowance cap every network launches with: 100 XCR.
@@ -295,6 +343,7 @@ static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
         dynamic_ponc_difficulty: true,
         max_zk_work_share_bps: 3_000,
         supply_floor_bps: SUPPLY_FLOOR_BPS,
+        handle_expiry: HandleExpiryRules::FIVE_YEARS,
         ..V1_BASE
     },
 }];
@@ -307,11 +356,13 @@ static TESTNET_TABLE: &[RuleEntry] = &[
     RuleEntry {
         activation: Activation::Fixed {
             epoch: PRACTICE_SUPPLY_FLOOR_EPOCH,
-            reason: "practice network: fees burn at the seal, above a supply floor, as on Mainnet",
+            reason: "practice network: fees burn at the seal, above a supply floor, and handles \
+                     can be released and freed, as on Mainnet",
         },
         rules: ProtocolRules {
             version: 2,
             supply_floor_bps: SUPPLY_FLOOR_BPS,
+            handle_expiry: HandleExpiryRules::FIVE_YEARS,
             ..V1_BASE
         },
     },
@@ -322,6 +373,7 @@ static DEVNET_TABLE: &[RuleEntry] = &[RuleEntry {
     rules: ProtocolRules {
         cancel_window: CancelWindowRules::LOCAL,
         legacy_window: LegacyWindowRules::LOCAL,
+        handle_expiry: HandleExpiryRules::FIVE_YEARS,
         ..V1_BASE
     },
 }];
@@ -689,6 +741,12 @@ impl RuleSchedule {
         {
             return Err("supply_floor_bps must be at most 10_000");
         }
+        if self.entries.iter().any(|e| {
+            let h = e.rules.handle_expiry;
+            h.is_on() && h.grace_epochs == 0
+        }) {
+            return Err("handle expiry needs a grace period");
+        }
         let mut prev_fixed: Option<EpochId> = None;
         for (i, entry) in self.entries.iter().enumerate().skip(1) {
             if entry.rules.version as usize != i + 1 {
@@ -774,6 +832,8 @@ mod tests {
                 max_zk_work_share_bps: 3_000,
                 // Added before genesis with the supply floor (`docs/CONSENSUS_PONC.md` §5).
                 supply_floor_bps: 5_000,
+                // Added before genesis (`docs/LONG_TERM_SUSTAINABILITY.md` #9).
+                handle_expiry: HandleExpiryRules::FIVE_YEARS,
             }
         );
         for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {
@@ -787,6 +847,13 @@ mod tests {
                 LegacyWindowRules::LOCAL
             } else {
                 LegacyWindowRules::PUBLIC
+            };
+            // The practice network launched without handle expiry; it arrives with its second
+            // entry. A local devnet has no history to keep.
+            let handle_expiry = if net == NetworkProfile::LocalDevnet {
+                HandleExpiryRules::FIVE_YEARS
+            } else {
+                HandleExpiryRules::OFF
             };
             assert_eq!(
                 r,
@@ -802,10 +869,23 @@ mod tests {
                     dynamic_ponc_difficulty: false,
                     max_zk_work_share_bps: 10_000,
                     supply_floor_bps: 0,
+                    handle_expiry,
                     ..main
                 }
             );
         }
+    }
+
+    /// The practice network gains handle release and expiry with its second entry, and keeps
+    /// them off before it.
+    #[test]
+    fn the_practice_network_gets_handle_expiry_with_its_second_entry() {
+        let s = RuleSchedule::for_network(NetworkProfile::TestnetBeta);
+        let before = *s.rules_at(EpochId(PRACTICE_SUPPLY_FLOOR_EPOCH.0 - 1));
+        let after = *s.rules_at(PRACTICE_SUPPLY_FLOOR_EPOCH);
+        assert_eq!((before.version, after.version), (1, 2));
+        assert!(!before.handle_expiry.is_on());
+        assert_eq!(after.handle_expiry, HandleExpiryRules::FIVE_YEARS);
     }
 
     #[test]

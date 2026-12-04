@@ -40,7 +40,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use xcr_types::ChainDomain;
 
-use xcr_consensus::ProtocolRules;
+use xcr_consensus::{HandleExpiryRules, ProtocolRules};
 use xcr_contracts::deeds_and_endorsements::{
     deed_issue_digest, deed_transfer_digest, endorsement_issue_digest, endorsement_revoke_digest,
     verify_deed_or_endorsement_sig,
@@ -51,8 +51,8 @@ use xcr_contracts::lanes_and_bundles::{
     parallel_lane_pay_v2_digest, verify_bundle_or_lane_sig,
 };
 use xcr_contracts::onchain_names::{
-    format_xcr_handle, handle_register_digest, handle_transfer_digest, normalize_xcr_handle,
-    registration_fee_for_handle, verify_handle_sig,
+    format_xcr_handle, handle_register_digest, handle_release_digest, handle_transfer_digest,
+    normalize_xcr_handle, registration_fee_for_handle, verify_handle_sig,
 };
 use xcr_contracts::order_book::{
     LimitOrder, converting_payment_digest, order_cancel_digest, token_fee_transfer_digest,
@@ -82,6 +82,7 @@ mod token_payments;
 use deeds_and_endorsements::*;
 use deposit_filter::*;
 use handles::*;
+pub use handles::{HANDLE_SWEEP_EVERY_EPOCHS, release_abandoned_handles_at_epoch};
 use lanes_and_bundles::*;
 use orders::*;
 use polls::*;
@@ -99,6 +100,8 @@ struct HandlerCtx {
     polls_enabled: bool,
     /// The time the request runs at: for an operation, the time of the seal that lists it.
     now_unix: u64,
+    /// Handle release and expiry ([`ProtocolRules::handle_expiry`]).
+    handle_expiry: HandleExpiryRules,
 }
 
 /// Why a network without polls (mainnet) refuses polls, votes and vote
@@ -150,6 +153,7 @@ pub fn execute_exchange_and_polls_rpc_at(
         min_fee,
         polls_enabled: rules.polls_enabled,
         now_unix,
+        handle_expiry: rules.handle_expiry,
     };
     match req {
         req @ NodeRpcRequest::PlaceOrder { .. } => {
@@ -197,6 +201,10 @@ pub fn execute_exchange_and_polls_rpc_at(
 
         req @ NodeRpcRequest::ResolveHandle { .. } => {
             handle_resolve_handle(req, ledger, unsettled_fee_bits)
+        }
+
+        req @ NodeRpcRequest::ReleaseHandle { .. } => {
+            handle_release_handle(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ (NodeRpcRequest::ParallelLanePay { .. }
@@ -265,5 +273,7 @@ fn reject(ledger: &PersistentLedger, id: Hash32, msg: &str) -> NodeRpcResponse {
     }
 }
 
+#[cfg(test)]
+mod handle_expiry_tests;
 #[cfg(test)]
 mod tests;

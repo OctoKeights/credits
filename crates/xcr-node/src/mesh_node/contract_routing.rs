@@ -142,6 +142,7 @@ pub(super) fn is_contract_request(req: &NodeRpcRequest) -> bool {
             | NodeRpcRequest::GetOrderBook { .. }
             | NodeRpcRequest::RegisterOrTransferHandle { .. }
             | NodeRpcRequest::ResolveHandle { .. }
+            | NodeRpcRequest::ReleaseHandle { .. }
             | NodeRpcRequest::ParallelLanePay { .. }
             | NodeRpcRequest::ParallelLanePayV2 { .. }
             | NodeRpcRequest::LaneAdvance { .. }

@@ -140,6 +140,13 @@ A release may switch on a rule at a fixed epoch, without signalling, **only to f
 bug**. Never for a feature, a fee, issuance, or any other economic change. Those always go
 through §3.
 
+Before Mainnet launches there is one exception. When a safeguard is added to Mainnet's genesis
+rules, the practice network receives the same rule through a fixed-epoch entry well ahead of its
+current epoch, so that it keeps running without a restart and every practice node can upgrade
+first. Signalled activation is not ready for a real deployment yet (§9), and the practice
+network carries no real value. The first such entry is version 2, at epoch 1,000,000
+(`PRACTICE_SUPPLY_FLOOR_EPOCH`).
+
 ### What counts as a consensus bug
 
 A consensus bug is a flaw in the node software that makes it break the rules as published (in
@@ -408,8 +415,8 @@ This table is the authority on what works now.
 
 | Part | Status |
 | :--- | :--- |
-| Per-network rule schedule (`RuleSchedule`, `crates/xcr-consensus/src/rules.rs`) | **Built and enforced.** Every check reads the rules of the epoch it concerns. Mainnet's and the local development network's tables hold one entry, their genesis rules. The practice network's adds a second (version 2, fixed at epoch 1,000,000): the supply floor of [CONSENSUS_PONC.md](CONSENSUS_PONC.md) §5, which Mainnet has from genesis. |
-| Fixed-epoch activation (§4) | **Built and tested** with local test schedules. Used once, on the practice network only, to give it Mainnet's supply floor at epoch 1,000,000; signalled activation is not ready for a real deployment yet (below). No Mainnet entry uses one. |
+| Per-network rule schedule (`RuleSchedule`, `crates/xcr-consensus/src/rules.rs`) | **Built and enforced.** Every check reads the rules of the epoch it concerns. Mainnet's and the local development network's tables hold one entry, their genesis rules. The practice network's adds a second (version 2, fixed at epoch 1,000,000, `PRACTICE_SUPPLY_FLOOR_EPOCH`) with safeguards Mainnet has from genesis: the supply floor of [CONSENSUS_PONC.md](CONSENSUS_PONC.md) §5 and handle release and expiry ([LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md) §3). |
+| Fixed-epoch activation (§4) | **Built and tested** with local test schedules. Used once, on the practice network only, for the entry above; signalled activation is not ready for a real deployment yet (below). No Mainnet entry uses one. |
 | Signalled activation: 85% over 30 days, then 30 days of grace (§3) | **Built and tested; not ready for a real deployment.** Miners set `signal_bits` in their shares, and the node adds them up at every seal (`record_epoch_share_signals`), locks in at 8,500 basis points and activates after `grace_epochs`. The tally is kept in memory only: it is not written to disk and is not rebuilt from history, so a node that restarts or joins during a window holds an incomplete tally. This must be fixed before a release defines the first signalled deployment. No release defines one today. |
 | Stale-version weighting (`effective_governance_weight`, `crates/xcr-consensus/src/governance.rs`) | **Built and enforced.** Shares carry their release's highest known protocol version in the top byte of `signal_bits`; the tally counts a share more than three versions behind the version in force at half its weight for each further version (`record_seal_signals`). Shares that name no version (relay and proving work, and releases before this rule) count in full. `UpgradeGovernanceEngine` is library code the node does not use. |
 | Update status (`GetNodeUpdateStatus`, request tag 192; `NodeUpdateStatus`, reply tag 113) and peer version tracking in the `Hello` message | **Built.** |

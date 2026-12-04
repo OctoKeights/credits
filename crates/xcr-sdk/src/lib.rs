@@ -280,9 +280,9 @@ pub use node_update::{
 };
 pub use onchain_names::{
     DEFAULT_HANDLE_GRACE_EPOCHS, DEFAULT_HANDLE_LEASE_EPOCHS, SignedHandleRegistration,
-    format_xcr_handle, handle_register_digest, handle_renew_digest, handle_transfer_digest,
-    normalize_xcr_handle, registration_fee_for_handle, sign_handle_register, sign_handle_renew,
-    sign_handle_transfer, verify_handle_sig,
+    SignedHandleRelease, format_xcr_handle, handle_register_digest, handle_release_digest,
+    handle_transfer_digest, normalize_xcr_handle, registration_fee_for_handle,
+    sign_handle_register, sign_handle_release, sign_handle_transfer, verify_handle_sig,
 };
 pub use order_book::{
     LimitOrder, converting_payment_digest, order_cancel_digest, sign_converting_payment,

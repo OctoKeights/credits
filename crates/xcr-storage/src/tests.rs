@@ -1379,7 +1379,7 @@ fn compact_checkpoint_preserves_exact_finalized_txs_with_3000_extra_nullifiers()
                 owner: addr,
                 owner_pubkey: kp.public_key(),
                 stealth_uri: "xcrstealth2_demo".to_owned(),
-                registered_epoch: 7,
+                owner_since_epoch: 7,
             },
             pocket_updates: Vec::new(),
             fee_burned: Amount::ZERO,

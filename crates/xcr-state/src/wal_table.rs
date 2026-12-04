@@ -113,6 +113,9 @@ payload_table! {
     TAG_UPSERT_HANDLE => UpsertHandle {
         tx_id: Hash, handle: Handle, fee_burned: Amt, pocket_updates: POCKETS,
     },
+    TAG_RELEASE_HANDLE => ReleaseHandle {
+        tx_id: Hash, name: Text8(3..=24), fee_burned: Amt, pocket_updates: POCKETS,
+    },
     TAG_UPSERT_LANE_OR_BUNDLE => UpsertLaneOrBundle {
         tx_id: Hash, lane_update: Opt((Addr, U32, U64)), order_updates: ORDERS,
         asset_updates: ASSETS, fee_burned: Amt, pocket_updates: POCKETS,

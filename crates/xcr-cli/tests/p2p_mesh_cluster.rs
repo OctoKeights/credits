@@ -131,9 +131,17 @@ fn spawn_mesh_peer_full(
     epoch_ms: u64,
     fee_activation_epoch: Option<u64>,
 ) -> RunningPeer {
+    // A test activation must come after every real one in the network's table, and the
+    // practice network's table has a real one ahead, so these peers run the devnet profile.
     let envs: Vec<(&str, String)> = fee_activation_epoch
-        .map(|e| (ENV_PEER_FEE_ACTIVATION, e.to_string()))
+        .map(|e| {
+            [
+                (ENV_PEER_FEE_ACTIVATION, e.to_string()),
+                (ENV_PEER_NETWORK, "devnet".to_owned()),
+            ]
+        })
         .into_iter()
+        .flatten()
         .collect();
     spawn_mesh_peer_env(data_dir, seed, min_quorum_peers, epoch_ms, &envs)
 }
@@ -266,11 +274,11 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
             .map(|at| {
-                xcr_node::RuleSchedule::for_network(xcr_node::NetworkProfile::TestnetBeta)
+                xcr_node::RuleSchedule::for_network(network)
                     .with_local_test_activation(EpochId(at), |r| {
                         r.min_base_fee_bits = RAISED_MIN_FEE_BITS;
                     })
-                    .expect("test activation on testnet")
+                    .expect("test activation")
             });
         run_mesh_peer(MeshPeerConfig {
             network,
@@ -404,9 +412,9 @@ fn scheduled_rule_change_activates_at_its_epoch_across_the_mesh() {
         return;
     }
     let _cluster_guard = CLUSTER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    // The peers here run the practice network's profile, so the CLI uses the wallets' keys
-    // for it (as each peer does for its miner.wallet).
-    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
+    // The peers here run the devnet profile (`spawn_mesh_peer_full`), so the CLI uses the
+    // wallets' keys for it (as each peer does for its miner.wallet).
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::LocalDevnet);
     const ACTIVATE_AT: u64 = 18;
 
     let mut base_dir = env::temp_dir();

@@ -106,7 +106,7 @@ wire_table! {
     20 => OrderBookSnapshot { orders: List32(0..=64, (Hash, Addr, Hash, Flag, U64, U64, Amt)) },
     21 => HandleResolution {
         found: Flag, normalized_name: Str(65_535), owner: Addr, stealth_uri: Str(65_535),
-        registered_epoch: U64,
+        owner_since_epoch: U64,
     },
     22 => LaneAndDeedSnapshot {
         next_lane_seq: U64,

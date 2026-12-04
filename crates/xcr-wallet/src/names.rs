@@ -32,7 +32,7 @@
 //                            :::::::::::                                                         //
 // ============================================================================================== //
 
-//! On-chain @name.xcr handles: registering, transferring and resolving.
+//! On-chain @name.xcr handles: registering, transferring, releasing and resolving.
 
 use crate::wallet_file::WalletFile;
 use std::io;
@@ -40,7 +40,7 @@ use std::net::SocketAddr;
 
 use crate::node_rpc::rpc_call;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
-use xcr_sdk::{format_xcr_handle, sign_handle_register, sign_handle_transfer};
+use xcr_sdk::{format_xcr_handle, sign_handle_register, sign_handle_release, sign_handle_transfer};
 use xcr_types::{Amount, MIN_BASE_FEE_BITS};
 
 use crate::node_rpc::DEFAULT_RPC_TIMEOUT;
@@ -115,6 +115,33 @@ pub fn cli_transfer_handle(
             actor_pubkey: pk,
             target_owner: new_owner,
             stealth_uri: new_stealth_uri.to_owned(),
+            fee,
+            salt,
+            sig65,
+        },
+        DEFAULT_RPC_TIMEOUT,
+    )
+}
+
+/// Gives `raw_handle` back to the open namespace, paying the base fee. Only its owner can.
+pub fn cli_release_handle(
+    wallet_path: &WalletFile,
+    raw_handle: &str,
+    salt: [u8; 16],
+    node_addr: SocketAddr,
+) -> io::Result<NodeRpcResponse> {
+    let seed = load_wallet_seed(wallet_path)?;
+    let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+    let (normalized_name, owner, owner_pubkey, tx_id, sig65) =
+        sign_handle_release(&crate::cli_chain(), &seed, raw_handle, fee, salt)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    rpc_call(
+        node_addr,
+        &NodeRpcRequest::ReleaseHandle {
+            tx_id,
+            normalized_name,
+            owner,
+            owner_pubkey,
             fee,
             salt,
             sig65,

@@ -530,6 +530,21 @@ impl LedgerState {
                 self.insert_nullifier_mem(tx_id, update_acc);
                 self.finalized_txs.insert(tx_id);
             }
+            WalRecord::ReleaseHandle {
+                tx_id,
+                name,
+                pocket_updates,
+                fee_burned,
+            } => {
+                if let Some(old) = self.handles.remove(&name)
+                    && update_acc
+                {
+                    self.state_tree.replace(Some(&handle_leaf_hash(&old)), None);
+                }
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                self.insert_nullifier_mem(tx_id, update_acc);
+                self.finalized_txs.insert(tx_id);
+            }
             WalRecord::UpsertLaneOrBundle {
                 tx_id,
                 lane_update,

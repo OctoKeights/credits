@@ -233,6 +233,13 @@ pub(crate) fn apply_verified_seal(
         data_dir,
         next_epoch,
     )?;
+    crate::exchange_and_polls::release_abandoned_handles_at_epoch(
+        rules.rules_at(sealing_epoch),
+        ledger,
+        next_epoch.0,
+        seal_time_unix,
+    )?;
+    ledger.flush_wal()?;
 
     *committee = Some(next_committee);
     *active_epoch = next_epoch;

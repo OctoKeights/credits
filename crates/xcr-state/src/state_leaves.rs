@@ -147,7 +147,7 @@ pub fn handle_leaf_hash(h: &StoredOnchainHandle) -> Hash32 {
             h.owner_pubkey.merkle_root.as_bytes(),
             &uri_len.to_le_bytes(),
             h.stealth_uri.as_bytes(),
-            &h.registered_epoch.to_le_bytes(),
+            &h.owner_since_epoch.to_le_bytes(),
         ],
     )
 }

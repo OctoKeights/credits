@@ -128,7 +128,7 @@ pub const ORDERS: Many<Order> = Many(Order);
 struct_codec! {
     pub Handle for StoredOnchainHandle {
         name: Text8(3..=24), owner: Addr, owner_pubkey: Pubkey,
-        stealth_uri: Text16(STEALTH_URI_MAX_LEN), registered_epoch: U64,
+        stealth_uri: Text16(STEALTH_URI_MAX_LEN), owner_since_epoch: U64,
     }
 }
 

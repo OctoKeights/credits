@@ -344,6 +344,17 @@ pub enum NodeRpcRequest {
     ResolveHandle {
         name: String,
     },
+    /// The owner gives `@name.xcr` back to the open namespace
+    /// (`xcr_contracts::onchain_names::handle_release_digest`).
+    ReleaseHandle {
+        tx_id: Hash32,
+        normalized_name: String,
+        owner: Address,
+        owner_pubkey: PublicKey,
+        fee: Amount,
+        salt: [u8; 16],
+        sig65: Vec<u8>,
+    },
     ParallelLanePay {
         tx_id: Hash32,
         sender: Address,
@@ -1100,7 +1111,7 @@ pub enum NodeRpcResponse {
         normalized_name: String,
         owner: Address,
         stealth_uri: String,
-        registered_epoch: u64,
+        owner_since_epoch: u64,
     },
     LaneAndDeedSnapshot {
         next_lane_seq: u64,

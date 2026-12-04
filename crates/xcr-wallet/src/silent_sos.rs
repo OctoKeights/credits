@@ -630,6 +630,7 @@ pub const SOS_COVERED_REQUESTS: &[(&str, &str)] = &[
     ("BindTradeKey", "binding a trade-only key with its limits"),
     ("IssueOrTransferDeed", "deed transfer"),
     ("RegisterOrTransferHandle", "handle transfer"),
+    ("ReleaseHandle", "giving up a handle"),
     ("SetLegacySplitPolicy", "naming who inherits"),
 ];
 

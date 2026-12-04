@@ -341,6 +341,11 @@ wire_table! {
     // Legacy Split status (XCR-12): finalized plans for anyone, a living plan for its owner only.
     209 => GetFinalizedLegacies { start_index: U32 },
     210 => GetOwnLegacyStatus(query: StatusQuery),
+    // Handle release (docs/LONG_TERM_SUSTAINABILITY.md #9).
+    212 => ReleaseHandle {
+        tx_id: Hash, normalized_name: Str(24), owner: Addr, owner_pubkey: Pubkey, fee: Amt,
+        salt: Raw, sig65: Sig,
+    },
 }
 
 impl NodeRpcRequest {

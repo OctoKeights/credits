@@ -111,7 +111,7 @@ const DOMAINS: &[(&str, &str)] = &[
     ("XCR.OFFLINE.ALLOWANCE.V2", "offline_allowance.rs"),
     ("XCR.OFFLINE.PAYMENT.V2", "offline_allowance.rs"),
     ("XCR.HANDLE.REGISTER.V2", "onchain_names.rs"),
-    ("XCR.HANDLE.RENEW.V2", "onchain_names.rs"),
+    ("XCR.HANDLE.RELEASE.V1", "onchain_names.rs"),
     ("XCR.HANDLE.TRANSFER.V2", "onchain_names.rs"),
     ("XCR.ORDER_BOOK.CANCEL.V2", "order_book.rs"),
     ("XCR.ORDER_BOOK.CONVERTING_PAY.V2", "order_book.rs"),

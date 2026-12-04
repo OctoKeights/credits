@@ -19,6 +19,9 @@ pub(crate) struct PeerSession {
     pub(super) unacked_reliable: BTreeMap<u64, UnackedReliableFrame>,
     pub(super) remote_connection_id: Option<u64>,
     pub(super) established: bool,
+    /// Never evicted to make room for another peer: a long-standing peer the node keeps as an
+    /// anchor ([`super::UdpQuicEndpoint::set_peer_protected`]).
+    pub(super) protected: bool,
     pub(super) last_active: Instant,
 }
 
@@ -32,6 +35,7 @@ impl PeerSession {
             unacked_reliable: BTreeMap::new(),
             remote_connection_id: None,
             established: false,
+            protected: false,
             last_active: now,
         }
     }

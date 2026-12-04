@@ -543,3 +543,42 @@ fn hostile_datagrams_never_panic() {
     });
     println!("{tried} hostile datagrams handled without a panic");
 }
+
+/// An anchor peer the node protects stays in the full peer table however many authenticated
+/// newcomers arrive, though it is the oldest and idle; once unprotected it is evicted like
+/// any other.
+#[test]
+fn protected_peers_are_never_evicted_for_newcomers() {
+    let t0 = Instant::now();
+    let mut ep = UdpQuicEndpoint::bind_loopback(0x4a4c, Duration::from_millis(50)).unwrap();
+    let anchor = SocketAddr::from(([198, 51, 100, 7], 9000));
+    let mut session = PeerSession::new(t0);
+    session.established = true;
+    ep.peers.insert(anchor, session);
+    assert!(ep.set_peer_protected(anchor, true));
+    // Broadcast and unspecified addresses are never tracked, so never protected.
+    assert!(!ep.set_peer_protected(SocketAddr::from(([255, 255, 255, 255], 1)), true));
+
+    let newcomer =
+        |i: usize| SocketAddr::from(([203, ((i >> 8) & 0xff) as u8, (i & 0xff) as u8, 9], 10_000));
+    for i in 1..(MAX_TRACKED_PEERS + 64) {
+        let p = newcomer(i);
+        assert!(ep.ensure_peer_capacity(p));
+        let mut s = PeerSession::new(t0 + Duration::from_secs(1) + Duration::from_micros(i as u64));
+        s.established = true;
+        ep.peers.insert(p, s);
+    }
+    assert_eq!(ep.peers.len(), MAX_TRACKED_PEERS);
+    assert!(ep.peers.contains_key(&anchor), "the anchor was evicted");
+
+    // A protected peer not tracked yet is added, evicting an unprotected one.
+    let second = SocketAddr::from(([198, 51, 100, 8], 9000));
+    assert!(ep.set_peer_protected(second, true));
+    assert!(ep.peers.get(&second).is_some_and(|s| s.protected));
+    assert_eq!(ep.peers.len(), MAX_TRACKED_PEERS);
+
+    // Lifting the protection makes the oldest idle peer evictable again.
+    assert!(!ep.set_peer_protected(anchor, false));
+    assert!(ep.ensure_peer_capacity(newcomer(MAX_TRACKED_PEERS + 100)));
+    assert!(!ep.peers.contains_key(&anchor));
+}

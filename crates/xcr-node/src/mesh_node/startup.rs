@@ -75,6 +75,11 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let mut known_targets: BTreeSet<SocketAddr> = cfg.seed_peers.iter().copied().collect();
     // Peers from last time come first in importance: with them, the seed list isn't needed.
     known_targets.extend(load_saved_peers(&cfg.data_dir));
+    // Anchors from last time: long-standing peers this node dialled. They are dialled before
+    // anything else below, and the transport never evicts them for newcomers.
+    let mut anchors = AnchorSet::load(&cfg.data_dir, Instant::now());
+    anchors.forget(&actual_bind);
+    known_targets.extend(anchors.addrs());
     known_targets.remove(&actual_bind);
 
     let rules = match cfg.rules.clone() {
@@ -304,7 +309,15 @@ pub fn run_mesh_peer_with_reward_pubkey(
         }
     );
 
-    for &seed_addr in &known_targets {
+    // Anchors first, so they are the first handshakes in flight; then everyone else.
+    let anchor_addrs = anchors.addrs();
+    for &anchor in &anchor_addrs {
+        endpoint.set_peer_protected(anchor, true);
+    }
+    let dial_order = anchor_addrs
+        .iter()
+        .chain(known_targets.iter().filter(|addr| !anchors.contains(addr)));
+    for &seed_addr in dial_order {
         initiate_handshake(
             &mut endpoint,
             &identity,
@@ -354,6 +367,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         inbound_handshakes,
         hello_backoff: BTreeMap::new(),
         saved_peers: Vec::new(),
+        anchors,
         known_targets,
         lan_beacon,
         last_anti_entropy,

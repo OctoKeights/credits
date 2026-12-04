@@ -64,6 +64,7 @@ use xcr_zk::{BulletproofRange64, PedersenCommitment};
 use crate::build_light_account_proof;
 use crate::genesis_unlock::{GenesisProofVerdict, GenesisUnlock, judge_genesis_proof};
 
+mod anchors;
 mod client_rpc;
 mod commits;
 mod contract_ops;
@@ -95,6 +96,7 @@ mod tick;
 mod votes;
 mod wan_sync;
 
+use anchors::*;
 use client_rpc::*;
 use commits::*;
 use contract_routing::*;
@@ -188,6 +190,9 @@ struct NodeState {
     hello_backoff: BTreeMap<SocketAddr, Instant>,
     /// The peers last written to `peers.txt` ([`PEERS_FILE`]).
     saved_peers: Vec<SocketAddr>,
+    /// A few long-standing outbound peers kept across restarts, dialled first and never
+    /// evicted for newcomers ([`ANCHORS_FILE`]).
+    anchors: AnchorSet,
     known_targets: BTreeSet<SocketAddr>,
     lan_beacon: Option<LanRendezvousBeacon>,
     last_anti_entropy: Instant,

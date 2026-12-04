@@ -139,6 +139,7 @@ impl NodeState {
                                     hello_sent: false,
                                     hello_sent_at: Instant::now(),
                                     since: Instant::now(),
+                                    outbound: false,
                                 },
                             );
                             self.endpoint.mark_peer_authenticated(src);
@@ -181,6 +182,7 @@ impl NodeState {
                                 hello_sent: false,
                                 hello_sent_at: Instant::now(),
                                 since: Instant::now(),
+                                outbound: true,
                             },
                         );
                         self.endpoint.mark_peer_authenticated(src);

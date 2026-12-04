@@ -293,6 +293,7 @@ impl NodeState {
                 .retain(|_, p| p.last_heard.elapsed() < PEER_SESSION_IDLE_DROP);
             self.hello_backoff
                 .retain(|_, t| t.elapsed() < HELLO_BACKOFF);
+            self.refresh_anchors();
             let worth_saving = self.peers_worth_saving();
             if !worth_saving.is_empty() && worth_saving != self.saved_peers {
                 save_peers(&self.cfg.data_dir, &worth_saving);

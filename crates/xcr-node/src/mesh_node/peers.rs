@@ -36,6 +36,9 @@ pub(super) struct EstablishedPeer {
     /// When the session was set up: a peer that hasn't said `Hello` within [`HELLO_DEADLINE`]
     /// is dropped.
     pub(super) since: Instant,
+    /// This node dialled the peer (it answered our handshake), rather than the peer dialling
+    /// us. Only such peers can become anchors ([`super::anchors`]).
+    pub(super) outbound: bool,
 }
 
 /// How long a new session may go without the peer's `Hello`. Until it arrives nothing else the

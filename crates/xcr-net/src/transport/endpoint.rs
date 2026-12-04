@@ -196,12 +196,34 @@ impl UdpQuicEndpoint {
         }
     }
 
+    /// Protects `peer` from eviction when the peer table is full, or lifts that protection.
+    /// A node protects the few long-standing outbound peers it keeps as anchors, so a flood of
+    /// new peers, authenticated or not, cannot push them out. Protecting a peer not yet in the
+    /// table adds it if there is room. Returns whether `peer` is now protected.
+    pub fn set_peer_protected(&mut self, peer: SocketAddr, protected: bool) -> bool {
+        if !protected {
+            if let Some(session) = self.peers.get_mut(&peer) {
+                session.protected = false;
+            }
+            return false;
+        }
+        if !Self::is_unicast_peer(&peer) || !self.ensure_peer_capacity(peer) {
+            return false;
+        }
+        self.peers
+            .entry(peer)
+            .or_insert_with(|| PeerSession::new(Instant::now()))
+            .protected = true;
+        true
+    }
+
     pub(super) fn is_known_peer(&self, src: &SocketAddr) -> bool {
         self.peers.get(src).is_some_and(|s| s.established)
     }
 
     /// Ensures `peer` can be inserted into `self.peers` without exceeding [`MAX_TRACKED_PEERS`],
-    /// evicting the oldest idle session whose `unacked_reliable` queue is empty.
+    /// evicting the oldest idle session whose `unacked_reliable` queue is empty: an
+    /// unauthenticated one first. A protected peer is never evicted.
     pub(super) fn ensure_peer_capacity(&mut self, peer: SocketAddr) -> bool {
         if self.peers.contains_key(&peer) || self.peers.len() < MAX_TRACKED_PEERS {
             return true;
@@ -209,13 +231,13 @@ impl UdpQuicEndpoint {
         let candidate = self
             .peers
             .iter()
-            .filter(|(_, s)| s.unacked_reliable.is_empty() && !s.established)
+            .filter(|(_, s)| s.unacked_reliable.is_empty() && !s.established && !s.protected)
             .min_by_key(|(_, s)| s.last_active)
             .map(|(addr, _)| *addr)
             .or_else(|| {
                 self.peers
                     .iter()
-                    .filter(|(_, s)| s.unacked_reliable.is_empty())
+                    .filter(|(_, s)| s.unacked_reliable.is_empty() && !s.protected)
                     .min_by_key(|(_, s)| s.last_active)
                     .map(|(addr, _)| *addr)
             });

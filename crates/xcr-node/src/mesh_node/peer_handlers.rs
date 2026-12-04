@@ -273,6 +273,16 @@ impl NodeState {
             feature_bits: 0,
         };
         let _ = send_encrypted(&mut self.endpoint, &mut self.sessions, src, &hello);
+        // The replacement release policies first, so the peer can check a manifest signed by
+        // the current policy.
+        for manifest_text in self.swarm_updater.authority_chain_texts() {
+            let _ = send_encrypted(
+                &mut self.endpoint,
+                &mut self.sessions,
+                src,
+                &P2pMessage::AnnounceNodeRelease { manifest_text },
+            );
+        }
         if let Some(manifest_text) = self.swarm_updater.latest_manifest_text() {
             let _ = send_encrypted(
                 &mut self.endpoint,

@@ -183,13 +183,24 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 
 # Releases
 
-## CLAIM-REL-01: Release authority passes from k-of-n keyholders, with Shamir succession, to 85% compute-signalled reproducible builds at the Phase 2 thresholds, one way and for good
+## CLAIM-REL-01: The node installs releases signed by k of n keyholders, follows replacement policies they sign (with Shamir succession) from its pinned authority, and once the handover starts retires the keys for good and installs only builds 85% of compute signalled for, after a grace period
+
+- status: active
+- launch: required
+- proof: wiring
+- doc: docs/UPGRADES.md | "**Status:** active in the node updater."
+- doc: docs/WHITEPAPER.md | "**Software releases:** at the same thresholds the release keyholders retire"
+- test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::a_release_signed_by_too_few_keyholders_is_refused
+- test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::a_replacement_policy_chain_is_checked_from_the_pinned_root
+- test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace_period
+- test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::the_keys_never_retire_on_thresholds_that_seals_cannot_show
+
+## CLAIM-REL-02: The release handover starts by itself at the Phase 2 thresholds, each measured objectively from sealed data
 
 - status: planned
 - launch: required
 - proof: wiring
-- doc: docs/UPGRADES.md | "how that authority passes to the network. It is not active yet."
-- doc: docs/WHITEPAPER.md | "**Software releases:** at the same thresholds the release keyholders retire"
+- doc: docs/UPGRADES.md | "**When it starts.**"
 
 # Long-horizon safeguards
 
@@ -211,12 +222,15 @@ One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SU
 - doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **2** | State size |"
 - note: Archiving stays off by Sam's decision (December 2026); the code is kept as groundwork.
 
-## CLAIM-SAFE-03: A founder release key sunsets after ten years, and compute-attested releases take over
+## CLAIM-SAFE-03: A single founder release key sunsets after ten years, the k-of-n signers that replace it are themselves replaceable, and compute-signalled releases take over at the handover
 
-- status: planned
+- status: active
 - launch: required
 - proof: wiring
 - doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **3** | Self-updates |"
+- test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::a_single_founder_key_sunsets_and_the_policy_it_handed_to_outlives_it
+- test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::a_replacement_policy_chain_is_checked_from_the_pinned_root
+- test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace_period
 
 ## CLAIM-SAFE-04: Accounts can rotate to hash-only keys if ML-DSA-65 is broken
 

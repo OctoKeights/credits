@@ -241,7 +241,14 @@ hashes agree, each on their own offline machine. The release authority key is no
 
 **Phase 2 (automatic, at the economic Phase 2 thresholds).** The keys retire. A release installs
 only when 85% of verified compute has signalled for the hash of its reproducible build, followed
-by a grace period ([UPGRADES.md](UPGRADES.md) §11).
+by a grace period of 30 days ([UPGRADES.md](UPGRADES.md) §11). Nodes enforce this. Of the
+thresholds, only the number of compute nodes can be measured from seals; the number of autonomous
+systems and the liquidity can't, so the handover cannot start until those two are replaced by
+measurable ones.
+
+**Replacing a signer.** The current policy's members sign a replacement policy
+(`xcr-cli release-policy --replaces`), and every node checks the chain of replacements from the
+authority pinned in its build ([UPGRADES.md](UPGRADES.md) §11, items 2 and 3).
 
 **Activation.** In both phases, installing a release never changes a rule by itself. A rule
 change activates at an epoch: after 85% compute signalling and 30 days of grace for a feature

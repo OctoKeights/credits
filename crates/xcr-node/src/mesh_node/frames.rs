@@ -192,9 +192,10 @@ impl NodeState {
                 }
                 P2pMessage::RequestGenesisProof => self.on_request_genesis_proof(src),
                 P2pMessage::AnnounceNodeRelease { manifest_text } => {
+                    // A manifest, a replacement release policy or a build signal.
                     if let Ok(true) = self
                         .swarm_updater
-                        .ingest_manifest(&manifest_text, self.active_epoch.0)
+                        .ingest_release_document(&manifest_text, self.active_epoch.0)
                     {
                         broadcast_reliable(
                             &mut self.endpoint,

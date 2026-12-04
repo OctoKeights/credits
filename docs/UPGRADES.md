@@ -207,9 +207,10 @@ These are constitutional. Neither a signalled deployment nor an emergency fix ma
    traffic is set, including its self-adjusting target, floor and ceiling and the rule that it
    never exceeds one half ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §2.3). The formula is not
    active yet; when the release that activates it ships, it joins this list permanently.
-5. **The handover of releases to the network, once active.** The rule that retires the release
-   keys when Phase 2 starts and from then on accepts only releases backed by 85% of compute, and
-   the fact that the keys can never return (§11).
+5. **The handover of releases to the network.** The rule that retires the release keys when
+   Phase 2 starts and from then on accepts only releases backed by 85% of compute, and the fact
+   that the keys can never return (§11). Node updaters enforce it; the thresholds that start it
+   are still to be made measurable (§11 item 4).
 
 **How this is enforced, honestly.** No protocol can stop people from running different software.
 What this section means is: no Credits release will ever define a deployment that changes these
@@ -424,6 +425,7 @@ This table is the authority on what works now.
 | Check on poll parameters (`check_poll_parameter`) | **Built and enforced.** Refuses polls about changing emission, adding a premine, or adding freeze or clawback powers. |
 | Signed update manifests (`XCR_UPDATE_V1` for Credits Desktop, `XCR_NODE_RELEASE_V1` for the node) | **Built; waiting for the release key.** Both need a classical Curve25519 Schnorr signature and a quantum-safe signature (`HybridSchnorr25519MlDsa65`, or a `k`-of-`n` `HybridMultisig` of at most 6 signatures) under the pinned authority. `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX` is a placeholder until the key is pinned (§7). |
 | Peer-to-peer node updater (`AnnounceNodeRelease`, P2P tag 31; `RequestReleaseChunk`, tag 32; `ReleaseChunkData`, tag 33; `SeedNodeReleaseChunk`, request tag 191) | **Built and tested** (`crates/xcr-node/src/self_update.rs` and `self_update/`; end-to-end test `crates/xcr-cli/tests/p2p_self_update_swarm.rs`), with rollout waves, `--self-check` and rollback to `.prev`. It installs nothing under the official authority until the release key is pinned. |
+| Who may publish releases (§11): `k`-of-`n` policy, signed replacement policies checked from the pinned authority, and the one-way handover to 85% compute signals | **Built and enforced** by the node updater (`crates/xcr-node/src/self_update/handover.rs`). The handover cannot start yet: two of its three thresholds can't be measured from seals (§11 item 4). Credits Desktop follows its pinned authority only. |
 | Forward-version safety: framed catch-up sync items, and a write-ahead log that refuses records it doesn't know | **Built and tested.** |
 
 ---
@@ -463,9 +465,18 @@ Every byte that nodes exchange or store is written as one table line per message
 
 ## 11. Who can publish releases: from keyholders to the network
 
-**Status:** specified, being built. Today every updater accepts only releases signed under the
-pinned release authority (§7), and nothing retires it. This section is the agreed design for
-how that authority passes to the network. It is not active yet.
+**Status:** active in the node updater. A node checks every release against the current release
+authority: the one pinned in its build (§7), followed through each replacement policy the
+previous one signed (`ReleaseAuthorityChain`, `crates/xcr-release/src/release_succession.rs`).
+It measures the compute of every seal it applies, retires the keys for good once the handover
+thresholds are met, and from then on installs only releases that 85% of compute signalled for,
+after the grace period (`crates/xcr-node/src/self_update/handover.rs`). This is how the
+authority passes to the network.
+
+Two parts are still to come. The automatic start (item 4) needs measurable thresholds: two of
+the three cannot be read from the chain today, so the keys cannot retire yet. And Credits
+Desktop's updater checks releases against its pinned authority only; following replacement
+policies and the handover there is planned.
 
 The network itself does not depend on a release key: payments, mining, seals and rewards keep
 working without one. The key decides only which new versions nodes and apps install by
@@ -478,26 +489,55 @@ the network as a whole, in step with the economic phases in
 1. The release authority is a `k`-of-`n` policy (`xcr-cli release-policy`), not a single key:
    for example 3 of 5 signers, held by different people on separate offline machines in
    different places. A release installs only with `k` valid hybrid signatures.
-2. Each founding signer's key is also split into Shamir shares held by people they trust, so a
-   signer's place can be taken over if they die or become unable to act, without anyone holding
-   the key whole in the meantime.
+2. Each founding signer's key is also split into Shamir shares held by people they trust
+   (`xcr-cli split-backup` on the signer's release wallet), so a signer's place can be taken over
+   if they die or become unable to act, without anyone holding the key whole in the meantime:
+   the share holders rebuild the key (`combine-backup`) only to co-sign the replacement policy
+   that names a successor.
 3. If a signer is lost or a key is suspected stolen, the remaining signers publish a signed
-   replacement policy. No single person or machine can publish an update or block one.
+   replacement policy (`xcr-cli release-policy --replaces`, then `release-cosign` and
+   `release-combine`). It takes `k` signatures of the current policy, never the classical key,
+   so a lost holder of the classical key can be replaced too; it names a `k`-of-`n` policy with
+   `k` of at least 2; and it names an authority never used before. Every updater checks the
+   chain of replacements from the authority pinned in its build, and refuses a second,
+   different replacement from an authority already replaced. Each release build pins the
+   authority current when it was built. No single person or machine can publish an update or
+   block one. A single founder key, if one was pinned, is refused for releases and for handing
+   over after ten years (`FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`).
 
 ### Phase 2: the network decides
 
 4. **When it starts.** Automatically, at the same objective thresholds that start the economic
    Phase 2: at least 10,000 independent compute nodes across 500 autonomous systems, and 43,200
-   epochs of deep liquidity. Nobody switches it on by hand.
+   epochs of deep liquidity. Nobody switches it on by hand. Each node measures the thresholds
+   from the seals it applied, over a whole 30-day window it saw seal by seal
+   (`SealedComputeWindow`). The automatic start is planned, not working: only the first
+   threshold can be measured from seals, as the distinct share authors credited with work in
+   the window. Seals carry no network addresses, so autonomous systems can't be counted, and
+   nothing on chain defines or records liquidity. A threshold that can't be measured is never
+   treated as met, so with these thresholds the keys do not retire until the two are replaced
+   by measurable ones.
 5. **What changes.** The release keys retire. From then on a node or app installs a new release
    only when 85% or more of the network's verified compute has signalled for that exact release,
-   identified by the hash of its reproducible build, through the signalling of §3.
+   identified by the hash of its reproducible build (`reproducible_build_hash`: the version,
+   build number and every binary's hash, not who signed the manifest). Miners signal as in §3,
+   with the same weight: each signs the build with the key its shares are authored with
+   (`ReleaseBuildSignal`, `XCR_RELEASE_SIGNAL_V1`), and counts for the compute that the seals of
+   the last 30 days credit it with. Signals travel between nodes like manifests; they are not
+   carried in shares, so they change no consensus rule. A key-signed release, or a replacement
+   policy, is refused, including one staged before the handover.
 6. **Safeguards.** A release must be reproducible from its published source, so anyone can
    check that the binary matches the code. After it reaches 85%, nodes wait a grace period
-   before installing it, so operators and users can inspect it first. Operators can still turn
-   automatic installation off and install by hand.
+   before installing it, so operators and users can inspect it first: 43,200 epochs (30 days),
+   the grace of §3, counted from the epoch the node first saw the build reach 85%. A build that
+   falls below 85% starts its grace again, and no update mode skips it. Operators can still
+   turn automatic installation off and install by hand.
 7. **One way only.** The handover cannot be reversed. If the network later shrinks below the
-   thresholds, the keys do not come back: releases still need 85% of compute.
+   thresholds, the keys do not come back: releases still need 85% of compute. A node records the
+   handover epoch in `releases/handover.txt` and never reads the keys again after it, across
+   restarts. A node that joins after the handover from a snapshot doesn't see the seals that
+   started it; recording the handover in the chain's state, so such a node learns it too, comes
+   with the measurable thresholds.
 
 The handover rule, its thresholds and its one-way nature are permanent rules (§5) once the
 release that activates them ships.

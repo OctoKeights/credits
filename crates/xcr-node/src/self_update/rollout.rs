@@ -54,6 +54,12 @@ impl NodeSwarmUpdater {
             return None;
         }
         let manifest = self.manifests.get(&build)?;
+        // Checked again now, not only when the manifest arrived: since then the policy may
+        // have been replaced, or the keys retired, and after the handover the build must have
+        // been backed for the whole grace period and still be. No mode skips this.
+        if !self.release_installable(manifest, active_epoch) {
+            return None;
+        }
         let max_known_ver = rules.max_known_version();
 
         if self.mode == AutoUpdateMode::LockedIn && manifest.protocol_version > max_known_ver {

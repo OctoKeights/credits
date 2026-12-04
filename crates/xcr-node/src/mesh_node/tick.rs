@@ -366,7 +366,12 @@ impl NodeState {
             sealed_epoch,
             &self.last_seal_shares,
         );
-        self.swarm_updater.on_epoch_sealed();
+        let authors: Vec<(Address, u64)> = self
+            .last_seal_shares
+            .iter()
+            .map(|(s, _, _)| (s.author, s.verified_weight))
+            .collect();
+        self.swarm_updater.on_epoch_sealed(sealed_epoch.0, &authors);
     }
 
     /// Pays out what has fallen due by `time_unix`: cancellable sends whose window has passed,

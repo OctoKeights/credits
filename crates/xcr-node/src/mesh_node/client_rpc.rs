@@ -214,6 +214,42 @@ impl NodeState {
                         );
                         return Ok(Flow::Continue);
                     }
+                    // A replacement release policy or a build signal comes alone, with no chunk.
+                    if crate::self_update::is_release_side_document(&wire.manifest_text) {
+                        let text = wire.manifest_text;
+                        let (accepted, message) = match self
+                            .swarm_updater
+                            .ingest_release_document(&text, self.active_epoch.0)
+                        {
+                            Ok(added) => {
+                                if added {
+                                    broadcast_reliable(
+                                        &mut self.endpoint,
+                                        &mut self.sessions,
+                                        &mut self.gossip_outbox,
+                                        None,
+                                        &P2pMessage::AnnounceNodeRelease {
+                                            manifest_text: text,
+                                        },
+                                    );
+                                }
+                                (true, "release document accepted".to_owned())
+                            }
+                            Err(why) => (false, why),
+                        };
+                        let _ = send_rpc_reply(
+                            &mut self.endpoint,
+                            src,
+                            &NodeRpcResponse::ContractReceipt {
+                                accepted,
+                                contract_id: Hash32::ZERO,
+                                amount: Amount::ZERO,
+                                new_state_root: self.ledger.state_merkle_root(),
+                                message,
+                            },
+                        );
+                        return Ok(Flow::Continue);
+                    }
                     let resp = match self
                         .swarm_updater
                         .ingest_rpc_seed_chunk(&wire, self.active_epoch.0)

@@ -64,8 +64,22 @@ pub struct NodeSwarmUpdater {
     pub(super) local_address: Address,
     pub(super) current_build: u64,
     pub(super) mode: AutoUpdateMode,
-    /// The keys a release manifest must be signed with.
-    pub(super) authority: ReleaseAuthority,
+    /// The release authorities from the one this node pinned to the one that signs now
+    /// (`docs/UPGRADES.md` §11, Phase 1).
+    pub(super) chain: ReleaseAuthorityChain,
+    /// When the release keys retire, and the grace period after that.
+    pub(super) handover_rules: ReleaseHandoverRules,
+    /// Keyholders, or (for good) the network.
+    pub(super) phase: ReleaseAuthorityPhase,
+    /// The compute the seals this node applied credit to each author in the window.
+    pub(super) compute_window: SealedComputeWindow,
+    /// Who signalled for which reproducible build.
+    pub(super) signals: ReleaseSignalTally,
+    /// After the handover: the epoch each build was first seen backed by 85% of compute.
+    pub(super) backed_since: BTreeMap<Hash32, u64>,
+    /// After the handover: manifests of builds not yet backed, kept (not passed on) so they can
+    /// be taken once their backing arrives.
+    pub(super) candidates: BTreeMap<Hash32, NodeReleaseManifest>,
     /// Verified manifests keyed by `build_number`.
     pub(super) manifests: BTreeMap<u64, NodeReleaseManifest>,
     /// Epoch when each `build_number` was first observed by this node.
@@ -96,7 +110,13 @@ impl NodeSwarmUpdater {
             local_address,
             current_build: xcr_types::BUILD_NUMBER,
             mode,
-            authority,
+            chain: ReleaseAuthorityChain::new(authority),
+            handover_rules: ReleaseHandoverRules::PHASE2,
+            phase: ReleaseAuthorityPhase::Keyholders,
+            compute_window: SealedComputeWindow::new(ReleaseHandoverRules::PHASE2.window_epochs),
+            signals: ReleaseSignalTally::default(),
+            backed_since: BTreeMap::new(),
+            candidates: BTreeMap::new(),
             manifests: BTreeMap::new(),
             first_seen_epoch: BTreeMap::new(),
             epochs_sealed_since_seen: BTreeMap::new(),
@@ -106,6 +126,7 @@ impl NodeSwarmUpdater {
             active_download: None,
             curl_program: "curl".into(),
         };
+        updater.load_release_authority_state();
         updater.reload_persisted_releases();
         updater
     }
@@ -144,7 +165,8 @@ impl NodeSwarmUpdater {
             let Some(manifest) = NodeReleaseManifest::from_manifest_text(&manifest_txt) else {
                 continue;
             };
-            if !manifest.verify_signatures(&self.authority) {
+            let epoch = self.compute_window.last_epoch().unwrap_or(0);
+            if !self.release_authorized(&manifest, epoch) {
                 continue;
             }
             let b = manifest.build_number;
@@ -174,12 +196,14 @@ impl NodeSwarmUpdater {
             .map(NodeReleaseManifest::to_manifest_text)
     }
 
-    /// Notifies the updater that consensus sealed an epoch cleanly, advancing live-health counters
-    /// for pending Canary rollouts.
-    pub fn on_epoch_sealed(&mut self) {
+    /// Notifies the updater that consensus sealed `epoch`, with the author and verified weight
+    /// of each share the seal paid: advances the live-health counters of pending canary
+    /// rollouts, and measures the compute that release signals and the handover count.
+    pub fn on_epoch_sealed(&mut self, epoch: u64, shares: &[(Address, u64)]) {
         for count in self.epochs_sealed_since_seen.values_mut() {
             *count = count.saturating_add(1);
         }
+        self.observe_sealed_compute(epoch, shares);
     }
 
     /// Verifies and records a signed `NodeReleaseManifest`. Returns `Ok(true)` the first time this
@@ -192,12 +216,27 @@ impl NodeSwarmUpdater {
         let Some(manifest) = NodeReleaseManifest::from_manifest_text(manifest_text) else {
             return Err("malformed NodeReleaseManifest".to_owned());
         };
-        if !manifest.verify_signatures(&self.authority) {
-            return Err(
-                "SECURITY ALERT: rejected NodeReleaseManifest with invalid release signature"
-                    .to_owned(),
-            );
+        if !self.release_authorized(&manifest, active_epoch) {
+            return Err(match self.phase {
+                ReleaseAuthorityPhase::Keyholders => {
+                    "SECURITY ALERT: rejected NodeReleaseManifest with invalid release signature"
+                        .to_owned()
+                }
+                ReleaseAuthorityPhase::Network { .. } => {
+                    self.keep_candidate(manifest);
+                    "refused NodeReleaseManifest: the release keys have retired, and less than 85% of compute has signalled for this build".to_owned()
+                }
+            });
         }
+        self.accept_manifest(manifest, active_epoch)
+    }
+
+    /// Records a manifest that [`Self::release_authorized`] accepted, and starts its download.
+    pub(super) fn accept_manifest(
+        &mut self,
+        manifest: NodeReleaseManifest,
+        active_epoch: u64,
+    ) -> Result<bool, String> {
         let build = manifest.build_number;
         let is_new = !self.manifests.contains_key(&build);
         if is_new {

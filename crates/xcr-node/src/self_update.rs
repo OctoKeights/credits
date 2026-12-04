@@ -50,6 +50,10 @@
 //! 4. **Pre-Flight + Watchdog Rollback:** Every staged binary must pass `<bin> --self-check` in a
 //!    subprocess before swapping `<exe>` -> `<exe>.prev`, and `update_boot_guard.txt` reverts to
 //!    `<exe>.prev` automatically if the new binary crashes twice before reaching a healthy mesh loop.
+//! 5. **Who May Publish (`docs/UPGRADES.md` §11):** a release must be signed by the current
+//!    release authority (the pinned one, followed through the replacement policies it signed)
+//!    until the handover; after it, for good, only by 85% of the window's compute signalling for
+//!    its reproducible build, and only once the grace period has passed (`handover`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -67,7 +71,8 @@ use xcr_net::{NodeUpdateStatusWire, P2pMessage, SeedNodeReleaseChunkWire};
 use xcr_ponc::{ComputeShare, PoncVmConfig};
 use xcr_release::{
     BinaryChunkTree, CanaryWave, NODE_RELEASE_CHUNK_BYTES, NodeBinaryArtifact, NodeReleaseManifest,
-    PlatformTarget, ReleaseAuthority, verify_binary_chunk,
+    PlatformTarget, ReleaseAuthority, ReleaseAuthorityChain, ReleaseAuthorityPhase,
+    ReleaseHandoverRules, ReleaseSignalTally, SealedComputeWindow, verify_binary_chunk,
 };
 use xcr_types::{Address, Amount, EpochId, Hash32};
 use xcr_zk::BulletproofRange64;
@@ -82,6 +87,7 @@ const CHUNK_REQUEST_TIMEOUT: Duration = Duration::from_millis(600);
 const BOOT_GUARD_FILE: &str = "update_boot_guard.txt";
 
 mod binary_swap;
+mod handover;
 mod https_fallback;
 mod rollout;
 mod self_check;
@@ -90,9 +96,12 @@ mod swarm;
 mod swarm_chunks;
 
 pub use binary_swap::*;
+pub use handover::is_release_side_document;
 pub use self_check::*;
 pub use settings::*;
 pub use swarm::*;
 
+#[cfg(test)]
+mod release_authority_attack_tests;
 #[cfg(test)]
 mod tests;

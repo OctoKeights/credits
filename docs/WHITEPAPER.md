@@ -56,8 +56,9 @@ In each 60-second epoch $E_k$, nodes contribute verifiable work of these kinds:
 
 - **CPU work (laptops, desktops and servers).** `CpuVm` runs data-dependent 64-bit multiply, rotate and XOR loops over a scratchpad sized for L2/L3 cache, on background threads (Eco, Balanced or Max in Credits Desktop, or `--threads N`). Rewards scale smoothly with the work done, weighted by $w(s) = \lfloor (100 \cdot 256 \cdot 2^z) / d \rfloor$, and splitting one machine into many identities earns nothing extra.
 - **Proving (GPUs and servers).** `RecursiveZkState` produces epoch state-folding proofs weighted by verified transaction throughput, and stays idle when there are no transactions.
-- **Earn-only CPU work (devices that cannot stay online to vote).** `EarnOnlyCpu` is the same workload with the same weight per unit of work, but its author is never drawn for a committee.
 - **Forwarding traffic (specified, not yet active).** Nodes will also be paid for forwarding other nodes' traffic, proven by signed receipts. The forwarding share of each epoch's rewards adjusts itself to how quickly payments confirm, between a floor and a ceiling that adjust themselves as the network grows, and never exceeds one half. Once active, the formula is permanent ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §2.3). Until then, nodes refuse these shares and forwarding earns no reward.
+
+Phones don't mine: only nodes do. An `EarnOnlyCpu` share type, once for phones, is retired, and every network refuses it.
 
 Shares that meet the share target $T_{\text{share}}$ enter the `EpochShareDag` directly. When the epoch closes, new issuance $M(E_k)$, the workers' 70% of fees $F_{\text{worker}}(E_k)$ and the Security Endurance Pool's release $D_{\text{endurance}}(E_k)$ are shared in proportion to each contributor's weight:
 

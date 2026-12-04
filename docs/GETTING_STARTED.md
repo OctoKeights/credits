@@ -104,7 +104,7 @@ We suggest keeping everyday spending money in your Pocket and moving larger savi
 - **Choose how much of your computer to use.** On the **Mining and proving** screen of Credits Desktop you can switch at any time between **Eco**, **Balanced** and **Max**; the screen shows how many processor threads each uses. Eco keeps the computer quiet, and Max earns most. Your graphics card stays idle when the network is quiet, and only helps with proofs when there are transactions to prove.
 - **Practice network, then mainnet.** Until launch, the app connects to the public practice network (`xcr-testnet-beta-2027`). The mainnet (`xcr-mainnet-2027`) genesis time is 00:00 UTC on 1 January 2027. Mainnet starts with the first Bitcoin block dated at or after that time, once six more blocks are built on it (about an hour later).
 - **Signed updates.** The app installs only updates signed with the pinned Credits release key. A desktop update (`XCR_UPDATE_V1` manifest) and a node update (`XCR_NODE_RELEASE_V1` manifest, shared between nodes in 32 KiB chunks with Merkle proofs) are each checked against the hybrid classical and post-quantum signature and the SHA-256 of the download. Credits Desktop updates itself on Windows, macOS (Apple Silicon and Intel) and Linux (x86-64): when you open it and a newer signed release exists, it shows **A new update is available.** with **Update now** and **Later**, and it installs nothing until you choose **Update now** (also under **Settings → Updates**). **Later** reminds you again after 24 hours. Only nodes may update on their own.
-- **Mining stays on computers.** Credits Mobile is a wallet; see [section 14](#14-earning-on-a-phone).
+- **Mining stays on computers.** Credits Mobile is a wallet; see [section 14](#14-phones-dont-mine).
 
 ---
 
@@ -205,11 +205,9 @@ For a large payment, or the first one to someone new, you can give yourself a sh
 
 ---
 
-## 14. Earning on a phone
+## 14. Phones don't mine
 
-Credits Mobile is a wallet. It does not mine: mining and running a node stay in Credits Desktop and `xcr-node`.
-
-The network itself accepts **earn-only** work for devices that cannot stay online to vote. An earn-only device does the same work as a computer and is paid the same for each piece of it, into its own Pocket, every epoch, but it is never chosen to vote on payments. The wallet library includes this (`xcr_cli::phone_mining`); no released app offers it today.
+Credits Mobile is a wallet. It does not mine, and no phone can: mining is only for nodes, in Credits Desktop and `xcr-node`. The network counts only work done by a node, on mainnet and the practice network alike, and no node hands out mining work to a wallet or takes work from one.
 
 ---
 

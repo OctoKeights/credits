@@ -21,16 +21,16 @@ The rules differ between networks in a few places. Where they do, this document 
 
 ## 2. Layer A: Proof of Network Compute
 
-PoNC separates **Sybil-resistant participation** from **real-time transaction ordering**. In each 60-second epoch $E_k$, participants submit verifiable work. The share format defines four classes of work. Which of them a network accepts is set by its rule table:
+PoNC separates **Sybil-resistant participation** from **real-time transaction ordering**. In each 60-second epoch $E_k$, nodes submit verifiable work. The share format defines four classes of work. Which of them a network accepts is set by its rule table:
 
 | Work class | Mainnet at genesis | Practice network |
 | :--- | :--- | :--- |
 | CPU work (`CpuVm`, §2.1) | Accepted | Accepted |
 | Proving (`RecursiveZkState`, §2.2) | Not accepted (`recursive_zk_fold_enabled: false`) | Accepted |
 | Forwarding traffic (`EdgeRelay`, §2.3) | Not accepted | Not accepted |
-| Earn-only CPU work (`EarnOnlyCpu`, §2.4) | Not accepted (`earn_only_cpu_enabled: false`) | Accepted |
+| Earn-only CPU work (`EarnOnlyCpu`, §2.4) | Not accepted (retired) | Not accepted (retired) |
 
-A class that Mainnet does not accept at genesis can be switched on only by a signalled upgrade ([UPGRADES.md](UPGRADES.md) §3).
+A class that Mainnet does not accept at genesis can be switched on only by a signalled upgrade ([UPGRADES.md](UPGRADES.md) §3). Earn-only work is retired on every network and has no switch (§2.4).
 
 ### 2.1 CPU work (`CpuVm`)
 - **Hardware:** laptops, desktops and standard servers.
@@ -59,13 +59,8 @@ A class that Mainnet does not accept at genesis can be switched on only by a sig
 9. **Nobody can change it.** Once active, the formula, its self-adjusting target and bounds, and the one-half limit are permanent rules ([UPGRADES.md](UPGRADES.md) §5): no signalled deployment, emergency fix or poll may change them.
 10. **Built to last.** The formula uses integer arithmetic only, counts time in epochs rather than calendar dates, and must not overflow for at least 1,000 years of epochs. Before activation it is simulated over very long periods, including rapid growth, collapse, deliberate slowing of the network to raise forwarding pay, and very high latency, because a permanent rule cannot be corrected later.
 
-### 2.4 Earn-only CPU work (`EarnOnlyCpu`)
-- **Hardware:** phones and other devices that can't stay online as a node. The practice network accepts this class; Mainnet's genesis rules do not.
-- **Same work, same pay:** the CPU VM of §2.1 with the network's profile, weighted by the same formula, so a phone earns exactly what a computer earns per hash.
-- **Never votes:** an author whose only work in an epoch is earn-only is paid in settlement, but is never a committee candidate (§4.1), never takes part in sealing (§4.2) and doesn't count toward the number of authors Epoch 0 needs. A phone that was drawn couldn't vote, and enough of them could stop payments from finalising.
-- **Can't be relabelled:** the digest is computed for a worker address derived from the author (`XCR.PONC.EARN_ONLY_WORKER.V1`), so CPU work can't be passed off as earn-only, or the other way round.
-- **Paid to its author only:** earn-only work commits to no reward address, so under the rule in §3, item 5, the reward key of an earn-only share must be its author key, and an earn-only share that names a reward address is refused. Nodes refuse it otherwise, in gossip, in catch-up sync and in a seal, so the node a phone hands its shares to can't redirect its rewards.
-- **How phones take part:** a phone asks any node for the epoch's job (`GetMiningJob`) and hands in nonces (`SubmitEarnOnlyShare`); the node rebuilds and checks the share before gossiping it. Each address may submit 30 a minute.
+### 2.4 Earn-only CPU work (`EarnOnlyCpu`): retired
+- **Status:** retired. This class was once for phones, which mined without running a node. Phones don't mine: only nodes do (Credits Desktop and `xcr-node`), so only work done by a node counts. No network accepts this class: every node refuses it in gossip, in catch-up sync and in a seal (`ShareError::EarnOnlyRefused`, `crates/xcr-ponc/src/epoch_dag.rs`), and answers the retired wallet requests `GetMiningJob` (tag 160) and `SubmitEarnOnlyShare` (tag 161) with an error. The class and the tags are kept only so that they still decode and are never reused.
 
 ---
 
@@ -95,7 +90,7 @@ $$R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) 
 ## 4. Layer B: committees and settlement
 
 ### 4.1 Electing the committee
-When epoch $E_k$ closes, contributors with verified Share-DAG weight become candidates for the next committee $Q_{k+1}$. Contributors with only earn-only work (§2.4) are paid but are not candidates.
+When epoch $E_k$ closes, contributors with verified Share-DAG weight become candidates for the next committee $Q_{k+1}$. Every contributor runs a node (§2.4), so every one can vote if drawn.
 
 - **Size.** With 21 or fewer candidates, all serve. Otherwise **21 are drawn by a weighted lottery** without replacement, seeded by the epoch seed. The cap keeps quorum certificates of hybrid (post-quantum) votes small enough for one network packet.
 - **Weight cap.** When three or more members serve, no single machine's voting weight may exceed one third of the total. Reward payouts are not capped.

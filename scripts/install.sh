@@ -1,8 +1,13 @@
 #!/usr/bin/env sh
 # SPDX-License-Identifier: Apache-2.0
 
-# Credits (∀ / XCR) — Zero-Dependency SHA-256 Verified Binary Installer (Linux & macOS)
+# Credits (∀ / XCR) — Zero-Dependency Binary Installer (Linux & macOS)
 # Usage: curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.sh | sh
+#
+# Installs xcr-node and xcr-cli from a GitHub release: the latest, or the one named in
+# XCR_VERSION (a release tag). The archive is checked against the SHA-256 file published in the
+# same release. That catches a damaged download. It is not a signature: whoever can change the
+# release can change both files.
 set -eu
 
 REPO="xcr-org/xcr-core"

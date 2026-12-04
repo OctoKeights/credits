@@ -87,20 +87,29 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
 
 ## Quick start
 
-### Install a verified build
+### Install a release build
 
 ```bash
-# Linux (x86_64) and macOS (Apple Silicon or Intel); the script checks SHA-256 before installing
+# Linux (x86_64) and macOS (Apple Silicon or Intel)
 curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.sh | sh
 ```
 
 ```powershell
-# Windows command-line tools; the script checks SHA-256 before installing
+# Windows command-line tools
 irm https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.ps1 | iex
 
 # Credits Desktop for Windows (from xcr-org/xcr-desktop)
 irm https://raw.githubusercontent.com/xcr-org/xcr-desktop/main/scripts/install-desktop.ps1 | iex
 ```
+
+What these commands trust: each runs the script as it is on the `main` branch right now, and the script installs the latest [release](https://github.com/xcr-org/xcr-core/releases). It checks the archive against the SHA-256 file published in that same release, which catches a damaged download. That is not a signature: the script, the archive and the checksum all come from this GitHub repository, so the install is exactly as trustworthy as the repository is. To install one release and no other, take the script from that release's tag and name the tag (`<tag>` as listed on the releases page), reading the script before running it if you wish:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/xcr-org/xcr-core/<tag>/scripts/install.sh
+XCR_VERSION=<tag> sh install.sh
+```
+
+Building from source, below, needs no download but the source itself.
 
 ### Build from source (Rust 1.88 or later)
 
@@ -135,6 +144,8 @@ To run or update a practice-network validator on a Linux server (x86-64 or ARM64
 ```bash
 curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/redeploy-testnet-node.sh | sh
 ```
+
+The script starts a validator if none is running and, run as root on a machine with systemd, installs it as the service `xcr-node`. It trusts the same things as the installers above; `XCR_RELEASE=<tag>` installs one named release, and `XCR_INSTALL=source` builds from source instead of downloading.
 
 ---
 

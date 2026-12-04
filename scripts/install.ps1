@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
-# Credits (∀ / XCR) — Zero-Dependency SHA-256 Verified Binary Installer (Windows x86_64)
+# Credits (∀ / XCR) — Zero-Dependency Binary Installer (Windows x86_64)
 # Usage: irm https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.ps1 | iex
+#
+# Installs xcr-node and xcr-cli from a GitHub release: the latest, or the one named in
+# $env:XCR_VERSION (a release tag). The archive is checked against the SHA-256 file published in
+# the same release. That catches a damaged download. It is not a signature: whoever can change
+# the release can change both files.
 $ErrorActionPreference = "Stop"
 
 $Repo       = "xcr-org/xcr-core"

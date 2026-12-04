@@ -107,6 +107,46 @@ pub(super) fn canonical_node_exe(cur: &Path) -> PathBuf {
     cur.to_path_buf()
 }
 
+/// Reads the staged binary at `staged_bin` and returns its bytes only if it is what `manifest`
+/// signs for this machine and newer than `current_build`: the build number must be higher (no
+/// downgrade, and no re-install of the running build), the manifest must carry an artifact for
+/// this OS and CPU, and the whole file must have that artifact's length, SHA-256 and chunk root.
+///
+/// The swap writes these checked bytes, not the file again, so a file changed on disk after it
+/// was staged (or between this check and the copy) is never installed.
+pub fn verified_staged_binary(
+    staged_bin: &Path,
+    manifest: &NodeReleaseManifest,
+    current_build: u64,
+) -> io::Result<Vec<u8>> {
+    let refuse = |why: String| io::Error::new(io::ErrorKind::InvalidData, why);
+    if manifest.build_number <= current_build {
+        return Err(refuse(format!(
+            "build {} is not newer than the running build {current_build}",
+            manifest.build_number
+        )));
+    }
+    let target = PlatformTarget::current()
+        .ok_or_else(|| refuse("this machine has no release target".to_owned()))?;
+    let art = manifest.artifacts.get(&target).ok_or_else(|| {
+        refuse(format!(
+            "build {} has no binary for {}",
+            manifest.build_number,
+            target.as_str()
+        ))
+    })?;
+    let bytes = fs::read(staged_bin)?;
+    if !art.verify_complete_binary(&bytes) {
+        return Err(refuse(format!(
+            "{} is not the binary build {} signs for {}",
+            staged_bin.display(),
+            manifest.build_number,
+            target.as_str()
+        )));
+    }
+    Ok(bytes)
+}
+
 /// Atomically swaps `staged_bin` over the current `xcr-node` executable (preserving `<exe>.prev`
 /// and arming `update_boot_guard.txt`) and, strictly on `TestnetBeta` when `practice_network_run`
 /// increments, backs up `<data_dir>` while preserving `node_identity.bin`, `miner.wallet`,
@@ -117,6 +157,9 @@ pub fn stage_atomic_binary_swap(
     staged_bin: &Path,
     manifest: &NodeReleaseManifest,
 ) -> io::Result<PathBuf> {
+    // 0. The staged file again, in full, against the signed manifest, before anything changes.
+    let bytes = verified_staged_binary(staged_bin, manifest, xcr_types::BUILD_NUMBER)?;
+
     // 1. Practice-network run auto-migration (NEVER on Mainnet!):
     if network == NetworkProfile::TestnetBeta && manifest.practice_network_run > network.run() {
         let ts = SystemTime::now()
@@ -166,7 +209,7 @@ pub fn stage_atomic_binary_swap(
     };
     let _ = fs::remove_file(&prev_exe);
     fs::rename(&cur_exe, &prev_exe)?;
-    if let Err(e) = fs::copy(staged_bin, &cur_exe) {
+    if let Err(e) = fs::write(&cur_exe, &bytes) {
         // Restore immediately if copy fails!
         let _ = fs::rename(&prev_exe, &cur_exe);
         return Err(e);

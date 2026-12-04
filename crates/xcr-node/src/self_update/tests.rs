@@ -385,3 +385,65 @@ fn https_fallback_refuses_wrong_bytes_and_non_https_urls() {
     assert!(updater.active_download.is_some(), "the swarm carries on");
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// The swap installs only the bytes the signed manifest names for this machine, read again in
+/// full when the update is applied, and only for a newer build: a staged file changed on disk
+/// after it was verified, a manifest with no binary for this platform, and an older or equal
+/// build are all refused before anything is touched.
+#[test]
+fn the_swap_installs_only_a_newer_build_whose_whole_binary_matches_the_manifest() {
+    let Some(here) = PlatformTarget::current() else {
+        return;
+    };
+    let other = if here == PlatformTarget::LinuxAarch64 {
+        PlatformTarget::LinuxX86_64
+    } else {
+        PlatformTarget::LinuxAarch64
+    };
+    let dir = std::env::temp_dir().join(format!("xcr-swap-verify-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let staged = dir.join("xcr-node.staged");
+    let binary = vec![0x7E; 50_000];
+    fs::write(&staged, &binary).unwrap();
+    let manifest = |build: u64, target: PlatformTarget| {
+        let art = NodeBinaryArtifact::from_binary(target, &binary, None).unwrap();
+        NodeReleaseManifest::sign(
+            &[0x42; 32],
+            "0.5.1.abcdef0",
+            build,
+            1,
+            1,
+            None,
+            0,
+            "",
+            vec![art],
+        )
+        .unwrap()
+        .0
+    };
+    let current = 500;
+
+    let good = manifest(current + 1, here);
+    assert_eq!(
+        verified_staged_binary(&staged, &good, current).unwrap(),
+        binary
+    );
+
+    // Same build, or an older one: never installed, whatever the signature.
+    for build in [current, current - 1] {
+        let err = verified_staged_binary(&staged, &manifest(build, here), current).unwrap_err();
+        assert!(err.to_string().contains("not newer"), "{err}");
+    }
+    // A manifest without this machine's binary.
+    let err = verified_staged_binary(&staged, &manifest(current + 1, other), current).unwrap_err();
+    assert!(err.to_string().contains("has no binary"), "{err}");
+    // The staged file changed after it was verified: one byte, or cut short.
+    let mut changed = binary.clone();
+    changed[1234] ^= 1;
+    fs::write(&staged, &changed).unwrap();
+    assert!(verified_staged_binary(&staged, &good, current).is_err());
+    fs::write(&staged, &binary[..49_999]).unwrap();
+    assert!(verified_staged_binary(&staged, &good, current).is_err());
+    let _ = fs::remove_dir_all(&dir);
+}

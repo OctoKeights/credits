@@ -290,6 +290,14 @@ in item 3.
      process before it is staged. The check verifies an ML-DSA-65 and Schnorr signature, runs a
      CPU PoNC share and verifies a 64-bit Bulletproof. The binary is installed only if its
      self-check reports the build number that its signed manifest names.
+   - **Never older, checked again when installed.** A node takes a release only for a build
+     number higher than the one compiled into the running binary, so a replayed older manifest
+     is refused, before and after a restart. When the update is applied, the node reads the
+     staged file again in full, checks its length, SHA-256 and chunk root against the manifest's
+     entry for this OS and CPU, and writes exactly those checked bytes over the executable
+     (`verified_staged_binary`). Manifests carry no expiry date: a node that is cut off from
+     newer manifests stays on its build, and the `required_by_epoch` of a needed upgrade, not a
+     manifest's age, is what stops an outdated node.
    - **Rollout waves.** Each node derives a slot from its address and the build number. Nodes
      in the first 1% install at once; the next 9% install after a quarter of the rollout window
      that the manifest sets; the remaining 90% are spread over the rest of it. A node outside

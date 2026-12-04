@@ -1,0 +1,150 @@
+# Shows that the release binaries are reproducible: two builds of the same commit, on two separate
+# runners, in the locked environment of contrib/repro/, with different paths, users and job
+# counts, must produce byte-identical files (docs/REPRODUCIBLE_BUILDS.md). If they don't, the
+# workflow fails and keeps both builds for 7 days so the difference can be found (diffoscope).
+#
+# It also runs the cross-built binaries on the systems they are for: Windows, Linux x86-64 on
+# Ubuntu 22.04 (the oldest glibc the releases support) and Linux ARM64.
+#
+# It runs when anything that feeds the build changes, every night (any code change can break
+# reproducibility, for example a build script that reads the clock), and by hand.
+name: Reproducible build
+
+on:
+  push:
+    branches: [main, "release/**"]
+    paths:
+      - Cargo.lock
+      - "**/Cargo.toml"
+      - "crates/*/build.rs"
+      - "contrib/repro/**"
+      - scripts/package-node.sh
+      - .github/workflows/reproducible.yml
+  pull_request:
+    paths:
+      - Cargo.lock
+      - "**/Cargo.toml"
+      - "crates/*/build.rs"
+      - "contrib/repro/**"
+      - scripts/package-node.sh
+      - .github/workflows/reproducible.yml
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reproducible-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.builder }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # As an independent builder runs it: contrib/repro/build.sh, as the runner's user.
+          - builder: a
+          # Everything that must not matter, changed: the source mounted elsewhere, a different
+          # checkout folder, output, cargo home and target folders, root instead of a normal
+          # user, and two compile jobs instead of all cores.
+          - builder: b
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Build (a)
+        if: matrix.builder == 'a'
+        run: contrib/repro/build.sh --out "$RUNNER_TEMP/repro"
+
+      - name: Build (b)
+        if: matrix.builder == 'b'
+        run: |
+          set -eu
+          image="xcr-core-repro:$(sha256sum contrib/repro/Dockerfile | cut -c1-16)"
+          docker build -t "$image" -f contrib/repro/Dockerfile contrib/repro
+          mkdir -p "$RUNNER_TEMP/repro"
+          docker run --rm \
+            -e XCR_SRC=/srv/checkout/xcr-core -e XCR_OUT=/var/tmp/results \
+            -e XCR_BUILD_DIR=/tmp/a/much/longer/path/to/the/source -e XCR_JOBS=2 \
+            -v "$PWD:/srv/checkout/xcr-core:ro" -v "$RUNNER_TEMP/repro:/var/tmp/results" \
+            "$image" sh /srv/checkout/xcr-core/contrib/repro/build-inside.sh
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/repro"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: repro-${{ matrix.builder }}
+          path: ${{ runner.temp }}/repro/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  compare:
+    name: The two builds are identical
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: repro-a
+          path: a
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: repro-b
+          path: b
+      - name: Compare
+        run: |
+          set -eu
+          {
+            echo "### SHA256SUMS of commit \`$GITHUB_SHA\`"
+            echo '```'
+            cat a/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          (cd a && sha256sum -c --strict --quiet SHA256SUMS)
+          (cd b && sha256sum -c --strict --quiet SHA256SUMS)
+          if ! diff -u a/SHA256SUMS b/SHA256SUMS; then
+            echo "::error::The two builds differ. Download repro-a and repro-b and compare the files listed above with diffoscope."
+            exit 1
+          fi
+          echo "Both builds produced the same $(wc -l < a/SHA256SUMS) files."
+
+  # The Windows binaries are cross-built with MinGW and the Linux ones against Debian 12's glibc,
+  # so check that each one starts on the system it is for.
+  run:
+    name: Runs on ${{ matrix.os }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            dir: windows-x86_64
+            ext: .exe
+          - os: ubuntu-22.04
+            dir: linux-x86_64
+            ext: ""
+          - os: ubuntu-22.04-arm
+            dir: linux-aarch64
+            ext: ""
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: repro-a
+          path: dist
+      - name: Start each binary
+        shell: bash
+        run: |
+          set -eu
+          d="dist/${{ matrix.dir }}"
+          chmod +x "$d"/* 2>/dev/null || true
+          "$d/xcr-node${{ matrix.ext }}" --version
+          "$d/xcr-cli${{ matrix.ext }}" --version
+          "$d/xcr-release-verify${{ matrix.ext }}" --print-authority
+          "$d/xcr-release-verify${{ matrix.ext }}" --build-sums "$d/xcr-node${{ matrix.ext }}"

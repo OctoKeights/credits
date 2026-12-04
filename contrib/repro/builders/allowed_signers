@@ -1,0 +1,9 @@
+# The independent builders of Credits releases (docs/REPRODUCIBLE_BUILDS.md), in the format of
+# ssh-keygen's allowed_signers file. One line per builder:
+#
+#   <name> namespaces="xcr-build" <ssh public key>
+#
+# <name> is the folder the builder uses on the build-attestations branch. contrib/repro/attest.sh
+# prints the line for a new builder. A builder is added or removed only by a reviewed commit to
+# main; contrib/repro/check-builds.sh counts only the builders listed here, and a release needs
+# at least three of them, on separate machines, to agree (docs/GOVERNANCE.md §7).

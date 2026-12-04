@@ -139,14 +139,13 @@ fn classify(t: &str) -> Option<Recipient> {
 
 /// `user@host[.tld][:port]` or `$host[:port]`, matching `resolve_remote_handle`.
 fn is_remote_handle(t: &str) -> bool {
+    // A typed recipient names a host with a dot in it (not a bare word or a bracketed address),
+    // and an optional numeric port with nothing after it.
     let host_ok = |h: &str| {
-        let name = h.split(':').next().unwrap_or("");
-        name.contains('.')
-            && !name.starts_with('.')
-            && !name.ends_with('.')
-            && name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        !h.starts_with('[')
+            && crate::handles::split_handle_authority(h).is_some_and(|(name, _)| {
+                name.contains('.') && !name.starts_with('.') && !name.ends_with('.')
+            })
     };
     if let Some(host) = t.strip_prefix('$') {
         return host_ok(host);
@@ -328,6 +327,37 @@ mod tests {
         StealthKeypair::from_seed(&[7u8; 32])
             .meta_address()
             .to_uri()
+    }
+
+    #[test]
+    fn a_remote_handle_is_a_host_and_at_most_a_numeric_port() {
+        for bad in [
+            "$pay.example.com:@evil.example",
+            "$pay.example.com:443/../x",
+            "$pay.example.com:44\n3",
+            "$pay.example.com:\u{0661}\u{0662}",
+            "maya@pay.example.com:99999999",
+            "maya@pay.example.com:65536",
+            "maya@pay.example.com:0",
+            "maya@pay.example.com:",
+            "maya@pay.example.com:443:443",
+            "maya@[::1]:8080",
+        ] {
+            assert!(parse_recipient(bad).is_err(), "{bad:?} was accepted");
+        }
+        for good in [
+            "maya@pay.example.com",
+            "maya@pay.example.com:8443",
+            "$pay.example.com:443",
+        ] {
+            assert!(
+                matches!(
+                    parse_recipient(good).unwrap().recipient,
+                    Recipient::Remote(_)
+                ),
+                "{good:?}"
+            );
+        }
     }
 
     #[test]

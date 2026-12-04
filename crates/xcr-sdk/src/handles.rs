@@ -83,6 +83,49 @@ fn normalize_alias(s: &str) -> String {
     s.trim().trim_start_matches('@').to_ascii_lowercase()
 }
 
+/// Splits the `host[:port]` of a domain handle, or refuses it.
+///
+/// The host is ASCII letters, digits, dots and hyphens, or an IPv6 address in square brackets.
+/// The port, if any, is one to five ASCII digits naming a real port, and nothing may follow it.
+/// The text after a colon used to be passed on unread, so `$pay.example.com:@evil.example` was
+/// taken as a handle at `pay.example.com`; a handle is typed, pasted or scanned, so every byte of
+/// it is checked here.
+pub(crate) fn split_handle_authority(host_port: &str) -> Option<(&str, Option<u16>)> {
+    let (host, port) = if let Some(rest) = host_port.strip_prefix('[') {
+        let (host, after) = rest.split_once(']')?;
+        if host.is_empty() || !host.bytes().all(|b| b.is_ascii_hexdigit() || b == b':') {
+            return None;
+        }
+        match after {
+            "" => (host, None),
+            _ => (host, Some(after.strip_prefix(':')?)),
+        }
+    } else {
+        let (host, port) = match host_port.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (host_port, None),
+        };
+        if host.is_empty()
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        {
+            return None;
+        }
+        (host, port)
+    };
+    let port = match port {
+        None => None,
+        Some(p) => {
+            if p.is_empty() || p.len() > 5 || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            Some(p.parse::<u16>().ok().filter(|n| *n != 0)?)
+        }
+    };
+    Some((host, port))
+}
+
 /// Resolves a domain handle (`user@host[:port]` or `$host[:port]`) over HTTP/1.1 via
 /// `GET /.well-known/xcr-pay.json?user=<user>`, cryptographically verifying that the returned
 /// `stealth_uri` contains a valid canonical Curve25519 `spend_pub` point.
@@ -105,20 +148,12 @@ pub fn resolve_remote_handle(handle: &str, timeout: Duration) -> io::Result<Stea
         ));
     };
 
-    let host_only = host_port
-        .strip_prefix('[')
-        .and_then(|s| s.split_once(']').map(|(h, _)| h))
-        .unwrap_or_else(|| host_port.split(':').next().unwrap_or(host_port));
-    if host_only.is_empty()
-        || !host_only
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
-    {
+    let Some((host_only, _port)) = split_handle_authority(host_port) else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "invalid handle host authority",
         ));
-    }
+    };
 
     // Check whether the target is strictly loopback (`127.0.0.1` / `::1`) for local gateway use;
     // any non-loopback remote domain MUST resolve over TLS 1.2+ HTTPS (`:443` by default), never
@@ -306,5 +341,46 @@ mod tests {
         let mut book = LocalHandleBook::default();
         assert!(book.upsert("@CoffeeShop", &meta.to_uri()));
         assert_eq!(book.resolve("coffeeshop"), Some(meta));
+    }
+    #[test]
+    fn a_handle_authority_is_read_to_its_last_byte() {
+        assert_eq!(
+            split_handle_authority("pay.example.com"),
+            Some(("pay.example.com", None))
+        );
+        assert_eq!(
+            split_handle_authority("127.0.0.1:8080"),
+            Some(("127.0.0.1", Some(8080)))
+        );
+        assert_eq!(split_handle_authority("[::1]"), Some(("::1", None)));
+        assert_eq!(
+            split_handle_authority("[::1]:8080"),
+            Some(("::1", Some(8080)))
+        );
+        for bad in [
+            "",
+            ":80",
+            "pay.example.com:",
+            "pay.example.com:@evil.example",
+            "pay.example.com:80/x",
+            "pay.example.com:80:80",
+            "pay.example.com:0",
+            "pay.example.com:65536",
+            "pay.example.com:000080",
+            "pay.example.com:8\n0",
+            "pay.example.com:\u{0668}\u{0660}",
+            "pay example.com",
+            "::1",
+            "[]",
+            "[::1]x",
+            "[::1]:",
+            "[pay.example.com]:80",
+        ] {
+            assert_eq!(split_handle_authority(bad), None, "{bad:?}");
+            assert!(
+                resolve_remote_handle(&format!("maya@{bad}"), Duration::from_millis(50)).is_err(),
+                "{bad:?}"
+            );
+        }
     }
 }

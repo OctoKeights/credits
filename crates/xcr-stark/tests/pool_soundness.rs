@@ -446,3 +446,119 @@ fn decoders_and_verifier_never_panic_on_arbitrary_bytes() {
     }
     assert!(decoded > 0);
 }
+
+/// E18: an estate sweep at the very top of its range, two notes of the largest value, proves and
+/// verifies with `value_balance = 2 * MAX_NOTE_VALUE`; a claim one bit above it (or a fee moved
+/// into the swept amount) is refused, whatever the proof.
+#[test]
+fn a_legacy_sweep_at_its_value_limit_verifies_and_one_bit_more_does_not() {
+    use xcr_stark::pool::MAX_NOTE_VALUE;
+    use xcr_stark::pool_air::{LegacySweepAir, LegacySweepStatement};
+
+    let owner = SpendingKey::from_seed(&[0x81; 32]);
+    let key = owner.legacy_sweep_key();
+    let mut tree = NoteTree::new();
+    let inputs: Vec<LegacySweepInput> = [0x82u8, 0x83]
+        .iter()
+        .map(|&s| {
+            let (_, enc) = create_note(&owner.address(), MAX_NOTE_VALUE, b"", &[s; 32]).unwrap();
+            let pos = tree.append(enc.cm);
+            (enc, pos)
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|(enc, pos)| LegacySweepInput {
+            note: key.fvk.incoming.decrypt(&enc).unwrap(),
+            position: pos,
+            path: tree.path(pos).unwrap(),
+            ak: key.ak,
+            nk: key.fvk.nk,
+            lsk: key.lsk,
+        })
+        .collect();
+    let dummy = create_note(&key.dummy_address(), 0, b"", &[0x84; 32]).unwrap();
+    let tx = build_legacy_sweep_pool_tx(
+        &CHAIN,
+        tree.root(),
+        Address::from_bytes([0x85; 32]),
+        &inputs,
+        dummy,
+        10,
+        [0x86; 32],
+    )
+    .unwrap();
+    assert_eq!(tx.value_balance(), Some(2 * MAX_NOTE_VALUE as i64));
+    assert_eq!(tx.verify_proof(&CHAIN), Ok(()));
+
+    // One bit more swept than the two notes hold.
+    let mut over = tx.clone();
+    over.legacy_sweep.as_mut().unwrap().amount += 1;
+    assert_eq!(over.value_balance(), Some(2 * MAX_NOTE_VALUE as i64 + 1));
+    assert!(over.verify_proof(&CHAIN).is_err());
+    let st = over.legacy_statement(&CHAIN).unwrap();
+    assert!(LegacySweepAir::new(st).is_none());
+
+    // The same total, with a bit of the fee moved into the sweep: bound by the binding.
+    let mut moved = tx.clone();
+    moved.legacy_sweep.as_mut().unwrap().amount += 1;
+    moved.fee -= 1;
+    assert_eq!(moved.value_balance(), tx.value_balance());
+    assert!(moved.verify_proof(&CHAIN).is_err());
+
+    // A statement claiming a zero or negative sweep is not a statement at all.
+    for bad in [0, -1] {
+        let st = LegacySweepStatement {
+            value_balance: bad,
+            ..tx.legacy_statement(&CHAIN).unwrap()
+        };
+        assert!(LegacySweepAir::new(st).is_none());
+    }
+}
+
+/// E18: two transactions spending the same note carry the same nullifier, so the second is a
+/// double spend whatever else differs; within one transaction the circuit refuses a repeated
+/// nullifier outright.
+#[test]
+fn the_same_note_gives_the_same_nullifier_in_every_transaction() {
+    use xcr_stark::pool_air::{SpendAir, SpendStatement};
+
+    let alice = SpendingKey::from_seed(&[0x91; 32]);
+    let mut tree = NoteTree::new();
+    let (_, enc) = create_note(&alice.address(), 500, b"", &[0x92; 32]).unwrap();
+    let pos = tree.append(enc.cm);
+    let input = SpendInput {
+        note: alice.incoming_viewing_key().decrypt(&enc).unwrap(),
+        position: pos,
+        path: tree.path(pos).unwrap(),
+        ask: alice.ask,
+        nk: alice.nk,
+    };
+    let spend = |seed: u8, value: u64| {
+        let out = create_note(&alice.address(), value, b"", &[seed; 32]).unwrap();
+        build_pool_tx(
+            &CHAIN,
+            tree.root(),
+            std::slice::from_ref(&input),
+            &[out],
+            500 - value,
+            None,
+            None,
+            [seed; 32],
+        )
+        .unwrap()
+    };
+    let a = spend(0x93, 490);
+    let b = spend(0x94, 480);
+    assert_eq!(a.verify_proof(&CHAIN), Ok(()));
+    assert_eq!(b.verify_proof(&CHAIN), Ok(()));
+    assert_ne!(a.tx_id(&CHAIN), b.tx_id(&CHAIN));
+    assert_eq!(a.nullifiers, b.nullifiers);
+
+    // Both inputs of one transaction naming the same nullifier: no such statement.
+    let st = a.statement(&CHAIN).unwrap();
+    let doubled = SpendStatement {
+        nullifiers: vec![st.nullifiers[0], st.nullifiers[0]],
+        ..st
+    };
+    assert!(SpendAir::new(doubled).is_none());
+}

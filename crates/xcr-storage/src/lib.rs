@@ -56,6 +56,7 @@ pub mod legacy_splits;
 pub mod milestone_pledges;
 pub mod offline_allowances;
 pub mod pocket_spending;
+pub mod pq_pool_check;
 pub mod radix_merkle;
 pub mod records;
 pub mod state_leaves;

@@ -2397,3 +2397,104 @@ fn the_pocket_leaf_changes_when_the_limit_or_the_days_spending_changes() {
     assert_incremental_matches_full_scan(&ledger);
     let _ = fs::remove_dir_all(dir);
 }
+
+/// E18: a shielded-pool record that would create money is refused when appended, and stops
+/// the node when found in the WAL at start-up; honest deposits, spends and restatements pass.
+#[test]
+fn shielded_pool_records_that_create_money_are_refused_on_append_and_replay() {
+    let dir = env::temp_dir().join(format!("xcr_wal_pq_conserve_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let wal_path = dir.join("credit.wal");
+    let kp = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x72; 32]);
+    let xcr = |n: u64| Amount::from_credits(n).unwrap();
+    let pool_rec = |id: u8, pool: Amount, pockets: Vec<(Address, Amount)>, burned: Amount| {
+        WalRecord::UpsertPqPool {
+            tx_id: Hash32::from_bytes([id; 32]),
+            nullifiers: Vec::new(),
+            notes: Vec::new(),
+            roots: Vec::new(),
+            frontier: Vec::new(),
+            new_pool_balance: pool,
+            pocket_updates: pockets,
+            fee_burned: burned,
+        }
+    };
+    let next_seq;
+    {
+        let mut ledger = PersistentLedger::open(&wal_path).unwrap();
+        ledger
+            .append(WalRecord::UpsertPocket {
+                address: kp.address(),
+                public_key: kp.public_key(),
+                state: PocketState::new(xcr(50), NO_LIMIT),
+            })
+            .unwrap();
+        // Honest deposit (Pocket 50 -> 20, pool 0 -> 30) and a spend burning 1 of its fee.
+        ledger
+            .append(pool_rec(
+                1,
+                xcr(30),
+                vec![(kp.address(), xcr(20))],
+                Amount::ZERO,
+            ))
+            .unwrap();
+        ledger
+            .append_nosync(pool_rec(2, xcr(29), Vec::new(), xcr(1)))
+            .unwrap();
+
+        // The pool grows with nothing paid in; a withdrawal pays out more than the pool gives;
+        // the burn exceeds what left.
+        let before = (ledger.pq_pool_balance, ledger.record_count());
+        for bad in [
+            pool_rec(3, xcr(40), Vec::new(), Amount::ZERO),
+            pool_rec(4, xcr(19), vec![(kp.address(), xcr(31))], Amount::ZERO),
+            pool_rec(5, xcr(28), Vec::new(), xcr(2)),
+        ] {
+            let err = ledger.append(bad.clone()).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{err}");
+            assert!(ledger.append_nosync(bad).is_err());
+            assert_eq!((ledger.pq_pool_balance, ledger.record_count()), before);
+        }
+        // A restatement anchored to a spent id may set the pool, but not move a Pocket.
+        ledger
+            .append(pool_rec(1, xcr(29), Vec::new(), Amount::ZERO))
+            .unwrap();
+        assert!(
+            ledger
+                .append(pool_rec(
+                    2,
+                    xcr(29),
+                    vec![(kp.address(), xcr(45))],
+                    Amount::ZERO
+                ))
+                .is_err()
+        );
+        ledger.flush_wal().unwrap();
+        next_seq = ledger.record_count();
+    }
+    // The honest WAL replays; compaction (which restates the pool) replays too.
+    let mut reopened = PersistentLedger::open(&wal_path).unwrap();
+    assert_eq!(reopened.pq_pool_balance, xcr(29));
+    reopened.compact_checkpoint().unwrap();
+    drop(reopened);
+    let reopened = PersistentLedger::open(&wal_path).unwrap();
+    assert_eq!(reopened.pq_pool_balance, xcr(29));
+    let next_seq = next_seq.max(reopened.record_count());
+    drop(reopened);
+
+    // A minting record written straight into the WAL (a damaged file or a faulty build) stops
+    // start-up and leaves the file as it was.
+    let mut frame = Vec::new();
+    pool_rec(9, xcr(1_000), Vec::new(), Amount::ZERO)
+        .encode_frame_into(next_seq, &mut frame)
+        .unwrap();
+    append_raw(&wal_path, &frame);
+    let before = fs::read(&wal_path).unwrap();
+    let err = PersistentLedger::open(&wal_path)
+        .err()
+        .expect("open must fail");
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    assert!(err.to_string().contains("creates money"), "{err}");
+    assert_eq!(fs::read(&wal_path).unwrap(), before);
+    let _ = fs::remove_dir_all(&dir);
+}

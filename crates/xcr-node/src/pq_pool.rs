@@ -338,12 +338,16 @@ fn apply_pool_tx(
     let Ok(new_pool) = u64::try_from(new_pool) else {
         return no(ledger, "turnstile: the pool doesn't hold that much");
     };
-    debug_assert_eq!(
-        i128::from(new_pool),
-        i128::from(ledger.pq_pool_balance.bits()) + i128::from(deposit)
+    // The proven balance must be exactly what the public amounts move: deposits in, withdrawals
+    // (or a legacy sweep) and the fee out. Checked in every build, not only in debug builds
+    // (E18); the ledger checks the same rule again when it appends the record.
+    if i128::from(new_pool)
+        != i128::from(ledger.pq_pool_balance.bits()) + i128::from(deposit)
             - i128::from(withdrawn)
             - i128::from(tx.fee)
-    );
+    {
+        return no(ledger, "pool balance does not add up");
+    }
 
     // Verify STARK proof (`SpendAir` Branch A or `LegacySweepAir` Branch B).
     if let Err(e) = tx.verify_proof(chain) {
@@ -412,12 +416,14 @@ fn apply_pool_tx(
     ))
 }
 
-/// The node's side of the pool against a cheating client.
+/// The node's side of the pool against a cheating client: a forged note tree, a note spent
+/// twice, and a transaction proven for another network or run of it.
 #[cfg(test)]
 mod tests {
     use super::*;
     use xcr_crypto::{Keypair, SignatureScheme};
     use xcr_stark::pool::{NoteTree, SpendingKey, create_note};
+    use xcr_stark::pool_air::SpendInput;
     use xcr_stark::pool_tx::{Deposit, build_pool_tx};
     use xcr_types::PocketState;
 
@@ -503,6 +509,47 @@ mod tests {
         tx
     }
 
+    /// Spends Alice's note at `pos` in `tree` to a fresh note of `value - FEE`.
+    fn spend_tx(w: &World, tree: &NoteTree, pos: u32, value: u64, seed: u8) -> PoolTx {
+        let note = w
+            .alice
+            .incoming_viewing_key()
+            .decrypt(&note_from_ledger(w, pos))
+            .unwrap();
+        assert_eq!(note.value, value);
+        let input = SpendInput {
+            note,
+            position: pos,
+            path: tree.path(pos).unwrap(),
+            ask: w.alice.ask,
+            nk: w.alice.nk,
+        };
+        let out = create_note(&w.alice.address(), value - FEE, b"", &[seed; 32]).unwrap();
+        build_pool_tx(
+            &crate::test_chain(),
+            tree.root(),
+            &[input],
+            &[out],
+            FEE,
+            None,
+            None,
+            [seed; 32],
+        )
+        .unwrap()
+    }
+
+    /// The encrypted note at `pos`, as the node serves it.
+    fn note_from_ledger(w: &World, pos: u32) -> xcr_stark::pool::EncryptedNote {
+        xcr_stark::pool_tx::note_from_bytes(&w.ledger.pq_pool_notes[pos as usize]).unwrap()
+    }
+
+    fn accept_deposit(w: &mut World, amount: u64, seed: u8) -> u32 {
+        let chain = crate::test_chain();
+        let tx = deposit_tx(w, &chain, amount, seed);
+        assert!(submit(w, &chain, &tx).0);
+        w.tree.append(tx.outputs[0].cm)
+    }
+
     #[test]
     fn a_pool_transaction_for_another_network_or_run_is_refused() {
         let mut w = world("network");
@@ -522,5 +569,63 @@ mod tests {
         let tx = deposit_tx(&mut w, &here, 1_000, 0x11);
         assert!(submit(&mut w, &here, &tx).0);
         assert_eq!(w.ledger.pq_pool_balance, Amount::from_bits(1_000 - FEE));
+    }
+
+    #[test]
+    fn a_proof_against_a_forged_note_tree_is_refused() {
+        let mut w = world("forged_root");
+        accept_deposit(&mut w, 1_000, 0x20);
+        // A tree only the cheater holds, with a note of a million credits in it. The proof is
+        // valid for that tree; its root is one the node never had.
+        let mut forged = NoteTree::new();
+        let (fake, fake_enc) =
+            create_note(&w.alice.address(), 1_000_000, b"", &[0x21; 32]).unwrap();
+        let pos = forged.append(fake_enc.cm);
+        let input = SpendInput {
+            note: fake,
+            position: pos,
+            path: forged.path(pos).unwrap(),
+            ask: w.alice.ask,
+            nk: w.alice.nk,
+        };
+        let out = create_note(&w.alice.address(), 999_000, b"", &[0x22; 32]).unwrap();
+        let tx = build_pool_tx(
+            &crate::test_chain(),
+            forged.root(),
+            &[input],
+            &[out],
+            1_000,
+            None,
+            None,
+            [0x23; 32],
+        )
+        .unwrap();
+        assert_eq!(tx.verify_proof(&crate::test_chain()), Ok(()));
+        let before = (w.ledger.pq_pool_balance, w.ledger.record_count());
+        let (accepted, msg) = submit(&mut w, &crate::test_chain(), &tx);
+        assert!(!accepted);
+        assert!(msg.contains("unknown note-tree root"), "{msg}");
+        assert_eq!((w.ledger.pq_pool_balance, w.ledger.record_count()), before);
+    }
+
+    #[test]
+    fn a_note_cannot_be_spent_by_two_transactions() {
+        let mut w = world("double_spend");
+        let pos = accept_deposit(&mut w, 1_000, 0x30);
+        let tree = w.tree.clone();
+        let first = spend_tx(&w, &tree, pos, 1_000 - FEE, 0x31);
+        // A second, different transaction spending the same note (other output, other id).
+        let second = spend_tx(&w, &tree, pos, 1_000 - FEE, 0x32);
+        assert_ne!(
+            first.tx_id(&crate::test_chain()),
+            second.tx_id(&crate::test_chain())
+        );
+        assert_eq!(first.nullifiers, second.nullifiers);
+        assert!(submit(&mut w, &crate::test_chain(), &first).0);
+        let pool = w.ledger.pq_pool_balance;
+        let (accepted, msg) = submit(&mut w, &crate::test_chain(), &second);
+        assert!(!accepted);
+        assert!(msg.contains("double spend"), "{msg}");
+        assert_eq!(w.ledger.pq_pool_balance, pool);
     }
 }

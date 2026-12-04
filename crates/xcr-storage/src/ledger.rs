@@ -424,6 +424,18 @@ impl PersistentLedger {
                         tag,
                     ));
                 };
+                // A record that would create money in the shielded pool stops the node: the
+                // WAL is damaged or was written by a faulty build (E18).
+                ledger.check_pq_pool_record(&record).map_err(|e| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "WAL {} record seq {seq} (byte offset {valid_offset}): {e}; the file \
+                             has been left untouched",
+                            ledger.wal_path.display()
+                        ),
+                    )
+                })?;
                 ledger.apply_in_memory(record, false);
                 ledger.next_seq = seq + 1;
                 valid_offset += frame_len;
@@ -620,6 +632,7 @@ impl PersistentLedger {
     /// materialized state.
     pub fn append(&mut self, record: WalRecord) -> io::Result<u64> {
         self.refuse_unknown_pockets(&record)?;
+        self.check_pq_pool_record(&record)?;
         self.guard_spending(&record)?;
         self.refuse_over_daily_limit(&record)?;
         self.stop_if_check_only()?;
@@ -638,6 +651,7 @@ impl PersistentLedger {
     /// immediately; pair with periodic `flush_wal()` for high-throughput group-commit `fsync`.
     pub fn append_nosync(&mut self, record: WalRecord) -> io::Result<u64> {
         self.refuse_unknown_pockets(&record)?;
+        self.check_pq_pool_record(&record)?;
         self.guard_spending(&record)?;
         self.refuse_over_daily_limit(&record)?;
         self.stop_if_check_only()?;

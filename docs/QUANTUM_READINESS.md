@@ -1060,7 +1060,21 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     compaction block is switched off.
   - **Node** (`xcr-node/src/pq_pool.rs`): it checks the fee, the anchor, the nullifiers (new
     and distinct), the deposit signature and balance, that the withdrawal Pocket exists, and
-    the turnstile. Then it verifies the proof and writes the record. Accepted transactions are
+    the turnstile. Then it verifies the proof and writes the record.
+  - **Pool conservation in every build (E18, 2026-12-04):** the node's check that the new pool
+    balance is exactly `old + deposit - withdrawal (or legacy sweep) - fee` was a
+    `debug_assert`; it now refuses the transaction in release builds too. The ledger checks
+    the same rule on its own (`xcr-storage/src/pq_pool_check.rs`) for every `UpsertPqPool`
+    record it appends and for every one it reads back from the WAL at start-up:
+    `pool_after + Pockets_after + fee_burned <= pool_before + Pockets_before` over the Pockets
+    the record updates. A record that would create money is refused on append and stops the
+    node on replay, leaving the file untouched. A restatement written by compaction or sync
+    (anchored to an already-spent id) may set the pool's state but not move a Pocket or burn.
+    Adversarial tests: a valid proof against a note tree the node never had (a forged root
+    with a million-credit note) is refused as an unknown root; two different transactions
+    spending one note carry the same nullifier and the second is a double spend; an estate
+    sweep of two maximum-value notes verifies at `value_balance = 2 * MAX_NOTE_VALUE`, and one
+    bit more, or fee moved into the sweep, is refused. Accepted transactions are
     gossiped as contract RPCs. RPCs: `PqPoolTransact` (67), `GetPqPoolNotes` (68, up to 64 notes
     or 96 KiB a page) and `CheckPqNullifiers` (69, up to 64).
   - **Fixed along the way:** peers dropped any gossiped contract RPC over 800 bytes, which

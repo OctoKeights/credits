@@ -162,6 +162,11 @@ impl NodeState {
         while self.seal_snapshots.len() > SEAL_SNAPSHOTS_KEPT {
             self.seal_snapshots.pop_front();
         }
+        // Certified payments this sealed state has passed are dropped once every snapshot
+        // served holds them.
+        let ledger = &self.ledger;
+        self.commit_tracker
+            .note_sealed_state(|sender| ledger.pockets.get(sender).map(|p| p.state.nonce));
         root
     }
 

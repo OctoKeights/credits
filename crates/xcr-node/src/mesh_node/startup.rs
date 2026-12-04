@@ -353,8 +353,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let verified_cache: BTreeMap<Hash32, ([u8; 32], Hash32)> = BTreeMap::new();
     let in_flight_peer_votes: BTreeMap<Hash32, Vec<(SocketAddr, u64)>> = BTreeMap::new();
     let in_flight_client_txs: BTreeSet<Hash32> = BTreeSet::new();
-    let mut commit_tracker = CommitTracker::default();
+    let mut commit_tracker = CommitTracker::open(&cfg.data_dir);
     commit_tracker.note_epoch_opened(active_epoch, last_seal_time_unix);
+    let contract_ops = contract_ops::ContractOps::open(&cfg.data_dir);
     let mut handshake_counter = 1u64;
     let last_maintenance = Instant::now() - Duration::from_secs(1);
     let last_wal_flush = Instant::now();
@@ -488,7 +489,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         stealth_id_requests,
         stealth_memos,
         swap_offers,
-        contract_ops: contract_ops::ContractOps::default(),
+        contract_ops,
         sealed_stealth: None,
         payment_guards,
         last_reserve_request: None,

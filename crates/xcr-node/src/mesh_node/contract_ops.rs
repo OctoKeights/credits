@@ -70,6 +70,13 @@ const HELD_OP_LIFETIME: Duration = Duration::from_secs(600);
 const HELD_OP_RESEND_EVERY: Duration = Duration::from_secs(20);
 /// Receipts kept for clients that ask again.
 const MAX_RECEIPTS: usize = 8_192;
+/// The file beside the WAL that keeps the receipts across a restart (E3).
+pub(super) const RECEIPTS_FILE: &str = "contract_receipts.bin";
+const RECEIPTS_MAGIC: [u8; 8] = *b"XCRRCP01";
+const RECEIPTS_DOMAIN: &str = "XCR.NODE.CONTRACT_RECEIPTS.V1";
+/// A record that keeps a receipt, and one that drops it.
+const RECEIPT_KEEP: u8 = 1;
+const RECEIPT_DROP: u8 = 0;
 /// Epochs for which the operations a seal ran are kept for peers that missed the seal.
 const SEALED_OPS_EPOCHS: u64 = 8;
 /// The least time between two requests for operations this node lacks.
@@ -94,12 +101,95 @@ pub(crate) struct ContractOps {
     next_arrival: u64,
     receipts: BTreeMap<Hash32, NodeRpcResponse>,
     receipt_order: VecDeque<Hash32>,
+    /// Where the receipts are kept across a restart; none in tests that run no node.
+    receipt_log: Option<side_log::SideLog>,
     /// The operations recent seals ran, for peers catching up.
     sealed: VecDeque<(EpochId, Hash32, Vec<u8>)>,
     last_request: Option<Instant>,
 }
 
 impl ContractOps {
+    /// The operations of a node whose data directory is `data_dir`, with the receipts it kept
+    /// before it last stopped: a client that sent an operation before a restart still gets
+    /// its result.
+    pub(crate) fn open(data_dir: &Path) -> Self {
+        let (log, bodies) = side_log::SideLog::open(
+            data_dir.join(RECEIPTS_FILE),
+            RECEIPTS_MAGIC,
+            RECEIPTS_DOMAIN,
+        );
+        let mut ops = Self::default();
+        for body in &bodies {
+            let (Some(&kind), Some(id)) = (
+                body.first(),
+                body.get(1..33)
+                    .and_then(|b| <[u8; 32]>::try_from(b).ok())
+                    .map(Hash32::from_bytes),
+            ) else {
+                continue;
+            };
+            match kind {
+                RECEIPT_KEEP => {
+                    if let Some(receipt) = body.get(33..).and_then(NodeRpcResponse::decode) {
+                        ops.keep_receipt(id, receipt);
+                    }
+                }
+                _ => ops.drop_receipt_in_memory(&id),
+            }
+        }
+        ops.receipt_log = Some(log);
+        ops.compact_receipts();
+        ops
+    }
+
+    fn keep_receipt(&mut self, id: Hash32, receipt: NodeRpcResponse) {
+        if self.receipts.insert(id, receipt).is_none() {
+            self.receipt_order.push_back(id);
+        }
+        while self.receipt_order.len() > MAX_RECEIPTS {
+            if let Some(oldest) = self.receipt_order.pop_front() {
+                self.receipts.remove(&oldest);
+            }
+        }
+    }
+
+    fn drop_receipt_in_memory(&mut self, id: &Hash32) {
+        if self.receipts.remove(id).is_some() {
+            self.receipt_order.retain(|kept| kept != id);
+        }
+    }
+
+    /// Forgets the receipt of `id`: the operation will run again, so its old result is out
+    /// of date.
+    pub(crate) fn drop_receipt(&mut self, id: &Hash32) {
+        if !self.receipts.contains_key(id) {
+            return;
+        }
+        self.drop_receipt_in_memory(id);
+        if let Some(log) = &mut self.receipt_log {
+            let mut body = vec![RECEIPT_DROP];
+            body.extend_from_slice(id.as_bytes());
+            log.append(&body);
+        }
+        self.compact_receipts();
+    }
+
+    /// Rewrites the receipts file once most of its records are no longer needed.
+    fn compact_receipts(&mut self) {
+        let Some(log) = &mut self.receipt_log else {
+            return;
+        };
+        if log.records <= 2 * self.receipts.len().max(MAX_RECEIPTS / 4) {
+            return;
+        }
+        let bodies: Vec<Vec<u8>> = self
+            .receipt_order
+            .iter()
+            .filter_map(|id| self.receipts.get(id).map(|r| receipt_record(id, r)))
+            .collect();
+        log.rewrite(bodies.iter().map(Vec::as_slice));
+    }
+
     fn body(&self, id: &Hash32) -> Option<&[u8]> {
         self.held
             .get(id)
@@ -175,14 +265,11 @@ impl ContractOps {
     }
 
     fn record(&mut self, epoch: EpochId, id: Hash32, encoded: Vec<u8>, receipt: NodeRpcResponse) {
-        if self.receipts.insert(id, receipt).is_none() {
-            self.receipt_order.push_back(id);
+        if let Some(log) = &mut self.receipt_log {
+            log.append(&receipt_record(&id, &receipt));
         }
-        while self.receipt_order.len() > MAX_RECEIPTS {
-            if let Some(oldest) = self.receipt_order.pop_front() {
-                self.receipts.remove(&oldest);
-            }
-        }
+        self.keep_receipt(id, receipt);
+        self.compact_receipts();
         self.sealed.push_back((epoch, id, encoded));
         while self
             .sealed
@@ -196,6 +283,13 @@ impl ContractOps {
     pub(crate) fn receipt(&self, id: &Hash32) -> Option<&NodeRpcResponse> {
         self.receipts.get(id)
     }
+}
+
+fn receipt_record(id: &Hash32, receipt: &NodeRpcResponse) -> Vec<u8> {
+    let mut body = vec![RECEIPT_KEEP];
+    body.extend_from_slice(id.as_bytes());
+    receipt.encode_into(&mut body);
+    body
 }
 
 /// What an operation would do as the ledger stands.
@@ -385,7 +479,7 @@ impl NodeState {
                 return Ok(Flow::Continue);
             }
             // Sent again after it ran, and it would run again: its old result is out of date.
-            self.contract_ops.receipts.remove(&id);
+            self.contract_ops.drop_receipt(&id);
             if self
                 .contract_ops
                 .hold(id, encoded.clone(), true, Instant::now())
@@ -459,7 +553,7 @@ impl NodeState {
         let wanted = matches!(self.check_contract_op(&req), Ok(OpCheck::WouldRun { .. }));
         if wanted {
             // If it ran before, it would run again: its old result is out of date.
-            self.contract_ops.receipts.remove(&id);
+            self.contract_ops.drop_receipt(&id);
         }
         if self
             .contract_ops
@@ -713,6 +807,40 @@ mod tests {
         );
         assert_eq!(ops.body(&id(1)), None);
         assert!(ops.receipt(&id(1)).is_some());
+    }
+
+    /// Receipts are kept on disk: a node opened again on the same directory answers a client
+    /// that asks for the result of an operation it ran before it stopped, and forgets one it
+    /// dropped (E3).
+    #[test]
+    fn receipts_survive_a_restart() {
+        let dir = std::env::temp_dir().join(format!("xcr_receipts_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let ran = NodeRpcResponse::ContractReceipt {
+            accepted: true,
+            contract_id: id(1),
+            amount: Amount::from_bits(5),
+            new_state_root: id(9),
+            message: "ran".to_owned(),
+        };
+        {
+            let mut ops = ContractOps::open(&dir);
+            ops.record(EpochId(1), id(1), vec![1], ran.clone());
+            ops.record(EpochId(1), id(2), vec![2], ran.clone());
+            ops.drop_receipt(&id(2));
+        }
+        let ops = ContractOps::open(&dir);
+        assert_eq!(ops.receipt(&id(1)), Some(&ran));
+        assert_eq!(ops.receipt(&id(2)), None);
+        // A torn last record is dropped, and what came before it is kept.
+        let path = dir.join(RECEIPTS_FILE);
+        let mut bytes = fs::read(&path).unwrap();
+        bytes.extend_from_slice(&[200, 0, 0, 0, 1, 2]);
+        fs::write(&path, &bytes).unwrap();
+        let ops = ContractOps::open(&dir);
+        assert_eq!(ops.receipt(&id(1)), Some(&ran));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

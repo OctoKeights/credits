@@ -126,6 +126,7 @@ mod rate_limits;
 mod seal_agreement;
 mod seal_apply;
 mod seal_chain_store;
+mod side_log;
 mod startup;
 mod stealth_handlers;
 mod stealth_store;

@@ -239,3 +239,45 @@ fn a_commit_certified_for_another_genesis_does_not_apply() {
         &mut VerifiedVoteCache::default()
     ));
 }
+
+/// Certified payments are kept on disk by sender and number: a node opened again on the same
+/// directory still serves every one, far beyond the newest 512, and drops one only once
+/// `SEAL_SNAPSHOTS_KEPT` sealed states in a row have passed its number (E4).
+#[test]
+fn certified_payments_survive_a_restart_until_sealed_states_pass_them() {
+    let dir = std::env::temp_dir().join(format!("xcr_commits_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let (comm, mut kps) = committee(5);
+    let sender = Address::from_bytes([0x11; 32]);
+    let count = 600u64;
+    {
+        let mut tracker = CommitTracker::open(&dir);
+        for nonce in 0..count {
+            tracker.record_committed(&certified(&transfer(nonce), &comm, &mut kps[..3]));
+        }
+        assert_eq!(tracker.by_sender_nonce.len(), count as usize);
+    }
+    let mut tracker = CommitTracker::open(&dir);
+    assert_eq!(tracker.by_sender_nonce.len(), count as usize);
+    let first = tracker.by_sender_nonce[&(sender, 0)];
+    assert_eq!(tracker.by_id[&first].tx.id, transfer(0).id);
+
+    // A sealed state at number 100 passes payments 0..100; they stay while a snapshot that
+    // may not hold them is still served.
+    let at = |n: u64| move |a: &Address| (*a == sender).then_some(n);
+    tracker.note_sealed_state(at(100));
+    for _ in 1..SEAL_SNAPSHOTS_KEPT {
+        tracker.note_sealed_state(at(100));
+    }
+    assert!(tracker.by_sender_nonce.contains_key(&(sender, 0)));
+    tracker.note_sealed_state(at(100));
+    assert!(!tracker.by_sender_nonce.contains_key(&(sender, 0)));
+    assert!(!tracker.by_sender_nonce.contains_key(&(sender, 99)));
+    assert!(tracker.by_sender_nonce.contains_key(&(sender, 100)));
+    assert_eq!(tracker.by_id.len(), (count - 100) as usize);
+    drop(tracker);
+    let tracker = CommitTracker::open(&dir);
+    assert_eq!(tracker.by_sender_nonce.len(), (count - 100) as usize);
+    let _ = fs::remove_dir_all(&dir);
+}

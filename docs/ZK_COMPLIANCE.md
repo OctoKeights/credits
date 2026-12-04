@@ -26,7 +26,15 @@ The regulatory side of this is covered in [FINANCIAL_REGULATION.md](FINANCIAL_RE
 
 ## 2. Base-layer privacy
 
-**Private by default (planned).** The agreed design is that every ordinary payment hides its sender, recipient and amount by default, and that only the user can open their own payments to an auditor, tax agent or authority, through viewing keys and per-payment receipts they choose to share. Today an ordinary payment (`FastTransfer`) shows its sender and amount, a stealth address hides only the recipient, and the shielded pool (section 3) hides all three.
+**Private by default (planned).** The agreed design is that every ordinary payment hides its sender, recipient and amount by default, and that only the user can open their own payments to an auditor, tax agent or authority, through viewing keys and per-payment receipts they choose to share. Today an ordinary payment (`FastTransfer`) shows its sender and amount, a stealth address hides only the recipient, and the shielded pool (section 3) hides all three. The design, being built:
+
+- **Every ordinary payment is a pool spend.** The wallet pays from its shielded notes (section 3). The spend is final in one round trip, about 150–250 ms after it is sent, when the committee certifies its nullifiers, and settles into the note tree when the epoch is sealed ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §4.3.1). Making the proof comes first, on the device (below).
+- **Public Pockets stay** for mining rewards, exchanges and anyone who chooses public payments. A public send is an explicit choice in the wallet and the CLI (`--public`), never a silent fallback: a wallet whose shielded notes cannot cover a payment says so and offers to shield first.
+- **Money enters the pool from a Pocket.** Mining rewards arrive in the miner's Pocket. The wallet moves them into the pool (a deposit, a contract operation charged to the Pocket's daily limit and confirmed at the next seal) up to a private balance the user sets, by default the Pocket's daily limit. Money above it stays in the Pocket, under the Pocket's daily limit and its Safety Vault rescue, so the protection the daily limit gives against a stolen key still covers most of a large balance.
+- **Fees.** A pool spend pays the network minimum fee from inside the pool. The three free transfers a day belong to a Pocket and do not apply to pool spends, which name no account to count them against.
+- **Proving on phones.** A one- or two-note spend proof takes about 1.3 s on the reference desktop (`xcr-stark`, release build); on a phone it is expected to take a few seconds. It is made before sending and is not part of the confirmation time. A wallet keeps its notes consolidated so that a payment needs at most two of them.
+- **How a recipient confirms receipt.** The recipient's wallet asks a node for the spend's status (`GetPoolSpendStatus`, by the transaction id from the sender's receipt, section 5.1), which answers with the spend's certificate epoch and encrypted outputs once it is final. The wallet decrypts its output with its incoming viewing key and shows the payment as received. The note can be spent once the next seal has placed it in the tree.
+- **Disclosure is the user's choice, and only theirs.** No node, validator or issuer holds a key that opens a payment. A user can give an auditor, tax agent or authority their incoming viewing key (`xcrivk1_`, every payment received) or full viewing key (`xcrfvk1_`, every payment received and sent, so the balance and history), exported from the wallet (`xcr-cli pool-keys`), and the auditor scans the pool with it (`xcr-cli pool-audit`). To show one payment and nothing else, the user shares that payment's receipt (section 5.1). Neither a viewing key nor a receipt can spend.
 
 ### 2.1 Stealth addresses (`xcrstealth2_`)
 A recipient publishes a reusable stealth address made of three parts: an X25519 scan key, an ML-KEM-768 scan key, and the commitment to a hybrid (Schnorr + ML-DSA-65) spend key. To pay it:
@@ -75,7 +83,9 @@ For users who want sender, recipient and amount all hidden, with protection that
 - **Scanning.** A wallet trial-decrypts each note with its incoming viewing key, on every core, so no node learns which notes are the wallet's. It keeps an encrypted cache of what it has scanned, so later scans fetch only new notes.
 - **Turnstile.** The pool's public balance limits every withdrawal, so even a forged proof couldn't take out more than went in.
 
-The pool is live in the code and has no deposit cap. `xcr-stark` has **not yet been externally audited**.
+- **Fast confirmation (being built).** A spend that moves money only inside the pool, or out of it to a Pocket, is final when the committee certifies its nullifiers in one round trip, and settles at the epoch's seal, which must list every spend the committee voted for ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §4.3.1). Deposits into the pool stay contract operations, confirmed at the seal.
+
+The pool is live in the code and has no deposit cap. `xcr-stark` has **not yet been externally audited**, and an external audit should come before private payments become the default on Mainnet.
 
 ---
 

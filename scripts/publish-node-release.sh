@@ -40,9 +40,16 @@
 #   scripts/publish-node-release.sh <tag> [--channel testnet|mainnet] [--wallet <release wallet>]
 #   scripts/publish-node-release.sh <tag> --policy <xcrmsig1_...> [--wallet <classical wallet>]
 #   scripts/publish-node-release.sh <tag> --signed <credits-archives.manifest>
+#   (each also takes --min-builders <n> on testnet; see step 1)
 #
 # 1. Downloads the release's archives (gh release download) and checks each against the .sha256
-#    file next to it.
+#    file next to it. Then checks that independent builders reproduced them
+#    (contrib/repro/check-builds.sh, docs/REPRODUCIBLE_BUILDS.md): at least three builders listed
+#    in contrib/repro/builders/allowed_signers signed the same SHA256SUMS on the
+#    build-attestations branch, the Linux archives are byte-for-byte what they built, and the
+#    Windows executables are too once their Authenticode signature is removed. Nothing is signed
+#    otherwise. A testnet release may ask for fewer builders with --min-builders; a Mainnet
+#    release never takes fewer than three (docs/GOVERNANCE.md §7).
 # 2. Signs credits-archives.manifest (XCR_ARCHIVES_V1) over them with `xcr-cli
 #    release-archives-sign`: each archive's name and SHA-256, the tag and the channel.
 #    - As the single release signer (no --policy), the manifest is finished at once.
@@ -56,31 +63,39 @@
 #    `release-channels` branch, where the install scripts look for a channel's newest release.
 #
 # The channel is `testnet` for a tag that contains "testnet", `mainnet` otherwise.
-# Needs: gh (signed in, with write access to xcr-org/xcr-core), git, sha256sum, and xcr-cli (on
-# PATH, or named in XCR_CLI).
+# Needs: gh (signed in, with write access to xcr-org/xcr-core), git, sha256sum, ssh-keygen,
+# python3, and xcr-cli (on PATH, or named in XCR_CLI). Run it from a clone of xcr-core's main.
 set -eu
 
 REPO="xcr-org/xcr-core"
 XCR_CLI="${XCR_CLI:-xcr-cli}"
 
-[ $# -ge 1 ] || { sed -n '40,42p' "$0" >&2; exit 2; }
+[ $# -ge 1 ] || { sed -n '40,43p' "$0" >&2; exit 2; }
 TAG="$1"
 shift
 case "$TAG" in *testnet*) CHANNEL=testnet ;; *) CHANNEL=mainnet ;; esac
 WALLET="release.wallet"
 POLICY=""
 SIGNED=""
+MIN_BUILDERS=3
 while [ $# -gt 0 ]; do
     case "$1" in
         --channel) CHANNEL="$2"; shift 2 ;;
         --wallet) WALLET="$2"; shift 2 ;;
         --policy) POLICY="$2"; shift 2 ;;
         --signed) SIGNED="$2"; shift 2 ;;
+        --min-builders) MIN_BUILDERS="$2"; shift 2 ;;
         *) echo "error: unknown option $1" >&2; exit 2 ;;
     esac
 done
 
 say() { printf '==> %s\n' "$*"; }
+
+case "$MIN_BUILDERS" in ''|*[!0-9]*|0) echo "error: --min-builders must be at least 1" >&2; exit 2 ;; esac
+if [ "$CHANNEL" = mainnet ] && [ "$MIN_BUILDERS" -lt 3 ]; then
+    echo "error: a Mainnet release needs at least three independent builders (docs/GOVERNANCE.md §7)" >&2
+    exit 2
+fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -89,7 +104,8 @@ trap 'rm -rf "$WORK"' EXIT
 say "Downloading the archives of $TAG"
 gh release download "$TAG" --repo "$REPO" --dir "$WORK" \
     --pattern "credits-$TAG-*.tar.gz" --pattern "credits-$TAG-*.tar.gz.sha256" \
-    --pattern "xcr-node-linux-*.tar.gz" --pattern "xcr-node-linux-*.tar.gz.sha256"
+    --pattern "xcr-node-linux-*.tar.gz" --pattern "xcr-node-linux-*.tar.gz.sha256" \
+    --pattern "xcr-release-verify-*"
 set --
 for target in linux-x86_64 windows-x86_64 node-linux-x86_64 node-linux-aarch64; do
     case "$target" in
@@ -101,6 +117,10 @@ for target in linux-x86_64 windows-x86_64 node-linux-x86_64 node-linux-aarch64; 
         { echo "error: $name doesn't match its .sha256 file" >&2; exit 1; }
     set -- "$@" --archive "$target" "$WORK/$name"
 done
+
+# The archives are the ones independent builders reproduced; nothing is signed otherwise.
+say "Checking that independent builders reproduced $TAG"
+sh "$(dirname "$0")/../contrib/repro/check-builds.sh" "$TAG" --min "$MIN_BUILDERS" --release-files "$WORK"
 
 # 2. Sign, or take the manifest the policy's members finished.
 MANIFEST="$WORK/credits-archives.manifest"

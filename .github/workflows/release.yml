@@ -1,5 +1,16 @@
 name: Credits (XCR) Cross-Platform Binary Release
 
+# Builds a release tag's binaries reproducibly, signs the Windows ones, and publishes the
+# archives. The binaries come from the locked environment of contrib/repro/ (docs/
+# REPRODUCIBLE_BUILDS.md), the same one independent builders use, so the Linux archives are
+# byte-for-byte what they get, and the Windows executables are too once their Authenticode
+# signature is removed. The release keyholders sign the archive manifest only after at least three
+# builders' signed SHA256SUMS agree with these files (scripts/publish-node-release.sh).
+#
+# Launch platforms: Linux (x86-64 and ARM64) and Windows (x86-64). macOS binaries are not
+# published until Credits for macOS ships (coming soon); the code still builds and is tested there
+# in ci.yml.
+
 on:
   push:
     tags:
@@ -9,32 +20,24 @@ permissions:
   contents: read
 
 jobs:
-  package:
-    name: Build release binaries (${{ matrix.target_label }})
+  test:
+    name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # Launch platforms: Linux and Windows. macOS binaries are not published until Credits for
-    # macOS ships (coming soon); the code still builds and is tested there in ci.yml.
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            rust_target: x86_64-unknown-linux-gnu
-            target_label: linux-x86_64
-            ext: ""
-          - os: windows-latest
-            rust_target: x86_64-pc-windows-msvc
-            target_label: windows-x86_64
-            ext: ".exe"
+        os: [ubuntu-22.04, ubuntu-22.04-arm, windows-latest]
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
-      - name: Install stable Rust toolchain
+      # The compiler the release is built with (contrib/repro/Dockerfile).
+      - name: Install Rust 1.100.1
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-12-04
         with:
-          toolchain: stable
-          targets: ${{ matrix.rust_target }}
+          toolchain: 1.100.1
 
       # Mainnet readiness gate: any release tag that is not a testnet tag is a Mainnet release and
       # must have the Bitcoin genesis checkpoint and the release authority key pinned.
@@ -51,51 +54,117 @@ jobs:
         if: ${{ !contains(github.ref_name, 'testnet') }}
         run: cargo run -q -p xcr-claims -- report --require-launch
 
-      - name: Run workspace test suite before packaging
-        run: cargo test --workspace --lib
-
-      - name: Build release binaries
+      - name: Run the test suite before packaging
         shell: bash
         run: |
-          cargo build --release --target ${{ matrix.rust_target }}
+          if [ "$RUNNER_ARCH" = ARM64 ]; then
+            cargo test -p xcr-node
+          else
+            cargo test --workspace --lib
+          fi
 
-      - name: Stage the binaries
-        shell: bash
+  # All release binaries, built once in the locked environment.
+  build:
+    name: Build reproducibly
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Build in contrib/repro
+        run: contrib/repro/build.sh "$GITHUB_REF_NAME" --out "$RUNNER_TEMP/repro"
+
+      - name: The build has every file the release needs
         run: |
-          mkdir -p bin
-          cp "target/${{ matrix.rust_target }}/release/xcr-node${{ matrix.ext }}" bin/
-          cp "target/${{ matrix.rust_target }}/release/xcr-cli${{ matrix.ext }}" bin/
-          cp "target/${{ matrix.rust_target }}/release/xcr-release-verify${{ matrix.ext }}" bin/
+          set -eu
+          cd "$RUNNER_TEMP/repro/dist"
+          for f in credits-$GITHUB_REF_NAME-linux-x86_64.tar.gz xcr-node-linux-x86_64.tar.gz \
+              xcr-node-linux-aarch64.tar.gz windows-x86_64/xcr-node.exe windows-x86_64/xcr-cli.exe \
+              windows-x86_64/xcr-release-verify.exe linux-x86_64/xcr-release-verify \
+              linux-aarch64/xcr-release-verify; do
+            [ -s "$f" ] || { echo "::error::the build has no $f"; exit 1; }
+          done
+          {
+            echo "### SHA256SUMS of $GITHUB_REF_NAME"
+            echo "Independent builders should get exactly this (docs/REPRODUCIBLE_BUILDS.md)."
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: bin-${{ matrix.target_label }}
-          path: bin/
+          name: repro-dist
+          path: ${{ runner.temp }}/repro/dist/
           if-no-files-found: error
           retention-days: 7
 
-  # Signs xcr-node.exe and xcr-cli.exe with the project's Authenticode certificate in Azure
-  # Artifact Signing (formerly Trusted Signing), so Windows SmartScreen and antivirus software
-  # see a named publisher. A separate job from the build, so the signing identity is never
-  # present while anything is compiled. It logs in with OpenID Connect: no long-lived Azure
-  # secret is stored in GitHub, and only this repository's `release-signing` environment can get
-  # a token (docs/RELEASE_AND_OPERATIONS.md, "Windows code signing").
+  # Each binary starts on the system it is for: the Windows ones are cross-built with MinGW, and
+  # Ubuntu 22.04 has the oldest glibc the Linux ones support.
+  run:
+    name: Runs on ${{ matrix.os }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            dir: windows-x86_64
+            ext: .exe
+          - os: ubuntu-22.04
+            dir: linux-x86_64
+            ext: ""
+          - os: ubuntu-22.04-arm
+            dir: linux-aarch64
+            ext: ""
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: repro-dist
+          path: dist
+      - name: Start each binary
+        shell: bash
+        run: |
+          set -eu
+          d="dist/${{ matrix.dir }}"
+          chmod +x "$d"/* 2>/dev/null || true
+          "$d/xcr-node${{ matrix.ext }}" --version
+          "$d/xcr-cli${{ matrix.ext }}" --version
+          "$d/xcr-release-verify${{ matrix.ext }}" --print-authority
+
+  # Signs the Windows executables with the project's Authenticode certificate in Azure Artifact
+  # Signing (formerly Trusted Signing), so Windows SmartScreen and antivirus software see a named
+  # publisher. A separate job from the build, so the signing identity is never present while
+  # anything is compiled. It logs in with OpenID Connect: no long-lived Azure secret is stored in
+  # GitHub, and only this repository's `release-signing` environment can get a token
+  # (docs/RELEASE_AND_OPERATIONS.md, "Windows code signing").
   #
   # Until the repository variable ARTIFACT_SIGNING_ACCOUNT is set, a testnet release is published
   # unsigned with a warning; a Mainnet release refuses to publish unsigned Windows binaries.
   sign-windows:
     name: Sign Windows binaries
-    needs: package
+    needs: [build, run]
     runs-on: windows-2025
     environment: release-signing
     permissions:
       contents: read
       id-token: write # exchange this job's OpenID Connect token for an Azure token
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: contrib/repro
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: bin-windows-x86_64
-          path: bin
+          name: repro-dist
+          path: dist
 
       - name: Signing is configured, or this is a testnet release
         id: config
@@ -103,6 +172,8 @@ jobs:
         env:
           ACCOUNT: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
         run: |
+          mkdir -p bin
+          cp dist/windows-x86_64/*.exe bin/
           if [ -n "$ACCOUNT" ]; then
             echo "sign=true" >> "$GITHUB_OUTPUT"
           elif [[ "$GITHUB_REF_NAME" == *testnet* ]]; then
@@ -152,6 +223,19 @@ jobs:
             Write-Host "$f signed by $($sig.SignerCertificate.Subject)"
           }
 
+      # Signing must add a signature and nothing else, or builders could never match the release.
+      - name: The signed files are the reproduced build plus a signature
+        shell: bash
+        run: |
+          set -eu
+          for exe in xcr-node.exe xcr-cli.exe xcr-release-verify.exe; do
+            got="$(python contrib/repro/strip-authenticode.py "bin/$exe" | cut -d' ' -f1)"
+            want="$(awk -v p="windows-x86_64/$exe" '$2 == p { print $1 }' dist/SHA256SUMS)"
+            [ -n "$want" ] && [ "$got" = "$want" ] ||
+              { echo "::error::$exe without its signature is $got, not the reproduced $want"; exit 1; }
+            echo "$exe = windows-x86_64/$exe ($want)"
+          done
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: signed-windows-x86_64
@@ -161,7 +245,7 @@ jobs:
 
   publish:
     name: Bundle and publish the release archives
-    needs: [package, sign-windows]
+    needs: [build, sign-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -170,39 +254,50 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: bin-linux-x86_64
-          path: bins/linux-x86_64
+          name: repro-dist
+          path: dist
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: signed-windows-x86_64
-          path: bins/windows-x86_64
+          path: signed
 
       - name: Bundle archives & SHA-256 checksums
         shell: bash
         run: |
           set -euo pipefail
-          for label in linux-x86_64 windows-x86_64; do
-            ext=""; [ "$label" = windows-x86_64 ] && ext=".exe"
-            STAGE="credits-${GITHUB_REF_NAME}-${label}"
-            mkdir -p "$STAGE"
-            install -m 0755 "bins/${label}/xcr-node${ext}" "$STAGE/"
-            install -m 0755 "bins/${label}/xcr-cli${ext}" "$STAGE/"
-            cp README.md TRADEMARK.md BUILD_NUMBER LICENSE "$STAGE/"
-            cp -r docs "$STAGE/"
-            tar -czf "${STAGE}.tar.gz" "$STAGE"
-            sha256sum "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256"
-          done
-          # The verifier the install scripts download (scripts/install.ps1 pins its SHA-256).
-          cp bins/windows-x86_64/xcr-release-verify.exe xcr-release-verify-windows-x86_64.exe
+          mkdir -p release
+          # The Linux archives exactly as the reproducible build made them.
+          cp "dist/credits-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" dist/xcr-node-linux-x86_64.tar.gz \
+            dist/xcr-node-linux-aarch64.tar.gz release/
+          # The Windows archive holds the signed executables, packed the same deterministic way
+          # (contrib/repro/build-inside.sh), so only the signatures differ from a builder's.
+          STAGE="credits-${GITHUB_REF_NAME}-windows-x86_64"
+          mkdir -p "pack/$STAGE"
+          install -m 0755 signed/xcr-node.exe signed/xcr-cli.exe "pack/$STAGE/"
+          install -m 0644 README.md TRADEMARK.md BUILD_NUMBER LICENSE "pack/$STAGE/"
+          git archive --format=tar HEAD docs | tar -xf - -C "pack/$STAGE"
+          tar --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner \
+            --mode='u=rwX,go=rX' --format=gnu -C pack -cf - "$STAGE" | gzip -9 -n > "release/$STAGE.tar.gz"
+          (cd release && for f in *.tar.gz; do sha256sum "$f" > "$f.sha256"; done)
+          # The verifiers the install scripts download (scripts/install.ps1 pins its SHA-256).
+          cp signed/xcr-release-verify.exe release/xcr-release-verify-windows-x86_64.exe
+          install -m 0755 dist/linux-x86_64/xcr-release-verify release/xcr-release-verify-linux-x86_64
+          install -m 0755 dist/linux-aarch64/xcr-release-verify release/xcr-release-verify-linux-aarch64
+          # What this workflow's reproducible build produced, for builders to compare with theirs.
+          # It is not a builder's attestation: those are signed, on the build-attestations branch.
+          cp dist/SHA256SUMS "release/credits-${GITHUB_REF_NAME}-build-SHA256SUMS.txt"
           # The install scripts as they are at this tag, attested with the rest, so a user can
           # check the script they downloaded (gh attestation verify install.sh --repo xcr-org/xcr-core)
           # before running it. The attestation names the file by its SHA-256, so it covers the
           # same file fetched from raw.githubusercontent.com/xcr-org/xcr-core/<tag>/scripts/ too.
-          cp scripts/install.sh scripts/install.ps1 scripts/redeploy-testnet-node.sh .
+          cp scripts/install.sh scripts/install.ps1 scripts/redeploy-testnet-node.sh release/
+          ls -l release
 
       # Which workflow run, from which commit, built each file (`gh attestation verify <file>
       # --repo xcr-org/xcr-core`). The signed archive manifest stays what installs check.
@@ -210,11 +305,11 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            credits-*.tar.gz
-            xcr-release-verify-windows-x86_64.exe
-            install.sh
-            install.ps1
-            redeploy-testnet-node.sh
+            release/*.tar.gz
+            release/xcr-release-verify-*
+            release/install.sh
+            release/install.ps1
+            release/redeploy-testnet-node.sh
 
       - name: Publish release archives to GitHub Release
         shell: bash
@@ -224,89 +319,17 @@ jobs:
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --title "Credits (XCR) ${GITHUB_REF_NAME}" --generate-notes || true
           fi
-          for f in credits-*.tar.gz credits-*.tar.gz.sha256 xcr-release-verify-windows-x86_64.exe \
-              install.sh install.ps1 redeploy-testnet-node.sh; do
-            gh release upload "$GITHUB_REF_NAME" "$f" --clobber
-          done
-          # The archives are not signed yet. On the machine that holds the release keys, run
-          # scripts/publish-node-release.sh, which signs credits-archives.manifest, attaches it and
-          # publishes it on the release's channel (docs/RELEASE_AND_OPERATIONS.md).
+          gh release upload "$GITHUB_REF_NAME" release/* --clobber
+          # The archives are not signed yet. Independent builders rebuild the tag and sign their
+          # SHA256SUMS; then, on the machine that holds the release keys,
+          # scripts/publish-node-release.sh checks that at least three of them agree with these
+          # files, signs credits-archives.manifest, attaches it and publishes it on the release's
+          # channel (docs/RELEASE_AND_OPERATIONS.md, docs/REPRODUCIBLE_BUILDS.md).
           {
             echo "### Sign this release"
-            echo "On the release key machine: \`scripts/publish-node-release.sh $GITHUB_REF_NAME\`"
+            echo "1. Builders: \`contrib/repro/build.sh $GITHUB_REF_NAME\`, then \`contrib/repro/attest.sh\`."
+            echo "2. On the release key machine: \`scripts/publish-node-release.sh $GITHUB_REF_NAME\`"
           } >> "$GITHUB_STEP_SUMMARY"
           # xcr-desktop-windows-x86_64.exe and desktop-update.manifest are published only by
           # scripts/publish-desktop-release.ps1: the signed manifest covers that exact file, so
           # an unsigned CI build under the same name would break desktop updates.
-
-  # The node-only download that validators install (scripts/redeploy-testnet-node.sh), so a
-  # server needs neither the source nor Rust. Built on Ubuntu 22.04 so it runs on that glibc
-  # and newer; it links glibc dynamically because GPU proving loads OpenCL with dlopen.
-  node-linux:
-    name: Package xcr-node (linux-${{ matrix.arch }})
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: write
-      id-token: write # sign the build-provenance attestation as this workflow run
-      attestations: write # store the attestation
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            arch: x86_64
-          - os: ubuntu-22.04-arm
-            arch: aarch64
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-12-04
-        with:
-          toolchain: stable
-
-      # Mainnet readiness gate: any release tag that is not a testnet tag is a Mainnet release and
-      # must have the Bitcoin genesis checkpoint and the release authority key pinned.
-      - name: Mainnet readiness gate
-        if: ${{ !contains(github.ref_name, 'testnet') }}
-        run: >-
-          cargo test -p xcr-consensus -p xcr-release --lib -- --ignored --exact
-          btc_genesis::tests::mainnet_bitcoin_genesis_checkpoint_is_pinned
-          release_authority::tests::official_release_authority_is_pinned
-
-      - name: Launch readiness gate (claims ledger)
-        if: ${{ !contains(github.ref_name, 'testnet') }}
-        run: cargo run -q -p xcr-claims -- report --require-launch
-
-      - name: Test xcr-node
-        run: cargo test -p xcr-node
-
-      - name: Build xcr-node
-        run: cargo build --release -p xcr-node
-
-      - name: Package
-        run: sh scripts/package-node.sh target/release/xcr-node "${{ matrix.arch }}" dist
-
-      # The verifier scripts/install.sh and scripts/redeploy-testnet-node.sh download, built on
-      # Ubuntu 22.04 like the node so it runs on the same machines.
-      - name: Build xcr-release-verify
-        run: |
-          cargo build --release -p xcr-release --bin xcr-release-verify
-          cp target/release/xcr-release-verify "dist/xcr-release-verify-linux-${{ matrix.arch }}"
-
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            dist/xcr-node-linux-*.tar.gz
-            dist/xcr-release-verify-linux-*
-
-      - name: Publish to GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --title "Credits (XCR) ${GITHUB_REF_NAME}" --generate-notes || true
-          fi
-          gh release upload "$GITHUB_REF_NAME" dist/xcr-node-linux-*.tar.gz dist/xcr-node-linux-*.tar.gz.sha256 dist/xcr-release-verify-linux-* --clobber

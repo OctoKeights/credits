@@ -194,6 +194,15 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 - test: crates/xcr-testnet/tests/attacks.rs::hopping_one_coin_through_new_pockets_earns_no_free_transfers
 - test: crates/xcr-node/src/mesh_node/seal_clock_tests.rs::a_free_transfer_runs_only_in_a_seal_of_its_own_day
 
+# Swaps
+
+## CLAIM-SWAP-01: Wallets refuse to answer a cross-chain swap lock whose timeout leaves less than the safe gap, or that is not yet final on its chain
+
+- status: planned
+- launch: required
+- proof: unit
+- doc: docs/BITCOIN_ETHEREUM_XRP.md | "**Where it is enforced.**" | "planned"
+
 # Releases
 
 ## CLAIM-REL-01: The node installs releases signed by k of n keyholders, follows replacement policies they sign (with Shamir succession) from its pinned authority, and once the handover starts retires the keys for good and installs only builds 85% of compute signalled for, after a grace period

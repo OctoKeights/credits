@@ -53,8 +53,10 @@ Every source file starts with the Credits banner: 33 lines, 100 columns wide, wh
 followed by one blank line. Rust, JavaScript and Solidity files use it as it is (`//` at each end
 of a line); CSS files use `/*` and `*/` in their place, and shell, Python, Perl and PowerShell
 scripts use `##`, so the art keeps its alignment. A script's `#!` line stays first, above the
-banner. The Solidity contract also keeps a one-line `SPDX-License-Identifier` after the banner,
-because the compiler cannot read the identifier split across two lines.
+banner. Solidity files are the one exception: solc reads every `SPDX-License-Identifier:` in a
+file and refuses to compile one that has two, or one whose value is not a licence name, so in a
+`.sol` file the banner's identifier line drops its colon (a space keeps the width) and a one-line
+`// SPDX-License-Identifier: Apache-2.0` follows the banner.
 
 ## Before you open a pull request
 

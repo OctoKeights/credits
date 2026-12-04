@@ -165,6 +165,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write # sign the build-provenance attestation as this workflow run
+      attestations: write # store the attestation
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -196,6 +198,23 @@ jobs:
           done
           # The verifier the install scripts download (scripts/install.ps1 pins its SHA-256).
           cp bins/windows-x86_64/xcr-release-verify.exe xcr-release-verify-windows-x86_64.exe
+          # The install scripts as they are at this tag, attested with the rest, so a user can
+          # check the script they downloaded (gh attestation verify install.sh --repo xcr-org/xcr-core)
+          # before running it. The attestation names the file by its SHA-256, so it covers the
+          # same file fetched from raw.githubusercontent.com/xcr-org/xcr-core/<tag>/scripts/ too.
+          cp scripts/install.sh scripts/install.ps1 scripts/redeploy-testnet-node.sh .
+
+      # Which workflow run, from which commit, built each file (`gh attestation verify <file>
+      # --repo xcr-org/xcr-core`). The signed archive manifest stays what installs check.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            credits-*.tar.gz
+            xcr-release-verify-windows-x86_64.exe
+            install.sh
+            install.ps1
+            redeploy-testnet-node.sh
 
       - name: Publish release archives to GitHub Release
         shell: bash
@@ -205,7 +224,8 @@ jobs:
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --title "Credits (XCR) ${GITHUB_REF_NAME}" --generate-notes || true
           fi
-          for f in credits-*.tar.gz credits-*.tar.gz.sha256 xcr-release-verify-windows-x86_64.exe; do
+          for f in credits-*.tar.gz credits-*.tar.gz.sha256 xcr-release-verify-windows-x86_64.exe \
+              install.sh install.ps1 redeploy-testnet-node.sh; do
             gh release upload "$GITHUB_REF_NAME" "$f" --clobber
           done
           # The archives are not signed yet. On the machine that holds the release keys, run
@@ -227,6 +247,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
+      id-token: write # sign the build-provenance attestation as this workflow run
+      attestations: write # store the attestation
     strategy:
       fail-fast: false
       matrix:
@@ -272,6 +294,13 @@ jobs:
         run: |
           cargo build --release -p xcr-release --bin xcr-release-verify
           cp target/release/xcr-release-verify "dist/xcr-release-verify-linux-${{ matrix.arch }}"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/xcr-node-linux-*.tar.gz
+            dist/xcr-release-verify-linux-*
 
       - name: Publish to GitHub Release
         env:

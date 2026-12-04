@@ -115,6 +115,7 @@ Take the install script from a release tag (`<tag>` as listed on the [releases p
 ```bash
 # Linux (x86_64)
 curl --proto '=https' --tlsv1.2 -fsSLO https://raw.githubusercontent.com/xcr-org/xcr-core/<tag>/scripts/install.sh
+gh attestation verify install.sh --repo xcr-org/xcr-core   # releases from this one on; needs the GitHub CLI
 less install.sh                      # read it
 XCR_VERSION=<tag> sh install.sh
 ```

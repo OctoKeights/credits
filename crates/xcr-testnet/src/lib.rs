@@ -191,37 +191,57 @@ pub fn recipient(tag: &str) -> String {
 /// The `xcr-node` binary of this build, built first if it is missing or out of date.
 ///
 /// `XCR_TESTNET_NODE_BIN` names a binary to use instead. Otherwise Cargo builds `xcr-node` in
-/// the target folder and profile this test was built in; when it is up to date that takes a
-/// moment.
+/// the profile this test was built in (release when debug assertions are off), and says where it put the binary; when it is up to date
+/// that takes a moment. The path is taken from Cargo's own report rather than worked out from
+/// where this test runs, because newer Cargo versions run tests from a separate build folder.
 pub fn node_binary() -> &'static Path {
     static BINARY: OnceLock<PathBuf> = OnceLock::new();
     BINARY.get_or_init(|| {
         if let Some(bin) = env::var_os("XCR_TESTNET_NODE_BIN") {
             return PathBuf::from(bin);
         }
-        // A test runs from `<target>/<profile>/deps/`.
-        let exe = env::current_exe().expect("the test's own path");
-        let profile_dir = exe
-            .parent()
-            .and_then(Path::parent)
-            .expect("the test runs from <target>/<profile>/deps")
-            .to_path_buf();
-        let target_dir = profile_dir.parent().expect("the target folder");
         let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let mut build = Command::new(cargo);
-        build
-            .current_dir(&workspace)
-            .args(["build", "--quiet", "-p", "xcr-node", "--bin", "xcr-node"])
-            .arg("--target-dir")
-            .arg(target_dir);
-        if profile_dir.file_name().is_some_and(|p| p == "release") {
+        build.current_dir(&workspace).args([
+            "build",
+            "--quiet",
+            "--message-format=json",
+            "-p",
+            "xcr-node",
+            "--bin",
+            "xcr-node",
+        ]);
+        if !cfg!(debug_assertions) {
             build.arg("--release");
         }
-        let status = build.status().expect("run cargo to build xcr-node");
-        assert!(status.success(), "building xcr-node failed");
-        profile_dir.join(format!("xcr-node{}", env::consts::EXE_SUFFIX))
+        build.stderr(Stdio::inherit());
+        let out = build.output().expect("run cargo to build xcr-node");
+        assert!(out.status.success(), "building xcr-node failed");
+        let report = String::from_utf8_lossy(&out.stdout);
+        report
+            .lines()
+            .filter(|line| line.contains("\"reason\":\"compiler-artifact\""))
+            .filter_map(executable_in)
+            .find(|path| path.file_stem().is_some_and(|stem| stem == "xcr-node"))
+            .expect("cargo reported where it built xcr-node")
     })
+}
+
+/// The `"executable"` path in one line of Cargo's JSON build report, if it has one.
+fn executable_in(line: &str) -> Option<PathBuf> {
+    const KEY: &str = "\"executable\":\"";
+    let start = line.find(KEY)? + KEY.len();
+    let mut path = String::new();
+    let mut chars = line[start..].chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(PathBuf::from(path)),
+            '\\' => path.push(chars.next()?),
+            c => path.push(c),
+        }
+    }
+    None
 }
 
 /// A loopback UDP port nobody is using now.

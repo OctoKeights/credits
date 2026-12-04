@@ -40,6 +40,7 @@ pub mod cold_signing;
 pub mod deeds;
 pub mod escrow;
 pub mod held_payments_and_drops;
+pub mod key_change;
 pub mod lanes_and_bundles;
 pub mod metered_checks;
 pub mod milestone_pledges;

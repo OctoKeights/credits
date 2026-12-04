@@ -632,6 +632,10 @@ pub const SOS_COVERED_REQUESTS: &[(&str, &str)] = &[
     ("RegisterOrTransferHandle", "handle transfer"),
     ("ReleaseHandle", "giving up a handle"),
     ("SetLegacySplitPolicy", "naming who inherits"),
+    (
+        "RotateAccountKey",
+        "handing the account to another key (refused until key rotation is switched on)",
+    ),
 ];
 
 /// Requests this crate sends that raise no SOS, and why. Requests that only read (`Get…`,
@@ -695,6 +699,10 @@ pub const SOS_UNCOVERED_REQUESTS: &[(&str, &str)] = &[
     ("SetDepositFilter", "a setting about receiving"),
     ("PublishStealthAddress", "publishes an address"),
     ("RegisterPocket", "registers the wallet"),
+    (
+        "RegisterEscapeKey",
+        "registers the wallet's own escape key, made from its own seed; moves nothing",
+    ),
     (
         "RegisterGuardianKey",
         "replaces the wallet's own guardian key, a day later; SOS cancellations don't use it",

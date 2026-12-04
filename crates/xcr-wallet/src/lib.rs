@@ -59,6 +59,7 @@ pub mod guardian;
 pub mod held_payments_and_drops;
 mod helpers;
 pub mod invoices_and_vouchers;
+pub mod key_change;
 pub mod lanes_and_bundles;
 pub mod merchant;
 pub mod metered_checks;
@@ -114,6 +115,7 @@ pub const CLI_UI_MESSAGE_SOURCES: &[(&str, &str)] = &[
         "cold_signing/claims.rs",
         include_str!("cold_signing/claims.rs"),
     ),
+    ("key_change.rs", include_str!("key_change.rs")),
 ];
 
 pub use backup::*;

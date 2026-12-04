@@ -621,6 +621,7 @@ impl CreditWallet {
 pub const SDK_UI_MESSAGE_SOURCES: &[(&str, &str)] = &[
     ("payment_plans.rs", include_str!("payment_plans.rs")),
     ("bundle_plans.rs", include_str!("bundle_plans.rs")),
+    ("key_rotation.rs", include_str!("key_rotation.rs")),
     ("cancellable_sends.rs", include_str!("cancellable_sends.rs")),
     ("offline_allowance.rs", include_str!("offline_allowance.rs")),
     ("wallet_notebook.rs", include_str!("wallet_notebook.rs")),

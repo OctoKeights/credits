@@ -239,32 +239,10 @@ pub(crate) fn apply_verified_seal(
         });
     }
 
-    // Auto-credit each miner's `miner.wallet` `Spending Pocket` directly at Layer 1!
-    for &(validator_addr, reward_amt, _) in &settlement.payouts {
-        if reward_amt.is_zero() {
-            continue;
-        }
-        if let Some(&rew_pk) = reward_pks.get(&validator_addr) {
-            let rew_addr = rew_pk.to_address();
-            let mut next_pocket = ledger.pockets.get(&rew_addr).map_or_else(
-                || PocketState::new(Amount::ZERO, xcr_types::DEFAULT_POCKET_DAILY_LIMIT),
-                |sp| sp.state.clone(),
-            );
-            let _ = next_pocket.credit(reward_amt);
-            // The reward address is the hash of the reward key, but an account that changed
-            // its key answers to its key record's key: crediting never puts the first key back
-            // (`docs/KEY_ROTATION_PLAN.md` §4, problem 6).
-            let public_key = ledger
-                .key_records
-                .get(&rew_addr)
-                .map_or(rew_pk, |record| record.active_pubkey);
-            batch_records.push(WalRecord::UpsertPocket {
-                address: rew_addr,
-                public_key,
-                state: next_pocket,
-            });
-        }
-    }
+    // Auto-credit each miner's reward pocket. Two miners may name one reward key; both
+    // payouts land in that pocket. Each credit builds on the last, and a credit that does
+    // not fit rejects the seal, so one upsert cannot replace another and drop its coins.
+    batch_records.extend(reward_upserts(ledger, &settlement.payouts, reward_pks)?);
     // The signalling tally is part of the same batch as the seal it counts, and only once a
     // window has begun (`docs/UPGRADES.md` §9). A release with no signalled deployment writes
     // nothing here, so its state root is unchanged.
@@ -309,6 +287,56 @@ pub(crate) fn apply_verified_seal(
     Ok(())
 }
 
+/// One pocket upsert per reward address, with every payout to that address added.
+///
+/// Two authors may name the same reward key. The upserts are built before the batch is
+/// applied, so each one has to carry the balance after every earlier payout to that
+/// pocket. A credit that would overflow the balance rejects the seal.
+pub(super) fn reward_upserts(
+    ledger: &PersistentLedger,
+    payouts: &[(Address, Amount, u64)],
+    reward_pks: &BTreeMap<Address, PublicKey>,
+) -> io::Result<Vec<WalRecord>> {
+    let mut credited: BTreeMap<Address, (PublicKey, xcr_types::PocketState)> = BTreeMap::new();
+    for &(validator_addr, reward_amt, _) in payouts {
+        if reward_amt.is_zero() {
+            continue;
+        }
+        let Some(&rew_pk) = reward_pks.get(&validator_addr) else {
+            continue;
+        };
+        let rew_addr = rew_pk.to_address();
+        // The reward address is the hash of the reward key, but an account that changed
+        // its key answers to its key record's key: crediting never puts the first key back
+        // (`docs/KEY_ROTATION_PLAN.md` §4, problem 6).
+        let active_key = ledger
+            .key_records
+            .get(&rew_addr)
+            .map_or(rew_pk, |record| record.active_pubkey);
+        let entry = credited.entry(rew_addr).or_insert_with(|| {
+            let state = ledger.pockets.get(&rew_addr).map_or_else(
+                || xcr_types::PocketState::new(Amount::ZERO, xcr_types::DEFAULT_POCKET_DAILY_LIMIT),
+                |sp| sp.state.clone(),
+            );
+            (active_key, state)
+        });
+        entry.1.credit(reward_amt).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a reward does not fit in its pocket",
+            )
+        })?;
+    }
+    Ok(credited
+        .into_iter()
+        .map(|(address, (public_key, state))| WalRecord::UpsertPocket {
+            address,
+            public_key,
+            state,
+        })
+        .collect())
+}
+
 /// The tally record this seal should append, if the tally changed and a signalling window has
 /// begun. `None` leaves the ledger, and so the state root, as it was.
 pub(super) fn signal_tally_record(
@@ -344,17 +372,53 @@ pub(super) fn install_persisted_signal_tally(rules: &mut RuleSchedule, ledger: &
         .signal_tally
         .rows
         .iter()
-        .map(
-            |&(version, yes_weight, total_weight, locked, failed_bps)| {
-                xcr_consensus::SignalTallyRow {
-                    version,
-                    yes_weight,
-                    total_weight,
-                    locked_at: locked.map(EpochId),
-                    failed_bps,
-                }
-            },
-        )
+        .map(|&(version, yes_weight, total_weight, locked, failed_bps)| {
+            xcr_consensus::SignalTallyRow {
+                version,
+                yes_weight,
+                total_weight,
+                locked_at: locked.map(EpochId),
+                failed_bps,
+            }
+        })
         .collect();
     rules.install_signal_tally(ledger.signal_tally.last_epoch, &rows);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keypair(seed: &[u8; 32]) -> xcr_crypto::Keypair {
+        xcr_contracts::keys::pocket_keypair(seed)
+    }
+
+    /// Two miners paid to one reward address both keep their coins. A second upsert used
+    /// to be built from the balance before either credit, so applying it dropped the first.
+    #[test]
+    fn two_rewards_to_one_pocket_both_credit() {
+        let dir = std::env::temp_dir().join(format!("xcr_reward_upsert_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ledger = PersistentLedger::open(dir.join("credit.wal")).unwrap();
+        let reward = keypair(&[7; 32]);
+        let reward_pk = reward.public_key();
+        let mut reward_pks = BTreeMap::new();
+        reward_pks.insert(Address::from_bytes([1; 32]), reward_pk);
+        reward_pks.insert(Address::from_bytes([2; 32]), reward_pk);
+        let payouts = vec![
+            (Address::from_bytes([1; 32]), Amount::from_bits(40), 1),
+            (Address::from_bytes([2; 32]), Amount::from_bits(15), 1),
+        ];
+        let records = reward_upserts(&ledger, &payouts, &reward_pks).unwrap();
+        assert_eq!(records.len(), 1, "one pocket was written twice");
+        match &records[0] {
+            WalRecord::UpsertPocket { address, state, .. } => {
+                assert_eq!(*address, reward_pk.to_address());
+                assert_eq!(state.balance, Amount::from_bits(55));
+            }
+            _ => panic!("expected a pocket upsert"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

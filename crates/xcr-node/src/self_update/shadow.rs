@@ -412,10 +412,20 @@ impl ShadowRun {
             .split(' ')
             .find_map(|w| w.strip_prefix("epoch="))
             .and_then(|e| e.parse::<u64>().ok())?;
+        // A later seal must not erase an earlier one that was never compared. The release
+        // chooses what it prints, and 1,440 seals have to agree in a row (UPGRADES.md §12):
+        // skipping a seal this node recorded, then matching a later one, would drop the
+        // skipped comparison and could still pass.
+        if let Some(&earlier) = self.expected.keys().next()
+            && earlier < epoch
+        {
+            return Some(self.reject(format!(
+                "the release skipped the seal of epoch {earlier} and reported epoch {epoch}"
+            )));
+        }
         // Seals before this node started recording, or replayed again after the log was
         // rewritten, have nothing to compare with.
         let expected = self.expected.remove(&epoch)?;
-        self.expected.retain(|&e, _| e > epoch);
         if expected != line {
             return Some(self.reject(format!(
                 "the release computes a different ledger at the seal of epoch {epoch}: it \
@@ -516,6 +526,19 @@ mod tests {
         assert_eq!(required_shadow_seals(Some(1_000), 0), 500);
         assert_eq!(required_shadow_seals(Some(10), 0), MIN_SHADOW_SEALS);
         assert_eq!(required_shadow_seals(Some(1_000_000), 0), SHADOW_SEALS);
+    }
+
+    /// A release that stays quiet on one seal and matches the next is rejected. Matching
+    /// the later seal used to delete the earlier checkpoint before it was compared.
+    #[test]
+    fn a_shadow_that_skips_a_seal_is_rejected() {
+        let (mut shadow, tx) = run(1);
+        shadow.expect(10, line(10, 999));
+        shadow.expect(11, line(11, 111));
+        tx.send(line(11, 111)).unwrap();
+        assert!(
+            matches!(shadow.poll(), ShadowVerdict::Rejected(why) if why.contains("skipped") && why.contains("10"))
+        );
     }
 
     /// The shadow replays a real log as the node writes it and checkpoints exactly what the node

@@ -95,20 +95,9 @@ pub fn run_node_daemon(bind_addr: SocketAddr, data_dir: &std::path::Path) -> std
     })
 }
 
-/// How a fee is split when it is charged, under rules whose supply floor is `supply_floor_bps`
-/// (`ProtocolRules::supply_floor_bps`). Without a supply floor the
-/// record that charges it burns its burned share at once ([`xcr_types::FeeSplit::compute`]);
-/// with one (`supply_floor_bps`) nothing burns yet and the whole fee waits for the seal, which
-/// takes the burn or, below the floor, sends it to the Endurance Pool
-/// ([`xcr_types::FeeSplit::charged_for_seal`], `docs/LONG_TERM_SUSTAINABILITY.md` #16). Every
-/// handler that charges a fee splits it here, so the rule is the same on every path.
-pub(crate) fn charge_split(supply_floor_bps: u16, fee: xcr_types::Amount) -> xcr_types::FeeSplit {
-    if supply_floor_bps == 0 {
-        xcr_types::FeeSplit::compute(fee)
-    } else {
-        xcr_types::FeeSplit::charged_for_seal(fee)
-    }
-}
+/// How a fee is split when it is charged: one rule for every handler, kept with the sealed
+/// operations (`xcr_ops::charge_split`).
+pub(crate) use xcr_ops::charge_split;
 
 /// Counts a fee that a ledger record has just charged, split by [`charge_split`]. The record
 /// burned the fee's burned share (its `fee_burned`, zero where the seal takes the burn); the

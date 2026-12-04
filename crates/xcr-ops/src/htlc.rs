@@ -37,10 +37,10 @@
 use xcr_contracts::htlc_offers::{htlc_lock_signing_digest, verify_htlc_preimage};
 use xcr_crypto::Signature;
 use xcr_state::{LedgerState, StoredHtlc, WalRecord};
-use xcr_types::{Amount, ChainDomain, FeeSplit};
+use xcr_types::{Amount, ChainDomain};
 use xcr_wire::rpc::{NodeRpcRequest, NodeRpcResponse};
 
-use crate::{Change, Ctx, Outcome, reject, unchanged};
+use crate::{Change, Ctx, Outcome, charge_split, reject, unchanged};
 
 /// `LockHtlc`: locks `amount` from the sender's Pocket until the preimage of `hashlock` is
 /// revealed or `expiry_unix` passes.
@@ -106,7 +106,7 @@ pub fn lock(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState, ctx:
     let Some(new_sender_bal) = sender_sp.state.balance.checked_sub(total_debit) else {
         return reject(state, *escrow_id, "insufficient Pocket balance for HTLC");
     };
-    let fs = FeeSplit::compute(*fee);
+    let fs = charge_split(ctx.supply_floor_bps, *fee);
     let htlc = StoredHtlc {
         escrow_id: *escrow_id,
         sender: *sender,

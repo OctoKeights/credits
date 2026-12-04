@@ -419,6 +419,7 @@ const fn ops_ctx(ctx: &HandlerCtx) -> xcr_ops::Ctx {
     xcr_ops::Ctx {
         now_unix: ctx.now_unix,
         min_fee: ctx.min_fee,
+        supply_floor_bps: ctx.supply_floor_bps,
         hybrid_accounts_only: ctx.hybrid_accounts_only,
         demo_fiat_mediator_enabled: ctx.demo_fiat_mediator_enabled,
     }

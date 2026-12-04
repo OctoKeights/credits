@@ -63,6 +63,9 @@ pub struct Ctx {
     pub now_unix: u64,
     /// The lowest fee a contract operation may pay.
     pub min_fee: Amount,
+    /// The supply floor in force ([`ProtocolRules::supply_floor_bps`]), which decides how a fee
+    /// is split when it is charged ([`charge_split`]).
+    pub supply_floor_bps: u16,
     pub hybrid_accounts_only: bool,
     pub demo_fiat_mediator_enabled: bool,
 }
@@ -73,9 +76,24 @@ impl Ctx {
         Self {
             now_unix,
             min_fee: Amount::from_bits(rules.min_base_fee_bits),
+            supply_floor_bps: rules.supply_floor_bps,
             hybrid_accounts_only: rules.hybrid_accounts_only,
             demo_fiat_mediator_enabled: rules.demo_fiat_mediator_enabled,
         }
+    }
+}
+
+/// How a fee is split when it is charged, under the supply floor in force
+/// ([`ProtocolRules::supply_floor_bps`]). Without a supply floor the record that charges it burns
+/// its burned share at once ([`FeeSplit::compute`]); with one nothing burns yet and the whole fee
+/// waits for the seal, which takes the burn or, below the floor, sends it to the Endurance Pool
+/// ([`FeeSplit::charged_for_seal`], `docs/LONG_TERM_SUSTAINABILITY.md` #16). Every operation that
+/// charges a fee splits it here, so the rule is the same on every path.
+pub const fn charge_split(supply_floor_bps: u16, fee: Amount) -> FeeSplit {
+    if supply_floor_bps == 0 {
+        FeeSplit::compute(fee)
+    } else {
+        FeeSplit::charged_for_seal(fee)
     }
 }
 
@@ -188,3 +206,6 @@ pub fn execute(
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod htlc_tests;

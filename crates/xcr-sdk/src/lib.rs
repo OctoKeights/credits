@@ -187,7 +187,7 @@ pub use group_pledges::{
     sign_group_pledge_join,
 };
 pub use group_tabs::{
-    Balance, Countersignature, EXACT_SETTLEMENT_MAX_MEMBERS, Expense, ExpenseKind,
+    Balance, BundleTerms, Countersignature, EXACT_SETTLEMENT_MAX_MEMBERS, Expense, ExpenseKind,
     ExpenseSignature, GROUP_EXPENSE_PREFIX, GROUP_INVITE_PREFIX, GROUP_SIGNATURE_PREFIX, Group,
     GroupMember, GroupTab, GroupTabBook, MAX_EXPENSE_MEMO_BYTES, MAX_GROUP_ENTRIES,
     MAX_GROUP_MEMBERS, Recorded, SettlementBundle, SettlementMethod, SettlementPlan,

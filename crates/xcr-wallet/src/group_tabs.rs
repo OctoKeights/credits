@@ -256,6 +256,9 @@ pub enum Imported {
         recorded: Recorded,
         complete: bool,
         countersignature: Option<Countersignature>,
+        /// A payment to this wallet that it did not confirm because its Bundle was not found
+        /// on chain (or no node was asked): sign it again once the payment has arrived.
+        awaiting_payment: bool,
     },
     /// Another member's countersignature on an entry this device has.
     Signature {
@@ -271,6 +274,7 @@ fn import_one(
     seed: &[u8; 32],
     code: &str,
     sign: bool,
+    node_addr: Option<SocketAddr>,
 ) -> Result<Imported, TabError> {
     if code.starts_with(GROUP_INVITE_PREFIX) {
         let roster = Group::from_invite(code)?;
@@ -284,16 +288,35 @@ fn import_one(
     if code.starts_with(GROUP_EXPENSE_PREFIX) {
         let entry = SignedExpense::from_code(code)?;
         let group = entry.expense.group_id;
+        let me = pocket_keypair(seed).address();
+        // A payment to this wallet: its Bundle, as the payer signed it, must pay this wallet
+        // exactly what the entry says, or the entry is refused. It is confirmed only once that
+        // Bundle is on chain (a Bundle is all-or-nothing, so then the payment was made).
+        let paid_to_me = matches!(entry.expense.kind, ExpenseKind::Settlement { .. })
+            && entry.expense.payer != me
+            && entry
+                .expense
+                .debtors()
+                .is_ok_and(|d| d.iter().any(|(a, _)| *a == me));
+        let bundle_id = if paid_to_me {
+            Some(entry.expense.check_settlement_bundle(&crate::cli_chain())?)
+        } else {
+            None
+        };
         let tab = book.tab_mut(&group).ok_or(TabError::NoSuchGroup)?;
         let mut recorded = tab.record(&entry)?;
         let id = entry.id();
-        let me = pocket_keypair(seed).address();
         let mut countersignature = None;
-        if sign
-            && tab
-                .entry(&id)
-                .is_some_and(|e| e.missing_signers().is_ok_and(|m| m.contains(&me)))
-        {
+        let wants_me = tab
+            .entry(&id)
+            .is_some_and(|e| e.missing_signers().is_ok_and(|m| m.contains(&me)));
+        let payment_seen = match (bundle_id, node_addr) {
+            (None, _) => true,
+            (Some(bundle_id), Some(node)) => is_on_chain(&bundle_id, node).unwrap_or(false),
+            (Some(_), None) => false,
+        };
+        let awaiting_payment = sign && wants_me && !payment_seen;
+        if sign && wants_me && payment_seen {
             let c = Countersignature::sign(seed, &entry.expense)?;
             tab.countersign(&c)?;
             if recorded == Recorded::Unchanged {
@@ -307,6 +330,7 @@ fn import_one(
             recorded,
             complete: tab.entry(&id).is_some_and(SignedExpense::is_complete),
             countersignature,
+            awaiting_payment,
         });
     }
     if code.starts_with(GROUP_SIGNATURE_PREFIX) {
@@ -329,13 +353,17 @@ fn import_one(
 /// `xcrpart1_` parts, separated by whitespace, in any order (rosters are read first, then
 /// entries, then signatures, so one paste or one [`export_tab`] file brings a device up to
 /// date). With `sign`, every entry this wallet owes a share of and hasn't signed is
-/// countersigned. Each code's result is returned in the order the codes were read; one refused
-/// code doesn't stop the rest, and everything accepted is saved.
+/// countersigned, except a payment to this wallet whose Bundle `node_addr` does not show on
+/// chain (or with no node): that one waits ([`Imported::Entry::awaiting_payment`]). A payment
+/// to this wallet whose Bundle does not pay it what the entry says is refused. Each code's
+/// result is returned in the order the codes were read; one refused code doesn't stop the
+/// rest, and everything accepted is saved.
 pub fn import_codes(
     book_path: &Path,
     seed: &[u8; 32],
     text: &str,
     sign: bool,
+    node_addr: Option<SocketAddr>,
 ) -> io::Result<Vec<Result<Imported, TabError>>> {
     let mut book = GroupTabBook::load(book_path, seed)?;
     let mut codes = join_code_parts(text);
@@ -354,7 +382,7 @@ pub fn import_codes(
     codes.sort_by_key(rank);
     let results: Vec<Result<Imported, TabError>> = codes
         .iter()
-        .map(|code| import_one(&mut book, seed, code, sign))
+        .map(|code| import_one(&mut book, seed, code, sign, node_addr))
         .collect();
     if results.iter().any(Result::is_ok) {
         book.save(book_path, seed)?;
@@ -533,8 +561,8 @@ pub enum SettleOutcome {
 }
 
 fn settlement_bundle_id(entry: &SignedExpense) -> Option<Hash32> {
-    match entry.expense.kind {
-        ExpenseKind::Settlement { bundle_id } => Some(bundle_id),
+    match &entry.expense.kind {
+        ExpenseKind::Settlement { bundle_id, .. } => Some(*bundle_id),
         ExpenseKind::Expense => None,
     }
 }
@@ -613,6 +641,7 @@ pub fn settle_tab(
         }
         let salt = bundle.salt(&group_id, &state_id);
         let max_xcr_debit = bundle.max_xcr_debit(fee).map_err(refused)?;
+        let terms = bundle.terms(fee, salt).map_err(refused)?;
         let (sender, sender_pubkey, ops_bytes, batch_id, sig65) = bundle
             .sign(&crate::cli_chain(), seed, fee, salt)
             .map_err(refused)?;
@@ -624,8 +653,9 @@ pub fn settle_tab(
         let mut records = Vec::with_capacity(bundle.transfers.len());
         for transfer in &bundle.transfers {
             let seq = tab.next_seq(&me).map_err(refused)?;
-            let expense = Expense::settlement(group_id, transfer, seq, batch_id, now_unix)
-                .map_err(refused)?;
+            let expense =
+                Expense::settlement(group_id, transfer, seq, batch_id, terms.clone(), now_unix)
+                    .map_err(refused)?;
             let mut record = SignedExpense::new(expense);
             record.sign(seed).map_err(refused)?;
             tab.record(&record).map_err(refused)?;
@@ -714,7 +744,7 @@ mod tests {
         }
 
         fn import(&self, text: &str, sign: bool) -> Vec<Result<Imported, TabError>> {
-            import_codes(&self.book, &self.seed, text, sign).unwrap()
+            import_codes(&self.book, &self.seed, text, sign, None).unwrap()
         }
 
         fn view(&self) -> TabView {
@@ -907,7 +937,7 @@ mod tests {
         );
         // An outsider's wallet can't open Alice's book, and junk isn't a code.
         assert!(view_tab(&alice.book, &[9; 32], "").is_err());
-        assert!(import_codes(&alice.book, &alice.seed, "  ", false).is_err());
+        assert!(import_codes(&alice.book, &alice.seed, "  ", false, None).is_err());
         assert_eq!(alice.import("hello", false)[0], Err(TabError::BadCode));
         // A code handed over as a file.
         let file = dir.join("taxi.txt");
@@ -915,6 +945,60 @@ mod tests {
         let from_file = read_code_argument(&format!("@{}", file.display())).unwrap();
         assert_eq!(from_file, taxi.to_code());
         assert_eq!(read_code_argument(" abc ").unwrap(), "abc");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A payment entry is confirmed only for what its Bundle pays: one whose Bundle pays the
+    /// recipient less than the entry says (or pays someone else) is refused, and one with no
+    /// node to find its Bundle on chain is recorded but not signed (R4).
+    #[test]
+    fn a_payment_is_confirmed_only_for_what_its_bundle_pays() {
+        let dir = temp_dir("group_tab_payment");
+        let (alice, bob) = (Device::new(&dir, 1), Device::new(&dir, 2));
+        let group = create_group(&alice.book, &alice.seed, "Trip", "Alice", 1_000).unwrap();
+        let (at_bob, _) = join_group(&bob.book, &bob.seed, &group.to_invite(), "Bob").unwrap();
+        alice.import(&at_bob.to_invite(), false);
+
+        let chain = crate::cli_chain();
+        let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+        let owed = xcr("5");
+        let entry = |paid: Amount, seq: u64| {
+            let bundle = SettlementBundle {
+                payer: bob.address(),
+                part: 0,
+                transfers: vec![SettlementTransfer {
+                    from: bob.address(),
+                    to: alice.address(),
+                    amount: paid,
+                }],
+            };
+            let salt = [seq as u8; 16];
+            let (.., bundle_id, _) = bundle.sign(&chain, &bob.seed, fee, salt).unwrap();
+            let transfer = SettlementTransfer {
+                from: bob.address(),
+                to: alice.address(),
+                amount: owed,
+            };
+            let terms = bundle.terms(fee, salt).unwrap();
+            let e = Expense::settlement(group.id, &transfer, seq, bundle_id, terms, 2_000).unwrap();
+            let mut signed = SignedExpense::new(e);
+            signed.sign(&bob.seed).unwrap();
+            signed.to_code()
+        };
+        // The Bundle pays 1 XCR, the entry claims 5.
+        assert_eq!(
+            alice.import(&entry(xcr("1"), 0), true)[0],
+            Err(TabError::SettlementBundleMismatch)
+        );
+        // The Bundle pays the 5, but no node was asked whether it is on chain.
+        assert!(matches!(
+            alice.import(&entry(owed, 1), true)[0],
+            Ok(Imported::Entry {
+                countersignature: None,
+                awaiting_payment: true,
+                ..
+            })
+        ));
         let _ = fs::remove_dir_all(&dir);
     }
 }

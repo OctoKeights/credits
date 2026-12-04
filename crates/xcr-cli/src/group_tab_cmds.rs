@@ -236,6 +236,7 @@ fn print_imported(
                 recorded,
                 complete,
                 countersignature,
+                awaiting_payment,
             }) => {
                 let summary = entry_summary(&book, seed, group, entry).unwrap_or_default();
                 let state = match (recorded, complete) {
@@ -247,6 +248,11 @@ fn print_imported(
                 if let Some(c) = countersignature {
                     println!("Signed         : {entry}");
                     to_send.push(c.to_code());
+                }
+                if *awaiting_payment {
+                    println!(
+                        "Not signed     : the payment to you is not on chain yet; sign it again once it has arrived"
+                    );
                 }
             }
             Ok(Imported::Signature {
@@ -280,7 +286,9 @@ fn import(opts: &CliOpts, sign: bool, what: &str) {
     let (seed, book) = open(opts);
     let text = read_code_argument(&opts.code_arg)
         .unwrap_or_else(|e| fail(&format!("could not read --code: {e}")));
-    match import_codes(&book, &seed, &text, sign) {
+    // Signing a payment to this wallet first looks its Bundle up on the node.
+    let node = sign.then_some(opts.node_addr);
+    match import_codes(&book, &seed, &text, sign, node) {
         Ok(results) => print_imported(opts, &seed, &results),
         Err(e) => fail(&format!("{what} failed: {e}")),
     }

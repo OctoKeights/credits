@@ -102,7 +102,11 @@
 //! deposit filter, as for any Bundle.
 //!
 //! A payment is recorded back into the tab as a [`ExpenseKind::Settlement`] entry naming the
-//! Bundle's id, signed by the payer and countersigned by the recipient once they see the money.
+//! Bundle's id and carrying its terms ([`BundleTerms`]), signed by the payer and countersigned
+//! by the recipient once they see the money. Before countersigning, the recipient's wallet
+//! checks with [`Expense::check_settlement_bundle`] that the terms hash to the named id and pay
+//! it exactly the entry's amount, and asks a node that the Bundle is on chain: a Bundle is
+//! all-or-nothing, so one on chain made every payment it lists.
 //! The Bundle's salt comes from the ledger's state ([`SettlementBundle::salt`]), so settling the
 //! same state twice produces the same Bundle id, which the node refuses as already finalised.
 
@@ -113,10 +117,12 @@ use std::io;
 use std::path::Path;
 
 use xcr_crypto::{HYBRID_SIGNATURE_WITH_KEY_BYTES, PublicKey, SignatureScheme, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 use crate::bundle_plans::MAX_BUNDLE_STEPS;
-use crate::lanes_and_bundles::{BundleOp, SignedBundle, sign_bundle};
+use crate::lanes_and_bundles::{
+    BundleOp, SignedBundle, bundle_digest, decode_bundle_ops, encode_bundle_ops, sign_bundle,
+};
 use crate::text_parts::{
     PART_PREFIX, PartCollector, PartProgress, b64url_decode, b64url_encode, split_into_parts,
 };
@@ -149,7 +155,7 @@ const STATE_DOMAIN: &str = "XCR.GROUP_TAB.STATE.V1";
 const BUNDLE_SALT_DOMAIN: &str = "XCR.GROUP_TAB.BUNDLE_SALT.V1";
 const BOOK_MAGIC: &[u8; 8] = b"XCRGTAB1";
 const BOOK_PURPOSE: &str = "group-tabs";
-const FORMAT_VERSION: u8 = 1;
+const FORMAT_VERSION: u8 = 2;
 
 /// Why a group, entry, ledger or settlement was refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,6 +196,9 @@ pub enum TabError {
     NoDebtor,
     /// A settlement entry that isn't one payment to one other member.
     BadSettlement,
+    /// A settlement entry whose Bundle, as its payer signed it, doesn't have the id the entry
+    /// names, or doesn't pay the recipient exactly the entry's amount.
+    SettlementBundleMismatch,
     /// A signature from someone who is neither the payer nor a debtor of the entry.
     WrongSigner(Address),
     /// A signature that doesn't verify for its signer.
@@ -251,6 +260,10 @@ impl fmt::Display for TabError {
             Self::BadSettlement => {
                 write!(f, "A settlement is one payment to one other member")
             }
+            Self::SettlementBundleMismatch => write!(
+                f,
+                "That payment's Bundle doesn't pay you the amount the entry says"
+            ),
             Self::WrongSigner(a) => write!(f, "{a} signed but isn't part of this entry"),
             Self::BadSignature(a) => write!(f, "The signature from {a} doesn't match the entry"),
             Self::DuplicateSignature(a) => write!(f, "{a} signed twice"),

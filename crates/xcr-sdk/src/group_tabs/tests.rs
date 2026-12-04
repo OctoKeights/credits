@@ -44,6 +44,15 @@ fn addr_of(n: u8) -> Address {
     pocket_keypair(&seed(n)).address()
 }
 
+fn no_terms() -> BundleTerms {
+    BundleTerms {
+        ops_bytes: Vec::new(),
+        max_xcr_debit: Amount::ZERO,
+        fee: Amount::ZERO,
+        salt: [0; 16],
+    }
+}
+
 fn bits(n: u64) -> Amount {
     Amount::from_bits(n)
 }
@@ -317,13 +326,14 @@ fn malformed_expenses_are_refused() {
         to: b,
         amount: bits(5),
     };
-    let mut s = Expense::settlement(g.id, &pay, 0, Hash32::from_bytes([9; 32]), 0).unwrap();
+    let mut s =
+        Expense::settlement(g.id, &pay, 0, Hash32::from_bytes([9; 32]), no_terms(), 0).unwrap();
     assert_eq!(s.debtors().unwrap(), vec![(b, bits(5))]);
     s.split = Split::Equal(vec![b]);
     assert_eq!(s.validate(), Err(TabError::BadSettlement));
     let to_self = SettlementTransfer { to: a, ..pay };
     assert_eq!(
-        Expense::settlement(g.id, &to_self, 0, Hash32::ZERO, 0),
+        Expense::settlement(g.id, &to_self, 0, Hash32::ZERO, no_terms(), 0),
         Err(TabError::NoDebtor)
     );
 }
@@ -343,6 +353,12 @@ fn the_digest_covers_every_field_and_is_domain_separated() {
     variants[6].at_unix = 56;
     variants[7].kind = ExpenseKind::Settlement {
         bundle_id: Hash32::ZERO,
+        terms: BundleTerms {
+            ops_bytes: Vec::new(),
+            max_xcr_debit: Amount::ZERO,
+            fee: Amount::ZERO,
+            salt: [0; 16],
+        },
     };
     let mut digests: BTreeSet<Hash32> = variants.iter().map(Expense::digest).collect();
     digests.insert(base.digest());
@@ -1001,15 +1017,71 @@ fn a_tab_from_first_expense_to_recorded_settlement() {
     let (.., bundle_id, _) = bobs
         .sign(&crate::TEST_CHAIN, &seed(2), bits(10), salt)
         .unwrap();
+    let terms = bobs.terms(bits(10), salt).unwrap();
     let paid = Expense::settlement(
         g.id,
         &bobs.transfers[0],
         tab.next_seq(&b).unwrap(),
         bundle_id,
+        terms.clone(),
         20,
     )
     .unwrap();
-    assert_eq!(paid.kind, ExpenseKind::Settlement { bundle_id });
+    assert_eq!(
+        paid.kind,
+        ExpenseKind::Settlement {
+            bundle_id,
+            terms: terms.clone()
+        }
+    );
+    // Alice can see from the entry alone that the Bundle pays her what it says, and refuses an
+    // entry whose Bundle pays her less, pays someone else, or is not the Bundle it names.
+    assert_eq!(
+        paid.check_settlement_bundle(&crate::TEST_CHAIN),
+        Ok(bundle_id)
+    );
+    let pays = |to: Address, amount: Amount| {
+        let mut e = paid.clone();
+        let ops_bytes = encode_bundle_ops(&[BundleOp::TransferXcr { to, amount }]);
+        let max_xcr_debit = amount.checked_add(bits(10)).unwrap();
+        e.kind = ExpenseKind::Settlement {
+            bundle_id: bundle_digest(
+                &crate::TEST_CHAIN,
+                &b,
+                &ops_bytes,
+                max_xcr_debit,
+                bits(10),
+                &salt,
+            ),
+            terms: BundleTerms {
+                ops_bytes,
+                max_xcr_debit,
+                fee: bits(10),
+                salt,
+            },
+        };
+        e.check_settlement_bundle(&crate::TEST_CHAIN)
+    };
+    assert!(pays(a, paid.amount).is_ok());
+    assert_eq!(
+        pays(a, bits(paid.amount.bits() - 1)),
+        Err(TabError::SettlementBundleMismatch)
+    );
+    assert_eq!(
+        pays(c, paid.amount),
+        Err(TabError::SettlementBundleMismatch)
+    );
+    let mut renamed = paid.clone();
+    if let ExpenseKind::Settlement { bundle_id, .. } = &mut renamed.kind {
+        *bundle_id = Hash32::from_bytes([7; 32]);
+    }
+    assert_eq!(
+        renamed.check_settlement_bundle(&crate::TEST_CHAIN),
+        Err(TabError::SettlementBundleMismatch)
+    );
+    // An entry round-trips through its code with its terms.
+    let code = SignedExpense::new(paid.clone()).to_code();
+    assert_eq!(SignedExpense::from_code(&code).unwrap().expense, paid);
     let mut paid = SignedExpense::new(paid);
     paid.sign(&seed(2)).unwrap();
     tab.record(&paid).unwrap();

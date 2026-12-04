@@ -37,14 +37,32 @@
 use super::*;
 
 /// What an entry records.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExpenseKind {
     /// A shared cost one member paid for.
     Expense,
     /// A payment from one member to another that settles what was owed, made on chain in the
-    /// Bundle with this id.
-    Settlement { bundle_id: Hash32 },
+    /// Bundle with this id, signed with these terms.
+    Settlement {
+        bundle_id: Hash32,
+        terms: BundleTerms,
+    },
 }
+
+/// The terms of the Bundle a settlement was paid in, as its payer signed them: with the payer's
+/// address they give the Bundle's id ([`bundle_digest`]), so the recipient can see what the
+/// Bundle paid them without trusting the entry's word for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BundleTerms {
+    /// The Bundle's steps, encoded as signed ([`encode_bundle_ops`]).
+    pub ops_bytes: Vec<u8>,
+    pub max_xcr_debit: Amount,
+    pub fee: Amount,
+    pub salt: [u8; 16],
+}
+
+/// Longest encoded step list a Bundle can have: 16 steps of at most 48 bytes, and the count.
+const MAX_BUNDLE_OPS_BYTES: usize = 1 + 16 * 48;
 
 /// How an entry's amount is divided.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,11 +141,12 @@ impl Expense {
         transfer: &SettlementTransfer,
         seq: u64,
         bundle_id: Hash32,
+        terms: BundleTerms,
         at_unix: u64,
     ) -> Result<Self, TabError> {
         let e = Self {
             group_id,
-            kind: ExpenseKind::Settlement { bundle_id },
+            kind: ExpenseKind::Settlement { bundle_id, terms },
             payer: transfer.from,
             seq,
             amount: transfer.amount,
@@ -137,6 +156,40 @@ impl Expense {
         };
         e.validate()?;
         Ok(e)
+    }
+
+    /// For a settlement entry, checks that its Bundle terms, signed by the payer on `chain`,
+    /// have the id the entry names and pay the recipient exactly the entry's amount (in one
+    /// step, as [`settlement_bundles`] adds payments between two members together). Returns
+    /// the Bundle's id, which the caller must still find on chain before the recipient
+    /// confirms the payment.
+    pub fn check_settlement_bundle(&self, chain: &ChainDomain) -> Result<Hash32, TabError> {
+        let ExpenseKind::Settlement { bundle_id, terms } = &self.kind else {
+            return Err(TabError::BadSettlement);
+        };
+        let [(to, amount)] = self.debtors()?[..] else {
+            return Err(TabError::BadSettlement);
+        };
+        let id = bundle_digest(
+            chain,
+            &self.payer,
+            &terms.ops_bytes,
+            terms.max_xcr_debit,
+            terms.fee,
+            &terms.salt,
+        );
+        if id != *bundle_id {
+            return Err(TabError::SettlementBundleMismatch);
+        }
+        let ops = decode_bundle_ops(&terms.ops_bytes).ok_or(TabError::SettlementBundleMismatch)?;
+        let mut to_recipient = ops.iter().filter_map(|op| match op {
+            BundleOp::TransferXcr { to: t, amount } if *t == to => Some(*amount),
+            _ => None,
+        });
+        match (to_recipient.next(), to_recipient.next()) {
+            (Some(paid), None) if paid == amount => Ok(id),
+            _ => Err(TabError::SettlementBundleMismatch),
+        }
     }
 
     /// Checks the entry by itself: amounts, split and memo. Membership is checked against a
@@ -232,9 +285,13 @@ impl Expense {
         out.extend_from_slice(self.group_id.as_bytes());
         match &self.kind {
             ExpenseKind::Expense => out.push(0),
-            ExpenseKind::Settlement { bundle_id } => {
+            ExpenseKind::Settlement { bundle_id, terms } => {
                 out.push(1);
                 out.extend_from_slice(bundle_id.as_bytes());
+                put_bytes16(&mut out, &terms.ops_bytes);
+                out.extend_from_slice(&terms.max_xcr_debit.bits().to_le_bytes());
+                out.extend_from_slice(&terms.fee.bits().to_le_bytes());
+                out.extend_from_slice(&terms.salt);
             }
         }
         out.extend_from_slice(self.payer.as_bytes());
@@ -271,9 +328,22 @@ impl Expense {
             let group_id = r.hash()?;
             let kind = match r.u8()? {
                 0 => ExpenseKind::Expense,
-                1 => ExpenseKind::Settlement {
-                    bundle_id: r.hash()?,
-                },
+                1 => {
+                    let bundle_id = r.hash()?;
+                    let ops = r.bytes16()?;
+                    if ops.len() > MAX_BUNDLE_OPS_BYTES {
+                        return None;
+                    }
+                    ExpenseKind::Settlement {
+                        bundle_id,
+                        terms: BundleTerms {
+                            ops_bytes: ops.to_vec(),
+                            max_xcr_debit: Amount::from_bits(r.u64()?),
+                            fee: Amount::from_bits(r.u64()?),
+                            salt: r.arr()?,
+                        },
+                    }
+                }
                 _ => return None,
             };
             let payer = r.address()?;

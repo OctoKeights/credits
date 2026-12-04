@@ -211,10 +211,10 @@ pub use htlc_offers::{
 };
 pub use keystore::{
     ENCRYPTED_WALLET_LEN, ENCRYPTED_WALLET_MAGIC, KEYSTORE_KDF, KeystoreError, ONE_SLOT_WALLET_LEN,
-    ONE_SLOT_WALLET_MAGIC, PLAIN_WALLET_MAGIC, ZeroizingSeed, derive_passphrase_kek,
-    encrypt_wallet_seed, is_encrypted_wallet_bytes, is_one_slot_wallet_bytes,
-    keystore_needs_upgrade, open_wallet_bytes, seal_keystore, seal_legacy_xcrenc01,
-    seal_legacy_xcrenc03,
+    ONE_SLOT_WALLET_MAGIC, PLAIN_WALLET_MAGIC, ZeroizingPassphrase, ZeroizingSeed,
+    derive_passphrase_kek, encrypt_wallet_seed, is_encrypted_wallet_bytes,
+    is_one_slot_wallet_bytes, keystore_needs_upgrade, open_wallet_bytes, seal_keystore,
+    seal_legacy_xcrenc01, seal_legacy_xcrenc03,
 };
 pub use lanes_and_bundles::{
     BundleOp, LaneAdvanceError, LanePayTimeError, MAX_LANE_ADVANCE_SEQ, MAX_LANE_ID, SignedBundle,
@@ -339,7 +339,10 @@ pub use silent_sos::{
 };
 pub use subscriptions::{SubscriptionBook, SubscriptionMandate};
 pub use tokens::{TokenIssue, sign_token_send, token_send_digest};
-pub use vault_ledger::{VAULT_LEDGER_FILE, apply_vault_ledger, format_vault_ledger};
+pub use vault_ledger::{
+    VAULT_LEDGER_FILE, VAULT_LEDGER_PLAIN_LEN, VAULT_LEDGER_SEALED_LEN, VaultLedgerRead,
+    apply_vault_ledger, format_vault_ledger, open_vault_ledger, seal_vault_ledger,
+};
 pub use wallet_keys::{
     ACCOUNT_SCHEME, NETWORK_SEED_TAG, POCKET_KEY_TAG, STEALTH_KEY_TAG, UnlockedSeed,
     legacy_pocket_keypair, network_seed, pocket_keypair, pocket_secret, random_salt16,

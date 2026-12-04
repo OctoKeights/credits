@@ -35,6 +35,7 @@ use core::hint::black_box;
 use xcr_crypto::chacha20poly1305::{open_in_place, seal_in_place};
 use xcr_crypto::{Argon2Params, ct_eq_slice, domain_hash, os_random_fill};
 
+pub use xcr_secrets::passphrase::ZeroizingPassphrase;
 pub use xcr_secrets::zeroizing_seed::*;
 
 /// Plaintext unencrypted wallet file header (`40` bytes: `XCRSEED1` + `32B` seed).

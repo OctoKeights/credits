@@ -3,6 +3,7 @@
 //! Local secrets of a Credits node or wallet (`xcr-secrets`).
 //!
 //! - [`zeroizing_seed`]: a 32-byte secret wiped from memory on drop.
+//! - [`passphrase`]: a wallet passphrase wiped from memory on drop.
 //! - [`seed_version`]: making a master seed, and telling a current one from a guessable old one.
 //! - [`network_seed`]: the seed used on one network, derived from the master seed.
 //! - [`admin_cookie`]: the token that lets the local operator control a running node.
@@ -11,6 +12,7 @@
 
 pub mod admin_cookie;
 pub mod network_seed;
+pub mod passphrase;
 pub mod seed_version;
 pub mod zeroizing_seed;
 
@@ -19,5 +21,6 @@ pub use admin_cookie::{
     register_local_admin_token, resolve_admin_token_for_node, set_explicit_admin_cookie_path,
 };
 pub use network_seed::{NETWORK_SEED_TAG, network_seed};
+pub use passphrase::ZeroizingPassphrase;
 pub use seed_version::{MOVE_TO_NEW_WALLET_MEMO, SEED_MARK, is_current_seed, new_master_seed};
 pub use zeroizing_seed::ZeroizingSeed;

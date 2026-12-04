@@ -27,7 +27,7 @@ It lists 27 long-horizon risks found across the protocol and, for each, the safe
 | **Epoch, nonce and Unix time widths (`u64`)** | `EpochId(u64)`, `PocketState::nonce` and 64-bit timestamps do not wrap on any practical horizon. | More than 500 billion years |
 | **Rule-schedule tallies (`u128`)** | Signalling weight in `RuleSchedule` is added up in 128-bit integers (`u128::MAX` is about 3.4 × 10^38). | Millennia |
 | **No coin-weighted control** | Consensus is Proof of Network Compute (PoNC) with a perpetual tail emission. Mainnet has no coin-weighted voting on parameters ([UPGRADES.md](UPGRADES.md) §6), so lost coins neither stall committees nor concentrate control. | Perpetual |
-| **No external Rust dependencies** | All 22 crates in `xcr-core`, and `xcr-gateway`, build with no third-party crates in `Cargo.lock`. The workspace sets `unsafe_code = "forbid"`; only `xcr-os-rng` and `xcr-gpu-sys` opt out, to call the operating system. | No supply-chain decay from third-party crates |
+| **No external Rust dependencies** | All 23 crates in `xcr-core`, and `xcr-gateway`, build with no third-party crates in `Cargo.lock`. The workspace sets `unsafe_code = "forbid"`; only `xcr-os-rng` and `xcr-gpu-sys` opt out, to call the operating system. | No supply-chain decay from third-party crates |
 | **Quantum-safe accounts from Epoch 0** | Mainnet accepts only hybrid `Schnorr25519 + ML-DSA-65` accounts (`hybrid_accounts_only`), uses `ML-KEM-768` for transport and stealth encryption, and proves shielded notes with hash-based `RPO-256` STARKs ([QUANTUM_READINESS.md](QUANTUM_READINESS.md)). | Designed to stay safe after large quantum computers exist |
 
 ---

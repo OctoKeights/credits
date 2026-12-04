@@ -45,8 +45,8 @@ use std::process::{Child, Command, Stdio};
 
 use xcr_cli::WalletFile;
 use xcr_cli::pq_wallet::{
-    build_spend_tx, cli_pool_audit, cli_pool_keys, cli_pool_scan, cli_pool_send, cli_pool_shield,
-    cli_pool_submit, cli_pool_unshield,
+    build_spend_tx, cli_pool_audit, cli_pool_keys, cli_pool_received, cli_pool_scan, cli_pool_send,
+    cli_pool_shield, cli_pool_submit, cli_pool_unshield, wait_receipt_settled,
 };
 use xcr_cli::{cli_get_balance, cli_init_wallet, cli_shutdown_daemon};
 use xcr_net::NodeRpcResponse;
@@ -172,7 +172,30 @@ fn quantum_safe_pool_on_a_real_daemon() {
 
         // Alice pays Bob 4 credits privately.
         let (bob_address, _, _) = cli_pool_keys(&bob).unwrap();
-        accepted(cli_pool_send(&alice, &bob_address, credits(4), "rent", fee, node).unwrap());
+        // The payment is final when the node answers (the committee certified it). Bob sees what
+        // it paid him at once, from its encrypted outputs, and can spend it after the next seal.
+        let sent = cli_pool_send(&alice, &bob_address, credits(4), "rent", fee, node).unwrap();
+        let NodeRpcResponse::ContractReceipt {
+            contract_id: tx_id, ..
+        } = sent.clone()
+        else {
+            panic!("{sent:?}");
+        };
+        accepted(sent.clone());
+        let (status, paid) = cli_pool_received(&bob, tx_id, node).unwrap();
+        assert!(
+            matches!(
+                status.state,
+                xcr_net::POOL_SPEND_FINAL | xcr_net::POOL_SPEND_SETTLED
+            ),
+            "{status:?}"
+        );
+        assert_eq!(paid, Some(credits(4).bits()));
+        assert_eq!(
+            cli_pool_received(&alice, tx_id, node).unwrap().1,
+            Some(credits(6).bits() - 2 * FEE)
+        );
+        wait_receipt_settled(sent, node).unwrap();
         let bob_view = cli_pool_scan(&bob, node).unwrap();
         assert_eq!(bob_view.unspent_value(), credits(4).bits());
         assert_eq!(bob_view.notes[0].0.memo, b"rent");
@@ -199,7 +222,13 @@ fn quantum_safe_pool_on_a_real_daemon() {
 
         // Bob unshields 3 credits to his own Pocket.
         let bob_pocket = cli_get_balance(&bob, node).unwrap().0;
-        accepted(cli_pool_unshield(&bob, bob_pocket, credits(3), fee, node).unwrap());
+        accepted(
+            wait_receipt_settled(
+                cli_pool_unshield(&bob, bob_pocket, credits(3), fee, node).unwrap(),
+                node,
+            )
+            .unwrap(),
+        );
         assert_eq!(pocket_balance(&bob, node), bob_start + credits(3).bits());
         let bob_view = cli_pool_scan(&bob, node).unwrap();
         bob_left = credits(1).bits() - FEE;
@@ -236,12 +265,16 @@ fn quantum_safe_pool_on_a_real_daemon() {
         assert_eq!(cli_pool_scan(&bob, node).unwrap().unspent_value(), bob_left);
         let (alice_address, _, _) = cli_pool_keys(&alice).unwrap();
         accepted(
-            cli_pool_send(
-                &bob,
-                &alice_address,
-                Amount::from_bits(400_000),
-                "",
-                fee,
+            wait_receipt_settled(
+                cli_pool_send(
+                    &bob,
+                    &alice_address,
+                    Amount::from_bits(400_000),
+                    "",
+                    fee,
+                    node,
+                )
+                .unwrap(),
                 node,
             )
             .unwrap(),

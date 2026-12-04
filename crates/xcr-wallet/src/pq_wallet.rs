@@ -51,7 +51,7 @@ use std::fs;
 use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::node_rpc::rpc_call;
 use xcr_crypto::domain_hash;
@@ -69,7 +69,7 @@ use xcr_stark::pool_tx::{
     build_pool_tx, note_from_bytes,
 };
 use xcr_stark::rpo::Digest;
-use xcr_types::{Address, Amount, ChainDomain};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 use crate::{WalletFile, load_wallet_seed};
 
@@ -438,14 +438,172 @@ fn entropy(label: &str) -> [u8; 32] {
     domain_hash(label, &[&xcr_crypto::os_random_32()]).0
 }
 
+/// How long a wallet keeps resending a pool spend that a node asked it to send again: one that
+/// reached the committee while it was voting on a seal, or a busy node.
+const POOL_RESEND_FOR: Duration = Duration::from_secs(30);
+
+/// How long a wallet waits for a final pool spend to be settled by its epoch's seal.
+pub const POOL_SETTLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Whether a refusal asks the wallet to send the same transaction again.
+fn asks_to_resend(message: &str) -> bool {
+    message.contains("again")
+}
+
+/// Sends a pool transaction. A pool spend is final when the node answers that it is accepted:
+/// the committee has certified it (`docs/CONSENSUS_PONC.md` §4.3.1). One that the node asks to
+/// have sent again (it reached the committee while it was voting on a seal) is resent for up to
+/// [`POOL_RESEND_FOR`]; resending the same transaction can never pay twice.
 fn submit(node_addr: SocketAddr, tx: &PoolTx) -> io::Result<NodeRpcResponse> {
-    rpc_call(
+    let started = Instant::now();
+    loop {
+        let answer = rpc_call(
+            node_addr,
+            &NodeRpcRequest::PqPoolTransact {
+                tx_bytes: tx.to_bytes(),
+            },
+            POOL_RPC_TIMEOUT,
+        )?;
+        match &answer {
+            NodeRpcResponse::ContractReceipt {
+                accepted: false,
+                message,
+                ..
+            } if asks_to_resend(message) && started.elapsed() < POOL_RESEND_FOR => {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            _ => return Ok(answer),
+        }
+    }
+}
+
+/// Where a pool spend stands, as a node reports it (`GetPoolSpendStatus`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PoolSpendState {
+    /// One of the `xcr_net::POOL_SPEND_*` values.
+    pub state: u8,
+    /// The epoch the spend was certified or settled in.
+    pub epoch: u64,
+    /// The spend's encrypted outputs, once it is final.
+    pub notes: Vec<Vec<u8>>,
+}
+
+impl PoolSpendState {
+    /// The state's name, for people.
+    pub fn label(&self) -> &'static str {
+        match self.state {
+            xcr_net::POOL_SPEND_VOTING => "voting",
+            xcr_net::POOL_SPEND_FINAL => "final",
+            xcr_net::POOL_SPEND_SETTLED => "settled",
+            xcr_net::POOL_SPEND_FROZEN => "frozen",
+            xcr_net::POOL_SPEND_REFUSED => "refused",
+            _ => "unknown",
+        }
+    }
+}
+
+/// Parses a pool spend's transaction id (64 hex digits, as `pool-send` prints it).
+pub fn parse_pool_tx_id(text: &str) -> Option<Hash32> {
+    let bytes: [u8; 32] = unhex(text.trim())?.try_into().ok()?;
+    Some(Hash32(bytes))
+}
+
+/// Asks a node where the pool spend `tx_id` stands.
+pub fn cli_pool_spend_status(tx_id: Hash32, node_addr: SocketAddr) -> io::Result<PoolSpendState> {
+    match rpc_call(
         node_addr,
-        &NodeRpcRequest::PqPoolTransact {
-            tx_bytes: tx.to_bytes(),
-        },
+        &NodeRpcRequest::GetPoolSpendStatus { tx_id },
         POOL_RPC_TIMEOUT,
+    )? {
+        NodeRpcResponse::PoolSpendStatus {
+            tx_id: answered,
+            state,
+            epoch,
+            notes,
+        } if answered == tx_id => Ok(PoolSpendState {
+            state,
+            epoch,
+            notes,
+        }),
+        other => Err(bad(format!("unexpected node response: {other:?}"))),
+    }
+}
+
+/// Waits until the pool spend `tx_id` is settled: its outputs have places in the note tree and
+/// can be spent. Fails if the spend is frozen or refused, or after `timeout`.
+pub fn wait_pool_spend_settled(
+    tx_id: Hash32,
+    node_addr: SocketAddr,
+    timeout: Duration,
+) -> io::Result<PoolSpendState> {
+    let started = Instant::now();
+    loop {
+        let status = cli_pool_spend_status(tx_id, node_addr)?;
+        match status.state {
+            xcr_net::POOL_SPEND_SETTLED => return Ok(status),
+            xcr_net::POOL_SPEND_FROZEN | xcr_net::POOL_SPEND_REFUSED => {
+                return Err(bad(format!("pool spend {tx_id} was {}", status.label())));
+            }
+            _ if started.elapsed() >= timeout => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!(
+                        "pool spend {tx_id} is {} and not settled yet",
+                        status.label()
+                    ),
+                ));
+            }
+            _ => std::thread::sleep(Duration::from_millis(200)),
+        }
+    }
+}
+
+/// Waits for the spend an accepted pool receipt names to be settled. Any other answer is
+/// returned as it is.
+pub fn wait_receipt_settled(
+    answer: NodeRpcResponse,
+    node_addr: SocketAddr,
+) -> io::Result<NodeRpcResponse> {
+    if let NodeRpcResponse::ContractReceipt {
+        accepted: true,
+        contract_id,
+        ..
+    } = &answer
+    {
+        wait_pool_spend_settled(*contract_id, node_addr, POOL_SETTLE_TIMEOUT)?;
+    }
+    Ok(answer)
+}
+
+/// The notes among a final spend's encrypted outputs that `ivk` opens: what a recipient was
+/// paid. Any other key opens none of them (`docs/ZK_COMPLIANCE.md` §2).
+pub fn notes_received(ivk: &IncomingViewingKey, outputs: &[Vec<u8>]) -> Vec<Note> {
+    outputs
+        .iter()
+        .filter_map(|raw| note_from_bytes(raw).and_then(|enc| ivk.decrypt(&enc)))
+        .collect()
+}
+
+/// How much the pool spend `tx_id` paid this wallet, as soon as it is final: `None` while it is
+/// not final yet.
+pub fn cli_pool_received(
+    wallet_path: &WalletFile,
+    tx_id: Hash32,
+    node_addr: SocketAddr,
+) -> io::Result<(PoolSpendState, Option<u64>)> {
+    let key = pool_spending_key(&load_wallet_seed(wallet_path)?);
+    let status = cli_pool_spend_status(tx_id, node_addr)?;
+    let paid = matches!(
+        status.state,
+        xcr_net::POOL_SPEND_FINAL | xcr_net::POOL_SPEND_SETTLED
     )
+    .then(|| {
+        notes_received(&key.incoming_viewing_key(), &status.notes)
+            .iter()
+            .map(|n| n.value)
+            .sum()
+    });
+    Ok((status, paid))
 }
 
 fn new_note(
@@ -829,7 +987,13 @@ pub fn consolidate_until_covered(
         )
         .map_err(|e| bad(e.to_string()))?;
         match submit(node_addr, &merge_tx)? {
-            NodeRpcResponse::ContractReceipt { accepted: true, .. } => {
+            NodeRpcResponse::ContractReceipt {
+                accepted: true,
+                contract_id,
+                ..
+            } => {
+                // The merged note can be spent once the seal has placed it in the tree.
+                wait_pool_spend_settled(contract_id, node_addr, POOL_SETTLE_TIMEOUT)?;
                 view = cli_pool_scan(wallet_path, node_addr)?;
             }
             NodeRpcResponse::ContractReceipt { message, .. } => {
@@ -1309,5 +1473,48 @@ mod innocence_tests {
             )
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod disclosure_tests {
+    use super::*;
+    use xcr_stark::pool_tx::note_bytes;
+
+    /// Proves CLAIM-PRIV-05.
+    #[test]
+    fn only_the_recipients_viewing_key_opens_what_a_payment_paid() {
+        let bob = SpendingKey::from_seed(&[0xb0; 32]);
+        let carol = SpendingKey::from_seed(&[0xc0; 32]);
+        let alice = SpendingKey::from_seed(&[0xa0; 32]);
+        let (_, to_bob) = create_note(&bob.address(), 600, b"rent", &[1; 32]).unwrap();
+        let (_, change) = create_note(&alice.address(), 390, b"change", &[2; 32]).unwrap();
+        let outputs = vec![note_bytes(&to_bob), note_bytes(&change)];
+
+        // Bob's incoming viewing key opens his payment and nothing else.
+        let seen = notes_received(&bob.incoming_viewing_key(), &outputs);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(
+            (seen[0].value, seen[0].memo.as_slice()),
+            (600, &b"rent"[..])
+        );
+        // The full viewing key Bob may give an auditor opens the same, and still cannot spend.
+        let fvk = parse_viewing_key(&format!(
+            "{FVK_PREFIX}{}",
+            hex(&bob.full_viewing_key().to_bytes())
+        ));
+        let Some(ViewingKey::Full(fvk)) = fvk else {
+            panic!("a full viewing key parses");
+        };
+        assert_eq!(notes_received(&fvk.incoming, &outputs), seen);
+        // Anyone else, including a node holding the same bytes, opens nothing of Bob's.
+        assert!(notes_received(&carol.incoming_viewing_key(), &outputs).is_empty());
+        let alices = notes_received(&alice.incoming_viewing_key(), &outputs);
+        assert_eq!(alices.iter().map(|n| n.value).collect::<Vec<_>>(), [390]);
+        // A damaged output opens for no one.
+        let mut damaged = outputs[0].clone();
+        let last = damaged.len() - 1;
+        damaged[last] ^= 1;
+        assert!(notes_received(&bob.incoming_viewing_key(), &[damaged]).is_empty());
     }
 }

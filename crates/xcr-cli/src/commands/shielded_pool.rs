@@ -154,9 +154,18 @@ pub(crate) fn cmd_pool_shield(opts: &CliOpts) {
         match result {
             Ok(NodeRpcResponse::ContractReceipt {
                 accepted: true,
+                contract_id,
                 message,
                 ..
-            }) => println!("{message}"),
+            }) => {
+                println!("{message}");
+                if cmd != "pool-shield" {
+                    println!("Tx ID: {contract_id}");
+                    println!(
+                        "The recipient checks it with `xcr-cli pool-status --to {contract_id}`."
+                    );
+                }
+            }
             // The node's own reason, as it gave it (for a deposit before the pool opens on this
             // network: `SHIELDED_DEPOSITS_CLOSED`).
             Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
@@ -165,6 +174,39 @@ pub(crate) fn cmd_pool_shield(opts: &CliOpts) {
             Ok(other) => fail(&format!("{cmd} refused: {other:?}")),
             Err(e) => fail(&format!("{cmd} failed: {e}")),
         }
+    }
+}
+
+/// `xcr-cli pool-status --to <TX_ID>`: where a private payment stands, and what it paid this
+/// wallet (`docs/CONSENSUS_PONC.md` §4.3.1).
+pub(crate) fn cmd_pool_status(opts: &CliOpts) {
+    let CliOpts {
+        node_addr,
+        wallet_path,
+        recipient,
+        ..
+    } = opts.clone();
+    let Some(tx_id) = xcr_cli::pq_wallet::parse_pool_tx_id(&recipient) else {
+        fail("pass --to <TX_ID> (64 hex digits, as pool-send prints it)");
+    };
+    match xcr_cli::pq_wallet::cli_pool_received(&wallet_path, tx_id, node_addr) {
+        Ok((status, paid)) => {
+            println!("State : {} (epoch {})", status.label(), status.epoch);
+            match paid {
+                Some(bits) if bits > 0 => println!(
+                    "Paid to this wallet: {}{}",
+                    Amount::from_bits(bits).format_symbolic(),
+                    if status.state == xcr_net::POOL_SPEND_SETTLED {
+                        ""
+                    } else {
+                        " (spendable after the next seal)"
+                    }
+                ),
+                Some(_) => println!("Nothing in it is for this wallet."),
+                None => {}
+            }
+        }
+        Err(e) => fail(&format!("pool-status failed: {e}")),
     }
 }
 

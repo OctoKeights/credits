@@ -1094,7 +1094,11 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     node's, decrypts with the incoming viewing key and asks which nullifiers are spent. CLI:
     `pool-keys` (the `xcrshield1_` address and `xcrivk1_` / `xcrfvk1_` viewing keys),
     `pool-shield`, `pool-send --to xcrshield1_...`, `pool-unshield --to <Pocket>`,
-    `pool-balance` and `pool-audit --viewing-key ...`.
+    `pool-balance`, `pool-audit --viewing-key ...` and `pool-status --to <TX_ID>` (where a
+    private payment stands and what it paid this wallet; `pool-send` prints the id). Where the
+    pool fast path is on (CONSENSUS_PONC.md §4.3.1), a spend is final when the node answers and
+    its notes can be spent after the next seal, so the wallet waits for that seal before
+    spending a note it merged, and resends a spend the committee asks to have sent again.
   - **End-to-end test** on a real daemon process: shield, private send with a memo, a refused
     double spend from a stale view, unshield, the pool total equal to the unspent notes,
     audits with a full and an incoming viewing key, a restart, and a spend after the WAL

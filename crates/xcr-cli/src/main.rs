@@ -1130,6 +1130,7 @@ fn main() {
         "pool-keys" => cmd_pool_keys(&opts),
         "pool-balance" | "pool-audit" => cmd_pool_balance(&opts),
         "pool-shield" | "pool-send" | "pool-unshield" => cmd_pool_shield(&opts),
+        "pool-status" => cmd_pool_status(&opts),
         "balance" => cmd_balance(&opts),
         "pay" => cmd_pay(&opts),
         "invoice" => cmd_invoice(&opts),

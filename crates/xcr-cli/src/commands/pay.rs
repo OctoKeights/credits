@@ -95,6 +95,31 @@ pub(crate) fn cmd_pay(opts: &CliOpts) {
             return;
         }
         let fee = Amount::from_bits(500);
+        // A shielded address is paid privately, through the pool (`docs/ZK_COMPLIANCE.md` §2).
+        if recipient.starts_with(xcr_stark::pool_tx::SHIELDED_ADDRESS_PREFIX) {
+            match xcr_cli::pq_wallet::cli_pool_send(
+                &wallet_path,
+                &recipient,
+                amount,
+                &memo,
+                fee,
+                node_addr,
+            ) {
+                Ok(NodeRpcResponse::ContractReceipt {
+                    accepted: true,
+                    contract_id,
+                    message,
+                    ..
+                }) => {
+                    println!("Accepted : true ({message})");
+                    println!("Tx ID    : {contract_id}");
+                    println!("Private  : sender, recipient and amount are hidden");
+                }
+                Ok(other) => fail(&format!("private payment refused: {other:?}")),
+                Err(e) => fail(&format!("private payment failed: {e}")),
+            }
+            return;
+        }
         match cli_send_bulletproof_payment_with_memo(
             &wallet_path,
             recipient.as_bytes(),

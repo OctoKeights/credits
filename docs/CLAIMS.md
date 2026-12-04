@@ -151,6 +151,14 @@ The ledger is being filled in document by document. It starts with the long-hori
 - test: crates/xcr-node/src/mesh_node/pool_spend_attack_tests.rs::a_spend_against_a_stale_root_is_refused_at_the_vote_and_at_the_seal
 - test: crates/xcr-node/src/mesh_node/pool_spend_attack_tests.rs::a_certificate_replayed_on_another_network_or_genesis_proves_nothing
 
+## CLAIM-PRIV-05: Only the holder of a payment's viewing key opens it: the recipient's incoming or full viewing key shows what a private payment paid them, and no other key shows anything
+
+- status: active
+- launch: required
+- proof: unit
+- doc: docs/ZK_COMPLIANCE.md | "**Disclosure is the user's choice, and only theirs.**"
+- test: crates/xcr-wallet/src/pq_wallet.rs::only_the_recipients_viewing_key_opens_what_a_payment_paid
+
 # Consensus
 
 ## CLAIM-CONS-01: Shared multi-party state (such as Reserve Vault positions) is ordered by a certified BFT DAG, with sharded fast paths and the epoch lifecycle in the node

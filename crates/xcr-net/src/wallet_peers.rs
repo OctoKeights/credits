@@ -362,13 +362,12 @@ pub fn find_nearby_nodes(ports: &[u16], wait: Duration) -> Vec<SocketAddr> {
         let Ok((src, pkt)) = ep.recv_packet() else {
             continue;
         };
-        let answered = pkt.frame.is_some_and(|f| {
-            f.channel == ChannelTag::ClientRpcResponse
-                && matches!(
-                    NodeRpcResponse::decode(&f.payload),
-                    Some(NodeRpcResponse::Peers { .. })
-                )
-        });
+        let f = pkt.frame;
+        let answered = f.channel == ChannelTag::ClientRpcResponse
+            && matches!(
+                NodeRpcResponse::decode(&f.payload),
+                Some(NodeRpcResponse::Peers { .. })
+            );
         if answered && !found.contains(&src) {
             found.push(src);
         }

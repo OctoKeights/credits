@@ -71,10 +71,7 @@ impl PersistentRpcChannel {
                         need_send = false;
                         continue;
                     }
-                    let Some(resp_frame) = pkt.frame else {
-                        need_send = false;
-                        continue;
-                    };
+                    let resp_frame = pkt.frame;
                     if resp_frame.channel != ChannelTag::ClientRpcResponse {
                         need_send = false;
                         continue;
@@ -211,12 +208,7 @@ pub fn rpc_call(
                 {
                     continue;
                 }
-                let Some(resp_frame) = pkt.frame else {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "missing RPC response frame",
-                    ));
-                };
+                let resp_frame = pkt.frame;
                 if resp_frame.channel != ChannelTag::ClientRpcResponse {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,

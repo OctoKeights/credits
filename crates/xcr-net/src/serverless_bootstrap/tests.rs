@@ -281,7 +281,7 @@ fn two_packet_udp_hole_punch_coordinator_connects_cone_nat_peers_and_refuses_sym
         let (src_on_b, pkt_on_b) = ep_home_b.recv_packet().unwrap();
         assert_eq!(src_on_b, ep_home_a.local_addr());
         let (sender_a, nonce_a, seq_a) = HolePunchPlan::verify_probe_payload(
-            &pkt_on_b.frame.unwrap().payload,
+            &pkt_on_b.frame.payload,
             &peer_b.address,
             Some(plan_b.session_nonce),
         )

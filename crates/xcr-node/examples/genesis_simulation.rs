@@ -85,10 +85,10 @@ pub fn run_live_udp_quorum_1rtt(
         {
             s.spawn(move || {
                 if let Ok((client_src, pkt)) = ep.recv_packet()
-                    && let Some(frame) = pkt.frame
-                    && frame.channel == ChannelTag::FastPathRequest
-                    && frame.payload.len() == 32
+                    && pkt.frame.channel == ChannelTag::FastPathRequest
+                    && pkt.frame.payload.len() == 32
                 {
+                    let frame = pkt.frame;
                     let mut req_id = [0u8; 32];
                     req_id.copy_from_slice(&frame.payload);
                     let vote_msg = domain_hash(
@@ -123,10 +123,8 @@ pub fn run_live_udp_quorum_1rtt(
 
         for _ in 0..val_addrs.len() {
             let (_, pkt) = client_ep.recv_packet().expect("receive UDP FastPathVote");
-            if let Some(frame) = pkt.frame
-                && frame.channel == ChannelTag::FastPathVote
-                && frame.payload.len() > 32
-            {
+            let frame = pkt.frame;
+            if frame.channel == ChannelTag::FastPathVote && frame.payload.len() > 32 {
                 let mut addr_bytes = [0u8; 32];
                 addr_bytes.copy_from_slice(&frame.payload[..32]);
                 let voter = Address::from_bytes(addr_bytes);

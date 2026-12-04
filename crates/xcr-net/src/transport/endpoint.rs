@@ -12,15 +12,11 @@ use std::{io, thread};
 use crate::transport::fragments::{FRAG_MAGIC, Reassembler, send_packet};
 use crate::transport::packet::{QuicPacket, write_quic_header};
 use crate::transport::retry_cookie::StatelessCookieGuard;
-use crate::transport::session::{PeerSession, UnackedReliableFrame};
-use crate::transport::{
-    FLAG_ACK_ONLY, FLAG_DATAGRAM_1RTT, FLAG_RELIABLE, HEADER_LEN,
-    MAX_OUT_OF_ORDER_RELIABLE_PER_PEER, MAX_RELIABLE_RETRIES, MAX_TRACKED_PEERS,
-    MAX_UNACKED_RELIABLE_PER_PEER, SACK_EXT_LEN,
-};
+use crate::transport::session::PeerSession;
+use crate::transport::{HEADER_LEN, MAX_TRACKED_PEERS};
 use crate::{ChannelTag, WireFrame};
 
-/// Multiplexed UDP endpoint supporting 1-RTT quorum datagrams and SACK-tracked reliable frames.
+/// UDP endpoint sending and receiving 1-RTT datagrams, fragmented when they don't fit one.
 pub struct UdpQuicEndpoint {
     pub(super) socket: UdpSocket,
     local_addr: SocketAddr,
@@ -222,25 +218,20 @@ impl UdpQuicEndpoint {
     }
 
     /// Ensures `peer` can be inserted into `self.peers` without exceeding [`MAX_TRACKED_PEERS`],
-    /// evicting the oldest idle session whose `unacked_reliable` queue is empty: an
-    /// unauthenticated one first. A protected peer is never evicted.
+    /// evicting the oldest idle session: an unauthenticated one first. A protected peer is never
+    /// evicted.
     pub(super) fn ensure_peer_capacity(&mut self, peer: SocketAddr) -> bool {
         if self.peers.contains_key(&peer) || self.peers.len() < MAX_TRACKED_PEERS {
             return true;
         }
-        let candidate = self
-            .peers
-            .iter()
-            .filter(|(_, s)| s.unacked_reliable.is_empty() && !s.established && !s.protected)
-            .min_by_key(|(_, s)| s.last_active)
-            .map(|(addr, _)| *addr)
-            .or_else(|| {
-                self.peers
-                    .iter()
-                    .filter(|(_, s)| s.unacked_reliable.is_empty() && !s.protected)
-                    .min_by_key(|(_, s)| s.last_active)
-                    .map(|(addr, _)| *addr)
-            });
+        let oldest = |peers: &HashMap<SocketAddr, PeerSession>, any_established: bool| {
+            peers
+                .iter()
+                .filter(|(_, s)| !s.protected && (any_established || !s.established))
+                .min_by_key(|(_, s)| s.last_active)
+                .map(|(addr, _)| *addr)
+        };
+        let candidate = oldest(&self.peers, false).or_else(|| oldest(&self.peers, true));
         if let Some(evict_addr) = candidate {
             self.peers.remove(&evict_addr);
             true
@@ -267,31 +258,21 @@ impl UdpQuicEndpoint {
         payload: &[u8],
     ) -> io::Result<u64> {
         let now = Instant::now();
-        let (pkt_num, ack_largest, sack_bitmask) =
-            if Self::is_unicast_peer(&peer) && self.ensure_peer_capacity(peer) {
-                let session = self
-                    .peers
-                    .entry(peer)
-                    .or_insert_with(|| PeerSession::new(now));
-                session.last_active = now;
-                session.next_1rtt_seq = session.next_1rtt_seq.wrapping_add(1);
-                let (ack_l, mask) = session.sack_state();
-                (session.next_1rtt_seq, ack_l, mask)
-            } else {
-                (1, 0, 0)
-            };
+        let pkt_num = if Self::is_unicast_peer(&peer) && self.ensure_peer_capacity(peer) {
+            let session = self
+                .peers
+                .entry(peer)
+                .or_insert_with(|| PeerSession::new(now));
+            session.last_active = now;
+            session.next_1rtt_seq = session.next_1rtt_seq.wrapping_add(1);
+            session.next_1rtt_seq
+        } else {
+            1
+        };
 
         self.tx_buf.clear();
-        self.tx_buf
-            .reserve(HEADER_LEN + SACK_EXT_LEN + 18 + payload.len());
-        write_quic_header(
-            &mut self.tx_buf,
-            FLAG_DATAGRAM_1RTT,
-            self.connection_id,
-            pkt_num,
-            ack_largest,
-            sack_bitmask,
-        );
+        self.tx_buf.reserve(HEADER_LEN + 18 + payload.len());
+        write_quic_header(&mut self.tx_buf, self.connection_id, pkt_num);
         WireFrame::encode_raw_into(channel, payload, &mut self.tx_buf);
         send_packet(&self.socket, &mut self.next_fragment_id, &self.tx_buf, peer)?;
         Ok(pkt_num)
@@ -300,94 +281,6 @@ impl UdpQuicEndpoint {
     /// Sends a zero-head-of-line-blocking 1-RTT UDP datagram (`FastPathRequest` / `FastPathVote`).
     pub fn send_1rtt_datagram(&mut self, peer: SocketAddr, frame: &WireFrame) -> io::Result<u64> {
         self.send_1rtt_raw(peer, frame.channel, &frame.payload)
-    }
-
-    /// Sends a reliable frame on its dedicated reliable sequence space and retains it in
-    /// `unacked_reliable` until acknowledged (cumulatively or via SACK) by `peer`.
-    pub fn send_reliable(&mut self, peer: SocketAddr, frame: &WireFrame) -> io::Result<u64> {
-        if self
-            .peers
-            .get(&peer)
-            .is_some_and(|s| s.unacked_reliable.len() >= MAX_UNACKED_RELIABLE_PER_PEER)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "per-peer unacknowledged reliable queue full",
-            ));
-        }
-        if !self.ensure_peer_capacity(peer) {
-            return Err(io::Error::other(
-                "peer table saturated with unacknowledged reliable flows",
-            ));
-        }
-        let now = Instant::now();
-        let session = self
-            .peers
-            .entry(peer)
-            .or_insert_with(|| PeerSession::new(now));
-        session.last_active = now;
-        session.next_reliable_seq += 1;
-        let reliable_seq = session.next_reliable_seq;
-        let (ack_largest, sack_bitmask) = session.sack_state();
-
-        let encoded_frame = frame.encode();
-        self.tx_buf.clear();
-        self.tx_buf
-            .reserve(HEADER_LEN + SACK_EXT_LEN + encoded_frame.len());
-        write_quic_header(
-            &mut self.tx_buf,
-            FLAG_RELIABLE,
-            self.connection_id,
-            reliable_seq,
-            ack_largest,
-            sack_bitmask,
-        );
-        self.tx_buf.extend_from_slice(&encoded_frame);
-        send_packet(&self.socket, &mut self.next_fragment_id, &self.tx_buf, peer)?;
-        session.unacked_reliable.insert(
-            reliable_seq,
-            UnackedReliableFrame {
-                encoded_frame,
-                retries: 0,
-            },
-        );
-        Ok(reliable_seq)
-    }
-
-    /// Retransmits all currently unacknowledged reliable packets across peers with up-to-date
-    /// cumulative ACK + SACK headers, dropping frames after [`MAX_RELIABLE_RETRIES`] attempts.
-    pub fn retransmit_unacked(&mut self) -> io::Result<usize> {
-        let mut resent = 0usize;
-        for (&peer, session) in &mut self.peers {
-            session
-                .unacked_reliable
-                .retain(|_, frame| frame.retries < MAX_RELIABLE_RETRIES);
-            if session.unacked_reliable.is_empty() {
-                continue;
-            }
-            let (ack_largest, sack_bitmask) = session.sack_state();
-            for (&reliable_seq, frame) in &mut session.unacked_reliable {
-                frame.retries += 1;
-                self.tx_buf.clear();
-                self.tx_buf
-                    .reserve(HEADER_LEN + SACK_EXT_LEN + frame.encoded_frame.len());
-                write_quic_header(
-                    &mut self.tx_buf,
-                    FLAG_RELIABLE,
-                    self.connection_id,
-                    reliable_seq,
-                    ack_largest,
-                    sack_bitmask,
-                );
-                self.tx_buf.extend_from_slice(&frame.encoded_frame);
-                send_packet(&self.socket, &mut self.next_fragment_id, &self.tx_buf, peer)?;
-                resent += 1;
-            }
-            session
-                .unacked_reliable
-                .retain(|_, frame| frame.retries < MAX_RELIABLE_RETRIES);
-        }
-        Ok(resent)
     }
 
     /// `true` if a datagram is already waiting to be read. Never blocks: used to decide whether
@@ -418,37 +311,7 @@ impl UdpQuicEndpoint {
         pending
     }
 
-    /// Returns the number of reliable packets still awaiting peer acknowledgment.
-    pub fn pending_reliable_count(&self, peer: &SocketAddr) -> usize {
-        self.peers
-            .get(peer)
-            .map(|s| s.unacked_reliable.len())
-            .unwrap_or(0)
-    }
-
-    fn send_standalone_ack(
-        socket: &UdpSocket,
-        connection_id: u64,
-        session: &mut PeerSession,
-        peer: SocketAddr,
-    ) {
-        session.next_1rtt_seq = session.next_1rtt_seq.wrapping_add(1);
-        let (ack_largest, sack_bitmask) = session.sack_state();
-        let mut ack_buf = Vec::with_capacity(HEADER_LEN + SACK_EXT_LEN);
-        write_quic_header(
-            &mut ack_buf,
-            FLAG_ACK_ONLY,
-            connection_id,
-            session.next_1rtt_seq,
-            ack_largest,
-            sack_bitmask,
-        );
-        let _ = socket.send_to(&ack_buf, peer);
-    }
-
-    /// Receives and authenticates the next UDP packet, retiring cumulatively or selectively ACKed
-    /// reliable packets and replying with a standalone ACK (+ SACK bitmask on gaps) when a reliable
-    /// frame arrives.
+    /// Receives the next packet, reassembling fragments; malformed datagrams are dropped.
     pub fn recv_packet(&mut self) -> io::Result<(SocketAddr, QuicPacket)> {
         loop {
             let (len, src) = if let Some(r) = &self.receiver {
@@ -487,75 +350,16 @@ impl UdpQuicEndpoint {
             } else {
                 QuicPacket::decode(&self.rx_buf[..len])
             };
-            let Some((flags, pkt)) = decoded else {
-                continue; // Drop malformed or unauthenticated datagrams silently
+            let Some(pkt) = decoded else {
+                continue; // Drop malformed datagrams silently
             };
-
-            if (flags & FLAG_ACK_ONLY) != 0 {
-                // Standalone ACKs from unknown IPs or with mismatched `connection_id` are dropped!
-                let Some(session) = self.peers.get_mut(&src) else {
-                    continue;
-                };
-                match session.remote_connection_id {
-                    Some(expected_cid) if pkt.connection_id != expected_cid => continue,
-                    Some(_) => {
-                        if !session.apply_peer_ack(pkt.ack_largest, pkt.sack_bitmask) {
-                            continue;
-                        }
-                    }
-                    None => {
-                        if session.unacked_reliable.is_empty()
-                            || (pkt.ack_largest == 0 && pkt.sack_bitmask == 0)
-                            || !session.apply_peer_ack(pkt.ack_largest, pkt.sack_bitmask)
-                        {
-                            continue;
-                        }
-                        session.remote_connection_id = Some(pkt.connection_id);
-                    }
-                }
-                session.last_active = now;
-                return Ok((src, pkt));
-            }
-
             if !self.ensure_peer_capacity(src) {
                 continue;
             }
-            let session = self
-                .peers
+            self.peers
                 .entry(src)
-                .or_insert_with(|| PeerSession::new(now));
-            session.last_active = now;
-            if session.remote_connection_id.is_none() {
-                session.remote_connection_id = Some(pkt.connection_id);
-            }
-            if session.remote_connection_id == Some(pkt.connection_id) {
-                let _ = session.apply_peer_ack(pkt.ack_largest, pkt.sack_bitmask);
-            }
-
-            if (flags & FLAG_RELIABLE) != 0 {
-                let seq = pkt.packet_number;
-                if seq <= session.contiguous_reliable_received
-                    || session.out_of_order_reliable.contains(&seq)
-                {
-                    // Duplicate retransmission of an already-received reliable frame: re-ACK and deduplicate.
-                    Self::send_standalone_ack(&self.socket, self.connection_id, session, src);
-                    continue;
-                }
-                if seq == session.contiguous_reliable_received + 1 {
-                    session.contiguous_reliable_received = seq;
-                    while session
-                        .out_of_order_reliable
-                        .remove(&(session.contiguous_reliable_received + 1))
-                    {
-                        session.contiguous_reliable_received += 1;
-                    }
-                } else if session.out_of_order_reliable.len() < MAX_OUT_OF_ORDER_RELIABLE_PER_PEER {
-                    session.out_of_order_reliable.insert(seq);
-                }
-                Self::send_standalone_ack(&self.socket, self.connection_id, session, src);
-            }
-
-            let _ = ChannelTag::ShareDagGossip;
+                .or_insert_with(|| PeerSession::new(now))
+                .last_active = now;
             return Ok((src, pkt));
         }
     }

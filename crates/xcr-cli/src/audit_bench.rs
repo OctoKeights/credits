@@ -440,7 +440,7 @@ pub fn run_adversarial_attack_suite(nodes: &[SocketAddr]) -> io::Result<bool> {
             *b = (prng >> 32) as u8;
         }
         if len >= 4 && idx % 2 == 0 {
-            pkt[..4].copy_from_slice(b"XQ01");
+            pkt[..4].copy_from_slice(b"XQ02");
         } else if len >= 4 && idx % 3 == 0 {
             pkt[..4].copy_from_slice(b"XCR1");
         }

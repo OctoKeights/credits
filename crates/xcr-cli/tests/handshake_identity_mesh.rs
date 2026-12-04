@@ -115,11 +115,8 @@ fn next_handshake_packet(
         let Ok((src, pkt)) = endpoint.recv_packet() else {
             continue;
         };
-        if src == node
-            && let Some(frame) = pkt.frame
-            && frame.channel == ChannelTag::P2pHandshake
-        {
-            return Some(P2pHandshakePacket::decode(&frame.payload).expect("a current flight"));
+        if src == node && pkt.frame.channel == ChannelTag::P2pHandshake {
+            return Some(P2pHandshakePacket::decode(&pkt.frame.payload).expect("a current flight"));
         }
     }
     None
@@ -260,9 +257,8 @@ fn a_node_gives_a_session_only_to_a_proven_hybrid_identity() {
             continue;
         };
         if src == node.addr
-            && let Some(frame) = pkt.frame
-            && frame.channel == ChannelTag::P2pEncryptedMesh
-            && let Some(plain) = cipher.open(&frame.payload)
+            && pkt.frame.channel == ChannelTag::P2pEncryptedMesh
+            && let Some(plain) = cipher.open(&pkt.frame.payload)
         {
             node_said_hello = matches!(
                 P2pMessage::decode(&plain),

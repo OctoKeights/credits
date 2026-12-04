@@ -26,7 +26,7 @@
 //
 
 #![forbid(unsafe_code)]
-//! QUIC-style multiplexed UDP socket transport (`XQ01`), the Kademlia DHT, NAT traversal, the
+//! UDP datagram transport (`XQ02`), the Kademlia DHT, NAT traversal, the
 //! encrypted peer mesh handshake and the RPC client.
 //!
 //! The formats of the messages they carry are in `xcr-wire` (rules layer); they are re-exported
@@ -103,8 +103,5 @@ pub use serverless_bootstrap::{
     encode_announce_peer, encode_find_node, encode_get_peers, encode_get_peers_response,
     query_mainline_dht_endpoints, rendezvous_info_hash,
 };
-pub use transport::{
-    MAX_RELIABLE_RETRIES, MAX_UNACKED_RELIABLE_PER_PEER, QUIC_UDP_MAGIC, QuicPacket,
-    UdpQuicEndpoint,
-};
+pub use transport::{QUIC_UDP_MAGIC, QuicPacket, UdpQuicEndpoint};
 pub use wallet_peers::{PeerBook, PeerSource, find_nearby_nodes};

@@ -2,9 +2,8 @@
 
 //! Transport tests over real loopback UDP sockets.
 
-use super::session::{PeerSession, UnackedReliableFrame};
+use super::session::PeerSession;
 use super::*;
-use std::io;
 use std::net::{SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
@@ -15,33 +14,24 @@ fn addr(port: u16) -> SocketAddr {
 }
 
 #[test]
-fn hybrid_sized_frames_cross_real_udp_as_fragments_and_ack_once() {
+fn hybrid_sized_frames_cross_real_udp_as_fragments() {
     let timeout = Duration::from_millis(500);
     let mut a = UdpQuicEndpoint::bind_loopback(0x1001, timeout).unwrap();
     let mut b = UdpQuicEndpoint::bind_loopback(0x2002, timeout).unwrap();
     let (addr_a, addr_b) = (a.local_addr(), b.local_addr());
+    b.mark_peer_authenticated(addr_a);
 
-    // A first hybrid spend (~5.4 KB signature) and a 40 KB reliable frame.
-    for (reliable, size) in [(false, 5_600usize), (true, 40_000)] {
+    // A first hybrid spend (~5.4 KB signature) and a 40 KB frame.
+    for size in [5_600usize, 40_000] {
         let frame = WireFrame {
             channel: ChannelTag::ShareDagGossip,
             payload: (0..size).map(|i| (i % 251) as u8).collect(),
         };
-        if reliable {
-            a.send_reliable(addr_b, &frame).unwrap();
-        } else {
-            a.send_1rtt_datagram(addr_b, &frame).unwrap();
-        }
+        a.send_1rtt_datagram(addr_b, &frame).unwrap();
         let (from, pkt) = b.recv_packet().unwrap();
         assert_eq!(from, addr_a);
-        assert_eq!(pkt.reliable, reliable);
-        assert_eq!(pkt.frame.unwrap(), frame);
+        assert_eq!(pkt.frame, frame);
     }
-    // The reliable frame is acknowledged as one packet.
-    assert_eq!(a.pending_reliable_count(&addr_b), 1);
-    let (_, ack) = a.recv_packet().unwrap();
-    assert!(ack.frame.is_none());
-    assert_eq!(a.pending_reliable_count(&addr_b), 0);
     assert_eq!(b.reassembler.pending_count(), 0);
 }
 
@@ -141,135 +131,59 @@ fn incomplete_reassemblies_are_bounded_and_expire() {
 }
 
 #[test]
-fn real_udp_1rtt_datagram_and_reliable_ack_retirement() {
+fn real_udp_1rtt_datagrams_number_their_packets() {
     let timeout = Duration::from_millis(500);
     let mut node_a = UdpQuicEndpoint::bind_loopback(0x1001, timeout).unwrap();
     let mut node_b = UdpQuicEndpoint::bind_loopback(0x2002, timeout).unwrap();
-    let addr_b = node_b.local_addr();
-    let addr_a = node_a.local_addr();
-
-    // 1. Send reliable Share-DAG frame from A -> B:
-    let gossip = WireFrame {
-        channel: ChannelTag::ShareDagGossip,
-        payload: b"epoch-0-share-vertex".to_vec(),
+    let (addr_a, addr_b) = (node_a.local_addr(), node_b.local_addr());
+    let vote = WireFrame {
+        channel: ChannelTag::FastPathVote,
+        payload: b"epoch-0-vote".to_vec(),
     };
-    node_a.send_reliable(addr_b, &gossip).unwrap();
-    assert_eq!(node_a.pending_reliable_count(&addr_b), 1);
-
-    // B receives reliable frame and auto-sends ACK back to A:
-    let (from, rx_pkt) = node_b.recv_packet().unwrap();
-    assert_eq!(from, addr_a);
-    assert_eq!(rx_pkt.frame.unwrap(), gossip);
-
-    // A receives B's ACK and retires `unacked_reliable` down to 0!
-    let (_, ack_pkt) = node_a.recv_packet().unwrap();
-    assert!(ack_pkt.frame.is_none());
-    assert_eq!(node_a.pending_reliable_count(&addr_b), 0);
+    for n in 1..=3u64 {
+        assert_eq!(node_a.send_1rtt_datagram(addr_b, &vote).unwrap(), n);
+        let (from, pkt) = node_b.recv_packet().unwrap();
+        assert_eq!(from, addr_a);
+        assert_eq!(pkt.connection_id, 0x1001);
+        assert_eq!(pkt.packet_number, n);
+        assert_eq!(pkt.frame, vote);
+    }
+    // Nothing is acknowledged: B sends nothing back.
+    assert!(node_a.recv_packet().is_err());
 }
 
+/// The reliable, acknowledgement-only and selective-ACK packet types are gone: nothing sent
+/// them, and a node that still answered them reflected an ACK for every forged one. Packets of
+/// those types, and every packet under the retired `XQ01` header, no longer parse.
 #[test]
-fn dropped_reliable_packet_never_evicted_by_1rtt_or_subsequent_reliable_until_retransmitted() {
-    let timeout = Duration::from_millis(200);
-    let mut node_a = UdpQuicEndpoint::bind_loopback(0xa11ce, timeout).unwrap();
-    let mut node_b = UdpQuicEndpoint::bind_loopback(0xb0b02, timeout).unwrap();
-    let addr_a = node_a.local_addr();
-    let addr_b = node_b.local_addr();
-
-    // Establish bilateral connection IDs with an initial 1-RTT ping so `remote_connection_id` is locked:
-    let warmup = WireFrame {
-        channel: ChannelTag::FastPathRequest,
-        payload: b"warmup".to_vec(),
-    };
-    node_b.send_1rtt_datagram(addr_a, &warmup).unwrap();
-    let (_, rx_warm) = node_a.recv_packet().unwrap();
-    assert_eq!(rx_warm.frame.unwrap(), warmup);
-
-    // Packet #1 (reliable seq = 1): send to a blackhole sink port so it is DROPPED on the wire,
-    // then transplant its `unacked_reliable` state onto `addr_b` (simulating a dropped UDP datagram!):
-    let rel_1 = WireFrame {
+fn retired_reliable_and_ack_packets_do_not_parse() {
+    let frame = WireFrame {
         channel: ChannelTag::BftDagVertex,
-        payload: b"reliable-vertex-1-dropped".to_vec(),
+        payload: b"vertex".to_vec(),
     };
-    let rel_2_1rtt = WireFrame {
-        channel: ChannelTag::FastPathVote,
-        payload: b"unreliable-1rtt-packet-2".to_vec(),
-    };
-    let rel_3 = WireFrame {
-        channel: ChannelTag::BftDagVertex,
-        payload: b"reliable-vertex-2-delivered-out-of-order".to_vec(),
-    };
-
-    // Stage reliable seq #1 in `node_a`'s session for `addr_b` without delivering to `node_b`:
-    {
-        let sess_a = node_a.peers.get_mut(&addr_b).unwrap();
-        sess_a.next_reliable_seq = 1;
-        sess_a.unacked_reliable.insert(
-            1,
-            UnackedReliableFrame {
-                encoded_frame: rel_1.encode(),
-                retries: 0,
-            },
-        );
+    let good = QuicPacket {
+        connection_id: 7,
+        packet_number: 1,
+        frame: frame.clone(),
     }
-    assert_eq!(node_a.pending_reliable_count(&addr_b), 1);
-
-    // Packet #2: 1-RTT unreliable datagram delivered A -> B (and B sends a 1-RTT reply back to A):
-    node_a.send_1rtt_datagram(addr_b, &rel_2_1rtt).unwrap();
-    let (from, pkt2) = node_b.recv_packet().unwrap();
-    assert_eq!(from, addr_a);
-    assert!(!pkt2.reliable);
-    assert_eq!(pkt2.frame.unwrap(), rel_2_1rtt);
-
-    node_b.send_1rtt_datagram(addr_a, &warmup).unwrap();
-    let _ = node_a.recv_packet().unwrap();
-    // Reliable #1 MUST still be unacknowledged!
-    assert_eq!(node_a.pending_reliable_count(&addr_b), 1);
-
-    // Packet #3: Subsequent reliable frame (`reliable_seq = 2`) delivered A -> B while #1 is still missing!
-    let seq2 = node_a.send_reliable(addr_b, &rel_3).unwrap();
-    assert_eq!(seq2, 2);
-    assert_eq!(node_a.pending_reliable_count(&addr_b), 2);
-
-    let (_, pkt3) = node_b.recv_packet().unwrap();
-    assert!(pkt3.reliable);
-    assert_eq!(pkt3.packet_number, 2);
-    assert_eq!(pkt3.frame.unwrap(), rel_3);
-
-    // Node B auto-sends ACK with `ack_largest = 0` and SACK bit 0 (`seq = 2`) set!
-    let (_, sack_pkt) = node_a.recv_packet().unwrap();
-    assert!(sack_pkt.frame.is_none());
-    assert_eq!(sack_pkt.ack_largest, 0);
-    assert_eq!(sack_pkt.sack_bitmask, 0x01);
-
-    // Reliable #2 was selectively ACKed, while dropped reliable #1 MUST REMAIN in `unacked_reliable`!
-    assert_eq!(node_a.pending_reliable_count(&addr_b), 1);
-    assert!(node_a.peers[&addr_b].unacked_reliable.contains_key(&1));
-
-    // Blind spoofed ACKs (from a random IP or with wrong `connection_id`) CANNOT wipe #1:
-    let spoof_sock = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let mut spoof_ack = Vec::new();
-    write_quic_header(&mut spoof_ack, FLAG_ACK_ONLY, 0xdead_beef, 1, 1, 0);
-    spoof_sock.send_to(&spoof_ack, addr_a).unwrap();
-    // Also send wrong `connection_id` from `node_b`'s actual socket:
-    node_b.socket.send_to(&spoof_ack, addr_a).unwrap();
-    assert!(node_a.recv_packet().is_err()); // both spoofed ACKs silently dropped, times out
-    assert_eq!(node_a.pending_reliable_count(&addr_b), 1);
-
-    // Now `retransmit_unacked()` resends ONLY reliable #1 (`resent == 1`):
-    let resent = node_a.retransmit_unacked().unwrap();
-    assert_eq!(resent, 1);
-
-    // Node B receives retransmitted #1, advances contiguous watermark across 1..=2, and ACKs `ack_largest = 2`:
-    let (_, rx_rel1) = node_b.recv_packet().unwrap();
-    assert!(rx_rel1.reliable);
-    assert_eq!(rx_rel1.packet_number, 1);
-    assert_eq!(rx_rel1.frame.unwrap(), rel_1);
-
-    let (_, final_ack) = node_a.recv_packet().unwrap();
-    assert!(final_ack.frame.is_none());
-    assert_eq!(final_ack.ack_largest, 2);
-    assert_eq!(final_ack.sack_bitmask, 0);
-    assert_eq!(node_a.pending_reliable_count(&addr_b), 0);
+    .encode();
+    assert_eq!(&good[..4], b"XQ02");
+    assert_eq!(QuicPacket::decode(&good).unwrap().frame, frame);
+    // Old packet types: reliable (0x02), ACK-only (0x04), SACK (0x08) and their mixes.
+    for flags in [0x00u8, 0x02, 0x03, 0x04, 0x08, 0x09, 0x0a, 0xff] {
+        let mut p = good.clone();
+        p[4] = flags;
+        assert!(QuicPacket::decode(&p).is_none(), "type {flags:#x} parsed");
+    }
+    // The old header, with acknowledgement fields: `XQ01`, type, cid, number, ack, frame.
+    let mut old = b"XQ01".to_vec();
+    old.push(0x01);
+    old.extend_from_slice(&[0u8; 24]);
+    old.extend_from_slice(&frame.encode());
+    assert!(QuicPacket::decode(&old).is_none());
+    let mut renamed = old.clone();
+    renamed[..4].copy_from_slice(b"XQ02");
+    assert!(QuicPacket::decode(&renamed).is_none_or(|p| p.frame != frame));
 }
 
 #[test]
@@ -286,12 +200,12 @@ fn spoofed_xqf1_flood_from_200_random_ips_cannot_evict_established_peer_40kb_pac
     peer_a.send_1rtt_datagram(addr_b, &hello).unwrap();
     let (from, rx_hello) = peer_b.recv_packet().unwrap();
     assert_eq!(from, addr_a);
-    assert_eq!(rx_hello.frame.unwrap(), hello);
+    assert_eq!(rx_hello.frame, hello);
     assert!(!peer_b.is_known_peer(&addr_a));
     peer_b.mark_peer_authenticated(addr_a);
     assert!(peer_b.is_known_peer(&addr_a));
 
-    // 2. Build a 40 KB reliable packet from `peer_a`, split into `XQF1` fragments (~34 chunks),
+    // 2. Build a 40 KB packet from `peer_a`, split into `XQF1` fragments (~34 chunks),
     // and deliver the first half so it sits in-flight inside `peer_b.reassembler.known_pending`:
     let big_frame = WireFrame {
         channel: ChannelTag::FinalityCertificate,
@@ -300,12 +214,9 @@ fn spoofed_xqf1_flood_from_200_random_ips_cannot_evict_established_peer_40kb_pac
     let raw_quic = QuicPacket {
         connection_id: 0x3001,
         packet_number: 1,
-        ack_largest: 0,
-        sack_bitmask: 0,
-        reliable: true,
-        frame: Some(big_frame.clone()),
+        frame: big_frame.clone(),
     }
-    .encode(FLAG_RELIABLE);
+    .encode();
     let frags = fragment_packet(0x7788_99aa, &raw_quic).unwrap();
     assert!(frags.len() > 30);
     let mid = frags.len() / 2;
@@ -344,8 +255,7 @@ fn spoofed_xqf1_flood_from_200_random_ips_cannot_evict_established_peer_40kb_pac
     }
     let (rx_src, rx_big) = peer_b.recv_packet().unwrap();
     assert_eq!(rx_src, addr_a);
-    assert!(rx_big.reliable);
-    assert_eq!(rx_big.frame.unwrap(), big_frame);
+    assert_eq!(rx_big.frame, big_frame);
     assert_eq!(peer_b.reassembler.known_pending.len(), 0);
 }
 
@@ -372,21 +282,9 @@ fn stateless_cookie_guard_rotates_and_peer_table_is_capped() {
     assert!(!guard.verify_cookie_at(client_a, &c0, t2));
     assert!(guard.verify_cookie_at(client_a, &c1, t2));
 
-    // Verify `MAX_TRACKED_PEERS` cap evicts idle entries while keeping peers with `unacked_reliable`:
+    // The peer table is capped at `MAX_TRACKED_PEERS`, evicting the oldest idle entry.
     let mut ep = UdpQuicEndpoint::bind_loopback(0x9999, Duration::from_millis(50)).unwrap();
-    let pinned_peer = SocketAddr::from(([198, 51, 100, 1], 9000));
-    let mut pinned_session = PeerSession::new(t0);
-    pinned_session.established = true;
-    pinned_session.unacked_reliable.insert(
-        1,
-        UnackedReliableFrame {
-            encoded_frame: vec![1, 2, 3],
-            retries: 0,
-        },
-    );
-    ep.peers.insert(pinned_peer, pinned_session);
-
-    for i in 1..(MAX_TRACKED_PEERS + 32) {
+    for i in 0..(MAX_TRACKED_PEERS + 32) {
         let ip_c = ((i >> 8) & 0xff) as u8;
         let ip_d = (i & 0xff) as u8;
         let p = SocketAddr::from(([203, 0, ip_c, ip_d], 10_000 + (i as u16 % 5000)));
@@ -395,11 +293,14 @@ fn stateless_cookie_guard_rotates_and_peer_table_is_capped() {
             .insert(p, PeerSession::new(t0 + Duration::from_micros(i as u64)));
     }
     assert_eq!(ep.peers.len(), MAX_TRACKED_PEERS);
-    assert!(ep.peers.contains_key(&pinned_peer));
+    assert!(
+        !ep.peers
+            .contains_key(&SocketAddr::from(([203, 0, 0, 0], 10_000)))
+    );
 }
 
 #[test]
-fn unauthenticated_peers_evict_first_and_dead_reliable_flows_cap_and_expire() {
+fn unauthenticated_peers_evict_first() {
     let timeout = Duration::from_millis(50);
     let mut ep = UdpQuicEndpoint::bind_loopback(0x5001, timeout).unwrap();
     let sink = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -407,41 +308,16 @@ fn unauthenticated_peers_evict_first_and_dead_reliable_flows_cap_and_expire() {
 
     let frame = WireFrame {
         channel: ChannelTag::ShareDagGossip,
-        payload: b"bounded-reliable-flow".to_vec(),
+        payload: b"one-way".to_vec(),
     };
 
     // 1. Outbound traffic alone never marks a peer authenticated (`established == false`).
-    for seq in 1..=(MAX_UNACKED_RELIABLE_PER_PEER as u64) {
-        assert_eq!(ep.send_reliable(dead_peer, &frame).unwrap(), seq);
+    for _ in 0..4 {
+        ep.send_1rtt_datagram(dead_peer, &frame).unwrap();
     }
     assert!(!ep.is_known_peer(&dead_peer));
-    assert_eq!(
-        ep.pending_reliable_count(&dead_peer),
-        MAX_UNACKED_RELIABLE_PER_PEER
-    );
 
-    // 2. The 129th unacked reliable packet to the same peer is refused cleanly.
-    assert_eq!(
-        ep.send_reliable(dead_peer, &frame).unwrap_err().kind(),
-        io::ErrorKind::WouldBlock
-    );
-    assert_eq!(
-        ep.pending_reliable_count(&dead_peer),
-        MAX_UNACKED_RELIABLE_PER_PEER
-    );
-
-    // 3. After `MAX_RELIABLE_RETRIES` retransmissions, dead peer frames are dropped so
-    // they stop retransmitting forever and unlock peer-table eviction.
-    for _ in 0..MAX_RELIABLE_RETRIES {
-        assert_eq!(
-            ep.retransmit_unacked().unwrap(),
-            MAX_UNACKED_RELIABLE_PER_PEER
-        );
-    }
-    assert_eq!(ep.pending_reliable_count(&dead_peer), 0);
-    assert_eq!(ep.retransmit_unacked().unwrap(), 0);
-
-    // 4. Authenticated peers survive spoofed-IP table pressure while unauthenticated entries evict.
+    // 2. Authenticated peers survive spoofed-IP table pressure while unauthenticated entries evict.
     let auth_peer = SocketAddr::from(([8, 8, 8, 8], 9501));
     ep.mark_peer_authenticated(auth_peer);
     assert!(ep.is_known_peer(&auth_peer));
@@ -468,25 +344,12 @@ fn hostile_datagrams_never_panic() {
         channel: ChannelTag::P2pEncryptedMesh,
         payload: rng.bytes(700),
     };
-    let mut packets = Vec::new();
-    for (flags, ack_only, sack) in [
-        (0x01, false, 0),
-        (0x02, false, 0),
-        (0x04, true, 0),
-        (0x02, false, 0xf0f0),
-    ] {
-        packets.push(
-            QuicPacket {
-                connection_id: 0x1122_3344_5566_7788,
-                packet_number: 9,
-                ack_largest: 8,
-                sack_bitmask: sack,
-                reliable: flags == 0x02,
-                frame: (!ack_only).then(|| frame.clone()),
-            }
-            .encode(flags),
-        );
+    let packets = [QuicPacket {
+        connection_id: 0x1122_3344_5566_7788,
+        packet_number: 9,
+        frame: frame.clone(),
     }
+    .encode()];
     for valid in packets.iter().chain([&frame.encode()]) {
         let inputs: Vec<_> = hostile_variants(&mut rng, valid, 3_000)
             .chain(length_bombs(valid))

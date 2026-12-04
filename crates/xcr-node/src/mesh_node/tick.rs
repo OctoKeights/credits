@@ -28,9 +28,7 @@ impl NodeState {
             Err(e) => return Err(e),
         };
 
-        let Some(frame) = pkt.frame else {
-            return Ok(Flow::Continue);
-        };
+        let frame = pkt.frame;
 
         match frame.channel {
             ChannelTag::P2pHandshake => self.on_handshake(src, frame),

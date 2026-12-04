@@ -215,15 +215,12 @@ mod tests {
         QuicPacket {
             connection_id: 1,
             packet_number: 1,
-            ack_largest: 0,
-            sack_bitmask: 0,
-            reliable: false,
-            frame: Some(WireFrame {
+            frame: WireFrame {
                 channel: ChannelTag::P2pHandshake,
                 payload: packet.encode(),
-            }),
+            },
         }
-        .encode(0x01)
+        .encode()
         .len()
     }
 
@@ -435,7 +432,7 @@ mod tests {
         let recv = |at: &mut UdpQuicEndpoint, from: SocketAddr| {
             let (src, pkt) = at.recv_packet().unwrap();
             assert_eq!(src, from);
-            let frame = pkt.frame.unwrap();
+            let frame = pkt.frame;
             assert_eq!(frame.channel, ChannelTag::P2pHandshake);
             P2pHandshakePacket::decode(&frame.payload).unwrap()
         };
@@ -488,16 +485,13 @@ mod tests {
             .unwrap();
         let (_, pkt) = b.recv_packet().unwrap();
         assert_eq!(
-            bob_cipher.open(&pkt.frame.unwrap().payload).unwrap(),
+            bob_cipher.open(&pkt.frame.payload).unwrap(),
             b"over-the-wire"
         );
         let sealed = bob_cipher.seal(b"and-back");
         b.send_1rtt_raw(addr_a, ChannelTag::P2pEncryptedMesh, &sealed)
             .unwrap();
         let (_, pkt) = a.recv_packet().unwrap();
-        assert_eq!(
-            alice_cipher.open(&pkt.frame.unwrap().payload).unwrap(),
-            b"and-back"
-        );
+        assert_eq!(alice_cipher.open(&pkt.frame.payload).unwrap(), b"and-back");
     }
 }

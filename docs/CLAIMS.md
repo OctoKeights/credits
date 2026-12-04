@@ -441,7 +441,7 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 - launch: not required
 - proof: unit
 - doc: docs/UPGRADES.md | "| Two-sided consent (§12 item 3)" | "being built"
-- note: Sam's decision (4 December 2026), UPGRADES.md §12.
+- note: Sam's decision (4 December 2026), UPGRADES.md §12. The signing note must have been unspent at the snapshot, proven in zero knowledge (Sam chose this over locking coins, 4 December 2026).
 
 ## CLAIM-UPG-04: A node goes back to its previous release by itself if seals or confirmations get clearly slower after a switch
 

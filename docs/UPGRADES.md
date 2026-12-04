@@ -828,7 +828,8 @@ A signalled rule change (§3) and, from Phase 2, a release (§11) need both side
   a signal nullifier, and nothing else: not the note, its owner, its position or its spend
   nullifier. A note signals once per proposal (its nullifier repeats), and the nullifier is
   unlinkable to the note's later spends.
-- **Why unspent matters.** Without it, someone could send coins to themselves before the
+- **Why unspent matters** (decided by Sam, 4 December 2026, over locking coins before the
+  snapshot, so coins stay usable and any holder can signal without planning ahead). Without it, someone could send coins to themselves before the
   snapshot and signal with both the old note and the new one, multiplying their weight. The
   proof computes the note's spend nullifier privately and shows that its first element lies
   strictly between two neighbouring keys of the **spent-key gap tree**: a Merkle tree, which

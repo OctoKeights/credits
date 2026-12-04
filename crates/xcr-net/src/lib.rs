@@ -91,9 +91,9 @@ pub use rpc_node_update::{
 };
 pub use rpc_vault_and_legacy::{
     FinalizedLegacyEntryWire, HeartbeatPingWire, LegacyCancelClaimWire, LegacyOwnerStatusWire,
-    LegacySetPolicyWire, MAX_FINALIZED_LEGACY_PAGE, MAX_FINALIZED_LEGACY_PAGE_BYTES,
-    MAX_VAULT_OR_LEGACY_SIG_BYTES, MAX_VAULT_PENDING_WIRE, VaultCancelWire, VaultDepositWire,
-    VaultInfoWire, VaultQueueWire,
+    LegacySetPolicyWire, LegacyStatusQueryWire, MAX_FINALIZED_LEGACY_PAGE,
+    MAX_FINALIZED_LEGACY_PAGE_BYTES, MAX_VAULT_OR_LEGACY_SIG_BYTES, MAX_VAULT_PENDING_WIRE,
+    VaultCancelWire, VaultDepositWire, VaultInfoWire, VaultQueueWire,
 };
 pub use serverless_bootstrap::{
     HolePunchPlan, HolePunchRelay, KrpcDecodedResponse, LAN_RENDEZVOUS_MAGIC,

@@ -197,24 +197,6 @@ pub(crate) fn cmd_legacy_ping(opts: &CliOpts) {
     }
 }
 
-pub(crate) fn cmd_legacy_begin_claim(opts: &CliOpts) {
-    let target = xcr_cli::cli_resolve_pocket_address(&opts.owner_arg, opts.node_addr)
-        .unwrap_or_else(|e| fail(&format!("pass `--owner <address>`: {e}")));
-    match xcr_cli::vault_and_legacy_cli::begin_legacy_claim(target, opts.node_addr) {
-        Ok(NodeRpcResponse::ContractReceipt {
-            accepted,
-            contract_id,
-            message,
-            ..
-        }) => {
-            println!("Begin Legacy Claim : {accepted} ({message})");
-            println!("Tx ID              : {contract_id}");
-        }
-        Ok(other) => println!("Unexpected reply: {other:?}"),
-        Err(e) => fail(&format!("legacy-begin-claim failed: {e}")),
-    }
-}
-
 pub(crate) fn cmd_legacy_cancel_claim(opts: &CliOpts) {
     let seed = xcr_cli::load_wallet_seed(&opts.wallet_path)
         .unwrap_or_else(|e| fail(&format!("legacy-cancel-claim failed loading wallet: {e}")));
@@ -259,34 +241,11 @@ pub(crate) fn cmd_legacy_cancel_claim(opts: &CliOpts) {
     }
 }
 
-pub(crate) fn cmd_legacy_finalize(opts: &CliOpts) {
-    let target = xcr_cli::cli_resolve_pocket_address(&opts.owner_arg, opts.node_addr)
-        .unwrap_or_else(|e| fail(&format!("pass `--owner <address>`: {e}")));
-    match xcr_cli::vault_and_legacy_cli::finalize_legacy_distribution(target, opts.node_addr) {
-        Ok(NodeRpcResponse::ContractReceipt {
-            accepted,
-            contract_id,
-            amount,
-            message,
-            ..
-        }) => {
-            println!("Finalize Legacy Distribution : {accepted} ({message})");
-            println!(
-                "Distributed Public XCR       : {}",
-                amount.format_symbolic()
-            );
-            println!("Tx ID                        : {contract_id}");
-        }
-        Ok(other) => println!("Unexpected reply: {other:?}"),
-        Err(e) => fail(&format!("legacy-finalize failed: {e}")),
-    }
-}
-
 pub(crate) fn cmd_legacy_status(opts: &CliOpts) {
     let seed = xcr_cli::load_wallet_seed(&opts.wallet_path)
         .unwrap_or_else(|e| fail(&format!("legacy-status failed loading wallet: {e}")));
-    let owner = xcr_sdk::pocket_keypair(&seed).address();
-    match xcr_cli::vault_and_legacy_cli::fetch_legacy_owner_status(&owner, opts.node_addr) {
+    match xcr_cli::vault_and_legacy_cli::fetch_legacy_owner_status_with_seed(&seed, opts.node_addr)
+    {
         Ok(st) => {
             println!("Owner Pocket        : {}", st.owner);
             println!("Active Plan         : {}", st.has_policy);
@@ -418,18 +377,25 @@ fn describe_estate_stage(stage: xcr_cli::estate_seal::EstateStage) -> String {
         EstateStage::OwnerActive { epochs_left } => {
             format!("owner is counted as active; a claim can begin in {epochs_left} epoch(s)")
         }
-        EstateStage::ClaimCanBegin => "inactivity window has passed; a claim can begin".to_owned(),
+        EstateStage::ClaimCanBegin => {
+            "inactivity window has passed; the claim begins at the next epoch seal".to_owned()
+        }
         EstateStage::InGrace { epochs_left } => {
             format!("claim begun; the owner can still veto it for {epochs_left} more epoch(s)")
         }
-        EstateStage::CanFinalize => "grace window has passed; the plan can be finalized".to_owned(),
+        EstateStage::CanFinalize => {
+            "grace window has passed; the plan finalizes at the next epoch seal".to_owned()
+        }
+        EstateStage::NotFinalized => {
+            "not finalized (the chain says no more while the owner may be alive)".to_owned()
+        }
         EstateStage::Finalized { epoch } => format!("finalized at epoch {epoch}"),
     }
 }
 
 /// `xcr-cli estate-seal-split`: the owner's inheritance kit as K-of-N guardian cards.
 pub(crate) fn cmd_estate_seal_split(opts: &CliOpts) {
-    let (owner, cards) = xcr_cli::estate_seal::cli_estate_seal_split(
+    let (_owner, cards) = xcr_cli::estate_seal::cli_estate_seal_split(
         &opts.wallet_path,
         opts.threshold,
         opts.total_shares,
@@ -454,7 +420,10 @@ pub(crate) fn cmd_estate_seal_split(opts: &CliOpts) {
             "yes"
         }
     );
-    match xcr_cli::vault_and_legacy_cli::fetch_legacy_owner_status(&owner, opts.node_addr) {
+    let status = xcr_cli::load_wallet_seed(&opts.wallet_path).and_then(|seed| {
+        xcr_cli::vault_and_legacy_cli::fetch_legacy_owner_status_with_seed(&seed, opts.node_addr)
+    });
+    match status {
         Ok(st) if st.has_policy => println!(
             "Legacy Plan      : on chain ({} recipient(s))",
             st.recipient_count
@@ -525,16 +494,16 @@ pub(crate) fn cmd_estate_seal_combine(opts: &CliOpts) {
         "Note: this key cannot spend, but it shows the owner's shielded pool notes. Keep it private."
     );
     println!(
-        "Run `xcr-cli estate-seal-claim --cards ...` to claim, or step by step: `legacy-begin-claim`,"
+        "Once the plan has finalized (the chain does that by itself), run `xcr-cli estate-seal-claim --cards ...`"
     );
     println!(
-        "`legacy-finalize` and `legacy-sweep-pool --owner {} --executor-key <KEY>`.",
+        "or `legacy-sweep-pool --owner {} --executor-key <KEY>`.",
         opened.owner
     );
 }
 
-/// `xcr-cli estate-seal-claim`: opens the estate from K cards and takes the Legacy flow as far
-/// as the chain allows today.
+/// `xcr-cli estate-seal-claim`: opens the estate from K cards and, once the plan has finalized,
+/// sweeps the owner's shielded notes into its recipients.
 pub(crate) fn cmd_estate_seal_claim(opts: &CliOpts) {
     let cards = estate_cards(opts, "estate-seal-claim");
     let report = xcr_cli::estate_seal::claim_estate_seal(&cards, opts.node_addr)
@@ -560,12 +529,6 @@ pub(crate) fn cmd_estate_seal_claim(opts: &CliOpts) {
         ),
         other => println!("{what}: unexpected reply {other:?}"),
     };
-    if let Some(resp) = &report.begin_claim {
-        show("Begin Claim     ", resp);
-    }
-    if let Some(resp) = &report.finalize {
-        show("Finalize        ", resp);
-    }
     for (idx, (amt, resp)) in report.sweeps.iter().enumerate() {
         show(&format!("Pool Sweep #{:<4}", idx + 1), resp);
         println!(

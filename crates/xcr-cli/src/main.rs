@@ -1011,8 +1011,6 @@ fn main() {
                 | "pool-audit"
                 | "unlock-genesis"
                 | "unlock-genesis-headers"
-                | "legacy-begin-claim"
-                | "legacy-finalize"
                 | "legacy-sweep-pool"
                 | "estate-seal-inspect"
                 | "estate-seal-combine"
@@ -1267,9 +1265,7 @@ fn main() {
         "legacy-set" => cmd_legacy_set(&opts),
         "legacy-clear" => cmd_legacy_clear(&opts),
         "legacy-ping" => cmd_legacy_ping(&opts),
-        "legacy-begin-claim" => cmd_legacy_begin_claim(&opts),
         "legacy-cancel-claim" => cmd_legacy_cancel_claim(&opts),
-        "legacy-finalize" => cmd_legacy_finalize(&opts),
         "legacy-status" => cmd_legacy_status(&opts),
         "legacy-export-executor-card" => cmd_legacy_export_executor_card(&opts),
         "legacy-sweep-pool" => cmd_legacy_sweep_pool(&opts),
@@ -1295,7 +1291,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|export-view-key|cold-prepare|cold-sign|cold-broadcast|cold-claim-prepare|cold-claim-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-begin-claim|legacy-cancel-claim|legacy-finalize|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|estate-seal-split|estate-seal-inspect|estate-seal-combine|estate-seal-claim|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle|shield-set|shield-off|shield-keep|shield-status|shield-trust|shield-untrust|copilot-set|copilot-clear|copilot-watch|copilot-check|copilot-ask-undo|copilot-undo-code|copilot-undo|copilot-key|copilot-register|copilot-unregister|copilot-status|copilot-cancel|sos-enrol|sos-fund|sos-sweep|sos-status|sos-threshold|sos-remove|sos-drill|sos-guard-add|sos-guard-list|sos-guard-remove|sos-watch|metered-check-issue|metered-check-reading|metered-check-cash|metered-check-cancel|milestone-pledge-create|milestone-pledge-show|milestone-pledge-veto|milestone-pledge-unveto> [options]"
+        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|export-view-key|cold-prepare|cold-sign|cold-broadcast|cold-claim-prepare|cold-claim-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-cancel-claim|legacy-status|legacy-export-executor-card|legacy-sweep-pool|legacy-scan|estate-seal-split|estate-seal-inspect|estate-seal-combine|estate-seal-claim|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle|shield-set|shield-off|shield-keep|shield-status|shield-trust|shield-untrust|copilot-set|copilot-clear|copilot-watch|copilot-check|copilot-ask-undo|copilot-undo-code|copilot-undo|copilot-key|copilot-register|copilot-unregister|copilot-status|copilot-cancel|sos-enrol|sos-fund|sos-sweep|sos-status|sos-threshold|sos-remove|sos-drill|sos-guard-add|sos-guard-list|sos-guard-remove|sos-watch|metered-check-issue|metered-check-reading|metered-check-cash|metered-check-cancel|milestone-pledge-create|milestone-pledge-show|milestone-pledge-veto|milestone-pledge-unveto> [options]"
     );
 }
 

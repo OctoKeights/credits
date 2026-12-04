@@ -683,22 +683,19 @@ pub enum NodeRpcRequest {
     SetLegacySplitPolicy(crate::rpc_vault_and_legacy::LegacySetPolicyWire),
     /// Zero-fee signed check-in resetting `last_active_epoch` (`tag 185`).
     HeartbeatPing(crate::rpc_vault_and_legacy::HeartbeatPingWire),
-    /// Starts the 30-day live-owner veto window once `inactivity_epochs` has elapsed (`tag 186`).
-    BeginLegacyClaim {
-        target_owner: Address,
-    },
     /// Owner or WOTS+ Guardian 1-tap veto cancelling an active legacy claim (`tag 187`).
+    /// (Beginning a claim and finalizing a distribution, tags 186 and 188, are retired: every
+    /// node does both at the epoch seal.)
     CancelLegacyClaim(crate::rpc_vault_and_legacy::LegacyCancelClaimWire),
-    /// Executes atomic basis-point percentage distribution once `grace_epochs` completes (`tag 188`).
-    FinalizeLegacyDistribution {
-        target_owner: Address,
+    /// A page of **strictly finalized** legacy distributions from `start_index`, so wallets
+    /// never scan living plans (`tag 209`).
+    GetFinalizedLegacies {
+        start_index: u32,
     },
-    /// Queries either `owner`'s own metadata status (`Some(owner)`) or a page of **strictly
-    /// finalized** legacy distributions (`None`) so wallets never scan living policies (`tag 189`).
-    GetLegacyStatus {
-        owner: Option<Address>,
-        finalized_start_index: u32,
-    },
+    /// The status of the sender's own Legacy Split plan, signed by the owner over
+    /// `(network, epoch, owner)` (`tag 210`). It replaces tag 189, which answered anyone who
+    /// named an address.
+    GetOwnLegacyStatus(crate::rpc_vault_and_legacy::LegacyStatusQueryWire),
     /// Unlocks Mainnet Epoch 0 with a Bitcoin header chain (`tag 190`): the consecutive 80-byte
     /// headers from the block after the release's pinned checkpoint up to at least the sixth
     /// confirmation of the first block of 2027 (`xcr_consensus::btc_genesis`). On the wire: a
@@ -821,7 +818,11 @@ pub type CancellableSendWireRecord = (Hash32, Address, Address, Amount, u64);
 /// Request tags that belonged to the original RingCT shielded pool, removed before mainnet
 /// genesis: 50 `ShieldDeposit`, 51 `ShieldRingTransfer` and 52 `GetShieldedNotes`. They are
 /// retired, never reused (`docs/UPGRADES.md` §8), so an old wallet's request is refused.
-pub const RETIRED_REQUEST_TAGS: [u8; 3] = [50, 51, 52];
+///
+/// 186 `BeginLegacyClaim` and 188 `FinalizeLegacyDistribution` were unsigned and free, and
+/// did nothing the epoch seal doesn't do on every node; 189 `GetLegacyStatus` told anyone the
+/// state of any living plan. They are retired too (XCR-12).
+pub const RETIRED_REQUEST_TAGS: [u8; 6] = [50, 51, 52, 186, 188, 189];
 /// Response tags retired with the original pool: 24 `ShieldedPoolSnapshot`.
 pub const RETIRED_RESPONSE_TAGS: [u8; 1] = [24];
 

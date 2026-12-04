@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use xcr_consensus::NetworkProfile;
 use xcr_contracts::legacy_and_vault::{
     build_direct_legacy_allocation, build_stealth_legacy_allocation, open_legacy_note_512,
     scan_finalized_legacy_allocation, sign_guardian_cancel,
@@ -67,7 +68,6 @@ fn safety_vault_deposit_queue_and_wots_guardian_emergency_cancel_conserve_supply
         })
         .unwrap();
 
-    let mut anns = BTreeMap::new();
     let mut fees = 0i64;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
 
@@ -95,8 +95,6 @@ fn safety_vault_deposit_queue_and_wots_guardian_emergency_cancel_conserve_supply
             sig: sign_hybrid(&mut owner_kp, &dep_id),
         }),
         &mut ledger,
-        &mut anns,
-        None,
         &mut fees,
         EpochId(1),
         1_000,
@@ -131,8 +129,6 @@ fn safety_vault_deposit_queue_and_wots_guardian_emergency_cancel_conserve_supply
             sig: sign_hybrid(&mut owner_kp, &q_id),
         }),
         &mut ledger,
-        &mut anns,
-        None,
         &mut fees,
         EpochId(1),
         1_010,
@@ -164,8 +160,6 @@ fn safety_vault_deposit_queue_and_wots_guardian_emergency_cancel_conserve_supply
             sig: g_sig,
         }),
         &mut ledger,
-        &mut anns,
-        None,
         &mut fees,
         EpochId(1),
         1_020,
@@ -303,8 +297,6 @@ fn multi_recipient_legacy_splits_hide_living_plans_veto_premature_claims_and_spl
             sig: sign_hybrid(&mut owner_kp, &set_id),
         }),
         &mut ledger,
-        &mut anns,
-        Some(&dir),
         &mut fees,
         EpochId(10),
         2_000,
@@ -314,9 +306,59 @@ fn multi_recipient_legacy_splits_hide_living_plans_veto_premature_claims_and_spl
     .unwrap();
     assert!(mutated);
 
+    // Only the owner learns that a living account has a plan, with a query signed over
+    // (network, epoch, owner) for an epoch within one of the node's.
+    let stranger = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x45; 32]);
+    let query = |kp: &mut Keypair, owner: Address, chain: &ChainDomain, epoch: u64| {
+        let digest = legacy_status_query_digest(chain, &owner, EpochId(epoch));
+        LegacyStatusQueryWire {
+            owner,
+            owner_pubkey: kp.public_key(),
+            epoch: EpochId(epoch),
+            sig: sign_hybrid(kp, &digest),
+        }
+    };
+    let owner = owner_kp.address();
+    let other_chain = NetworkProfile::TestnetBeta.chain_domain();
+    for epoch in [9, 10, 11] {
+        let q = query(&mut owner_kp, owner, &crate::test_chain(), epoch);
+        let NodeRpcResponse::LegacyOwnerStatus(st) =
+            handle_get_own_legacy_status(&crate::test_chain(), &q, &ledger, EpochId(10))
+        else {
+            panic!("the owner's own query at epoch {epoch} was refused");
+        };
+        assert!(st.has_policy && st.recipient_count == 3 && st.inactivity_epochs == 5);
+    }
+    let refused = [
+        // Unsigned: the old query carried no signature at all.
+        LegacyStatusQueryWire {
+            sig: Vec::new(),
+            ..query(&mut owner_kp, owner, &crate::test_chain(), 10)
+        },
+        // Signed for an epoch two away, for another network, or by someone else.
+        query(&mut owner_kp, owner, &crate::test_chain(), 8),
+        query(&mut owner_kp, owner, &crate::test_chain(), 12),
+        query(&mut owner_kp, owner, &other_chain, 10),
+        query(&mut stranger.clone(), owner, &crate::test_chain(), 10),
+        // The owner's signature, presented for another account.
+        LegacyStatusQueryWire {
+            owner: stranger.address(),
+            ..query(&mut owner_kp, owner, &crate::test_chain(), 10)
+        },
+    ];
+    for q in &refused {
+        assert!(
+            matches!(
+                handle_get_own_legacy_status(&crate::test_chain(), q, &ledger, EpochId(10)),
+                NodeRpcResponse::Error(_)
+            ),
+            "{q:?}"
+        );
+    }
+
     // STRICT "NEVER INFORM WHILE ALIVE" CHECK:
     // Recipient scan (`owner: None`) MUST return 0 entries while alive AND during grace!
-    let scan_alive = handle_get_legacy_status(None, 0, &ledger, EpochId(10));
+    let scan_alive = handle_get_finalized_legacies(0, &ledger);
     assert_eq!(
         scan_alive,
         NodeRpcResponse::FinalizedLegacyPage {
@@ -330,7 +372,7 @@ fn multi_recipient_legacy_splits_hide_living_plans_veto_premature_claims_and_spl
     advance_legacy_policies_at_epoch(&mut ledger, &mut anns, Some(&dir), EpochId(15)).unwrap();
     assert!(ledger.legacy_states[&owner_kp.address()].is_claim_in_grace());
     // Still invisible to recipients during grace!
-    let scan_grace = handle_get_legacy_status(None, 0, &ledger, EpochId(15));
+    let scan_grace = handle_get_finalized_legacies(0, &ledger);
     assert_eq!(
         scan_grace,
         NodeRpcResponse::FinalizedLegacyPage {
@@ -361,8 +403,6 @@ fn multi_recipient_legacy_splits_hide_living_plans_veto_premature_claims_and_spl
             sig: sign_hybrid(&mut owner_kp, &veto_id),
         }),
         &mut ledger,
-        &mut anns,
-        Some(&dir),
         &mut fees,
         EpochId(16),
         2_100,
@@ -394,7 +434,7 @@ fn multi_recipient_legacy_splits_hide_living_plans_veto_premature_claims_and_spl
         .unwrap();
 
     let NodeRpcResponse::FinalizedLegacyPage { entries, .. } =
-        handle_get_legacy_status(None, 0, &ledger, EpochId(24))
+        handle_get_finalized_legacies(0, &ledger)
     else {
         panic!("expected FinalizedLegacyPage");
     };
@@ -432,6 +472,31 @@ fn multi_recipient_legacy_splits_hide_living_plans_veto_premature_claims_and_spl
         ledger.asset_balances[&(charity_pocket_kp.address(), asset_id)],
         2_000
     );
+
+    // XCR that reaches the finalized account later is paid out at the next seal, on every
+    // node, with nobody having to ask (the unsigned finalize RPC is gone).
+    let late = Amount::from_credits(10).unwrap();
+    let mut pocket = ledger.pockets[&owner_kp.address()].state.clone();
+    pocket.balance = late;
+    ledger
+        .append(WalRecord::UpsertPocket {
+            address: owner_kp.address(),
+            public_key: owner_kp.public_key(),
+            state: pocket,
+        })
+        .unwrap();
+    advance_legacy_policies_at_epoch(&mut ledger, &mut anns, Some(&dir), EpochId(25)).unwrap();
+    assert!(ledger.pockets[&owner_kp.address()].state.balance.is_zero());
+    assert_eq!(
+        ledger.pockets[&charity_pocket_kp.address()].state.balance,
+        expected_charity
+            .checked_add(Amount::from_bits(late.bits() / 5))
+            .unwrap()
+    );
+    // Nothing left: the next seal changes nothing.
+    let records = ledger.record_count();
+    advance_legacy_policies_at_epoch(&mut ledger, &mut anns, Some(&dir), EpochId(26)).unwrap();
+    assert_eq!(ledger.record_count(), records);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -547,8 +612,6 @@ fn mainnet_legacy_plans_allow_a_25_year_window_and_no_longer() {
                 sig: sign_hybrid(&mut owner_kp, &id),
             }),
             &mut ledger,
-            &mut BTreeMap::new(),
-            Some(&dir),
             &mut 0i64,
             EpochId(10),
             2_000,

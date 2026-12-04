@@ -295,6 +295,21 @@ pub fn heartbeat_ping_digest(
     )
 }
 
+/// How many epochs a signed Legacy status query may differ from the node's own epoch.
+pub const LEGACY_STATUS_QUERY_EPOCH_SLACK: u64 = 1;
+
+/// What an owner signs to read the status of their own Legacy Split plan: the network, an
+/// epoch and the owner. A node answers only the owner, and only for an epoch within
+/// [`LEGACY_STATUS_QUERY_EPOCH_SLACK`] of its own, so a query seen once can't be used to keep
+/// watching the plan.
+pub fn legacy_status_query_digest(chain: &ChainDomain, owner: &Address, epoch: EpochId) -> Hash32 {
+    chain_domain_hash(
+        "XCR.LEGACY.STATUS_QUERY.V1",
+        chain,
+        &[owner.as_bytes(), &epoch.0.to_le_bytes()],
+    )
+}
+
 pub fn legacy_cancel_claim_digest(
     chain: &ChainDomain,
     owner: &Address,

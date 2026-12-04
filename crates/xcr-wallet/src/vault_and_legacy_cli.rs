@@ -7,9 +7,12 @@
 //!
 //! ### Privacy Invariant ("Never Inform While Alive")
 //! Recipient scanning ([`scan_and_optionally_claim_finalized_legacies_with_seed`]) queries
-//! `NodeRpcRequest::GetLegacyStatus { owner: None, finalized_start_index }`, which strictly returns
-//! **only** finalized distributions (`finalized_epoch.is_some()`). Living policies and policies in
-//! their 30-day grace window are never surfaced to beneficiaries.
+//! `NodeRpcRequest::GetFinalizedLegacies { start_index }`, which strictly returns **only**
+//! finalized distributions (`finalized_epoch.is_some()`). Living policies and policies in their
+//! 30-day grace window are never surfaced to beneficiaries, and a plan's own status
+//! ([`fetch_legacy_owner_status_with_seed`]) is answered only to a query its owner signed.
+//! Claims begin and distributions finalize at the epoch seal on every node; nobody sends a
+//! request for either.
 
 use crate::wallet_file::WalletFile;
 use std::io;
@@ -23,13 +26,13 @@ use crate::node_rpc::rpc_call;
 use xcr_crypto::{StealthMetaAddress, os_random_16, os_random_32};
 use xcr_net::{
     FinalizedLegacyEntryWire, HeartbeatPingWire, LegacyCancelClaimWire, LegacyOwnerStatusWire,
-    LegacySetPolicyWire, NodeRpcRequest, NodeRpcResponse, VaultCancelWire, VaultDepositWire,
-    VaultInfoWire, VaultQueueWire,
+    LegacySetPolicyWire, LegacyStatusQueryWire, NodeRpcRequest, NodeRpcResponse, VaultCancelWire,
+    VaultDepositWire, VaultInfoWire, VaultQueueWire,
 };
 use xcr_sdk::{
     DEFAULT_SAFETY_VAULT_TIMELOCK_MS, EncryptedActivityLog, MAX_LEGACY_NOTE_TEXT_BYTES,
     build_direct_legacy_allocation, build_stealth_legacy_allocation, heartbeat_ping_digest,
-    hex_decode, legacy_cancel_claim_digest, legacy_set_policy_digest,
+    hex_decode, legacy_cancel_claim_digest, legacy_set_policy_digest, legacy_status_query_digest,
     scan_finalized_legacy_allocation, sign_vault_or_legacy_owner, vault_deposit_digest,
     vault_emergency_cancel_digest, vault_queue_withdrawal_digest,
 };
@@ -470,146 +473,68 @@ pub fn set_legacy_policy_with_seed(
     )
 }
 
-/// Fetches the owner's metadata-only Legacy Split status (never exposes recipient ciphertexts).
-pub fn fetch_legacy_owner_status(
-    owner: &Address,
+/// The node's current epoch, which signed Legacy requests name.
+fn node_epoch(node: SocketAddr) -> io::Result<EpochId> {
+    match rpc_call(node, &NodeRpcRequest::GetStatus, RPC_TIMEOUT)? {
+        NodeRpcResponse::Status { epoch, .. } => Ok(epoch),
+        NodeRpcResponse::Error(e) => Err(io::Error::other(e)),
+        other => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("unexpected GetStatus response: {other:?}"),
+        )),
+    }
+}
+
+/// Fetches the metadata-only status of `seed`'s own Legacy Split plan (never recipient
+/// ciphertexts), with a query signed by the owner for the node's current epoch: a node tells
+/// nobody else whether a living account has a plan.
+pub fn fetch_legacy_owner_status_with_seed(
+    seed: &[u8; 32],
     node: SocketAddr,
 ) -> io::Result<LegacyOwnerStatusWire> {
+    let mut kp = xcr_sdk::pocket_keypair(seed);
+    let owner = kp.address();
+    let epoch = node_epoch(node)?;
+    let digest = legacy_status_query_digest(&crate::cli_chain(), &owner, epoch);
+    let sig = sign_vault_or_legacy_owner(&mut kp, &digest);
     match rpc_call(
         node,
-        &NodeRpcRequest::GetLegacyStatus {
-            owner: Some(*owner),
-            finalized_start_index: 0,
-        },
+        &NodeRpcRequest::GetOwnLegacyStatus(LegacyStatusQueryWire {
+            owner,
+            owner_pubkey: kp.public_key(),
+            epoch,
+            sig,
+        }),
         RPC_TIMEOUT,
     )? {
         NodeRpcResponse::LegacyOwnerStatus(st) => Ok(st),
         NodeRpcResponse::Error(e) => Err(io::Error::other(e)),
         other => Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("unexpected GetLegacyStatus response: {other:?}"),
+            format!("unexpected GetOwnLegacyStatus response: {other:?}"),
         )),
     }
 }
 
-/// Sends a zero-fee signed `HeartbeatPing` resetting `last_active_epoch` (and cancelling any
-/// pending claim).
-pub fn heartbeat_ping_with_seed(seed: &[u8; 32], node: SocketAddr) -> io::Result<NodeRpcResponse> {
-    let mut kp = xcr_sdk::pocket_keypair(seed);
-    let owner = kp.address();
-    let st = fetch_legacy_owner_status(&owner, node)?;
-    let epoch = EpochId(st.active_epoch);
-    let salt = os_random_16();
-    let tx_id = heartbeat_ping_digest(&crate::cli_chain(), &owner, epoch, &salt);
-    let sig = sign_vault_or_legacy_owner(&mut kp, &tx_id);
-    rpc_call(
-        node,
-        &NodeRpcRequest::HeartbeatPing(HeartbeatPingWire {
-            tx_id,
-            owner,
-            owner_pubkey: kp.public_key(),
-            epoch,
-            salt,
-            sig,
-        }),
-        RPC_TIMEOUT,
-    )
+/// The epoch at which `owner`'s plan finalized, or `None` while it hasn't (or there is no
+/// plan): read from the public list of finalized plans, the only thing a node tells anyone
+/// but the owner.
+pub fn fetch_finalized_legacy_epoch(owner: &Address, node: SocketAddr) -> io::Result<Option<u64>> {
+    Ok(fetch_finalized_legacies(node)?
+        .into_iter()
+        .find(|e| e.deceased_owner == *owner)
+        .map(|e| e.finalized_epoch))
 }
 
-/// Permissionlessly opens the 30-day grace window once `inactivity_epochs` have elapsed.
-pub fn begin_legacy_claim(target_owner: Address, node: SocketAddr) -> io::Result<NodeRpcResponse> {
-    rpc_call(
-        node,
-        &NodeRpcRequest::BeginLegacyClaim { target_owner },
-        RPC_TIMEOUT,
-    )
-}
-
-/// 1-tap live owner (or WOTS+ Guardian) veto cancelling a pending Legacy claim during its grace
-/// window with zero network fee.
-pub fn cancel_legacy_claim_with_seed(
-    seed: &[u8; 32],
-    guardian_ctx: Option<&PaymentsCtx<'_>>,
-    node: SocketAddr,
-) -> io::Result<NodeRpcResponse> {
-    let mut kp = xcr_sdk::pocket_keypair(seed);
-    let owner = kp.address();
-    let st = fetch_legacy_owner_status(&owner, node)?;
-    let epoch = EpochId(st.active_epoch);
-    let salt = os_random_16();
-    let is_guardian_wots = guardian_ctx.is_some();
-    let tx_id =
-        legacy_cancel_claim_digest(&crate::cli_chain(), &owner, is_guardian_wots, epoch, &salt);
-    let (actor_pubkey, sig) = if let Some(ctx) = guardian_ctx {
-        let (g_pk, g_sig) =
-            authorize_vault_recovery_with_pubkey(ctx, tx_id.as_bytes()).map_err(bad_input)?;
-        (g_pk, g_sig.to_bytes())
-    } else {
-        (kp.public_key(), sign_vault_or_legacy_owner(&mut kp, &tx_id))
-    };
-    rpc_call(
-        node,
-        &NodeRpcRequest::CancelLegacyClaim(LegacyCancelClaimWire {
-            tx_id,
-            owner,
-            actor_pubkey,
-            is_guardian_wots,
-            epoch,
-            salt,
-            sig,
-        }),
-        RPC_TIMEOUT,
-    )
-}
-
-/// Permissionlessly finalizes a Legacy Split distribution after `grace_epochs` have elapsed
-/// unchallenged.
-pub fn finalize_legacy_distribution(
-    target_owner: Address,
-    node: SocketAddr,
-) -> io::Result<NodeRpcResponse> {
-    rpc_call(
-        node,
-        &NodeRpcRequest::FinalizeLegacyDistribution { target_owner },
-        RPC_TIMEOUT,
-    )
-}
-
-/// A finalized Legacy Split share addressed to this wallet, discovered *strictly after*
-/// `FinalizeLegacyDistribution` completed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DiscoveredFinalizedLegacy {
-    pub deceased_owner: Address,
-    pub finalized_epoch: u64,
-    pub one_time_address: Address,
-    pub share_bps: u16,
-    pub personal_note: String,
-    pub claimed_amount: Amount,
-    pub claimed: bool,
-}
-
-/// Pages through **finalized** estates (`GetLegacyStatus { owner: None, finalized_start_index }`),
-/// trial-decrypts stealth allocations addressed to `seed`'s `StealthKeypair`, opens any 512-byte
-/// encrypted personal message, and (when `claim_now == true`) claims any unclaimed stealth XCR
-/// directly into `seed`'s Pocket!
-pub fn scan_and_optionally_claim_finalized_legacies_with_seed(
-    seed: &[u8; 32],
-    wallet_path_opt: Option<&Path>,
-    claim_now: bool,
-    node: SocketAddr,
-) -> io::Result<Vec<DiscoveredFinalizedLegacy>> {
-    let pocket_kp = xcr_sdk::pocket_keypair(seed);
-    let pocket_addr = pocket_kp.address();
-    let stealth_kp = xcr_sdk::stealth_keypair(seed);
-
+/// Every finalized plan `node` lists, a page at a time (at most 4,096).
+fn fetch_finalized_legacies(node: SocketAddr) -> io::Result<Vec<FinalizedLegacyEntryWire>> {
     let mut all_entries: Vec<FinalizedLegacyEntryWire> = Vec::new();
     let mut cursor = 0u32;
     loop {
         match rpc_call(
             node,
-            &NodeRpcRequest::GetLegacyStatus {
-                owner: None,
-                finalized_start_index: cursor,
+            &NodeRpcRequest::GetFinalizedLegacies {
+                start_index: cursor,
             },
             RPC_TIMEOUT,
         )? {
@@ -639,6 +564,96 @@ pub fn scan_and_optionally_claim_finalized_legacies_with_seed(
             }
         }
     }
+    Ok(all_entries)
+}
+
+/// Sends a zero-fee signed `HeartbeatPing` resetting `last_active_epoch` (and cancelling any
+/// pending claim).
+pub fn heartbeat_ping_with_seed(seed: &[u8; 32], node: SocketAddr) -> io::Result<NodeRpcResponse> {
+    let mut kp = xcr_sdk::pocket_keypair(seed);
+    let owner = kp.address();
+    let epoch = node_epoch(node)?;
+    let salt = os_random_16();
+    let tx_id = heartbeat_ping_digest(&crate::cli_chain(), &owner, epoch, &salt);
+    let sig = sign_vault_or_legacy_owner(&mut kp, &tx_id);
+    rpc_call(
+        node,
+        &NodeRpcRequest::HeartbeatPing(HeartbeatPingWire {
+            tx_id,
+            owner,
+            owner_pubkey: kp.public_key(),
+            epoch,
+            salt,
+            sig,
+        }),
+        RPC_TIMEOUT,
+    )
+}
+
+/// 1-tap live owner (or WOTS+ Guardian) veto cancelling a pending Legacy claim during its grace
+/// window with zero network fee.
+pub fn cancel_legacy_claim_with_seed(
+    seed: &[u8; 32],
+    guardian_ctx: Option<&PaymentsCtx<'_>>,
+    node: SocketAddr,
+) -> io::Result<NodeRpcResponse> {
+    let mut kp = xcr_sdk::pocket_keypair(seed);
+    let owner = kp.address();
+    let epoch = node_epoch(node)?;
+    let salt = os_random_16();
+    let is_guardian_wots = guardian_ctx.is_some();
+    let tx_id =
+        legacy_cancel_claim_digest(&crate::cli_chain(), &owner, is_guardian_wots, epoch, &salt);
+    let (actor_pubkey, sig) = if let Some(ctx) = guardian_ctx {
+        let (g_pk, g_sig) =
+            authorize_vault_recovery_with_pubkey(ctx, tx_id.as_bytes()).map_err(bad_input)?;
+        (g_pk, g_sig.to_bytes())
+    } else {
+        (kp.public_key(), sign_vault_or_legacy_owner(&mut kp, &tx_id))
+    };
+    rpc_call(
+        node,
+        &NodeRpcRequest::CancelLegacyClaim(LegacyCancelClaimWire {
+            tx_id,
+            owner,
+            actor_pubkey,
+            is_guardian_wots,
+            epoch,
+            salt,
+            sig,
+        }),
+        RPC_TIMEOUT,
+    )
+}
+
+/// A finalized Legacy Split share addressed to this wallet, discovered *strictly after*
+/// its plan finalized at an epoch seal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscoveredFinalizedLegacy {
+    pub deceased_owner: Address,
+    pub finalized_epoch: u64,
+    pub one_time_address: Address,
+    pub share_bps: u16,
+    pub personal_note: String,
+    pub claimed_amount: Amount,
+    pub claimed: bool,
+}
+
+/// Pages through **finalized** estates (`GetFinalizedLegacies { start_index }`),
+/// trial-decrypts stealth allocations addressed to `seed`'s `StealthKeypair`, opens any 512-byte
+/// encrypted personal message, and (when `claim_now == true`) claims any unclaimed stealth XCR
+/// directly into `seed`'s Pocket!
+pub fn scan_and_optionally_claim_finalized_legacies_with_seed(
+    seed: &[u8; 32],
+    wallet_path_opt: Option<&Path>,
+    claim_now: bool,
+    node: SocketAddr,
+) -> io::Result<Vec<DiscoveredFinalizedLegacy>> {
+    let pocket_kp = xcr_sdk::pocket_keypair(seed);
+    let pocket_addr = pocket_kp.address();
+    let stealth_kp = xcr_sdk::stealth_keypair(seed);
+
+    let all_entries = fetch_finalized_legacies(node)?;
 
     let mut found = Vec::new();
     for entry in &all_entries {

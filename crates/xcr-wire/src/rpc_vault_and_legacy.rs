@@ -120,6 +120,17 @@ pub struct HeartbeatPingWire {
     pub sig: Vec<u8>,
 }
 
+/// An owner asking for the status of their own Legacy Split plan: `sig` is the owner's
+/// signature over `xcr_contracts::legacy_and_vault::legacy_status_query_digest(network,
+/// owner, epoch)`, and a node answers only for an epoch within one of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegacyStatusQueryWire {
+    pub owner: Address,
+    pub owner_pubkey: PublicKey,
+    pub epoch: EpochId,
+    pub sig: Vec<u8>,
+}
+
 /// Live owner (or WOTS+ Guardian) veto aborting a pending legacy claim during `grace_epochs`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LegacyCancelClaimWire {
@@ -264,6 +275,12 @@ struct_codec! {
 struct_codec! {
     pub(crate) Heartbeat for HeartbeatPingWire {
         tx_id: Hash, owner: Addr, owner_pubkey: Pubkey, epoch: Epoch, salt: Raw, sig: Sig,
+    }
+}
+
+struct_codec! {
+    pub(crate) StatusQuery for LegacyStatusQueryWire {
+        owner: Addr, owner_pubkey: Pubkey, epoch: Epoch, sig: Sig,
     }
 }
 

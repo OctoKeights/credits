@@ -8,7 +8,7 @@
 //!    inactivity and grace windows; heirs holding two cards claim, the shielded notes are swept
 //!    into the plan's recipients, and the recipients collect.
 //! 2. While the owner is alive, and again during the grace window, two cards open the kit but
-//!    the chain refuses every sweep, claim and finalization made with it.
+//!    the chain refuses every sweep made with them.
 
 use std::env;
 use std::fs;
@@ -26,10 +26,10 @@ use xcr_cli::estate_seal::{
 };
 use xcr_cli::pq_wallet::{cli_pool_scan, cli_pool_shield, cli_pool_unshield, scan_pool};
 use xcr_cli::vault_and_legacy_cli::{
-    LegacyRecipientSpec, begin_legacy_claim, build_legacy_policy_from_specs,
-    cancel_legacy_claim_with_seed, export_executor_card, fetch_legacy_owner_status,
-    finalize_legacy_distribution, scan_and_optionally_claim_finalized_legacies_with_seed,
-    set_legacy_policy_with_seed, sweep_legacy_pool,
+    LegacyRecipientSpec, build_legacy_policy_from_specs, cancel_legacy_claim_with_seed,
+    export_executor_card, fetch_legacy_owner_status_with_seed,
+    scan_and_optionally_claim_finalized_legacies_with_seed, set_legacy_policy_with_seed,
+    sweep_legacy_pool,
 };
 use xcr_cli::{
     cli_get_balance, cli_get_status, cli_init_wallet, cli_shutdown_daemon, cli_stealth_address,
@@ -373,9 +373,9 @@ fn guardian_cards_carry_an_estate_from_split_to_pool_sweep() {
         "{err}"
     );
 
-    // Two heirs bring cards #1 and #3 and keep asking. Each run takes the next step the chain
-    // allows: nothing while the owner still counts as active, the claim once the inactivity
-    // window has passed, nothing during grace, then finalization and the sweep.
+    // Two heirs bring cards #1 and #3 and keep asking. The epoch seals begin the claim and
+    // finalize the plan on their own; until then each run only learns "not finalized", and
+    // once the plan has finalized the run sweeps the shielded notes.
     let two_cards = format!("{},{}", at(0), at(2));
     let mut runs: Vec<String> = Vec::new();
     wait_until("heirs' claim to finalize and sweep", 60, || {
@@ -421,7 +421,7 @@ fn guardian_cards_carry_an_estate_from_split_to_pool_sweep() {
     // Claiming again finds nothing more to do and changes nothing.
     let again = claim_estate_seal(&cards, node).unwrap();
     assert!(matches!(again.stage_before, EstateStage::Finalized { .. }));
-    assert!(again.sweeps.is_empty() && again.begin_claim.is_none());
+    assert!(again.sweeps.is_empty());
     assert_eq!(again.swept_total(), Amount::ZERO);
 
     // The recipients collect exactly 60% / 40% of the public balance and of the sweep: the
@@ -523,7 +523,8 @@ fn guardian_cards_cannot_sweep_or_claim_before_the_plan_finalizes() {
     // What they gain, stated plainly: the key lets them VIEW the owner's shielded notes.
     assert_eq!(seen_with_legacy_key(&key_uri, node).0, shielded);
 
-    // What they do not gain: the chain refuses the sweep, the claim and the finalization.
+    // What they do not gain: the chain refuses the sweep. (Claims begin and plans finalize
+    // only at epoch seals, by the chain's own clock: there is no request a guardian could send.)
     let assert_nothing_moves = |why: &str| {
         let sweeps = sweep_legacy_pool(&key_uri, owner_addr, node).unwrap();
         assert_eq!(sweeps.len(), 1, "{why}: one sweep is attempted and refused");
@@ -531,11 +532,6 @@ fn guardian_cards_cannot_sweep_or_claim_before_the_plan_finalizes() {
             refusal(&sweeps[0].1).contains("LegacySplitPolicy has not finalized"),
             "{why}: {:?}",
             sweeps[0].1
-        );
-        let fin = finalize_legacy_distribution(owner_addr, node).unwrap();
-        assert!(
-            refusal(&fin).contains("grace window has not completed yet"),
-            "{why}: {fin:?}"
         );
         assert_eq!(
             seen_with_legacy_key(&key_uri, node).0,
@@ -549,23 +545,13 @@ fn guardian_cards_cannot_sweep_or_claim_before_the_plan_finalizes() {
         );
     };
     assert_nothing_moves("owner alive");
-    let begin = begin_legacy_claim(owner_addr, node).unwrap();
-    assert!(
-        refusal(&begin).contains("inactivity window has not elapsed yet"),
-        "{begin:?}"
-    );
-    // The claim command sees that and sends nothing at all.
+    // The claim command learns only that the plan has not finalized, and sends nothing.
     let claim_out = cli(node, &["estate-seal-claim", "--cards", &two_cards]);
     assert!(
-        claim_out.contains("Plan Is Now     : owner is counted as active"),
+        claim_out.contains("Plan Is Now     : not finalized"),
         "{claim_out}"
     );
-    assert!(
-        !claim_out.contains("Pool Sweep")
-            && !claim_out.contains("Begin Claim")
-            && !claim_out.contains("Finalize"),
-        "{claim_out}"
-    );
+    assert!(!claim_out.contains("Pool Sweep"), "{claim_out}");
 
     // The owner shortens the inactivity window and falls silent. A claim begins, and through
     // the whole grace window (40 epochs) the cards still move nothing.
@@ -577,28 +563,26 @@ fn guardian_cards_cannot_sweep_or_claim_before_the_plan_finalizes() {
         40,
         node,
     );
+    // Only the owner's signed status query shows the claim; the cards see "not finalized".
     wait_until("the claim to begin", 30, || {
-        claim_estate_seal(&cards[..2], node).is_ok_and(|r| {
-            assert!(r.sweeps.is_empty() && r.finalize.is_none());
-            matches!(r.stage_after, EstateStage::InGrace { .. })
-        })
+        fetch_legacy_owner_status_with_seed(&owner_seed, node)
+            .is_ok_and(|st| st.claim_started_epoch.is_some())
     });
     assert_nothing_moves("in grace");
     let in_grace = claim_estate_seal(&cards[..2], node).unwrap();
-    assert!(matches!(in_grace.stage_before, EstateStage::InGrace { .. }));
-    assert!(
-        in_grace.begin_claim.is_none() && in_grace.finalize.is_none() && in_grace.sweeps.is_empty()
-    );
+    assert!(matches!(in_grace.stage_before, EstateStage::NotFinalized));
+    assert!(matches!(in_grace.stage_after, EstateStage::NotFinalized));
+    assert!(in_grace.sweeps.is_empty());
 
     // The owner is alive after all: one veto ends the claim, and the owner still spends the
     // very notes the guardians could see, which they never could.
     let veto = cancel_legacy_claim_with_seed(&owner_seed, None, node).unwrap();
     assert!(accepted(&veto), "{veto:?}");
-    let st = fetch_legacy_owner_status(&owner_addr, node).unwrap();
+    let st = fetch_legacy_owner_status_with_seed(&owner_seed, node).unwrap();
     assert!(st.claim_started_epoch.is_none() && st.finalized_epoch.is_none());
-    assert!(!matches!(
+    assert!(matches!(
         fetch_estate_stage(&owner_addr, node).unwrap(),
-        EstateStage::InGrace { .. } | EstateStage::CanFinalize | EstateStage::Finalized { .. }
+        EstateStage::NotFinalized
     ));
     let spend = cli_pool_unshield(
         &owner_wallet,

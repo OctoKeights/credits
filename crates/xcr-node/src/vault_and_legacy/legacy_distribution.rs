@@ -349,39 +349,59 @@ pub(super) fn handle_finalize_legacy_distribution(
     ))
 }
 
-pub(super) fn handle_get_legacy_status(
-    owner: Option<Address>,
-    finalized_start_index: u32,
+/// The status of the asker's own plan. The query must be signed by the owner over
+/// `(network, epoch, owner)`, for an epoch within [`LEGACY_STATUS_QUERY_EPOCH_SLACK`] of this
+/// node's, so nobody but the owner learns whether a living account has a plan, or how far its
+/// countdown has run ("Never Inform While Alive").
+pub(super) fn handle_get_own_legacy_status(
+    chain: &ChainDomain,
+    q: &LegacyStatusQueryWire,
     ledger: &PersistentLedger,
     active_epoch: EpochId,
 ) -> NodeRpcResponse {
-    if let Some(owner_addr) = owner {
-        let status = match ledger.legacy_states.get(&owner_addr) {
-            Some(st) => LegacyOwnerStatusWire {
-                owner: owner_addr,
-                has_policy: st.policy.is_some(),
-                recipient_count: st.policy.as_ref().map_or(0, |p| p.allocations.len() as u8),
-                inactivity_epochs: st.policy.as_ref().map_or(0, |p| p.inactivity_epochs),
-                grace_epochs: st.policy.as_ref().map_or(0, |p| p.grace_epochs),
-                last_active_epoch: st.last_active_epoch,
-                claim_started_epoch: st.claim_started_epoch,
-                finalized_epoch: st.finalized_epoch,
-                active_epoch: active_epoch.0,
-            },
-            None => LegacyOwnerStatusWire {
-                owner: owner_addr,
-                active_epoch: active_epoch.0,
-                ..LegacyOwnerStatusWire::default()
-            },
-        };
-        return NodeRpcResponse::LegacyOwnerStatus(status);
+    if q.epoch.0.abs_diff(active_epoch.0) > LEGACY_STATUS_QUERY_EPOCH_SLACK {
+        return NodeRpcResponse::Error(format!(
+            "Legacy status query for epoch {}, this node is at epoch {}: sign it again",
+            q.epoch.0, active_epoch.0
+        ));
     }
+    let digest = legacy_status_query_digest(chain, &q.owner, q.epoch);
+    if !verify_owner_or_guardian_sig(&q.owner, &q.owner_pubkey, false, None, &digest, &q.sig) {
+        return NodeRpcResponse::Error(
+            "Legacy status is answered only to its owner: invalid signature".to_owned(),
+        );
+    }
+    let owner_addr = q.owner;
+    let status = match ledger.legacy_states.get(&owner_addr) {
+        Some(st) => LegacyOwnerStatusWire {
+            owner: owner_addr,
+            has_policy: st.policy.is_some(),
+            recipient_count: st.policy.as_ref().map_or(0, |p| p.allocations.len() as u8),
+            inactivity_epochs: st.policy.as_ref().map_or(0, |p| p.inactivity_epochs),
+            grace_epochs: st.policy.as_ref().map_or(0, |p| p.grace_epochs),
+            last_active_epoch: st.last_active_epoch,
+            claim_started_epoch: st.claim_started_epoch,
+            finalized_epoch: st.finalized_epoch,
+            active_epoch: active_epoch.0,
+        },
+        None => LegacyOwnerStatusWire {
+            owner: owner_addr,
+            active_epoch: active_epoch.0,
+            ..LegacyOwnerStatusWire::default()
+        },
+    };
+    NodeRpcResponse::LegacyOwnerStatus(status)
+}
 
-    // Strict "Never Inform While Alive" Consensus & RPC Rule:
-    // ONLY policies where `finalized_epoch.is_some()` are ever returned in recipient scan pages!
+/// A page of finalized plans from `start_index`. Strict "Never Inform While Alive" rule: only
+/// plans with `finalized_epoch.is_some()` are ever listed.
+pub(super) fn handle_get_finalized_legacies(
+    start_index: u32,
+    ledger: &PersistentLedger,
+) -> NodeRpcResponse {
     let finalized = ledger.finalized_legacies();
     let total_finalized = finalized.len().min(u32::MAX as usize) as u32;
-    let start = (finalized_start_index as usize).min(finalized.len());
+    let start = (start_index as usize).min(finalized.len());
     let entries = finalized_legacy_page(finalized.into_iter().skip(start).filter_map(|st| {
         let (Some(fin_ep), Some(pol)) = (st.finalized_epoch, &st.policy) else {
             return None;
@@ -419,6 +439,18 @@ pub(super) fn finalized_legacy_page(
     page
 }
 
+/// Whether `owner` holds XCR in its Pocket or Safety Vault.
+fn holds_xcr(ledger: &PersistentLedger, owner: &Address) -> bool {
+    ledger
+        .pockets
+        .get(owner)
+        .is_some_and(|p| !p.state.balance.is_zero())
+        || ledger
+            .vaults
+            .get(owner)
+            .is_some_and(|v| !v.balance.is_zero() || v.pending.iter().any(|w| !w.amount.is_zero()))
+}
+
 /// Deterministically advances due `StoredLegacyState` timers at epoch boundary `next_epoch`.
 ///
 /// Called inside `apply_epoch_seal` on every peer so that even if an owner left 100% to charities,
@@ -440,10 +472,16 @@ pub fn advance_legacy_policies_at_epoch(
         let _ = handle_begin_legacy_claim(&owner, ledger, next_epoch)?;
     }
 
+    // Due finalizations, and finalized estates that have received XCR since: what reaches a
+    // finalized account is paid out to the plan's recipients at the next seal. (Anyone could
+    // once ask for either with an unsigned, free RPC; the seal now does both on every node.)
     let due_finalizations: Vec<Address> = ledger
         .legacy_states
         .iter()
-        .filter(|(_, st)| st.can_finalize(next_epoch.0))
+        .filter(|(owner, st)| {
+            st.can_finalize(next_epoch.0)
+                || (st.is_finalized() && st.policy.is_some() && holds_xcr(ledger, owner))
+        })
         .map(|(&owner, _)| owner)
         .collect();
     for owner in due_finalizations {

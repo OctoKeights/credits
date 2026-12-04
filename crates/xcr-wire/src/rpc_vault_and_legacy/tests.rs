@@ -92,9 +92,6 @@ fn vault_legacy_cookie_and_genesis_header_rpcs_roundtrip_exact() {
             salt: [15; 16],
             sig: vec![16; 65],
         }),
-        NodeRpcRequest::BeginLegacyClaim {
-            target_owner: owner,
-        },
         NodeRpcRequest::CancelLegacyClaim(LegacyCancelClaimWire {
             tx_id: Hash32([17; 32]),
             owner,
@@ -104,17 +101,13 @@ fn vault_legacy_cookie_and_genesis_header_rpcs_roundtrip_exact() {
             salt: [18; 16],
             sig: vec![19; 65],
         }),
-        NodeRpcRequest::FinalizeLegacyDistribution {
-            target_owner: owner,
-        },
-        NodeRpcRequest::GetLegacyStatus {
-            owner: Some(owner),
-            finalized_start_index: 0,
-        },
-        NodeRpcRequest::GetLegacyStatus {
-            owner: None,
-            finalized_start_index: 5,
-        },
+        NodeRpcRequest::GetOwnLegacyStatus(LegacyStatusQueryWire {
+            owner,
+            owner_pubkey: pk,
+            epoch: EpochId(101),
+            sig: vec![20; 65],
+        }),
+        NodeRpcRequest::GetFinalizedLegacies { start_index: 5 },
         NodeRpcRequest::UnlockGenesisWithHeaders {
             headers: (0..9u8).map(|i| [0xa0 | i; 80]).collect(),
         },
@@ -362,5 +355,26 @@ fn replies_past_their_limits_are_refused() {
         let mut raw = Vec::new();
         reply.encode_into(&mut raw);
         assert_eq!(NodeRpcResponse::decode(&raw), accepted.then_some(reply));
+    }
+}
+
+/// The unsigned legacy requests are gone (XCR-12): a `BeginLegacyClaim` or
+/// `FinalizeLegacyDistribution` naming any account (tags 186 and 188), and a `GetLegacyStatus`
+/// naming an owner or none (tag 189), exactly as old wallets sent them, decode as nothing.
+#[test]
+fn retired_unsigned_legacy_requests_no_longer_decode() {
+    let owner = [0x42u8; 32];
+    let mut old = Vec::new();
+    for tag in [186u8, 188] {
+        old.push([&[tag][..], &owner].concat());
+    }
+    // `GetLegacyStatus { owner: Some(..), finalized_start_index: 0 }` and `{ None, 5 }`.
+    old.push([&[189u8, 1][..], &owner, &0u32.to_le_bytes()].concat());
+    old.push([&[189u8, 0][..], &5u32.to_le_bytes()].concat());
+    for bytes in &old {
+        assert_eq!(NodeRpcRequest::decode(bytes), None, "tag {}", bytes[0]);
+    }
+    for tag in [186u8, 188, 189] {
+        assert!(crate::rpc::RETIRED_REQUEST_TAGS.contains(&tag));
     }
 }

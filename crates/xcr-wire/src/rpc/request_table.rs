@@ -2,7 +2,7 @@
 
 //! Every node RPC request: its tag and the layout of its fields, one line each.
 //!
-//! This table is the wire format. Tags are never reused: 50, 51 and 52 are retired
+//! This table is the wire format. Tags are never reused: 50, 51, 52, 186, 188 and 189 are retired
 //! (`RETIRED_REQUEST_TAGS`) and decode as unknown. To add a request, add its variant to
 //! [`NodeRpcRequest`] and one line here with a new tag.
 
@@ -28,7 +28,7 @@ use crate::p2p::BtcHeaders;
 use crate::rpc_family_guardian::{GuardianRegistration, LimitedKeyAdjust};
 use crate::rpc_node_update::SeedChunk;
 use crate::rpc_vault_and_legacy::{
-    CancelClaim, Deposit, EmergencyCancel, Heartbeat, QueueWithdrawal, SetPolicy,
+    CancelClaim, Deposit, EmergencyCancel, Heartbeat, QueueWithdrawal, SetPolicy, StatusQuery,
 };
 
 /// The most bytes an encoded metered cheque takes.
@@ -269,10 +269,7 @@ wire_table! {
     183 => GetVaultState { owner: Addr },
     184 => SetLegacySplitPolicy(request: SetPolicy),
     185 => HeartbeatPing(ping: Heartbeat),
-    186 => BeginLegacyClaim { target_owner: Addr },
     187 => CancelLegacyClaim(cancel: CancelClaim),
-    188 => FinalizeLegacyDistribution { target_owner: Addr },
-    189 => GetLegacyStatus { owner: Opt(Addr), finalized_start_index: U32 },
     190 => UnlockGenesisWithHeaders { headers: BtcHeaders },
     // Node releases and self-update (records in `rpc_node_update.rs`).
     191 => SeedNodeReleaseChunk(chunk: SeedChunk),
@@ -301,6 +298,9 @@ wire_table! {
         withdraw: Flag, fee: Amt, salt: Raw, sig65: Sig,
     },
     208 => GetMilestonePledge { group_pledge_id: Hash, backer: Opt(Addr) },
+    // Legacy Split status (XCR-12): finalized plans for anyone, a living plan for its owner only.
+    209 => GetFinalizedLegacies { start_index: U32 },
+    210 => GetOwnLegacyStatus(query: StatusQuery),
 }
 
 impl NodeRpcRequest {

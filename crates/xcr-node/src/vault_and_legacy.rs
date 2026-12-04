@@ -16,16 +16,17 @@ use xcr_consensus::{
     MAINNET_GENESIS_UNIX, ProtocolRules, VerifiableGenesisBeacon,
 };
 use xcr_contracts::legacy_and_vault::{
-    DEFAULT_SAFETY_VAULT_TIMELOCK_MS, heartbeat_ping_digest, legacy_cancel_claim_digest,
-    legacy_set_policy_digest, vault_deposit_digest, vault_emergency_cancel_digest,
-    vault_queue_withdrawal_digest, verify_owner_or_guardian_sig,
+    DEFAULT_SAFETY_VAULT_TIMELOCK_MS, LEGACY_STATUS_QUERY_EPOCH_SLACK, heartbeat_ping_digest,
+    legacy_cancel_claim_digest, legacy_set_policy_digest, legacy_status_query_digest,
+    vault_deposit_digest, vault_emergency_cancel_digest, vault_queue_withdrawal_digest,
+    verify_owner_or_guardian_sig,
 };
 use xcr_crypto::{STEALTH_KEM_CT_BYTES, domain_hash, sha256};
 use xcr_net::{
     FinalizedLegacyEntryWire, HeartbeatPingWire, LegacyCancelClaimWire, LegacyOwnerStatusWire,
-    LegacySetPolicyWire, MAX_FINALIZED_LEGACY_PAGE, MAX_FINALIZED_LEGACY_PAGE_BYTES,
-    MAX_VAULT_PENDING_WIRE, NodeRpcRequest, NodeRpcResponse, VaultCancelWire, VaultDepositWire,
-    VaultInfoWire, VaultQueueWire,
+    LegacySetPolicyWire, LegacyStatusQueryWire, MAX_FINALIZED_LEGACY_PAGE,
+    MAX_FINALIZED_LEGACY_PAGE_BYTES, MAX_VAULT_PENDING_WIRE, NodeRpcRequest, NodeRpcResponse,
+    VaultCancelWire, VaultDepositWire, VaultInfoWire, VaultQueueWire,
 };
 use xcr_storage::{PersistentLedger, StoredHeldPayment, StoredLegacyState, WalRecord};
 use xcr_types::{
@@ -84,7 +85,9 @@ pub fn active_guardian_root_at(
 pub fn is_vault_or_legacy_read_rpc(req: &NodeRpcRequest) -> bool {
     matches!(
         req,
-        NodeRpcRequest::GetVaultState { .. } | NodeRpcRequest::GetLegacyStatus { .. }
+        NodeRpcRequest::GetVaultState { .. }
+            | NodeRpcRequest::GetFinalizedLegacies { .. }
+            | NodeRpcRequest::GetOwnLegacyStatus(_)
     )
 }
 
@@ -98,8 +101,6 @@ pub fn execute_vault_and_legacy_rpc(
     chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
-    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
-    data_dir: Option<&Path>,
     unsettled_fee_bits: &mut i64,
     active_epoch: EpochId,
     now_unix: u64,
@@ -110,8 +111,6 @@ pub fn execute_vault_and_legacy_rpc(
             chain,
             req,
             ledger,
-            stealth_announcements,
-            data_dir,
             unsettled_fee_bits,
             active_epoch,
             now_unix,
@@ -125,8 +124,6 @@ fn execute_vault_and_legacy_rpc_unchecked(
     chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
-    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
-    data_dir: Option<&Path>,
     unsettled_fee_bits: &mut i64,
     active_epoch: EpochId,
     now_unix: u64,
@@ -182,29 +179,18 @@ fn execute_vault_and_legacy_rpc_unchecked(
             let (resp, mutated) = handle_heartbeat_ping(chain, p, ledger, active_epoch)?;
             (resp, mutated, Vec::new())
         }
-        NodeRpcRequest::BeginLegacyClaim { target_owner } => {
-            let (resp, mutated) = handle_begin_legacy_claim(target_owner, ledger, active_epoch)?;
-            (resp, mutated, Vec::new())
-        }
         NodeRpcRequest::CancelLegacyClaim(c) => {
             let (resp, mutated) =
                 handle_cancel_legacy_claim(chain, c, ledger, active_epoch, now_unix)?;
             (resp, mutated, Vec::new())
         }
-        NodeRpcRequest::FinalizeLegacyDistribution { target_owner } => {
-            handle_finalize_legacy_distribution(
-                target_owner,
-                ledger,
-                stealth_announcements,
-                data_dir,
-                active_epoch,
-            )?
-        }
-        NodeRpcRequest::GetLegacyStatus {
-            owner,
-            finalized_start_index,
-        } => (
-            handle_get_legacy_status(*owner, *finalized_start_index, ledger, active_epoch),
+        NodeRpcRequest::GetFinalizedLegacies { start_index } => (
+            handle_get_finalized_legacies(*start_index, ledger),
+            false,
+            Vec::new(),
+        ),
+        NodeRpcRequest::GetOwnLegacyStatus(q) => (
+            handle_get_own_legacy_status(chain, q, ledger, active_epoch),
             false,
             Vec::new(),
         ),

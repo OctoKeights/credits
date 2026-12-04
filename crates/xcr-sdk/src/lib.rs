@@ -227,10 +227,10 @@ pub use legacy_and_vault::{
     DEFAULT_LEGACY_GRACE_EPOCHS, DEFAULT_LEGACY_INACTIVITY_EPOCHS,
     DEFAULT_SAFETY_VAULT_TIMELOCK_MS, MAX_LEGACY_NOTE_TEXT_BYTES, build_direct_legacy_allocation,
     build_stealth_legacy_allocation, heartbeat_ping_digest, legacy_cancel_claim_digest,
-    legacy_set_policy_digest, open_legacy_note_512, policy_commitment_hash,
-    scan_finalized_legacy_allocation, seal_legacy_note_512, sign_guardian_cancel,
-    sign_vault_or_legacy_owner, vault_deposit_digest, vault_emergency_cancel_digest,
-    vault_queue_withdrawal_digest, verify_owner_or_guardian_sig,
+    legacy_set_policy_digest, legacy_status_query_digest, open_legacy_note_512,
+    policy_commitment_hash, scan_finalized_legacy_allocation, seal_legacy_note_512,
+    sign_guardian_cancel, sign_vault_or_legacy_owner, vault_deposit_digest,
+    vault_emergency_cancel_digest, vault_queue_withdrawal_digest, verify_owner_or_guardian_sig,
 };
 pub use light_client::{LightClientError, MobileLightClient};
 pub use limited_keys::{

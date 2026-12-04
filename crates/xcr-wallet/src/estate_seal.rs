@@ -5,11 +5,12 @@
 //!
 //! The owner, with a Legacy Split plan already saved on chain, runs
 //! [`cli_estate_seal_split`] and hands one card to each guardian. After the owner's death the
-//! heirs bring `K` cards together and run [`claim_estate_seal`], which walks the existing
-//! Legacy flow as far as the chain allows that day: begin the claim once the inactivity window
-//! has passed, finalize once the grace window has passed, then sweep the shielded pool notes
-//! into the plan's recipients. Nothing here adds a rule: the chain alone decides when each step
-//! is allowed, and it refuses a sweep until the plan has finalized.
+//! heirs bring `K` cards together and run [`claim_estate_seal`]. The chain itself begins the
+//! claim once the inactivity window has passed and finalizes the plan once the grace window
+//! has, at the epoch seal on every node; once the plan has finalized, the heirs sweep the
+//! shielded pool notes into the plan's recipients. Nothing here adds a rule: the chain alone
+//! decides, and it refuses a sweep until the plan has finalized. Until then the heirs learn
+//! nothing about the plan: a node tells only the owner how a living plan stands.
 //!
 //! What the cards protect is the legacy sweep key. That key cannot spend, but it holds the
 //! owner's full viewing key, so it must not sit whole with any one person while the owner is
@@ -32,9 +33,7 @@ use xcr_types::{Address, Amount};
 
 use crate::load_wallet_seed;
 use crate::pq_wallet::pool_spending_key;
-use crate::vault_and_legacy_cli::{
-    begin_legacy_claim, fetch_legacy_owner_status, finalize_legacy_distribution, sweep_legacy_pool,
-};
+use crate::vault_and_legacy_cli::{fetch_finalized_legacy_epoch, sweep_legacy_pool};
 
 fn refused(e: impl ToString) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, e.to_string())
@@ -157,17 +156,21 @@ pub enum EstateStage {
     NoPlan,
     /// The owner is counted as active: a claim cannot begin for `epochs_left` more epochs.
     OwnerActive { epochs_left: u64 },
-    /// The inactivity window has passed and no claim has begun yet.
+    /// The inactivity window has passed: the claim begins at the next epoch seal.
     ClaimCanBegin,
     /// A claim has begun; the owner may still veto it for `epochs_left` more epochs.
     InGrace { epochs_left: u64 },
-    /// The grace window has passed unchallenged and the plan can be finalized.
+    /// The grace window has passed unchallenged: the plan finalizes at the next epoch seal.
     CanFinalize,
+    /// Seen from outside (by the heirs): the plan has not finalized, or there is none. While
+    /// the owner may be alive the chain tells nobody but the owner more than that.
+    NotFinalized,
     /// The plan finalized at `epoch`: shielded notes can be swept.
     Finalized { epoch: u64 },
 }
 
-/// Reads the stage from the node's status for the owner.
+/// Reads the stage from the node's status for the owner (only the owner can fetch it:
+/// [`crate::vault_and_legacy_cli::fetch_legacy_owner_status_with_seed`]).
 pub fn estate_stage(st: &LegacyOwnerStatusWire) -> EstateStage {
     if !st.has_policy {
         return EstateStage::NoPlan;
@@ -196,9 +199,13 @@ pub fn estate_stage(st: &LegacyOwnerStatusWire) -> EstateStage {
     }
 }
 
-/// The stage of the plan of `owner`, as `node` reports it.
+/// The stage of the plan of `owner` as anyone but the owner can see it: finalized (from the
+/// public list of finalized plans) or [`EstateStage::NotFinalized`].
 pub fn fetch_estate_stage(owner: &Address, node: SocketAddr) -> io::Result<EstateStage> {
-    fetch_legacy_owner_status(owner, node).map(|st| estate_stage(&st))
+    Ok(match fetch_finalized_legacy_epoch(owner, node)? {
+        Some(epoch) => EstateStage::Finalized { epoch },
+        None => EstateStage::NotFinalized,
+    })
 }
 
 /// What one run of [`claim_estate_seal`] found and did.
@@ -209,10 +216,6 @@ pub struct EstateClaimReport {
     pub letter: String,
     /// The stage before this run did anything.
     pub stage_before: EstateStage,
-    /// The node's answer to beginning the claim, if this run asked for it.
-    pub begin_claim: Option<NodeRpcResponse>,
-    /// The node's answer to finalizing (paying out the public balances), if this run asked.
-    pub finalize: Option<NodeRpcResponse>,
     /// One entry per sweep of shielded notes: the amount routed to the plan's recipients and
     /// the node's answer. Empty before the plan has finalized, or if no notes are left.
     pub sweeps: Vec<(Amount, NodeRpcResponse)>,
@@ -230,53 +233,28 @@ impl EstateClaimReport {
     }
 }
 
-fn accepted(resp: &NodeRpcResponse) -> bool {
-    matches!(
-        resp,
-        NodeRpcResponse::ContractReceipt { accepted: true, .. }
-    )
-}
-
-/// Opens the estate from `cards` and takes the Legacy flow as far as the chain allows now:
+/// Opens the estate from `cards` and, once the owner's plan has finalized, sweeps every unspent
+/// shielded note into the plan's recipients. Before that nothing is sent: the chain begins the
+/// claim and finalizes the plan by itself, at the epoch seals, and pays out anything that
+/// reaches the owner's account later the same way.
 ///
-/// - owner still counted as active, or no plan: nothing is sent;
-/// - inactivity window passed: begins the claim, which opens the owner's veto (grace) window;
-/// - in grace: nothing is sent;
-/// - grace passed: finalizes, then sweeps;
-/// - finalized: pays out anything that reached the owner's account since, then sweeps every
-///   unspent shielded note into the plan's recipients.
-///
-/// Run it again later to take the next step. A sweep is only ever attempted on a finalized
-/// plan; the chain would refuse it earlier, and attempting it would show the node which notes
-/// are the owner's.
+/// Run it again later if the plan has not finalized yet. A sweep is only ever attempted on a
+/// finalized plan; the chain would refuse it earlier, and attempting it would show the node
+/// which notes are the owner's.
 pub fn claim_estate_seal(cards: &[EstateCard], node: SocketAddr) -> io::Result<EstateClaimReport> {
     let opened = open_estate_seal(cards)?;
     let stage_before = fetch_estate_stage(&opened.owner, node)?;
-    let mut begin_claim = None;
-    let mut finalize = None;
-    let mut sweeps = Vec::new();
-    match stage_before {
-        EstateStage::NoPlan | EstateStage::OwnerActive { .. } | EstateStage::InGrace { .. } => {}
-        EstateStage::ClaimCanBegin => {
-            begin_claim = Some(begin_legacy_claim(opened.owner, node)?);
-        }
-        EstateStage::CanFinalize | EstateStage::Finalized { .. } => {
-            let resp = finalize_legacy_distribution(opened.owner, node)?;
-            let finalized = accepted(&resp);
-            finalize = Some(resp);
-            if finalized {
-                sweeps = sweep_legacy_pool(&opened.legacy_key_uri, opened.owner, node)?;
-            }
-        }
-    }
+    let sweeps = if matches!(stage_before, EstateStage::Finalized { .. }) {
+        sweep_legacy_pool(&opened.legacy_key_uri, opened.owner, node)?
+    } else {
+        Vec::new()
+    };
     let stage_after = fetch_estate_stage(&opened.owner, node)?;
     Ok(EstateClaimReport {
         estate_id: opened.estate_id.clone(),
         owner: opened.owner,
         letter: opened.letter.clone(),
         stage_before,
-        begin_claim,
-        finalize,
         sweeps,
         stage_after,
     })

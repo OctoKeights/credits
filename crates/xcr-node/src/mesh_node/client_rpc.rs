@@ -99,7 +99,7 @@ impl NodeState {
                         | NodeRpcRequest::GetStealthOutputsAfter { .. }
                         | NodeRpcRequest::GetLightAccountProof { .. }
                         | NodeRpcRequest::InspectQuery { .. }
-                        | NodeRpcRequest::GetLegacyStatus { owner: None, .. }
+                        | NodeRpcRequest::GetFinalizedLegacies { .. }
                         | NodeRpcRequest::ListOfflineAllowances { .. }
                         | NodeRpcRequest::GetOfflineAllowances { .. }
                         | NodeRpcRequest::GetLimitedKeyStates { .. }

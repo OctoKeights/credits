@@ -38,8 +38,6 @@ pub(super) fn run_contract_request(
         chain,
         req,
         ledger,
-        stealth_announcements,
-        data_dir,
         unsettled_fee_bits,
         active_epoch,
         now_unix,
@@ -153,10 +151,9 @@ pub(super) fn is_contract_request(req: &NodeRpcRequest) -> bool {
             | NodeRpcRequest::GetVaultState { .. }
             | NodeRpcRequest::SetLegacySplitPolicy(_)
             | NodeRpcRequest::HeartbeatPing(_)
-            | NodeRpcRequest::BeginLegacyClaim { .. }
             | NodeRpcRequest::CancelLegacyClaim(_)
-            | NodeRpcRequest::FinalizeLegacyDistribution { .. }
-            | NodeRpcRequest::GetLegacyStatus { .. }
+            | NodeRpcRequest::GetFinalizedLegacies { .. }
+            | NodeRpcRequest::GetOwnLegacyStatus(_)
     )
 }
 

@@ -399,6 +399,10 @@ fn vectors_for(chain: ChainDomain) -> Vec<(&'static str, Hash32)> {
             ),
         ),
         (
+            "legacy_and_vault::legacy_status_query_digest",
+            xcr_sdk::legacy_and_vault::legacy_status_query_digest(&chain, &addr(1), EpochId(904)),
+        ),
+        (
             "legacy_and_vault::legacy_cancel_claim_digest",
             xcr_sdk::legacy_and_vault::legacy_cancel_claim_digest(
                 &chain,

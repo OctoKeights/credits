@@ -25,7 +25,7 @@ use xcr_cli::pq_wallet::cli_pool_shield;
 use xcr_cli::vault_and_legacy_cli::{
     LegacyRecipientSpec, build_legacy_policy_from_specs, cancel_legacy_claim_with_seed,
     cli_vault_cancel, cli_vault_deposit, cli_vault_status, cli_vault_withdraw,
-    export_executor_card, fetch_legacy_owner_status,
+    export_executor_card, fetch_legacy_owner_status_with_seed,
     scan_and_optionally_claim_finalized_legacies_with_seed, set_legacy_policy_with_seed,
     sweep_legacy_pool, unlock_genesis_with_headers, unlock_genesis_with_headers_hex,
 };
@@ -507,7 +507,7 @@ fn zero_server_mesh_safety_vault_wots_cancel_and_multi_recipient_legacy_splits_w
     ));
 
     wait_until("legacy policy replicated to peer_b", 15, || {
-        fetch_legacy_owner_status(&owner_addr, peer_b.addr).is_ok_and(|st| st.has_policy)
+        fetch_legacy_owner_status_with_seed(&owner_seed, peer_b.addr).is_ok_and(|st| st.has_policy)
     });
 
     // STRICT "NEVER INFORM WHILE ALIVE" INVARIANT:
@@ -536,7 +536,7 @@ fn zero_server_mesh_safety_vault_wots_cancel_and_multi_recipient_legacy_splits_w
 
     // Wait for automatic epoch-boundary advancement into grace (`claim_started_epoch.is_some()`):
     wait_until("legacy policy enters grace window", 15, || {
-        fetch_legacy_owner_status(&owner_addr, peer_a.addr)
+        fetch_legacy_owner_status_with_seed(&owner_seed, peer_a.addr)
             .is_ok_and(|st| st.claim_started_epoch.is_some() && st.finalized_epoch.is_none())
     });
 
@@ -560,15 +560,15 @@ fn zero_server_mesh_safety_vault_wots_cancel_and_multi_recipient_legacy_splits_w
         NodeRpcResponse::ContractReceipt { accepted: true, .. }
     ));
     wait_until("live veto replicated to peer_b", 15, || {
-        fetch_legacy_owner_status(&owner_addr, peer_b.addr)
+        fetch_legacy_owner_status_with_seed(&owner_seed, peer_b.addr)
             .is_ok_and(|st| st.claim_started_epoch.is_none() && st.finalized_epoch.is_none())
     });
 
     // Now let genuine inactivity + grace (`2 + 2` epochs) finalize AUTOMATICALLY across epochs!
     wait_until("legacy distribution finalized on both peers", 20, || {
-        fetch_legacy_owner_status(&owner_addr, peer_a.addr)
+        fetch_legacy_owner_status_with_seed(&owner_seed, peer_a.addr)
             .is_ok_and(|st| st.finalized_epoch.is_some())
-            && fetch_legacy_owner_status(&owner_addr, peer_b.addr)
+            && fetch_legacy_owner_status_with_seed(&owner_seed, peer_b.addr)
                 .is_ok_and(|st| st.finalized_epoch.is_some())
     });
 

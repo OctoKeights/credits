@@ -663,14 +663,9 @@ pub const SOS_UNCOVERED_REQUESTS: &[(&str, &str)] = &[
         "replaces the wallet's own guardian key, a day later; SOS cancellations don't use it",
     ),
     ("HeartbeatPing", "a sign of life"),
-    ("BeginLegacyClaim", "about another person's wallet"),
     (
         "CancelLegacyClaim",
         "keeps the wallet's own money where it is",
-    ),
-    (
-        "FinalizeLegacyDistribution",
-        "about another person's wallet",
     ),
     ("ShutdownDaemon", "node administration"),
     ("UnlockMainnetGenesis", "node administration"),

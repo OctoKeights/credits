@@ -40,11 +40,14 @@
 //! - [`seed_version`]: making a master seed, and telling a current one from a guessable old one.
 //! - [`network_seed`]: the seed used on one network, derived from the master seed.
 //! - [`admin_cookie`]: the token that lets the local operator control a running node.
+//! - [`key_file`]: the versioned headers of key files, and how older ones are migrated and newer
+//!   ones refused.
 //! - [`owner_only`]: files and folders only the current OS user can open, on Unix and Windows.
 //!
 //! Both the node and the wallet SDK need these, so they live below both.
 
 pub mod admin_cookie;
+pub mod key_file;
 pub mod network_seed;
 pub mod owner_only;
 pub mod passphrase;

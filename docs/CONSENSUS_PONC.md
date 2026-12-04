@@ -121,7 +121,19 @@ If a round fails (the proposer is offline, or the votes split), the next member 
 
 **Epoch 0** is the one epoch with no committee before it. It is valid by work alone: its seal needs shares from at least the configured number of distinct node authors (`min_quorum_peers`, never fewer however long a node waits), and it settles no fees. Its authors become the first committee.
 
-A node that falls behind asks its peers for the seals it missed and checks each certificate itself against the committee it already knows.
+**What a seal commits to.** The committee votes on a seal's id, the hash of its **header** (`XCR.MESH.SEAL.V6`, bound to the network's `chain_id` and genesis hash; `crates/xcr-kernel/src/seal.rs`):
+
+- the epoch it closes and that epoch's seed;
+- the id of the seal before it (zero for Epoch 0), so seals form a chain;
+- its time;
+- the digest of its body: the operations it runs, the reserves, the fees it settles and every share it pays (`XCR.MESH.SEAL_BODY.V1`);
+- what applying it leads to: the next epoch's seed, the root of the committee it elects (`XCR.MESH.COMMITTEE.V1`: each member's address, key and weight) and the Security Endurance Pool afterwards.
+
+A member computes that outcome itself from the seal's shares before it votes, and votes only if the proposal names the same one. Proposals and votes are signed for the network and its genesis (`XCR.CONSENSUS.SEAL_PROPOSAL.V2`, `XCR.CONSENSUS.SEAL_VOTE.V2`), so a certificate from another network or another run proves nothing here.
+
+**The ledger's state root is attested, not committed.** Payments (§4.3) are not ordered by seals, so two honest nodes may hold different ledgers at the moment a seal applies, and the seal id cannot name a ledger root. Instead each precommit carries the state root its signer held right after it applied the previous seal, and its signature covers that root. Every node keeps each seal header with its certificate in its data directory (`seal_chain.bin`), and on restart resumes from the latest one it holds.
+
+A node that falls behind catches up through the chain of certified seals (§4.2.3).
 
 #### 4.2.1 Contract operations run in the seal's order, at the seal's time
 A **contract operation** is any request that changes contract state: an HTLC, a payment channel, a pool swap, an order, a handle, a vault withdrawal, a cancellable send and so on. Opening a Pocket and claiming a stealth output into a Pocket are contract operations too, so every node creates the same Pockets in the same order. The result of one often depends on what ran before it (two swaps on one pool, two claims on one drop) and on the time (an expiry, a deadline). If each node ran operations as they reached it, on its own clock, two nodes could end with different ledgers. So **no node runs a contract operation when it arrives** (`crates/xcr-node/src/mesh_node/contract_ops.rs`):
@@ -145,6 +157,18 @@ A final payment and a decided seal each need more than two thirds of the committ
 Both rules must survive a restart. A validator therefore writes each payment vote, and each Pocket a seal it accepts reserves, to a journal in its data directory (`payment_guards.bin`), and the journal has reached the disk before the vote is signed. If the journal cannot be written the validator does not vote.
 
 What this does not cover: a payment's votes come from the committee of the epoch it was sent in, and a seal's from the committee of the epoch it closes. For a payment sent in the last moments of an epoch, the argument above relies on the two committees sharing honest members holding more than a third of the weight, which holds while the committee changes slowly. A Pocket's owner who signs two different payments with the same number can leave that Pocket unable to pay or run operations (nobody else is affected); this was already so for payments.
+
+#### 4.2.3 Catching up through the chain of certified seals
+A node that falls behind, or joins late, never takes a peer's word for the epoch, its seed, its committee or its ledger (`crates/xcr-kernel/src/seal_chain.rs`, `crates/xcr-node/src/mesh_node/sync_handlers.rs`):
+
+1. **Snapshots at seal boundaries.** Right after applying a seal a node pins a copy of its ledger with the header, and keeps the last two. It serves a snapshot only once the next seal's certificate attests the pinned root (below); until then it answers that it is not ready, and the joiner asks again later without blaming the peer.
+2. **The chain.** With a snapshot the peer sends every seal header from Epoch 0 to the seal after the snapshot, each with its proof and the committee it elects, plus the key bundles the signers need.
+3. **Checks.** The joiner starts from a point it trusts: the latest certified seal it holds itself, or else Epoch 0. Every later seal must follow the one before it (epoch, previous id, seed, time), elect a well-formed committee whose root is the one in its header, and carry a certificate that verifies against the committee the seal before it elected. Epoch 0's seal is checked by its work as above, and its header's outcome is recomputed from its shares. A gap, a broken link, a fork from a seal the node applied, or a certificate from anyone outside the committee refuses the whole snapshot.
+4. **The state root.** The joiner imports the ledger into a staging file and computes its root. It adopts the ledger only if precommits in the next seal's certificate holding **more than a third** of that committee's weight name exactly that root. Members holding a third or less may be faulty, so at least one honest member held that ledger. Otherwise the snapshot is refused and the peer is set aside.
+
+"More work wins" is gone: a snapshot is adopted because certificates prove it, never because it claims more work, and no snapshot carries uncertified shares or committee members. The share plausibility check on shares from a future epoch was removed too, since only a certificate can admit a node to a later epoch; a future share now only prompts a catch-up.
+
+What this does not cover: a brand-new node trusts the Epoch 0 seal it is shown, so it relies on its peers for which Epoch 0 is real (weak subjectivity) until a genesis seal is pinned in the release. A peer serves the whole chain from Epoch 0 with every snapshot, which grows with the chain. A snapshot is attested only when enough members held the same ledger at the seal, so under a steady stream of payments a joiner may wait a few epochs. The fees a peer reports as seen but not yet settled are not proven; they only bound what the node will vote to settle.
 
 ### 4.3 Path 1: the single-owner fast path (about 150–250 ms)
 A single-owner payment changes only the sender's own state, so it needs protection against equivocation rather than a global ordering of unrelated accounts:

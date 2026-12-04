@@ -97,7 +97,7 @@ Each item lists the rule, why it matters to Credits, and the response. Status is
 
 - **The rule.** The EU and UK GDPR, and similar laws elsewhere, give people a right to have personal data erased. Public blockchains cannot erase anything.
 - **Why it matters.** Credits is in good shape: stealth addresses break the link between payments and identity, and receipts stay off-chain and encrypted. The weak spot is **`@name.xcr` handles**, which can hold a real name permanently on-chain.
-- **Response.** Let handles expire or be released, and store only the name-to-address link with nothing else about the person. A handle record holds the name, its owner's address and key, a stealth address and the epoch it was registered. The five-year lease and renewal rules are written (`xcr-contracts/src/onchain_names.rs`, `StoredOnchainHandle::is_lease_expired`), but no node code applies them yet, so a handle does not expire today. *(Planned)*
+- **Response.** Let owners release their handles, let the network free the handles of dead wallets, and store only the name-to-address link with nothing else about the person. A handle record holds the name, its owner's address and key, a stealth address and the epoch it was registered. Under the agreed rule, a handle stays with its wallet until the owner releases it, and is freed only when that wallet has a zero balance and no signed activity for five years plus a grace period ([LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md) item 9). No node code applies this yet, so a handle does not expire today. *(Planned)*
 
 ### 2.9 Pressure through software updates
 

@@ -100,6 +100,7 @@ jobs:
           name: repro-b
           path: b
       - name: Compare
+        shell: bash
         run: |
           set -eu
           {
@@ -111,6 +112,17 @@ jobs:
           (cd a && sha256sum -c --strict --quiet SHA256SUMS)
           (cd b && sha256sum -c --strict --quiet SHA256SUMS)
           if ! diff -u a/SHA256SUMS b/SHA256SUMS; then
+            # Where the bytes differ, and in which section, so the log alone points at the cause.
+            for f in $(cd a && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | sort); do
+              cmp -s "a/$f" "b/$f" && continue
+              echo "::group::$f differs"
+              ls -l "a/$f" "b/$f"
+              echo "$(cmp -l "a/$f" "b/$f" | wc -l) bytes differ; the first 40 (offset, a, b in octal):"
+              cmp -l "a/$f" "b/$f" | head -n 40
+              objdump -h "a/$f" 2>/dev/null | sed -n '1,60p' || true
+              diff <(strings -n 8 "a/$f") <(strings -n 8 "b/$f") | head -n 40 || true
+              echo "::endgroup::"
+            done
             echo "::error::The two builds differ. Download repro-a and repro-b and compare the files listed above with diffoscope."
             exit 1
           fi

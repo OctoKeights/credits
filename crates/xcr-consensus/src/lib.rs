@@ -115,4 +115,6 @@ pub use fast_path::*;
 pub use signing_digest::*;
 
 #[cfg(test)]
+mod robustness_tests;
+#[cfg(test)]
 mod tests;

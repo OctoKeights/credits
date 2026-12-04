@@ -4,7 +4,27 @@
 
 Thank you for your interest in Credits. Code reviews, security reports, bug reports and benchmark
 results are all welcome through GitHub issues and pull requests. Please report security issues
-privately (see [docs/SECURITY.md](docs/SECURITY.md)).
+privately through [GitHub Security Advisories](https://github.com/xcr-org/xcr-core/security/advisories/new),
+never in a public issue or pull request (see [docs/SECURITY.md](docs/SECURITY.md) §5 and
+[docs/GOVERNANCE.md](docs/GOVERNANCE.md) §9).
+
+## How changes are made
+
+[docs/GOVERNANCE.md](docs/GOVERNANCE.md) is the full process. In short:
+
+- **Consensus changes start as a proposal.** Anything that changes what nodes compute, a message
+  or record format, a parameter or the release rule needs an improvement proposal in
+  [docs/proposals/](docs/proposals/README.md) before code is merged. Apps, websites, the gateway
+  and node changes outside consensus don't.
+- **Work in a fork and open a pull request against `main`.** Sign every commit
+  (`git config commit.gpgsign true`, with a GPG or SSH signing key added to your GitHub
+  account). Pull requests are rebased or squashed; there are no merge commits.
+- **Review.** A pull request needs green CI and two maintainer approvals. Changes to the rules
+  layer, the vector files under `crates/*/tests/vectors/`, the state root or how a node applies
+  a seal also need a consensus reviewer ([.github/CODEOWNERS](.github/CODEOWNERS)). These rules
+  are written down but not enforced on GitHub yet.
+- **Releases** are cut on `release/X.Y` branches and tried on the practice network before they
+  ship. Fixes land on `main` first and are copied to the release branch.
 
 ## Licence of your contribution
 

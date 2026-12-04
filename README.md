@@ -178,6 +178,7 @@ The script starts a validator if none is running and, run as root on a machine w
 | [Upgrades](docs/UPGRADES.md) | How the rules change after launch: 85% compute signalling, P2P Merkle-swarm self-updates, emergency fixes, immutable rules, and the three workspace layers |
 | [Key rotation plan](docs/KEY_ROTATION_PLAN.md) | The reserved key-rotation rule and what the node must change before it can be switched on. Key rotation is not yet available. |
 | [Release and operations](docs/RELEASE_AND_OPERATIONS.md) | Seven-repository release DAG, update tiers, CI invariants, `admin.cookie` IPC, and rapid-response security runbook |
+| [Governance and release process](docs/GOVERNANCE.md) | Improvement proposals, pull request review, release branches and candidates, reproducible builds, signing, and the private security-fix route |
 | [Testing](docs/TESTING.md) | How the project proves the code does what the documents say: claims ledger, wiring, network, attack and long-horizon tests |
 | [Long-term sustainability](docs/LONG_TERM_SUSTAINABILITY.md) | The long-horizon risks a currency faces over 50 to 1,000 years, the safeguard for each, and whether it is active, library only or reserved |
 | [Formal specification](docs/FORMAL_SPECIFICATION.md) | Language-independent mathematical Yellowpaper and pinned golden test vectors for future client re-implementations |
@@ -194,7 +195,7 @@ The script starts a validator if none is running and, run as root on a machine w
 
 ## Contributing and licence
 
-Thank you for your interest in Credits. Code reviews, security reports, bug reports and benchmark results are all welcome through GitHub issues and pull requests. Please report security issues privately (see [docs/SECURITY.md](docs/SECURITY.md)). Before contributing, read [CONTRIBUTING.md](CONTRIBUTING.md).
+Thank you for your interest in Credits. Code reviews, security reports, bug reports and benchmark results are all welcome through GitHub issues and pull requests. Please report security issues privately (see [docs/SECURITY.md](docs/SECURITY.md)). Before contributing, read [CONTRIBUTING.md](CONTRIBUTING.md); [docs/GOVERNANCE.md](docs/GOVERNANCE.md) describes how changes are proposed, reviewed and released.
 
 Credits is free and open-source software, licensed under the [Apache License, Version 2.0](LICENSE) (`Apache-2.0`), including an explicit patent grant. Individuals, wallets, merchants, exchanges, hardware signers and app-store publishers can use, study, modify, integrate and distribute it without copyleft restrictions or a separate contributor licence agreement; see [LICENSING.md](LICENSING.md).
 

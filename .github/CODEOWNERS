@@ -1,0 +1,49 @@
+# Code owners for xcr-core. See docs/GOVERNANCE.md §4 and §10.
+#
+# GitHub requests a review from the owners of every path a pull request touches. The approval
+# becomes mandatory only once "Require review from Code Owners" is switched on in the branch
+# ruleset (docs/GOVERNANCE.md §10), which is not active yet.
+#
+# When the organisation's teams exist, replace @OctoKeights with @xcr-org/maintainers on the
+# first line and with @xcr-org/consensus-reviewers on the rules-layer lines. The last matching
+# line wins, so the specific paths come after the catch-all.
+
+*                                   @OctoKeights
+
+# Rules layer: what every node must compute identically (docs/UPGRADES.md §10).
+/crates/xcr-types/                  @OctoKeights
+/crates/xcr-codec/                  @OctoKeights
+/crates/xcr-crypto/                 @OctoKeights
+/crates/xcr-os-rng/                 @OctoKeights
+/crates/xcr-ponc/                   @OctoKeights
+/crates/xcr-zk/                     @OctoKeights
+/crates/xcr-stark/                  @OctoKeights
+/crates/xcr-consensus/              @OctoKeights
+/crates/xcr-contracts/              @OctoKeights
+/crates/xcr-wire/                   @OctoKeights
+/crates/xcr-kernel/                 @OctoKeights
+
+# Tier 3 parts of the node layer: the state root, log records and how a seal is applied.
+/crates/xcr-storage/                @OctoKeights
+/crates/xcr-node/src/mesh_node/contract_ops.rs     @OctoKeights
+/crates/xcr-node/src/mesh_node/payment_guards.rs   @OctoKeights
+/crates/xcr-node/src/mesh_node/seal_agreement.rs   @OctoKeights
+/crates/xcr-node/src/mesh_node/seal_agreement/     @OctoKeights
+
+# Every pinned wire and storage format.
+/crates/xcr-sdk/tests/vectors/      @OctoKeights
+/crates/xcr-sdk/tests/signing_digest_vectors.rs @OctoKeights
+/crates/xcr-wire/tests/vectors/     @OctoKeights
+/crates/xcr-storage/tests/vectors/  @OctoKeights
+/crates/xcr-crypto/tests/vectors/   @OctoKeights
+/crates/xcr-stark/tests/vectors/    @OctoKeights
+
+# Release signing and the release authority.
+/crates/xcr-release/                @OctoKeights
+
+# Process, proposals, the claims ledger and the workflows that build releases.
+/docs/GOVERNANCE.md                 @OctoKeights
+/docs/UPGRADES.md                   @OctoKeights
+/docs/CLAIMS.md                     @OctoKeights
+/docs/proposals/                    @OctoKeights
+/.github/                           @OctoKeights

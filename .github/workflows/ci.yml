@@ -2,9 +2,9 @@ name: Credits (XCR) CI & Cross-Platform Verification
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "release/**"]
 
 env:
   CARGO_TERM_COLOR: always

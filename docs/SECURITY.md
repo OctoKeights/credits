@@ -119,4 +119,4 @@ cargo run --release -p xcr-cli -- attack-audit --devnet
 
 ## 5. Reporting a security issue
 
-We welcome independent security review. If you find a potential vulnerability in the cryptography, consensus, P2P mesh, gateway or wallets, please report it **privately** through [Report a vulnerability](https://github.com/xcr-org/xcr-core/security/advisories/new) on GitHub Security Advisories, not in a public issue, so that a coordinated fix can roll out safely (see [RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) §4).
+We welcome independent security review. If you find a potential vulnerability in the cryptography, consensus, P2P mesh, gateway or wallets, please report it **privately** through [Report a vulnerability](https://github.com/xcr-org/xcr-core/security/advisories/new) on GitHub Security Advisories, not in a public issue, so that a coordinated fix can roll out safely (see [RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) §4). [GOVERNANCE.md](GOVERNANCE.md) §9 describes how a report is handled, from a private fix to public disclosure.

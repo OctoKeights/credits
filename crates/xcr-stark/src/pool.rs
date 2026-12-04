@@ -98,8 +98,13 @@ pub const NKC_DOMAIN: u64 = 2;
 pub const OWNER_DOMAIN: u64 = 3;
 pub const CM_DOMAIN: u64 = 4;
 pub const LK_DOMAIN: u64 = 5;
-/// Nullifiers use `NF_DOMAIN + position`, with `position < 2^32`.
+/// Nullifiers use `NF_DOMAIN + position`, where `position` is the note's global position
+/// ([`global_position`]). Every other domain tag is below `2^32`, so none can equal a nullifier's.
 pub const NF_DOMAIN: u64 = 1 << 32;
+/// The last note-tree era ([`MultiEraNoteForest`]). `NF_DOMAIN + global_position` must stay below
+/// the field modulus `p = 2^64 - 2^32 + 1` so that no two positions share a nullifier domain:
+/// `(era + 1) * 2^32 + (2^32 - 1) < p` holds exactly while `era <= 2^32 - 3`.
+pub const MAX_NOTE_ERA: u32 = u32::MAX - 2;
 
 /// Depth of the note tree: room for 2^32 notes.
 pub const TREE_DEPTH: usize = 32;
@@ -162,10 +167,50 @@ pub fn note_commitment(owner: &Digest, value: u64, r: &[Fp; 3]) -> Digest {
     )
 }
 
-/// `nf = H(cm, nk)` in the domain of the note's tree position, so equal commitments at two
-/// positions are two separately spendable notes.
+/// A note's position across all note-tree eras: `era * 2^32 + index`. Each era holds exactly
+/// `2^32` notes before the next begins, so this is also the note's index in the pool's
+/// append-only note list. Era 0 positions equal their in-tree index, so nothing from before
+/// eras existed changes (`docs/LONG_TERM_SUSTAINABILITY.md` #17).
+pub const fn global_position(era: u32, index: u32) -> u64 {
+    ((era as u64) << 32) | index as u64
+}
+
+/// The nullifier domain of the note at `global` position: `NF_DOMAIN + global`. Distinct for
+/// every position up to era [`MAX_NOTE_ERA`]; `None` beyond it.
+pub fn nullifier_domain(global: u64) -> Option<Fp> {
+    let era = u32::try_from(global >> 32).ok()?;
+    (era <= MAX_NOTE_ERA).then(|| Fp::new(NF_DOMAIN + global))
+}
+
+/// How a node keys a valid anchor (a note-tree root) of era `era`: the root's bytes in era 0, as
+/// before eras existed, and the root tagged with its era in any later era. A transaction states
+/// its anchor's era, and the anchor is found only under that era's key, so a transaction can't
+/// spend against a root while claiming another era's nullifier domains.
+pub fn anchor_key(era: u32, root: &Digest) -> xcr_types::Hash32 {
+    if era == 0 {
+        xcr_types::Hash32::from_bytes(digest_bytes(root))
+    } else {
+        domain_hash(
+            "XCR.POOL.ERA_ANCHOR.V1",
+            &[&era.to_le_bytes(), &digest_bytes(root)],
+        )
+    }
+}
+
+/// `nf = H(cm, nk)` in the domain of the note's tree position (in era 0), so equal commitments
+/// at two positions are two separately spendable notes. See [`nullifier_in_era`].
 pub fn nullifier(cm: &Digest, nk: &[Fp; 4], position: u32) -> Digest {
-    rpo::merge_in_domain(cm, nk, Fp::new(NF_DOMAIN + u64::from(position)))
+    nullifier_in_era(cm, nk, 0, position)
+}
+
+/// `nf = H(cm, nk; NF_DOMAIN + global_position(era, index))`: equal commitments at the same
+/// index of two eras are two separately spendable notes with different nullifiers.
+///
+/// # Panics
+/// If `era > MAX_NOTE_ERA` (the pool never creates such an era).
+pub fn nullifier_in_era(cm: &Digest, nk: &[Fp; 4], era: u32, index: u32) -> Digest {
+    let domain = nullifier_domain(global_position(era, index)).expect("note era out of range");
+    rpo::merge_in_domain(cm, nk, domain)
 }
 
 /// A wallet's pool keys.
@@ -350,13 +395,21 @@ impl IncomingViewingKey {
 }
 
 impl FullViewingKey {
-    /// `true` if `nf` spends this wallet's note `note` at `position`.
+    /// `true` if `nf` spends this wallet's note `note` at `position` (in era 0).
     pub fn is_own_spend(&self, note: &Note, position: u32, nf: &Digest) -> bool {
+        self.is_own_spend_in_era(note, 0, position, nf)
+    }
+
+    /// `true` if `nf` spends this wallet's note `note` at `index` of note-tree era `era`.
+    pub fn is_own_spend_in_era(&self, note: &Note, era: u32, index: u32, nf: &Digest) -> bool {
+        if era > MAX_NOTE_ERA {
+            return false;
+        }
         let owner_ok = ct_eq_slice(
             &digest_bytes(&note.owner),
             &digest_bytes(&self.incoming.owner),
         );
-        let expected_nf = nullifier(&note.commitment(), &self.nk, position);
+        let expected_nf = nullifier_in_era(&note.commitment(), &self.nk, era, index);
         let nf_ok = ct_eq_slice(&digest_bytes(&expected_nf), &digest_bytes(nf));
         owner_ok && nf_ok
     }
@@ -835,7 +888,10 @@ pub fn note_view_tag(ss: &[u8; 32]) -> u8 {
 
 /// Multi-era shielded note forest (`docs/LONG_TERM_SUSTAINABILITY.md` #17): automatically freezes
 /// full `2^32`-note `NoteFrontier` eras into `frozen_era_roots` and rolls seamlessly into
-/// `active_era + 1`, expanding lifetime shielded capacity from `4.29B` notes to `1.84 x 10^19` notes.
+/// `active_era + 1`, expanding lifetime shielded capacity from `4.29B` notes to about
+/// `1.84 x 10^19` notes (eras `0..=MAX_NOTE_ERA`). A note's nullifier and clean-set leaf are
+/// scoped by its [`global_position`], so the same commitment at the same index in two eras is two
+/// different notes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MultiEraNoteForest {
     pub active_era: u32,
@@ -854,7 +910,10 @@ impl MultiEraNoteForest {
         if let Some(pos) = self.active_frontier.append(leaf) {
             return Some((self.active_era, pos));
         }
-        let next_era = self.active_era.checked_add(1)?;
+        let next_era = self
+            .active_era
+            .checked_add(1)
+            .filter(|e| *e <= MAX_NOTE_ERA)?;
         self.frozen_era_roots.push(self.active_frontier.root());
         self.active_era = next_era;
         self.active_frontier = NoteFrontier::default();
@@ -863,8 +922,13 @@ impl MultiEraNoteForest {
     }
 
     /// Force-rolls the current era into `frozen_era_roots` (for epoch-scheduled era transitions).
+    /// The node never does this: it rolls only when an era is full, which keeps a note's
+    /// [`global_position`] equal to its index in the pool's note list.
     pub fn rollover_era(&mut self) -> Option<(u32, Digest)> {
-        let next_era = self.active_era.checked_add(1)?;
+        let next_era = self
+            .active_era
+            .checked_add(1)
+            .filter(|e| *e <= MAX_NOTE_ERA)?;
         let frozen_root = self.active_frontier.root();
         self.frozen_era_roots.push(frozen_root);
         self.active_era = next_era;

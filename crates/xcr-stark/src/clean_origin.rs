@@ -61,9 +61,10 @@
 use crate::air::{Air, Boundary};
 use crate::field::{FieldElement, Fp};
 use crate::pool::{
-    AK_DOMAIN, CM_DOMAIN, MAX_NOTE_VALUE, NF_DOMAIN, NKC_DOMAIN, Note, OWNER_DOMAIN, TREE_DEPTH,
-    VALUE_BITS, digest_bytes, digest_from_bytes, note_commitment, nullifier,
-    nullifier_key_commitment, owner_of, root_from_path, spend_auth_key, zeroize_fp4,
+    AK_DOMAIN, CM_DOMAIN, MAX_NOTE_ERA, MAX_NOTE_VALUE, NF_DOMAIN, NKC_DOMAIN, Note, OWNER_DOMAIN,
+    TREE_DEPTH, VALUE_BITS, digest_bytes, digest_from_bytes, global_position, note_commitment,
+    nullifier_domain, nullifier_in_era, nullifier_key_commitment, owner_of, root_from_path,
+    spend_auth_key, zeroize_fp4,
 };
 use crate::proof::{MAX_PROOF_BYTES, StarkProof};
 use crate::rpo::{self, CAPACITY_START, Digest, NUM_ROUNDS, STATE_WIDTH};
@@ -76,11 +77,25 @@ pub const CLEAN_BIND_DOMAIN: u64 = 0x434C_4E32;
 pub const CLEAN_NF_DOMAIN: u64 = 0x434C_4E33;
 pub const CLEAN_LEAF_DOMAIN: u64 = 0x434C_4E34;
 
-/// The clean-set leaf of the pool note `cm` at `position`: `H_LEAF(cm, [position, 0, 0, 0])`.
+/// The clean-set leaf of the pool note `cm` at `position` (in era 0):
+/// `H_LEAF(cm, [position, 0, 0, 0])`. See [`clean_leaf_in_era`].
 pub fn clean_leaf(cm: &Digest, position: u32) -> Digest {
+    clean_leaf_in_era(cm, 0, position)
+}
+
+/// The clean-set leaf of the pool note `cm` at `index` of note-tree era `era`:
+/// `H_LEAF(cm, [global_position(era, index), 0, 0, 0])`. A leaf naming a note in one era never
+/// vouches for a copy of the same commitment at the same index of another era. Every global
+/// position up to era `MAX_NOTE_ERA` is below the field modulus, so none wraps onto another.
+pub fn clean_leaf_in_era(cm: &Digest, era: u32, index: u32) -> Digest {
     rpo::merge_in_domain(
         cm,
-        &[Fp::new(u64::from(position)), Fp::ZERO, Fp::ZERO, Fp::ZERO],
+        &[
+            Fp::new(global_position(era, index)),
+            Fp::ZERO,
+            Fp::ZERO,
+            Fp::ZERO,
+        ],
         Fp::new(CLEAN_LEAF_DOMAIN),
     )
 }
@@ -182,8 +197,11 @@ pub struct CleanOriginWitness {
     pub nk: [Fp; 4],
     pub value: u64,
     pub rcv: [Fp; 3],
-    /// The note's position in the pool note tree (it scopes the spend nullifier).
+    /// The note's position (index) in its pool note-tree era (it scopes the spend nullifier).
     pub pool_position: u32,
+    /// The note-tree era the note sits in (0 unless the pool has rolled over; see
+    /// [`CleanOriginWitness::in_pool_era`]).
+    pub pool_era: u32,
     /// The note's leaf position in the clean association set.
     pub position: u32,
     pub merkle_siblings: Vec<Digest>,
@@ -204,9 +222,22 @@ impl CleanOriginWitness {
             value: note.value,
             rcv: note.r,
             pool_position,
+            pool_era: 0,
             position,
             merkle_siblings,
         }
+    }
+
+    /// The same witness for a note in note-tree era `era`.
+    #[must_use]
+    pub fn in_pool_era(mut self, era: u32) -> Self {
+        self.pool_era = era;
+        self
+    }
+
+    /// `era * 2^32 + pool_position`: what the spend nullifier and the clean leaf are scoped by.
+    fn pool_global_position(&self) -> u64 {
+        global_position(self.pool_era, self.pool_position)
     }
 }
 
@@ -217,6 +248,7 @@ impl Drop for CleanOriginWitness {
         self.rcv.fill(Fp::ZERO);
         self.value = 0;
         self.pool_position = 0;
+        self.pool_era = 0;
         self.position = 0;
         std::hint::black_box(&mut self.rcv);
         std::hint::black_box(&mut self.value);
@@ -604,7 +636,8 @@ fn build_trace(air: &CleanOriginAir, witness: &CleanOriginWitness) -> Vec<Vec<Fp
     let rows = air.rows();
     let mut t = vec![vec![Fp::ZERO; rows]; WIDTH];
     let nk = witness.nk;
-    let nf_domain = Fp::new(NF_DOMAIN + u64::from(witness.pool_position));
+    let global = witness.pool_global_position();
+    let nf_domain = nullifier_domain(global).unwrap_or(Fp::new(NF_DOMAIN + global));
     let mut cmr = [Fp::ZERO; 4];
     let mut pos = Fp::ZERO;
     let mut prev = [Fp::ZERO; STATE_WIDTH];
@@ -638,12 +671,7 @@ fn build_trace(air: &CleanOriginAir, witness: &CleanOriginWitness) -> Vec<Vec<Fp
             ),
             StepKind::Leaf => set(
                 &digest,
-                &[
-                    Fp::new(u64::from(witness.pool_position)),
-                    Fp::ZERO,
-                    Fp::ZERO,
-                    Fp::ZERO,
-                ],
+                &[Fp::new(global), Fp::ZERO, Fp::ZERO, Fp::ZERO],
                 0,
                 Fp::new(CLEAN_LEAF_DOMAIN),
             ),
@@ -728,18 +756,22 @@ pub fn prove_clean_origin(
     if witness.value > MAX_NOTE_VALUE {
         return Err(StarkError::InvalidTrace("note value exceeds 60-bit range"));
     }
+    if witness.pool_era > MAX_NOTE_ERA {
+        return Err(StarkError::InvalidTrace("note era out of range"));
+    }
 
     let ak = spend_auth_key(&witness.ask);
     let nkc = nullifier_key_commitment(&witness.nk);
     let owner = owner_of(&ak, &nkc);
     let cm = note_commitment(&owner, witness.value, &witness.rcv);
 
-    let leaf = clean_leaf(&cm, witness.pool_position);
+    let leaf = clean_leaf_in_era(&cm, witness.pool_era, witness.pool_position);
     if root_from_path(&leaf, witness.position, &witness.merkle_siblings) != association_root {
         return Err(StarkError::ConstraintsNotSatisfied);
     }
 
-    let spend_nullifier = nullifier(&cm, &witness.nk, witness.pool_position);
+    let spend_nullifier =
+        nullifier_in_era(&cm, &witness.nk, witness.pool_era, witness.pool_position);
     let exclusion_nullifier = compute_exclusion_nullifier(&cm, &witness.nk, &tx_binding);
     let statement = CleanOriginStatement {
         association_root,
@@ -1119,6 +1151,7 @@ mod tests {
                 value: clean_note.value,
                 rcv: clean_note.r,
                 pool_position: 7,
+                pool_era: 0,
                 position: 19,
                 merkle_siblings: siblings.clone(),
             };

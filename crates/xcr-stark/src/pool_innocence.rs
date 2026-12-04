@@ -68,10 +68,10 @@ use xcr_crypto::domain_hash;
 use xcr_types::ChainDomain;
 
 use crate::clean_origin::{
-    CleanOriginProof, CleanOriginStatement, CleanOriginWitness, clean_leaf, prove_clean_origin,
-    verify_clean_origin,
+    CleanOriginProof, CleanOriginStatement, CleanOriginWitness, clean_leaf_in_era,
+    prove_clean_origin, verify_clean_origin,
 };
-use crate::pool::{NoteTree, digest_bytes, digest_from_bytes, nullifier};
+use crate::pool::{NoteTree, digest_bytes, digest_from_bytes, nullifier_in_era};
 use crate::pool_air::SpendInput;
 use crate::pool_tx::PoolTx;
 use crate::proof::MAX_PROOF_BYTES;
@@ -123,11 +123,17 @@ impl CleanSet {
     }
 
     /// Adds the notes not already in the set and, if any were new, publishes the new root.
-    /// Returns how many were added.
+    /// Returns how many were added. Positions are in note-tree era 0; see
+    /// [`CleanSet::add_notes_in_era`].
     pub fn add_notes(&mut self, notes: &[(Digest, u32)]) -> usize {
+        self.add_notes_in_era(0, notes)
+    }
+
+    /// [`CleanSet::add_notes`] for notes at `(cm, index)` in note-tree era `era`.
+    pub fn add_notes_in_era(&mut self, era: u32, notes: &[(Digest, u32)]) -> usize {
         let mut added = 0;
         for (cm, position) in notes {
-            let leaf = clean_leaf(cm, *position);
+            let leaf = clean_leaf_in_era(cm, era, *position);
             if let std::collections::btree_map::Entry::Vacant(e) =
                 self.leaves.entry(digest_bytes(&leaf))
             {
@@ -159,15 +165,27 @@ impl CleanSet {
         self.tree.is_empty()
     }
 
-    /// Whether the pool note `cm` at `position` is clean.
+    /// Whether the pool note `cm` at `position` (in era 0) is clean.
     pub fn contains(&self, cm: &Digest, position: u32) -> bool {
-        self.leaves
-            .contains_key(&digest_bytes(&clean_leaf(cm, position)))
+        self.contains_in_era(cm, 0, position)
     }
 
-    /// Where the pool note `cm` at `position` sits in the set, if it is clean.
+    /// Whether the pool note `cm` at `index` of note-tree era `era` is clean.
+    pub fn contains_in_era(&self, cm: &Digest, era: u32, index: u32) -> bool {
+        self.leaves
+            .contains_key(&digest_bytes(&clean_leaf_in_era(cm, era, index)))
+    }
+
+    /// Where the pool note `cm` at `position` (in era 0) sits in the set, if it is clean.
     pub fn leaf(&self, cm: &Digest, position: u32) -> Option<CleanLeaf> {
-        let at = *self.leaves.get(&digest_bytes(&clean_leaf(cm, position)))?;
+        self.leaf_in_era(cm, 0, position)
+    }
+
+    /// Where the pool note `cm` at `index` of note-tree era `era` sits in the set, if clean.
+    pub fn leaf_in_era(&self, cm: &Digest, era: u32, index: u32) -> Option<CleanLeaf> {
+        let at = *self
+            .leaves
+            .get(&digest_bytes(&clean_leaf_in_era(cm, era, index)))?;
         Some(CleanLeaf {
             position: at,
             siblings: self.tree.path(at)?,
@@ -400,7 +418,7 @@ pub fn prove_pool_innocence(
     let tx_binding = tx.tx_id(chain).0;
     let mut proofs = Vec::with_capacity(inputs.len());
     for (i, ((input, leaf), nf)) in inputs.iter().zip(leaves).zip(&tx.nullifiers).enumerate() {
-        if nullifier(&input.note.commitment(), &input.nk, input.position) != *nf {
+        if nullifier_in_era(&input.note.commitment(), &input.nk, tx.era, input.position) != *nf {
             return Err(StarkError::InvalidTrace(
                 "input does not match the transaction's nullifier",
             ));
@@ -412,7 +430,8 @@ pub fn prove_pool_innocence(
             input.position,
             leaf.position,
             leaf.siblings.clone(),
-        );
+        )
+        .in_pool_era(tx.era);
         let input_seed = domain_hash("XCR.POOL.POI.SEED.V1", &[&seed, &[i as u8]]).0;
         proofs.push(prove_clean_origin(
             association_root,

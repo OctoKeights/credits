@@ -1008,7 +1008,10 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     RPO use has its own domain tag.
   - **Notes:** `cm = H(owner, value, r)` with 192 bits of randomness `r`, in an append-only RPO
     Merkle tree of depth 32. The nullifier `H(cm, nk; position)` includes the leaf position,
-    so two equal commitments are two separately spendable notes.
+    so two equal commitments are two separately spendable notes. When a tree is full the pool
+    starts a new one (an era); the position is then global, `era * 2^32 + index`, in the
+    nullifier and in clean-set leaves alike, and stays the same as before in era 0
+    (`docs/LONG_TERM_SUSTAINABILITY.md` item 17).
   - **Encryption:** each output carries an ML-KEM-768 ciphertext. The value, randomness and a
     memo of up to 512 bytes are encrypted with SHAKE256 and authenticated with a SHA-256 MAC
     bound to the commitment. The recipient recomputes the commitment, so a malformed note is

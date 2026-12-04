@@ -40,7 +40,7 @@ use xcr_stark::pool::{LegacySweepKey, NoteFrontier, NoteTree, SpendingKey, creat
 use xcr_stark::pool_air::{LegacySweepInput, SpendInput};
 use xcr_stark::pool_tx::{
     Deposit, PoolTx, Withdrawal, address_from_uri, address_to_uri, build_legacy_sweep_pool_tx,
-    build_pool_tx,
+    build_pool_tx, build_pool_tx_in_era,
 };
 use xcr_types::{Address, ChainDomain, Hash32};
 
@@ -356,4 +356,158 @@ fn a_pool_transaction_is_bound_to_its_network_and_genesis() {
             &tx.deposit_signature().unwrap()
         ));
     }
+}
+
+/// The same commitment at the same index in two note-tree eras is two different notes: their
+/// nullifiers and clean-set leaves differ, a spend proven for one era fails as the other, and a
+/// clean leaf naming the era-0 note does not vouch for the era-1 copy. Era-0 values are the ones
+/// from before eras existed.
+///
+/// Proves CLAIM-SAFE-17.
+#[test]
+fn the_same_commitment_at_the_same_index_in_two_eras_is_two_notes() {
+    use xcr_stark::clean_origin::{CLEAN_LEAF_DOMAIN, clean_leaf, clean_leaf_in_era};
+    use xcr_stark::pool::{
+        MAX_NOTE_ERA, MultiEraNoteForest, NF_DOMAIN, global_position, nullifier, nullifier_domain,
+        nullifier_in_era,
+    };
+    use xcr_stark::pool_innocence::{CleanSet, prove_pool_innocence, verify_pool_innocence};
+    use xcr_stark::{Fp, field::P, rpo};
+
+    let alice = SpendingKey::from_seed(&[0x31; 32]);
+    let (note, enc) = create_note(&alice.address(), 500, b"", &[0x32; 32]).unwrap();
+    let cm = enc.cm;
+    // One tree stands for both eras: the note at index 0, under the same root.
+    let mut tree = NoteTree::new();
+    let pos = tree.append(cm);
+    assert_eq!(pos, 0);
+
+    // Era 0 is unchanged: the old nullifier and clean-leaf formulas.
+    assert_eq!(
+        nullifier(&cm, &alice.nk, 5),
+        rpo::merge_in_domain(&cm, &alice.nk, Fp::new(NF_DOMAIN + 5))
+    );
+    assert_eq!(
+        clean_leaf(&cm, 5),
+        rpo::merge_in_domain(
+            &cm,
+            &[Fp::new(5), Fp::ZERO, Fp::ZERO, Fp::ZERO],
+            Fp::new(CLEAN_LEAF_DOMAIN)
+        )
+    );
+    assert_eq!(
+        nullifier_in_era(&cm, &alice.nk, 0, 5),
+        nullifier(&cm, &alice.nk, 5)
+    );
+    assert_eq!(clean_leaf_in_era(&cm, 0, 5), clean_leaf(&cm, 5));
+    // Two eras, same commitment, same index: different nullifiers and clean leaves.
+    assert_ne!(
+        nullifier_in_era(&cm, &alice.nk, 1, pos),
+        nullifier_in_era(&cm, &alice.nk, 0, pos)
+    );
+    assert_ne!(
+        clean_leaf_in_era(&cm, 1, pos),
+        clean_leaf_in_era(&cm, 0, pos)
+    );
+    // Every era up to the last keeps distinct nullifier domains inside the field; beyond it the
+    // pool refuses to go.
+    let last = global_position(MAX_NOTE_ERA, u32::MAX);
+    assert!(NF_DOMAIN + last < P);
+    assert!(nullifier_domain(last).is_some());
+    assert!(nullifier_domain(global_position(MAX_NOTE_ERA + 1, 0)).is_none());
+    let mut full = (1u64 << 32).to_le_bytes().to_vec();
+    full.extend(std::iter::repeat_n(0u8, 32 * xcr_stark::pool::TREE_DEPTH));
+    let mut forest = MultiEraNoteForest {
+        active_era: MAX_NOTE_ERA,
+        active_frontier: NoteFrontier::from_bytes(&full).unwrap(),
+        ..MultiEraNoteForest::default()
+    };
+    assert_eq!(forest.append(cm), None);
+
+    // A spend proven in each era.
+    let input = SpendInput {
+        note: alice.incoming_viewing_key().decrypt(&enc).unwrap(),
+        position: pos,
+        path: tree.path(pos).unwrap(),
+        ask: alice.ask,
+        nk: alice.nk,
+    };
+    assert_eq!(input.note, note);
+    let out = create_note(&alice.address(), 490, b"", &[0x33; 32]).unwrap();
+    let spend_in = |era: u32| {
+        build_pool_tx_in_era(
+            &CHAIN,
+            era,
+            tree.root(),
+            std::slice::from_ref(&input),
+            std::slice::from_ref(&out),
+            10,
+            None,
+            None,
+            [0x34; 32],
+        )
+        .unwrap()
+    };
+    let (tx0, tx1) = (spend_in(0), spend_in(1));
+    assert_eq!(tx0.nullifiers, vec![nullifier(&cm, &alice.nk, pos)]);
+    assert_eq!(
+        tx1.nullifiers,
+        vec![nullifier_in_era(&cm, &alice.nk, 1, pos)]
+    );
+    assert_ne!(tx0.tx_id(&CHAIN), tx1.tx_id(&CHAIN));
+    // Era 0 encodes as before (no era trailer); era 1 carries it and round-trips.
+    let b0 = tx0.to_bytes();
+    assert_eq!(PoolTx::from_bytes(&b0).unwrap().era, 0);
+    let b1 = tx1.to_bytes();
+    assert_eq!(PoolTx::from_bytes(&b1).unwrap(), tx1);
+    assert_eq!(b1[b1.len() - 4..], 1u32.to_le_bytes());
+    let mut zero_trailer = b1.clone();
+    let n = zero_trailer.len();
+    zero_trailer[n - 4..].fill(0);
+    assert!(
+        PoolTx::from_bytes(&zero_trailer).is_none(),
+        "one encoding per tx"
+    );
+    // Each proof holds only for the era it was made for.
+    assert_eq!(tx0.verify_proof(&CHAIN), Ok(()));
+    assert_eq!(tx1.verify_proof(&CHAIN), Ok(()));
+    for era in [0, 2] {
+        let mut moved = tx1.clone();
+        moved.era = era;
+        assert!(moved.verify_proof(&CHAIN).is_err(), "era {era}");
+    }
+    let mut moved = tx0.clone();
+    moved.era = 1;
+    assert!(moved.verify_proof(&CHAIN).is_err());
+
+    // A clean set naming the era-0 note does not vouch for the era-1 copy; one naming the era-1
+    // note does.
+    let era0_clean = CleanSet::from_notes(&[(cm, pos)]);
+    assert!(!era0_clean.contains_in_era(&cm, 1, pos));
+    let leaf = era0_clean.leaf(&cm, pos).unwrap();
+    assert!(
+        prove_pool_innocence(
+            &CHAIN,
+            &tx1,
+            std::slice::from_ref(&input),
+            std::slice::from_ref(&leaf),
+            era0_clean.root(),
+            [0x35; 32],
+        )
+        .is_err()
+    );
+    let mut era1_clean = CleanSet::new();
+    era1_clean.add_notes_in_era(1, &[(cm, pos)]);
+    let leaf = era1_clean.leaf_in_era(&cm, 1, pos).unwrap();
+    let poi = prove_pool_innocence(
+        &CHAIN,
+        &tx1,
+        std::slice::from_ref(&input),
+        std::slice::from_ref(&leaf),
+        era1_clean.root(),
+        [0x36; 32],
+    )
+    .unwrap();
+    assert!(verify_pool_innocence(&CHAIN, &tx1, &poi, &[era1_clean.root()]).is_ok());
+    assert!(verify_pool_innocence(&CHAIN, &tx1, &poi, &[era0_clean.root()]).is_err());
 }

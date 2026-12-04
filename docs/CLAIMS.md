@@ -564,7 +564,9 @@ One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SU
 - proof: wiring
 - doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **17** | Shielded pool |" | "active"
 - test: crates/xcr-node/src/pq_pool.rs::a_full_note_tree_starts_a_new_era_whose_notes_are_spendable
-- note: `pool_note_eras` in the rule table: Mainnet from genesis, the practice network from `PRACTICE_SUPPLY_FLOOR_EPOCH`. Wallets do not yet follow a second era.
+- test: crates/xcr-node/src/pq_pool.rs::a_spend_claiming_a_later_era_for_an_era_0_root_is_refused
+- test: crates/xcr-stark/tests/pool_tx.rs::the_same_commitment_at_the_same_index_in_two_eras_is_two_notes
+- note: `pool_note_eras` in the rule table: Mainnet from genesis, the practice network from `PRACTICE_SUPPLY_FLOOR_EPOCH`. Nullifiers and clean-set leaves hash the global position `era * 2^32 + index`; era 0 is unchanged. Wallets following a second era is planned.
 
 ## CLAIM-SAFE-17b: Wallets skip most note decryptions with a one-byte view tag
 

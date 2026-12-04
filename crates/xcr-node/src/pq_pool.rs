@@ -172,9 +172,9 @@ fn execute_pq_pool_rpc_full_unchecked(
 mod tests {
     use super::*;
     use xcr_crypto::{Keypair, SignatureScheme};
-    use xcr_stark::pool::{NoteFrontier, NoteTree, SpendingKey, create_note, digest_bytes};
+    use xcr_stark::pool::{NoteFrontier, NoteTree, SpendingKey, anchor_key, create_note};
     use xcr_stark::pool_air::SpendInput;
-    use xcr_stark::pool_tx::{Deposit, build_pool_tx};
+    use xcr_stark::pool_tx::{Deposit, build_pool_tx, build_pool_tx_in_era};
     use xcr_types::PocketState;
 
     const FEE: u64 = 10;
@@ -410,13 +410,25 @@ mod tests {
         assert!(accepted, "{msg}");
         let mut full = start.clone();
         full.append(notes[0].commitment()).unwrap();
-        let frozen = Hash32::from_bytes(digest_bytes(&full.root()));
-        assert!(w.ledger.pq_pool_roots.contains(&frozen));
+        assert!(
+            w.ledger
+                .pq_pool_roots
+                .contains(&anchor_key(0, &full.root()))
+        );
         let mut era1 = NoteTree::new();
         let pos = era1.append(notes[1].commitment());
         assert_eq!(pos, 0);
-        let era1_root = Hash32::from_bytes(digest_bytes(&era1.root()));
-        assert!(w.ledger.pq_pool_roots.contains(&era1_root));
+        // The era-1 root is an anchor of era 1 only.
+        assert!(
+            w.ledger
+                .pq_pool_roots
+                .contains(&anchor_key(1, &era1.root()))
+        );
+        assert!(
+            !w.ledger
+                .pq_pool_roots
+                .contains(&anchor_key(0, &era1.root()))
+        );
         assert_eq!(
             NoteFrontier::from_bytes(&w.ledger.pq_pool_frontier)
                 .unwrap()
@@ -424,7 +436,9 @@ mod tests {
             1
         );
 
-        // The new era's note is spent against the new era's root.
+        // The new era's note is spent against the new era's root, in era 1. Claimed as an era-0
+        // spend (whose nullifier would be the one an era-0 note at index 0 with this commitment
+        // has), the same root is refused.
         let input = SpendInput {
             note: notes[1].clone(),
             position: pos,
@@ -433,19 +447,75 @@ mod tests {
             nk: w.alice.nk,
         };
         let out = create_note(&w.alice.address(), notes[1].value - FEE, b"", &[0x52; 32]).unwrap();
-        let spend = build_pool_tx(
-            &crate::test_chain(),
-            era1.root(),
-            &[input],
-            &[out],
-            FEE,
-            None,
-            None,
-            [0x53; 32],
-        )
-        .unwrap();
+        let spend_in = |era: u32| {
+            build_pool_tx_in_era(
+                &crate::test_chain(),
+                era,
+                era1.root(),
+                std::slice::from_ref(&input),
+                std::slice::from_ref(&out),
+                FEE,
+                None,
+                None,
+                [0x53; 32],
+            )
+            .unwrap()
+        };
+        let as_era0 = spend_in(0);
+        let (accepted, msg) = submit_under(&mut w, &as_era0, &eras);
+        assert!(!accepted && msg.contains("unknown note-tree root"), "{msg}");
+        let spend = spend_in(1);
+        assert_ne!(spend.nullifiers, as_era0.nullifiers);
         let (accepted, msg) = submit_under(&mut w, &spend, &eras);
         assert!(accepted, "{msg}");
+    }
+
+    /// Proves CLAIM-SAFE-17.
+    #[test]
+    fn a_spend_claiming_a_later_era_for_an_era_0_root_is_refused() {
+        let mut w = world("era_claim");
+        let pos = accept_deposit(&mut w, 1_000, 0x61);
+        let note = w
+            .alice
+            .incoming_viewing_key()
+            .decrypt(&note_from_ledger(&w, pos))
+            .unwrap();
+        let input = SpendInput {
+            note,
+            position: pos,
+            path: w.tree.path(pos).unwrap(),
+            ask: w.alice.ask,
+            nk: w.alice.nk,
+        };
+        let out = create_note(&w.alice.address(), 1_000 - 2 * FEE, b"", &[0x62; 32]).unwrap();
+        let spend_in = |era: u32| {
+            build_pool_tx_in_era(
+                &crate::test_chain(),
+                era,
+                w.tree.root(),
+                std::slice::from_ref(&input),
+                std::slice::from_ref(&out),
+                FEE,
+                None,
+                None,
+                [0x63; 32],
+            )
+            .unwrap()
+        };
+        // A well-formed proof for era 1 over an era-0 root: its nullifier differs from the
+        // note's real one, so accepting it would let the note be spent twice.
+        let claimed = spend_in(1);
+        assert_eq!(claimed.verify_proof(&crate::test_chain()), Ok(()));
+        let honest = spend_in(0);
+        assert_ne!(claimed.nullifiers, honest.nullifiers);
+        let before = (w.ledger.pq_pool_balance, w.ledger.record_count());
+        let (accepted, msg) = submit(&mut w, &crate::test_chain(), &claimed);
+        assert!(!accepted && msg.contains("unknown note-tree root"), "{msg}");
+        assert_eq!((w.ledger.pq_pool_balance, w.ledger.record_count()), before);
+        // The same note spent in its own era goes through, and then never again.
+        assert!(submit(&mut w, &crate::test_chain(), &honest).0);
+        let (accepted, msg) = submit(&mut w, &crate::test_chain(), &claimed);
+        assert!(!accepted, "{msg}");
     }
 
     #[test]

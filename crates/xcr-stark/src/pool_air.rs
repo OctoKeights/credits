@@ -65,9 +65,9 @@
 use crate::air::{Air, Boundary};
 use crate::field::{FieldElement, Fp};
 use crate::pool::{
-    AK_DOMAIN, CM_DOMAIN, LK_DOMAIN, MAX_NOTE_VALUE, NF_DOMAIN, NKC_DOMAIN, Note, OWNER_DOMAIN,
-    TREE_DEPTH, VALUE_BITS, digest_bytes, legacy_auth_key, nullifier, nullifier_key_commitment,
-    owner_of, spend_auth_key,
+    AK_DOMAIN, CM_DOMAIN, LK_DOMAIN, MAX_NOTE_ERA, MAX_NOTE_VALUE, NF_DOMAIN, NKC_DOMAIN, Note,
+    OWNER_DOMAIN, TREE_DEPTH, VALUE_BITS, digest_bytes, global_position, legacy_auth_key,
+    nullifier_domain, nullifier_in_era, nullifier_key_commitment, owner_of, spend_auth_key,
 };
 use crate::rpo::{self, CAPACITY_START, Digest, NUM_ROUNDS, STATE_WIDTH};
 use crate::rpo_air::{CYCLE, round_constraints, round_periodic_columns};
@@ -136,6 +136,10 @@ fn schedule(inputs: usize, outputs: usize) -> Vec<Kind> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpendStatement {
     pub root: Digest,
+    /// The note-tree era `root` belongs to. Every input sits in it, and each nullifier is scoped
+    /// by the input's global position `era * 2^32 + index`. Era 0 adds nothing to the public
+    /// inputs, so era-0 statements and proofs are unchanged.
+    pub era: u32,
     pub nullifiers: Vec<Digest>,
     pub commitments: Vec<Digest>,
     /// `sum(inputs) - sum(outputs)`.
@@ -167,6 +171,7 @@ impl SpendAir {
             || !(1..=2).contains(&o)
             || statement.value_balance.unsigned_abs() > 4 * MAX_NOTE_VALUE
             || (i == 2 && statement.nullifiers[0] == statement.nullifiers[1])
+            || statement.era > MAX_NOTE_ERA
         {
             return None;
         }
@@ -192,6 +197,21 @@ impl SpendAir {
 
 fn konst<E: FieldElement>(v: u64) -> E {
     E::from(Fp::new(v))
+}
+
+/// The nullifier domain of index 0 in note-tree era `era`: `NF_DOMAIN + era * 2^32`. The `POS`
+/// register adds the in-era index from the path bits. `NF_DOMAIN` itself in era 0.
+fn nf_base(era: u32) -> Fp {
+    nullifier_domain(global_position(era.min(MAX_NOTE_ERA), 0)).unwrap_or(Fp::new(NF_DOMAIN))
+}
+
+/// Appends the era to a statement's public inputs, only when it is not 0: era-0 public inputs
+/// (and so era-0 proofs) are byte-identical to those from before eras existed. The encoding stays
+/// injective because every statement's other inputs have a length fixed by its leading counts.
+fn push_era(v: &mut Vec<u8>, era: u32) {
+    if era != 0 {
+        v.extend_from_slice(&era.to_le_bytes());
+    }
 }
 
 impl Air for SpendAir {
@@ -310,7 +330,7 @@ impl Air for SpendAir {
                 cur[CMR + j % 4],
                 cur[NK + j % 4],
                 0,
-                konst::<E>(NF_DOMAIN) + cur[POS],
+                E::from(nf_base(self.statement.era)) + cur[POS],
             );
             let out_note = if j < CAPACITY_START {
                 zero
@@ -400,12 +420,24 @@ impl Air for SpendAir {
         }
         v.extend_from_slice(&s.value_balance.to_le_bytes());
         v.extend_from_slice(&s.binding);
+        push_era(&mut v, s.era);
         v
     }
 }
 
 /// Builds the statement and trace for a spend, checking the witness along the way.
 pub fn spend_trace(
+    root: Digest,
+    inputs: &[SpendInput],
+    outputs: &[Note],
+    binding: [u8; 32],
+) -> Result<(SpendAir, Vec<Vec<Fp>>), StarkError> {
+    spend_trace_in_era(0, root, inputs, outputs, binding)
+}
+
+/// [`spend_trace`] for inputs in note-tree era `era` (`root` is a root of that era).
+pub fn spend_trace_in_era(
+    era: u32,
     root: Digest,
     inputs: &[SpendInput],
     outputs: &[Note],
@@ -424,13 +456,22 @@ pub fn spend_trace(
         if owner != inp.note.owner || inp.path.len() != TREE_DEPTH {
             return Err(bad("input keys don't own the note"));
         }
-        nullifiers.push(nullifier(&inp.note.commitment(), &inp.nk, inp.position));
+        if era > MAX_NOTE_ERA {
+            return Err(bad("note era out of range"));
+        }
+        nullifiers.push(nullifier_in_era(
+            &inp.note.commitment(),
+            &inp.nk,
+            era,
+            inp.position,
+        ));
     }
     let sum = |v: &mut dyn Iterator<Item = u64>| v.map(i128::from).sum::<i128>();
     let balance =
         sum(&mut inputs.iter().map(|i| i.note.value)) - sum(&mut outputs.iter().map(|o| o.value));
     let statement = SpendStatement {
         root,
+        era,
         nullifiers,
         commitments: outputs.iter().map(Note::commitment).collect(),
         value_balance: i64::try_from(balance).map_err(|_| bad("balance out of range"))?,
@@ -460,6 +501,7 @@ fn build_trace(
     tamper: &mut Tamper<'_>,
 ) -> (SpendAir, Vec<Vec<Fp>>) {
     let rows = air.rows();
+    let era = air.statement.era;
     let mut t = vec![vec![Fp::ZERO; rows]; WIDTH];
 
     let (mut nk, mut cmr, mut pos, mut acc) = ([Fp::ZERO; 4], [Fp::ZERO; 4], Fp::ZERO, Fp::ZERO);
@@ -513,7 +555,7 @@ fn build_trace(
                     set(&digest, &sib, 0, Fp::ZERO);
                 }
             }
-            Kind::Nf(_) => set(&cmr, &nk, 0, Fp::new(NF_DOMAIN) + pos),
+            Kind::Nf(_) => set(&cmr, &nk, 0, nf_base(era) + pos),
         }
         let mut regs = Registers { nk, cmr, pos, acc };
         tamper(*kind, &mut s, &mut regs);
@@ -560,7 +602,19 @@ pub fn prove_spend(
     binding: [u8; 32],
     seed: [u8; 32],
 ) -> Result<(SpendStatement, StarkProof), StarkError> {
-    let (air, trace) = spend_trace(root, inputs, outputs, binding)?;
+    prove_spend_in_era(0, root, inputs, outputs, binding, seed)
+}
+
+/// [`prove_spend`] for inputs in note-tree era `era` (`root` is a root of that era).
+pub fn prove_spend_in_era(
+    era: u32,
+    root: Digest,
+    inputs: &[SpendInput],
+    outputs: &[Note],
+    binding: [u8; 32],
+    seed: [u8; 32],
+) -> Result<(SpendStatement, StarkProof), StarkError> {
+    let (air, trace) = spend_trace_in_era(era, root, inputs, outputs, binding)?;
     let proof = crate::prove(&air, &trace, &StarkParams::DEFAULT, seed)?;
     Ok((air.statement, proof))
 }
@@ -587,6 +641,8 @@ pub fn verify_spend(statement: &SpendStatement, proof: &StarkProof) -> Result<()
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LegacySweepStatement {
     pub root: Digest,
+    /// The note-tree era `root` belongs to (as in [`SpendStatement::era`]).
+    pub era: u32,
     pub owner: Digest,
     pub lk: Digest,
     pub nullifiers: Vec<Digest>,
@@ -619,6 +675,7 @@ impl LegacySweepAir {
             || statement.value_balance <= 0
             || (statement.value_balance as u64) > 2 * MAX_NOTE_VALUE
             || (i == 2 && statement.nullifiers[0] == statement.nullifiers[1])
+            || statement.era > MAX_NOTE_ERA
         {
             return None;
         }
@@ -747,7 +804,7 @@ impl Air for LegacySweepAir {
             } else if j < CAPACITY_START {
                 n - cur[NK + j % 4]
             } else {
-                cap(0, konst::<E>(NF_DOMAIN) + cur[POS])
+                cap(0, E::from(nf_base(self.statement.era)) + cur[POS])
             };
             let out_note = if j < CAPACITY_START {
                 zero
@@ -844,6 +901,7 @@ impl Air for LegacySweepAir {
         }
         v.extend_from_slice(&s.value_balance.to_le_bytes());
         v.extend_from_slice(&s.binding);
+        push_era(&mut v, s.era);
         v
     }
 }
@@ -856,7 +914,22 @@ pub fn prove_legacy_sweep(
     binding: [u8; 32],
     seed: [u8; 32],
 ) -> Result<(LegacySweepStatement, StarkProof), StarkError> {
+    prove_legacy_sweep_in_era(0, root, inputs, zero_output, binding, seed)
+}
+
+/// [`prove_legacy_sweep`] for inputs in note-tree era `era` (`root` is a root of that era).
+pub fn prove_legacy_sweep_in_era(
+    era: u32,
+    root: Digest,
+    inputs: &[LegacySweepInput],
+    zero_output: &Note,
+    binding: [u8; 32],
+    seed: [u8; 32],
+) -> Result<(LegacySweepStatement, StarkProof), StarkError> {
     let bad = StarkError::InvalidTrace;
+    if era > MAX_NOTE_ERA {
+        return Err(bad("note era out of range"));
+    }
     if inputs.is_empty() || inputs.len() > 2 {
         return Err(bad("legacy sweep requires 1 or 2 input notes"));
     }
@@ -879,10 +952,16 @@ pub fn prove_legacy_sweep(
         total_in = total_in
             .checked_add(inp.note.value)
             .ok_or(bad("legacy sweep input sum overflow"))?;
-        nullifiers.push(nullifier(&inp.note.commitment(), &inp.nk, inp.position));
+        nullifiers.push(nullifier_in_era(
+            &inp.note.commitment(),
+            &inp.nk,
+            era,
+            inp.position,
+        ));
     }
     let statement = LegacySweepStatement {
         root,
+        era,
         owner,
         lk,
         nullifiers,
@@ -893,6 +972,7 @@ pub fn prove_legacy_sweep(
     };
     let air = LegacySweepAir::new(statement).ok_or(bad("invalid legacy sweep statement"))?;
     let rows = air.rows();
+    let era = air.statement.era;
     let mut t = vec![vec![Fp::ZERO; rows]; WIDTH];
     let (mut nk, mut cmr, mut pos, mut acc) = ([Fp::ZERO; 4], [Fp::ZERO; 4], Fp::ZERO, Fp::ZERO);
     let mut prev = [Fp::ZERO; STATE_WIDTH];
@@ -949,7 +1029,7 @@ pub fn prove_legacy_sweep(
                     set(&digest, &sib, 0, Fp::ZERO);
                 }
             }
-            Kind::Nf(_) => set(&cmr, &nk, 0, Fp::new(NF_DOMAIN) + pos),
+            Kind::Nf(_) => set(&cmr, &nk, 0, nf_base(era) + pos),
         }
         for r in 0..CYCLE {
             let row = CYCLE * c + r;
@@ -997,6 +1077,7 @@ mod tests {
         for (i, o) in [(0, 1), (0, 2), (1, 1), (1, 2), (2, 1), (2, 2)] {
             let air = SpendAir::new(SpendStatement {
                 root: d(1),
+                era: 0,
                 nullifiers: (0..i).map(|k| d(10 + k as u64)).collect(),
                 commitments: (0..o).map(|k| d(20 + k as u64)).collect(),
                 value_balance: 0,
@@ -1009,6 +1090,7 @@ mod tests {
         for i in 1..=2 {
             let air = LegacySweepAir::new(LegacySweepStatement {
                 root: d(1),
+                era: 0,
                 owner: d(2),
                 lk: d(3),
                 nullifiers: (0..i).map(|k| d(10 + k as u64)).collect(),
@@ -1048,7 +1130,7 @@ mod tests {
 #[cfg(test)]
 mod cheating {
     use super::*;
-    use crate::pool::{NoteTree, SpendingKey};
+    use crate::pool::{NoteTree, SpendingKey, nullifier};
 
     fn note(owner: Digest, value: u64, tag: u64) -> Note {
         Note {
@@ -1106,6 +1188,7 @@ mod cheating {
     fn honest_statement(w: &World, outputs: &[Note], value_balance: i64) -> SpendStatement {
         SpendStatement {
             root: w.tree.root(),
+            era: 0,
             nullifiers: vec![nullifier(
                 &w.input.note.commitment(),
                 &w.alice.nk,

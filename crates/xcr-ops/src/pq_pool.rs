@@ -49,7 +49,7 @@
 //! announcements.
 
 use xcr_contracts::keys::verify_pocket_sig;
-use xcr_stark::pool::{MultiEraNoteForest, NoteFrontier, digest_bytes};
+use xcr_stark::pool::{MultiEraNoteForest, NoteFrontier, anchor_key, digest_bytes};
 use xcr_stark::pool_tx::{PoolTx, note_bytes};
 use xcr_state::{LedgerState, StoredLegacyState, WalRecord, pq_nullifier_key};
 use xcr_types::{Address, Amount, ChainDomain, Hash32, LegacySplitPolicy};
@@ -205,10 +205,23 @@ pub fn transact(
     }
 
     let frontier = frontier(state)?;
-    let root_key = Hash32::from_bytes(digest_bytes(&tx.root));
+    // The note-tree era being filled. Eras roll over only when full (2^32 notes each), so the
+    // notes before the current tree's are a whole number of eras.
+    let active_era = (state.pq_pool_notes.len() as u64).saturating_sub(frontier.len()) >> 32;
+    let Ok(active_era) = u32::try_from(active_era) else {
+        return no("note tree full");
+    };
+    if tx.nullifiers.is_empty() && tx.era != 0 {
+        return no("a transaction without inputs has no note-tree era");
+    }
+    // The anchor must be a root of the era the transaction claims (its nullifiers are scoped by
+    // that era), so an era-0 root never passes as an era-1 anchor, nor the other way round.
+    // Every root a pool record makes is stored under its era's key; the current root is also
+    // accepted as is while the pool is still in its first tree.
+    let first_tree = state.pq_pool_notes.len() as u64 == frontier.len();
     if !tx.nullifiers.is_empty()
-        && !state.pq_pool_roots.contains(&root_key)
-        && tx.root != frontier.root()
+        && !state.pq_pool_roots.contains(&anchor_key(tx.era, &tx.root))
+        && !(tx.era == 0 && first_tree && tx.root == frontier.root())
     {
         return no("unknown note-tree root");
     }
@@ -306,6 +319,7 @@ pub fn transact(
     // A full note tree starts a new era where the rules allow it (#17). The full era's root
     // is recorded as an anchor like any other, so the notes in it stay spendable.
     let mut forest = MultiEraNoteForest {
+        active_era,
         active_frontier: frontier,
         ..MultiEraNoteForest::default()
     };
@@ -317,12 +331,13 @@ pub fn transact(
     }
     let frontier = forest.active_frontier;
     let new_root = frontier.root();
-    let mut roots: Vec<Hash32> = forest
-        .frozen_era_roots
-        .iter()
-        .map(|r| Hash32::from_bytes(digest_bytes(r)))
+    // Each frozen tree's last root stays an anchor of its own era; the new root is the current
+    // era's. Era 0 roots keep their old keys.
+    let mut roots: Vec<Hash32> = (active_era..)
+        .zip(&forest.frozen_era_roots)
+        .map(|(era, r)| anchor_key(era, r))
         .collect();
-    roots.push(Hash32::from_bytes(digest_bytes(&new_root)));
+    roots.push(anchor_key(forest.active_era, &new_root));
     let fs = charge_split(ctx.supply_floor_bps, Amount::from_bits(tx.fee));
     let record = WalRecord::UpsertPqPool {
         tx_id: id,

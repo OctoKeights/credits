@@ -56,8 +56,8 @@ use crate::pool::{
     digest_from_bytes,
 };
 use crate::pool_air::{
-    LegacySweepInput, LegacySweepStatement, SpendInput, SpendStatement, prove_legacy_sweep,
-    prove_spend, verify_legacy_sweep, verify_spend,
+    LegacySweepInput, LegacySweepStatement, SpendInput, SpendStatement, prove_legacy_sweep_in_era,
+    prove_spend_in_era, verify_legacy_sweep, verify_spend,
 };
 use crate::proof::StarkProof;
 use crate::rpo::Digest;
@@ -105,6 +105,10 @@ impl LegacyPoolSweep {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PoolTx {
     pub root: Digest,
+    /// The note-tree era of `root` (and so of every input). Era 0 is not encoded, so era-0
+    /// transactions are byte-identical to those from before eras existed; a later era is a
+    /// 4-byte trailer after the proof.
+    pub era: u32,
     pub nullifiers: Vec<Digest>,
     pub outputs: Vec<EncryptedNote>,
     pub fee: u64,
@@ -213,6 +217,7 @@ impl PoolTx {
         }
         Some(SpendStatement {
             root: self.root,
+            era: self.era,
             nullifiers: self.nullifiers.clone(),
             commitments: self.outputs.iter().map(|o| o.cm).collect(),
             value_balance: self.value_balance()?,
@@ -231,6 +236,7 @@ impl PoolTx {
         }
         Some(LegacySweepStatement {
             root: self.root,
+            era: self.era,
             owner: ls.owner,
             lk: ls.lk,
             nullifiers: self.nullifiers.clone(),
@@ -251,6 +257,9 @@ impl PoolTx {
             .chain(self.outputs.iter().map(|o| &o.cm))
         {
             b.extend_from_slice(&digest_bytes(d));
+        }
+        if self.era != 0 {
+            b.extend_from_slice(&self.era.to_le_bytes());
         }
         chain_domain_hash("XCR.POOL.TX.ID.V2", chain, &[&b, &self.binding(chain)])
     }
@@ -309,6 +318,9 @@ impl PoolTx {
         let proof = self.proof.to_bytes();
         out.extend_from_slice(&(proof.len() as u32).to_le_bytes());
         out.extend_from_slice(&proof);
+        if self.era != 0 {
+            out.extend_from_slice(&self.era.to_le_bytes());
+        }
         out
     }
 
@@ -383,8 +395,19 @@ impl PoolTx {
         };
         let plen = r.u32()?;
         let proof = StarkProof::from_bytes(r.take(plen)?)?;
+        // The era trailer: absent for era 0, and never an encoded 0 (one encoding per tx).
+        let era = if r.1 == bytes.len() {
+            0
+        } else {
+            let e = u32::try_from(r.u32()?).ok()?;
+            if e == 0 {
+                return None;
+            }
+            e
+        };
         (r.1 == bytes.len()).then_some(Self {
             root,
+            era,
             nullifiers,
             outputs,
             fee,
@@ -450,6 +473,25 @@ pub fn build_pool_tx(
     withdrawal: Option<Withdrawal>,
     seed: [u8; 32],
 ) -> Result<PoolTx, StarkError> {
+    build_pool_tx_in_era(
+        chain, 0, root, inputs, outputs, fee, deposit, withdrawal, seed,
+    )
+}
+
+/// [`build_pool_tx`] spending notes of note-tree era `era` (`root` is a root of that era;
+/// each input's `position` is its index within the era).
+#[allow(clippy::too_many_arguments)]
+pub fn build_pool_tx_in_era(
+    chain: &ChainDomain,
+    era: u32,
+    root: Digest,
+    inputs: &[SpendInput],
+    outputs: &[(Note, EncryptedNote)],
+    fee: u64,
+    deposit: Option<Deposit>,
+    withdrawal: Option<Withdrawal>,
+    seed: [u8; 32],
+) -> Result<PoolTx, StarkError> {
     let enc: Vec<EncryptedNote> = outputs.iter().map(|(_, e)| e.clone()).collect();
     let notes: Vec<Note> = outputs.iter().map(|(n, _)| n.clone()).collect();
     let binding = binding_of(
@@ -460,9 +502,10 @@ pub fn build_pool_tx(
         withdrawal.as_ref(),
         None,
     );
-    let (statement, proof) = prove_spend(root, inputs, &notes, binding, seed)?;
+    let (statement, proof) = prove_spend_in_era(era, root, inputs, &notes, binding, seed)?;
     let tx = PoolTx {
         root,
+        era,
         nullifiers: statement.nullifiers.clone(),
         outputs: enc,
         fee,
@@ -485,6 +528,21 @@ pub fn build_pool_tx(
 /// forced into `LegacyPoolSweep.amount`, with a zero-value dummy note to satisfy circuit arity.
 pub fn build_legacy_sweep_pool_tx(
     chain: &ChainDomain,
+    root: Digest,
+    account: Address,
+    inputs: &[LegacySweepInput],
+    dummy_output: (Note, EncryptedNote),
+    fee: u64,
+    seed: [u8; 32],
+) -> Result<PoolTx, StarkError> {
+    build_legacy_sweep_pool_tx_in_era(chain, 0, root, account, inputs, dummy_output, fee, seed)
+}
+
+/// [`build_legacy_sweep_pool_tx`] sweeping notes of note-tree era `era`.
+#[allow(clippy::too_many_arguments)]
+pub fn build_legacy_sweep_pool_tx_in_era(
+    chain: &ChainDomain,
+    era: u32,
     root: Digest,
     account: Address,
     inputs: &[LegacySweepInput],
@@ -517,9 +575,11 @@ pub fn build_legacy_sweep_pool_tx(
     };
     let enc = vec![dummy_output.1];
     let binding = binding_of(chain, &enc, fee, None, None, Some(&ls));
-    let (statement, proof) = prove_legacy_sweep(root, inputs, &dummy_output.0, binding, seed)?;
+    let (statement, proof) =
+        prove_legacy_sweep_in_era(era, root, inputs, &dummy_output.0, binding, seed)?;
     let tx = PoolTx {
         root,
+        era,
         nullifiers: statement.nullifiers.clone(),
         outputs: enc,
         fee,

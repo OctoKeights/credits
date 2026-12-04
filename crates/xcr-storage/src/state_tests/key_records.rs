@@ -93,7 +93,8 @@ fn rotate(ledger: &mut PersistentLedger, address: Address, record: KeyRecord, fe
         .unwrap();
 }
 
-/// What a key change does to the ledger, and that it goes everywhere the Pocket goes.
+/// Proves CLAIM-SAFE-04b: what a key change does to the ledger, and that it goes everywhere the
+/// Pocket goes.
 #[test]
 fn a_key_record_moves_the_pocket_bundle_and_handles_to_the_new_key_and_travels() {
     let dir = temp_dir("travels");
@@ -200,9 +201,9 @@ fn a_key_record_moves_the_pocket_bundle_and_handles_to_the_new_key_and_travels()
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// The record outlives the Pocket (`docs/KEY_ROTATION_PLAN.md` §4, problems 4 and 6): an
-/// archived rotated account comes back under its active key, and a Pocket created again at the
-/// address by a payment never answers to the first key.
+/// Proves CLAIM-SAFE-04b: the record outlives the Pocket (`docs/KEY_ROTATION_PLAN.md` §4, problems
+/// 4 and 6): an archived rotated account comes back under its active key, and a Pocket created
+/// again at the address by a payment never answers to the first key.
 #[test]
 fn a_rotated_account_survives_archiving_and_never_returns_to_its_first_key() {
     let dir = temp_dir("archive");

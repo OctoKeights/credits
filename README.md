@@ -187,7 +187,7 @@ Run it as the user that owns the node; run it as root only to have it install th
 | [Privacy and compliance](docs/ZK_COMPLIANCE.md) | Stealth addresses, confidential amounts, the shielded pool, Proofs of Innocence and receipts |
 | [Security](docs/SECURITY.md) | Memory safety, constant-time cryptography, the threat model and how to verify it |
 | [Upgrades](docs/UPGRADES.md) | How the rules change after launch: 85% compute signalling, P2P Merkle-swarm self-updates, emergency fixes, immutable rules, and the three workspace layers |
-| [Key rotation plan](docs/KEY_ROTATION_PLAN.md) | The reserved key-rotation rule and what the node must change before it can be switched on. Key rotation is not yet available. |
+| [Key rotation plan](docs/KEY_ROTATION_PLAN.md) | Key rotation as built into every node, dormant until a signalled upgrade: the switch, the inventory of who-may-act checks, and the questions to settle before activation. Not available on any network until then. |
 | [Release and operations](docs/RELEASE_AND_OPERATIONS.md) | Seven-repository release DAG, update tiers, CI invariants, `admin.cookie` IPC, and rapid-response security runbook |
 | [Key ceremony](docs/KEY_CEREMONY.md) | Step-by-step script and checklist for making the 3-of-5 release keys offline, and pinning them afterwards |
 | [Reproducible builds](docs/REPRODUCIBLE_BUILDS.md) | How anyone rebuilds a release byte for byte, how independent builders sign their hashes, and how to check a release yourself |

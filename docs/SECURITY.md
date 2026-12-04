@@ -107,7 +107,7 @@ These are open at `core-0.5.5`. None of them is solved by a mitigation above.
 - **Known weakness: twenty nodes on one machine stop sealing after a few epochs.** In a debug build on a four-core machine, twenty nodes stall within about ten epochs: every node finds each proposal valid, yet no round gathers a quorum of votes before it times out. It happens on `main` before and after the Epoch 0 fix. Until it is understood, the twenty-node network tests run nightly (`CLAIM-NET-07` in [CLAIMS.md](CLAIMS.md); its test is ignored until then).
 - **Liveness depends on the committee.** A committee that loses more than a third of its weight seals nothing until members return; there is no fallback ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §4.2).
 - **Signalled upgrades are not ready for use.** The signalling tally is kept in memory and is not rebuilt after a restart ([UPGRADES.md](UPGRADES.md) §9).
-- **Key rotation is not available.** An account cannot change its key today; the ledger only reserves room for it ([KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md)). An exposed key can only be answered by moving the funds to a new wallet, which shows publicly when the old one was emptied ([GETTING_STARTED.md](GETTING_STARTED.md) §6, [RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) §4).
+- **Key rotation is built but not active yet.** Every node carries it, dormant until a signalled upgrade switches it on; until then no network accepts a key change, so an account cannot change its key ([KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md)). An exposed key can only be answered by moving the funds to a new wallet, which shows publicly when the old one was emptied ([GETTING_STARTED.md](GETTING_STARTED.md) §6, [RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) §4).
 
 ---
 

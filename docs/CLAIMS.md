@@ -502,14 +502,31 @@ One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SU
 - test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::a_replacement_policy_chain_is_checked_from_the_pinned_root
 - test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace_period
 
-## CLAIM-SAFE-04: Accounts can rotate to hash-only keys if ML-DSA-65 is broken
+## CLAIM-SAFE-04a: Accounts can rotate to hash-only keys if ML-DSA-65 is broken
 
-- status: reserved
+- status: planned
 - launch: not required
 - proof: wiring
-- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **4** | Post-lattice signatures |"
-- doc: docs/GETTING_STARTED.md | "**Key rotation is reserved, not available.**"
-- doc: docs/RELEASE_AND_OPERATIONS.md | "**Key rotation is reserved, not available on Mainnet at launch.**"
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **4** | Post-lattice signatures |" | "not active yet"
+- doc: docs/GETTING_STARTED.md | "**Key rotation is built but not active yet.**"
+- doc: docs/RELEASE_AND_OPERATIONS.md | "**Key rotation is built but not active yet, on Mainnet at launch or any other network.**"
+- note: Built and dormant (CLAIM-SAFE-04b). It becomes active with the signalled deployment of `KeyRotationRules::DEPLOYMENT`, after the questions in docs/KEY_ROTATION_PLAN.md are settled.
+
+## CLAIM-SAFE-04b: Key rotation is built into every node and refused on every network until a signalled upgrade switches it on; once on, only an account's current key acts for it
+
+- status: active
+- launch: required
+- proof: wiring
+- doc: docs/KEY_ROTATION_PLAN.md | "**The dormant switch is active on every node.**"
+- test: crates/xcr-consensus/src/rules.rs::key_rotation_is_off_everywhere_until_a_signalled_deployment_activates_it
+- test: crates/xcr-node/src/key_rotation_tests.rs::every_network_refuses_key_rotation_until_a_signalled_upgrade_switches_it_on
+- test: crates/xcr-node/src/key_rotation_tests.rs::an_activated_key_change_hands_the_account_to_the_new_key_in_one_seal
+- test: crates/xcr-node/src/key_rotation_tests.rs::escape_signed_only_accounts_take_key_changes_from_the_escape_key_alone
+- test: crates/xcr-node/src/key_rotation_tests.rs::multisig_and_archived_accounts_cannot_change_their_key
+- test: crates/xcr-node/src/key_rotation_inventory_tests.rs::no_node_handler_matches_an_account_to_a_key_by_hashing_the_key
+- test: crates/xcr-storage/src/state_tests/key_records.rs::a_key_record_moves_the_pocket_bundle_and_handles_to_the_new_key_and_travels
+- test: crates/xcr-storage/src/state_tests/key_records.rs::a_rotated_account_survives_archiving_and_never_returns_to_its_first_key
+- test: crates/xcr-cli/tests/key_change_daemon.rs::the_wallet_builds_a_key_change_and_a_devnet_node_refuses_it_until_switched_on
 
 ## CLAIM-SAFE-05: The base fee steps down to one bit when the network is quiet
 

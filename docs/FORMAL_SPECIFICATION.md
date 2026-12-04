@@ -80,7 +80,7 @@ From a 32-byte master seed $S$ (carrying the V2 version mark $\text{domain\_hash
 
 ### 3.2 Hash-only escape key (`FORS-SHA256-32x8`)
 
-This key signs a key rotation when the account's ordinary signature algorithms can no longer be trusted (§8.5). Key rotation is not active on any network, so no node verifies a signature of this kind today.
+This key signs a key rotation when the account's ordinary signature algorithms can no longer be trusted (§8.5). Key rotation is built and dormant until a signalled upgrade switches it on, so no node accepts a signature of this kind today.
 
 - $K = 32$ binary Merkle trees of height $A = 8$ ($256$ leaves/tree).
 - Public seed $P_s = \text{domain\_hash}(\texttt{"XCR.FORS.PUB\_SEED.V1"}, [S])$.
@@ -167,7 +167,7 @@ The test [`crates/xcr-cli/tests/canonical_century_vectors.rs`](../crates/xcr-cli
 
 ## 8. Contract rules added before genesis
 
-The rules in this section are written and tested in `xcr-contracts` (and, for wallet helpers, `xcr-sdk`), and their digests are pinned in `crates/xcr-sdk/tests/vectors/signing_digests.txt`. The node enforces all of them except key rotation (§8.5): no handler calls that rule, and no network has it. Each is a pure function of plain inputs: a handler passes it what the ledger holds and the time or epoch of the seal that runs the operation (`CONSENSUS_PONC.md` §4.2.1), never a node's own clock.
+The rules in this section are written and tested in `xcr-contracts` (and, for wallet helpers, `xcr-sdk`), and their digests are pinned in `crates/xcr-sdk/tests/vectors/signing_digests.txt`. The node enforces all of them; key rotation (§8.5) is built into every node and dormant until a signalled upgrade switches it on. Each is a pure function of plain inputs: a handler passes it what the ledger holds and the time or epoch of the seal that runs the operation (`CONSENSUS_PONC.md` §4.2.1), never a node's own clock.
 
 ### 8.1 Lane payments with an earliest time, and subscriptions (`xcr_contracts::lanes_and_bundles`)
 
@@ -284,11 +284,11 @@ and `check_copilot_cancel` accepts iff the presented key equals the send's `copi
 
 ### 8.5 Changing an account's key (`xcr_contracts::key_rotation`)
 
-**Status: specified, not active.** The rule below is written and tested, but no node enforces it and no request, record or wallet command performs a rotation. The ledger reserves one field for it, `PocketState::aux_commitment`, which no operation sets. Activation needs the node changes listed in [KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md) and a signalled upgrade ([UPGRADES.md](UPGRADES.md) §3). The rest of this section describes the rule as designed.
+**Status: built, dormant until a signalled upgrade; not available on any network until then.** Every node carries the rule below, the ledger record it writes and the requests that run it, and every handler asks the ledger who may act for an account. All of it is switched off by `ProtocolRules::key_rotation` (`KeyRotationRules::OFF` in every network's rule table), and a node refuses both requests with `xcr_ops::key_rotation::NOT_ACTIVE` until a signalled upgrade ([UPGRADES.md](UPGRADES.md) §3) adds a rule-table entry that switches it on. Until then no account has a key record, so the ledger, its state root and every message are byte for byte what they were before the feature was built: `aux_commitment` is zero on every Pocket. [KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md) gives the switch, the inventory and the questions still open.
 
 An address is the hash of the key the account was opened with (`XCR.ACCOUNT.ADDR.V1`). A rotation keeps the address and changes the key, so "this key hashes to this address" stops being the test of who may act. Under the rule the ledger keeps, for an account that has rotated or registered an escape root,
 
-`KeyRecord { generation: u32, active_pubkey: PublicKey (33 bytes), escape_root: Option<Hash32> }`
+`KeyRecord { generation: u32, active_pubkey: PublicKey (33 bytes), escape_root: Option<Hash32>, escape_signed_only: bool }`
 
 and one predicate replaces the hash comparison in every handler:
 
@@ -306,13 +306,27 @@ $$\text{chain\_domain\_hash}(\texttt{"XCR.ACCOUNT.KEY\_ROTATION.V2"}, \text{chai
 4. the incoming key differs from the outgoing key and has a scheme the network accepts for accounts;
 5. $\text{effective\_epoch} - \text{max\_future\_epochs} \le \text{seal\_epoch} \le \text{effective\_epoch} + \text{max\_age\_epochs}$;
 6. the incoming key signed the digest (proof of possession);
-7. the outgoing key signed the digest, or the escape key whose root the account registered did.
+7. the outgoing key signed the digest, or the escape key whose root the account registered did. The outgoing-key form is refused while the network's rule (`KeyRotationRules::escape_signed_only`, `limits.escape_signed_only`) or the account's record (`escape_signed_only`) accepts only escape-signed changes (`OutgoingKeyNotAccepted`).
 
 The rotation takes effect in the seal that runs it; `effective_epoch` only bounds when that may be. **Replay is impossible** because accepting a certificate raises the stored generation, so the same certificate (and any other for that generation) is refused afterwards, including after the account rotates back to an earlier key. A certificate signed and never sent stops being usable `max_age_epochs` after the epoch it names. The limits come from the network's rule table; the handler passes them in.
 
-**Escape root.** `escape_root_register_digest` is $\text{chain\_domain\_hash}(\texttt{"XCR.ACCOUNT.ESCAPE\_ROOT\_REGISTER.V2"}, \text{chain}, [\text{account}, \text{scheme}, \text{root}_{\text{active}}, \text{escape root}, \text{LE}_{64}(\text{fee})])$, signed by the active key. `check_escape_root_registration` accepts it once per account: the root is never replaced. An account that registers a root before it has ever rotated gets a record with generation 0.
+**Escape root.** `escape_root_register_digest` is $\text{chain\_domain\_hash}(\texttt{"XCR.ACCOUNT.ESCAPE\_ROOT\_REGISTER.V2"}, \text{chain}, [\text{account}, \text{scheme}, \text{root}_{\text{active}}, \text{escape root}, \text{LE}_{64}(\text{fee})])$, signed by the active key. A registration that also opts the account into escape-signed changes only signs the same fields under $\texttt{"XCR.ACCOUNT.ESCAPE\_ROOT\_REGISTER\_ESCAPE\_ONLY.V1"}$ (`escape_root_register_digest_for`), so the opt-in cannot be added to or stripped from a signature. `check_escape_root_registration` accepts it once per account: the root is never replaced. An account that registers a root before it has ever rotated gets a record with generation 0.
 
-[KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md) lists the node-side changes, the places that compare a key's hash with an address today, and the open design questions.
+**The record in the ledger.** The ledger keeps `key_records: Address → KeyRecord`, written by one write-ahead-log record, `SetKeyRecord { tx_id, address, record, fee_burned, pocket_updates }` (tag 57). Applying it stores the record, sets the Pocket's key to `active_pubkey`, drops a published key bundle that is not the new key's (the new key publishes its own on its first payment), and rewrites `owner_pubkey` on the account's handles. The record goes everywhere the Pocket goes: catch-up sync carries it, and archiving keeps it, so a revived Pocket answers to the record's key and never to its first key again.
+
+**The commitment.** A Pocket's reserved slot commits to its key record:
+
+$$\text{aux\_commitment} = \begin{cases} 0^{32} & \text{no record} \\ \text{domain\_hash}(\texttt{"XCR.ACCOUNT.KEY\_RECORD.V1"}, [\text{account}, \text{LE}_{32}(\text{generation}), \text{scheme}, \text{root}_{\text{active}}, \text{escape}, \text{flag}]) & \text{a record} \end{cases}$$
+
+where escape is the byte $0$ and 32 zero bytes for no root, or the byte $1$ and the root, and flag is one byte, $1$ for escape-signed only (`key_record_commitment`). The Pocket leaf (`XCR.STATE.POCKET_LEAF.V4`) already commits to the slot, so two nodes that disagree on who may spend for an account disagree on the state root. Catch-up sync checks each Pocket against the synced records with `authorised_spend_key` and this commitment.
+
+**The requests.** `RotateAccountKey` (RPC tag 213) carries a certificate; `RegisterEscapeKey` (214) a registration; `GetKeyRecord` (215) asks for a record, answered by `KeyRecordInfo` (126). The two changes run in the seal of their epoch (the epoch of item 5). Each charges the base fee from the Pocket and writes one `SetKeyRecord`; a key change also counts as a sign of life for the account's inheritance plan. Both are refused for an account whose key is a multisig policy (`HybridMultisig`) and for an account with no live Pocket (an archived one is revived first). A key change is a record that spends from the Pocket (`spenders_of`), so the seal reserves the Pocket ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §4.2.2): no payment signed by the old key is voted on across it, votes already locked on old-key payments are dropped, and the payment path takes the sender's key from the record (`SenderKey::of`).
+
+**Who may act.** Every handler decides who may act for an account with `may_act(ledger, account, key)` (`authorised_spend_key` with the ledger's record) or the ledger-aware `_in` form of each signature helper. The stateless forms stay for wallets and say "valid if the account has not rotated its key". The only places that still match a key by its hash are opening an account (an address is born from its first key), delegated keys (limited, restricted and trade keys, co-pilots) and node identities; a test lists them with their reasons and fails on any other (`key_rotation_inventory_tests.rs` in `xcr-node`).
+
+**What is not supported.** Rotations take effect in the seal that runs them; there is no scheduled rotation. The escape root is set once. Multisig accounts cannot rotate.
+
+[KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md) gives the activation switch, the inventory of places that decide who may act, and the questions to settle before activation.
 
 ### 8.6 Metered cheques (`xcr_contracts::metered_checks`)
 

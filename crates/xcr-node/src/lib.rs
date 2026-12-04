@@ -363,6 +363,8 @@ pub fn handle_inspect_query(
 }
 
 #[cfg(test)]
+mod key_rotation_inventory_tests;
+#[cfg(test)]
 mod key_rotation_tests;
 
 #[cfg(test)]

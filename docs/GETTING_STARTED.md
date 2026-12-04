@@ -120,7 +120,7 @@ We suggest keeping everyday spending money in your Pocket and moving larger savi
 
 ### If your wallet's key may have been exposed
 
-> **Key rotation is reserved, not available.** A wallet's address is tied to the key it was made with. The protocol keeps room for changing that key while keeping the address, but no network accepts a key change yet. It will be switched on later through a signalled network upgrade ([KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md)). Until then, nobody can make an exposed key safe again, and the Safety Vault's 24-hour wait slows a thief down but does not stop one: whoever holds your key can queue Vault withdrawals, and cancel yours, just as you can.
+> **Key rotation is built but not active yet.** A wallet's address is tied to the key it was made with. Changing that key while keeping the address is built into every node and the command line (`key-change`), but it stays dormant until a signalled network upgrade switches it on, and no network accepts a key change until then: a node refuses one and says so ([KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md)). Until then, nobody can make an exposed key safe again, and the Safety Vault's 24-hour wait slows a thief down but does not stop one: whoever holds your key can queue Vault withdrawals, and cancel yours, just as you can.
 
 If your 24 words, your wallet file and its passphrase, or a device that held them may have been seen by someone else, **move your money to a new wallet now**:
 

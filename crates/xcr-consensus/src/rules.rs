@@ -1234,8 +1234,9 @@ mod tests {
         assert_eq!(failed.rules_at(EpochId(100)).version, 1);
     }
 
-    /// Key rotation is built but dormant: every entry of every network's table has it off, and
-    /// it switches on only through a signalled deployment that reaches 85% of compute.
+    /// Proves CLAIM-SAFE-04b: key rotation is built but dormant: every entry of every network's
+    /// table has it off, and it switches on only through a signalled deployment that reaches 85% of
+    /// compute.
     #[test]
     fn key_rotation_is_off_everywhere_until_a_signalled_deployment_activates_it() {
         for net in ALL {

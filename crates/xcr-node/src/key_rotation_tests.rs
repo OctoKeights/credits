@@ -206,7 +206,7 @@ fn deposit_filter(owner: Address, signer: &[u8; 32], salt: u8) -> NodeRpcRequest
     }
 }
 
-/// On every network, under the rules of genesis and of every scheduled
+/// Proves CLAIM-SAFE-04b: on every network, under the rules of genesis and of every scheduled
 /// upgrade, a node refuses both key rotation requests with `NOT_ACTIVE`, writes nothing and
 /// leaves the account's commitment slot zero.
 #[test]
@@ -268,7 +268,7 @@ fn every_network_refuses_key_rotation_until_a_signalled_upgrade_switches_it_on()
     }
 }
 
-/// Once switched on, a key change moves every power over the account
+/// Proves CLAIM-SAFE-04b: once switched on, a key change moves every power over the account
 /// from the old key to the new key in one seal: the old key's signature is refused, the new
 /// key's is taken, the Pocket, its commitment slot and its handles name the new key, the change
 /// counts as a sign of life for the inheritance plan, and the certificate cannot be replayed.
@@ -362,7 +362,7 @@ fn an_activated_key_change_hands_the_account_to_the_new_key_in_one_seal() {
     );
 }
 
-/// An account that registered its escape key with the escape-signed-only
+/// Proves CLAIM-SAFE-04b: an account that registered its escape key with the escape-signed-only
 /// opt-in refuses a key change signed by its outgoing key and takes one signed by the escape
 /// key; the network-wide flag does the same for every account.
 #[test]
@@ -404,7 +404,7 @@ fn escape_signed_only_accounts_take_key_changes_from_the_escape_key_alone() {
     assert!(!accepted, "{message}");
 }
 
-/// A multisig account, and an account with no live Pocket, cannot change
+/// Proves CLAIM-SAFE-04b: a multisig account, and an account with no live Pocket, cannot change
 /// its key.
 #[test]
 fn multisig_and_archived_accounts_cannot_change_their_key() {

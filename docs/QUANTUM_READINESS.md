@@ -15,7 +15,7 @@ the new standards. The shielded pool uses hash-based STARKs; the original RingCT
 was not quantum-safe, was removed before genesis (1 December 2026). Desktop and node update
 manifests require a hybrid Schnorr + ML-DSA-65 signature alongside the pinned classical release
 key; pinning the hybrid release key is the remaining operator step. Account keys cannot be
-rotated yet (§8, item 9). Nothing here has been externally audited yet.
+rotated yet: rotation is built and dormant until a signalled upgrade (§8, item 9). Nothing here has been externally audited yet.
 
 **Where to look:** the inventory of every component (§2), bugs found along the way (§3), the
 decisions and their reasons (§5), sizes (§7), accepted limitations (§8), and the status and
@@ -577,10 +577,11 @@ advance, and still favours those doing more work. Rewards stay with every miner.
    choice: a cheaper, classical pre-filter would leak a little to a quantum attacker (§6.5).
    Wallets spread the work across cores and skip what they have already scanned.
 9. **Account keys cannot be rotated yet.** An account's address commits to one key bundle for
-   life (D4). The rule for rotating to a new key is written and tested
-   (`xcr-contracts/src/key_rotation.rs`), and `PocketState::aux_commitment` reserves a slot
-   for it, but no node or ledger code applies the rule and no operation sets the slot
-   ([KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md)). Until that lands, the remedy for a leaked
+   life (D4) until key rotation is switched on. Rotation is built into every node (the rule in
+   `xcr-contracts/src/key_rotation.rs`, the key record in the ledger, committed through
+   `PocketState::aux_commitment`, and the requests that run it), dormant until a signalled
+   upgrade; it is not available on any network until then
+   ([KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md)). Until it is switched on, the remedy for a leaked
    account key is to move funds to a new wallet ([GETTING_STARTED.md](GETTING_STARTED.md)
    §6 says how, and what the move reveals). Guardian keys do rotate (item 12).
 

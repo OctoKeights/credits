@@ -493,7 +493,13 @@ fn zero_server_mesh_safety_vault_wots_cancel_and_multi_recipient_legacy_splits_w
     // =========================================================================
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let shield_amt = Amount::from_credits(4).unwrap();
-    let shield_resp = cli_pool_shield(&owner_wallet, shield_amt, fee, peer_a.addr).unwrap();
+    let shield_resp = cli_pool_shield(
+        &WalletFile::new(&owner_wallet),
+        shield_amt,
+        fee,
+        peer_a.addr,
+    )
+    .unwrap();
     assert!(matches!(
         shield_resp,
         NodeRpcResponse::ContractReceipt { accepted: true, .. }

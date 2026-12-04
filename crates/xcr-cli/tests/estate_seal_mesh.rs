@@ -319,7 +319,7 @@ fn guardian_cards_carry_an_estate_from_split_to_pool_sweep() {
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     for credits in [3, 1] {
         let resp = cli_pool_shield(
-            &owner_wallet,
+            &WalletFile::new(&owner_wallet),
             Amount::from_credits(credits).unwrap(),
             fee,
             node,
@@ -327,7 +327,9 @@ fn guardian_cards_carry_an_estate_from_split_to_pool_sweep() {
         .unwrap();
         assert!(accepted(&resp), "shield refused: {resp:?}");
     }
-    let shielded = cli_pool_scan(&owner_wallet, node).unwrap().unspent_value();
+    let shielded = cli_pool_scan(&WalletFile::new(&owner_wallet), node)
+        .unwrap()
+        .unspent_value();
     assert_eq!(
         shielded,
         Amount::from_credits(4).unwrap().bits() - 2 * fee.bits()
@@ -517,9 +519,17 @@ fn guardian_cards_cannot_sweep_or_claim_before_the_plan_finalizes() {
     let owner_seed = load_wallet_seed(&owner_wallet).unwrap();
 
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let resp = cli_pool_shield(&owner_wallet, Amount::from_credits(4).unwrap(), fee, node).unwrap();
+    let resp = cli_pool_shield(
+        &WalletFile::new(&owner_wallet),
+        Amount::from_credits(4).unwrap(),
+        fee,
+        node,
+    )
+    .unwrap();
     assert!(accepted(&resp), "shield refused: {resp:?}");
-    let shielded = cli_pool_scan(&owner_wallet, node).unwrap().unspent_value();
+    let shielded = cli_pool_scan(&WalletFile::new(&owner_wallet), node)
+        .unwrap()
+        .unspent_value();
     assert_eq!(
         shielded,
         Amount::from_credits(4).unwrap().bits() - fee.bits()
@@ -617,7 +627,7 @@ fn guardian_cards_cannot_sweep_or_claim_before_the_plan_finalizes() {
         EstateStage::NotFinalized
     ));
     let spend = cli_pool_unshield(
-        &owner_wallet,
+        &WalletFile::new(&owner_wallet),
         owner_addr,
         Amount::from_credits(1).unwrap(),
         fee,

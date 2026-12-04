@@ -67,7 +67,7 @@ use xcr_stark::pool_tx::{
 };
 use xcr_types::{Address, Amount};
 
-use crate::load_wallet_seed;
+use crate::{WalletFile, load_wallet_seed};
 
 /// Proving takes a second or more; verifying a few milliseconds.
 const POOL_RPC_TIMEOUT: Duration = Duration::from_secs(20);
@@ -99,7 +99,7 @@ pub fn pool_spending_key(seed: &[u8; 32]) -> SpendingKey {
 }
 
 /// `(xcrshield1_ address, xcrivk1_ incoming viewing key, xcrfvk1_ full viewing key)`.
-pub fn cli_pool_keys(wallet_path: &Path) -> io::Result<(String, String, String)> {
+pub fn cli_pool_keys(wallet_path: &WalletFile) -> io::Result<(String, String, String)> {
     let key = pool_spending_key(&load_wallet_seed(wallet_path)?);
     Ok((
         address_to_uri(&key.address()),
@@ -406,7 +406,7 @@ fn scan_from(
 }
 
 /// Scans with this wallet's own keys.
-pub fn cli_pool_scan(wallet_path: &Path, node_addr: SocketAddr) -> io::Result<PoolView> {
+pub fn cli_pool_scan(wallet_path: &WalletFile, node_addr: SocketAddr) -> io::Result<PoolView> {
     let key = pool_spending_key(&load_wallet_seed(wallet_path)?);
     scan_pool(
         node_addr,
@@ -453,7 +453,7 @@ fn new_note(
 /// Builds a deposit of `amount` from this wallet's Pocket into its own pool address. The note
 /// is worth `amount - fee`.
 pub fn build_shield_tx(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     amount: Amount,
     fee: Amount,
     root: xcr_stark::rpo::Digest,
@@ -490,7 +490,7 @@ pub fn build_shield_tx(
 
 /// Shields `amount` (fee included) from the wallet's Pocket into its pool notes.
 pub fn cli_pool_shield(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     amount: Amount,
     fee: Amount,
     node_addr: SocketAddr,
@@ -525,7 +525,7 @@ fn select_notes(view: &PoolView, need: u64) -> io::Result<Vec<(Note, u32)>> {
 /// Builds a spend: `pay` (to a shielded address) and/or `withdraw` (to a Pocket), with change
 /// back to this wallet.
 pub fn build_spend_tx(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     view: &PoolView,
     pay: Option<(&str, Amount, &[u8])>,
     withdraw: Option<(Address, Amount)>,
@@ -576,7 +576,7 @@ pub fn build_spend_tx(
 /// Automatically consolidates pairs of unspent shielded notes (`2 -> 1` self-transfers) whenever
 /// `need` cannot be covered by two notes alone, until the largest two unspent notes cover `need`.
 pub fn consolidate_until_covered(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     need: u64,
     fee: Amount,
     node_addr: SocketAddr,
@@ -650,7 +650,7 @@ pub fn consolidate_until_covered(
 
 /// Sends `amount` privately to an `xcrshield1_` address, auto-consolidating notes if needed.
 pub fn cli_pool_send(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     to: &str,
     amount: Amount,
     memo: &str,
@@ -676,7 +676,7 @@ pub fn cli_pool_send(
 
 /// Unshields `amount` from the pool to a public Pocket, auto-consolidating notes if needed.
 pub fn cli_pool_unshield(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     to: Address,
     amount: Amount,
     fee: Amount,
@@ -691,7 +691,7 @@ pub fn cli_pool_unshield(
 /// Exports the restricted `xcrlegacy1_...` [`LegacySweepKey`] for an estate executor. Contains zero
 /// `ask` spend secret: it can never spend while the owner is alive, and after Legacy finalization
 /// can only route `100%` of shielded notes into the owner's finalized `LegacySplitPolicy`.
-pub fn cli_pool_export_legacy_sweep_key(wallet_path: &Path) -> io::Result<(Address, String)> {
+pub fn cli_pool_export_legacy_sweep_key(wallet_path: &WalletFile) -> io::Result<(Address, String)> {
     let seed = load_wallet_seed(wallet_path)?;
     Ok(export_legacy_sweep_key_with_seed(&seed))
 }
@@ -810,6 +810,39 @@ mod scan_cache_tests {
         bytes[mid] ^= 1;
         fs::write(&path, &bytes).unwrap();
         assert_eq!(ScanCache::load(&path, &key.incoming_viewing_key()), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The pool commands open the wallet the way every other command does: an encrypted wallet
+    /// opens with its passphrase, and without it nothing is derived.
+    #[test]
+    fn pool_keys_come_from_an_encrypted_wallet_opened_with_its_passphrase() {
+        let dir = std::env::temp_dir().join(format!("xcr_pq_sealed_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sealed.wallet");
+        let master = [0x3c; 32];
+        let wallet = WalletFile::with_passphrase(&path, "correct horse battery".into());
+        crate::save_wallet_seed(&wallet, &master).unwrap();
+        assert!(xcr_sdk::is_encrypted_wallet_bytes(
+            &fs::read(&path).unwrap()
+        ));
+
+        let key = pool_spending_key(&crate::cli_keys_seed(&master));
+        let (address, ivk, fvk) = cli_pool_keys(&wallet).unwrap();
+        assert_eq!(address, address_to_uri(&key.address()));
+        assert_eq!(
+            ivk,
+            format!(
+                "{IVK_PREFIX}{}",
+                hex(&key.incoming_viewing_key().to_bytes())
+            )
+        );
+        assert!(fvk.starts_with(FVK_PREFIX));
+
+        assert!(cli_pool_keys(&WalletFile::new(&path)).is_err());
+        let wrong = WalletFile::with_passphrase(&path, "wrong".into());
+        assert!(cli_pool_keys(&wrong).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }

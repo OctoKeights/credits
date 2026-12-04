@@ -228,10 +228,10 @@ fn quantum_safe_pool_across_a_mesh() {
             && roots.iter().all(|r| r.is_some() && *r == roots[0])
     });
 
-    let alice = base.join("alice.wallet");
-    let bob = base.join("bob.wallet");
-    cli_init_wallet(&WalletFile::new(&alice), [0xA1; 32], p2.addr).unwrap();
-    cli_init_wallet(&WalletFile::new(&bob), [0xB2; 32], p2.addr).unwrap();
+    let alice = WalletFile::new(base.join("alice.wallet"));
+    let bob = WalletFile::new(base.join("bob.wallet"));
+    cli_init_wallet(&alice, [0xA1; 32], p2.addr).unwrap();
+    cli_init_wallet(&bob, [0xB2; 32], p2.addr).unwrap();
     for &p in &peers {
         wait_until("Pockets on every peer", || {
             pocket(&alice, p).is_some() && pocket(&bob, p).is_some()
@@ -282,7 +282,7 @@ fn quantum_safe_pool_across_a_mesh() {
         cli_pool_scan(&bob, p3.addr).unwrap().unspent_value(),
         credits(4).bits()
     );
-    let bob_pocket = cli_get_balance(&WalletFile::new(&bob), p3.addr).unwrap().0;
+    let bob_pocket = cli_get_balance(&bob, p3.addr).unwrap().0;
     accepted(cli_pool_unshield(&bob, bob_pocket, credits(3), fee, p3.addr).unwrap());
     for &p in &peers {
         wait_until("the withdrawal on every peer", || {
@@ -304,7 +304,7 @@ fn quantum_safe_pool_across_a_mesh() {
         + 3_600;
     accepted(
         cli_htlc_lock(
-            &WalletFile::new(&alice),
+            &alice,
             &bob_hex,
             credits(1),
             &hashlock,

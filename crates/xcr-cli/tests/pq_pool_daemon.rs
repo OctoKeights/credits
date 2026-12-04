@@ -146,16 +146,16 @@ fn quantum_safe_pool_on_a_real_daemon() {
     dir.push(format!("xcr_pq_pool_daemon_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    let alice = dir.join("alice.wallet");
-    let bob = dir.join("bob.wallet");
+    let alice = WalletFile::new(dir.join("alice.wallet"));
+    let bob = WalletFile::new(dir.join("bob.wallet"));
     let fee = Amount::from_bits(FEE);
 
     let bob_left;
     {
         let d = spawn_daemon(&dir);
         let node = d.addr;
-        cli_init_wallet(&WalletFile::new(&alice), [0xA1; 32], node).unwrap();
-        cli_init_wallet(&WalletFile::new(&bob), [0xB2; 32], node).unwrap();
+        cli_init_wallet(&alice, [0xA1; 32], node).unwrap();
+        cli_init_wallet(&bob, [0xB2; 32], node).unwrap();
         let alice_start = pocket_balance(&alice, node);
         let bob_start = pocket_balance(&bob, node);
 
@@ -198,7 +198,7 @@ fn quantum_safe_pool_on_a_real_daemon() {
         }
 
         // Bob unshields 3 credits to his own Pocket.
-        let bob_pocket = cli_get_balance(&WalletFile::new(&bob), node).unwrap().0;
+        let bob_pocket = cli_get_balance(&bob, node).unwrap().0;
         accepted(cli_pool_unshield(&bob, bob_pocket, credits(3), fee, node).unwrap());
         assert_eq!(pocket_balance(&bob, node), bob_start + credits(3).bits());
         let bob_view = cli_pool_scan(&bob, node).unwrap();

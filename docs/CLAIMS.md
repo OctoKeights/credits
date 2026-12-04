@@ -30,7 +30,7 @@ The ledger is being filled in document by document. It starts with the long-hori
 - doc: docs/SECURITY.md | "**No external dependencies in the node or the gateway.**"
 - test: crates/xcr-claims/tests/workspace.rs::the_workspace_has_no_third_party_crates_and_the_documents_count_it_right
 
-## CLAIM-INV-06: Unsafe code is forbidden everywhere except in the two crates that call the operating system
+## CLAIM-INV-06: Unsafe code is forbidden everywhere except in the two crates that call the operating system and one Windows module in xcr-secrets
 
 - status: active
 - launch: required

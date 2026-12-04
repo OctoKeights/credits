@@ -244,7 +244,7 @@ The test now passes 8 runs out of 8, where before the fixes it failed 5 out of 5
 - Bulletproofs are checked in batches across threads on the mesh.
 - Both apps cache their QR codes.
 - Every node in every mesh run finished with an identical state root.
-- The workspace forbids `unsafe` code (`unsafe_code = "forbid"` in the root `Cargo.toml`) outside two small platform crates, `xcr-os-rng` and `xcr-gpu-sys`. The iOS and Android shells allow it only in scoped blocks at the operating-system boundary.
+- The workspace forbids `unsafe` code (`unsafe_code = "forbid"` in the root `Cargo.toml`) outside two small platform crates, `xcr-os-rng` and `xcr-gpu-sys`, and one Windows module in `xcr-secrets` (`owner_only::windows_acl`, under `unsafe_code = "deny"`). The iOS and Android shells allow it only in scoped blocks at the operating-system boundary.
 
 ---
 

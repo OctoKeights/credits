@@ -362,6 +362,9 @@ pub use wallet_notebook::{
 };
 pub use wots_leaf_store::FileLeafStore;
 pub use xcr_crypto::{OneTimeLeafStore, OneTimeSignError, WOTS_MAX_SIGNATURES};
+/// Files and folders only the current OS user can open (owner-only on Unix and Windows), for
+/// any secret a program keeps in a file.
+pub use xcr_secrets::owner_only;
 
 use std::sync::OnceLock;
 

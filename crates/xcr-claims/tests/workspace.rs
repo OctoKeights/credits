@@ -98,17 +98,21 @@ fn the_workspace_has_no_third_party_crates_and_the_documents_count_it_right() {
 }
 
 /// Proves CLAIM-INV-06: every crate forbids `unsafe` code except the two that call the operating
-/// system, and the README counts them right.
+/// system and `xcr-secrets`, which denies it and allows it on its Windows access-control module
+/// only; and the README counts them right.
 #[test]
 fn only_the_two_operating_system_crates_may_use_unsafe_code() {
     let manifest = fs::read_to_string(root().join("Cargo.toml")).unwrap();
     assert!(manifest.contains("unsafe_code = \"forbid\""));
     let mut allowed = Vec::new();
+    let mut denied = Vec::new();
     for name in members() {
         let toml =
             fs::read_to_string(root().join("crates").join(&name).join("Cargo.toml")).unwrap();
         if toml.contains("unsafe_code = \"allow\"") {
             allowed.push(name);
+        } else if toml.contains("unsafe_code = \"deny\"") {
+            denied.push(name);
         } else {
             assert!(
                 toml.contains("[lints]\nworkspace = true"),
@@ -118,6 +122,34 @@ fn only_the_two_operating_system_crates_may_use_unsafe_code() {
     }
     allowed.sort();
     assert_eq!(allowed, ["xcr-gpu-sys", "xcr-os-rng"]);
+    assert_eq!(denied, ["xcr-secrets"]);
+    // In `xcr-secrets` exactly one item allows it: the Windows module of `owner_only`.
+    let owner_only =
+        fs::read_to_string(root().join("crates/xcr-secrets/src/owner_only.rs")).unwrap();
+    assert!(owner_only.contains("#[cfg(windows)]\n#[allow(unsafe_code)]\nmod windows_acl;"));
+    let mut dirs = vec![root().join("crates/xcr-secrets/src")];
+    let mut allows = 0;
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                let text = fs::read_to_string(&path).unwrap();
+                allows += text.matches("#[allow(unsafe_code)]").count();
+                assert!(
+                    !text.contains("#![allow(unsafe_code)]"),
+                    "{}",
+                    path.display()
+                );
+            }
+        }
+    }
+    assert_eq!(
+        allows, 1,
+        "xcr-secrets allows unsafe code on one module only"
+    );
+    let allowed = [allowed, denied].concat();
     let n = members().len();
     let readme = fs::read_to_string(root().join("README.md")).unwrap();
     let phrase = format!("forbidden in {} of the {n} crates", n - allowed.len());

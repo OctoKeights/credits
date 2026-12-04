@@ -35,8 +35,10 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces its run; runs on main and release branches all finish,
+# so a busy branch can't keep its newest build from being checked.
 concurrency:
-  group: reproducible-${{ github.ref }}
+  group: reproducible-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -134,6 +136,10 @@ jobs:
             dir: linux-aarch64
             ext: ""
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: contrib/repro
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: repro-a
@@ -148,3 +154,26 @@ jobs:
           "$d/xcr-cli${{ matrix.ext }}" --version
           "$d/xcr-release-verify${{ matrix.ext }}" --print-authority
           "$d/xcr-release-verify${{ matrix.ext }}" --build-sums "$d/xcr-node${{ matrix.ext }}"
+
+      # Sign a copy with a throwaway Authenticode certificate, as the release signs with the real
+      # one, and check that both tools that remove a signature give back the reproduced bytes.
+      - name: A signed executable minus its signature is the reproduced build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=XCR reproducible build test' -CertStoreLocation Cert:\CurrentUser\My
+          $cer = Join-Path $env:RUNNER_TEMP 'test-signing.cer'
+          Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          $want = ((Get-Content dist\SHA256SUMS | Where-Object { $_ -match '  windows-x86_64/xcr-node.exe$' }) -split ' ')[0]
+          Copy-Item dist\windows-x86_64\xcr-node.exe signed.exe
+          $sig = Set-AuthenticodeSignature -FilePath signed.exe -Certificate $cert -HashAlgorithm SHA256
+          if ($sig.Status -ne 'Valid') { throw "test signing failed: $($sig.Status) $($sig.StatusMessage)" }
+          $signedHash = (Get-FileHash signed.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($signedHash -eq $want) { throw 'signing changed nothing' }
+          $py = ((python contrib\repro\strip-authenticode.py signed.exe) -split ' ')[0]
+          $rs = ((& dist\windows-x86_64\xcr-release-verify.exe --build-sums signed.exe) -split ' ')[0]
+          Write-Host "reproduced $want`nsigned     $signedHash`npython     $py`nverifier   $rs"
+          if ($py -ne $want) { throw 'strip-authenticode.py did not give back the reproduced build' }
+          if ($rs -ne $want) { throw 'xcr-release-verify --build-sums did not give back the reproduced build' }

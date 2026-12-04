@@ -88,6 +88,14 @@ The ledger is being filled in document by document. It starts with the long-hori
 - test: crates/xcr-stark/src/clean_origin.rs::the_proof_is_bound_to_the_spend_nullifier_of_the_proven_note
 - note: Each proof is bound to the pool spend nullifier of the note it vouches for (ZK_COMPLIANCE.md §4). Validators do not check it. Public Pocket payments carry none. Extending clean sets to payment outputs is not built yet.
 
+## CLAIM-PRIV-03: Proofs of Innocence carry forward: a clean-set publisher adds the outputs of a payment whose every input proved clean against its set, learning nothing beyond what is public
+
+- status: planned
+- launch: required
+- proof: attack
+- doc: docs/ZK_COMPLIANCE.md | "**Carry-forward (being built).**" | "being built"
+- note: Design: ZK_COMPLIANCE.md §4 items 1 and 6 (leaves are a note at its pool position; the publisher checks proofs against its own roots, the network's acceptance of the payment, and unambiguous output positions). No consensus change. Attack tests needed: a proof against another root, a partial proof, a replayed proof, outputs added twice.
+
 # Consensus
 
 ## CLAIM-CONS-01: Shared multi-party state (such as Reserve Vault positions) is ordered by a certified BFT DAG, with sharded fast paths and the epoch lifecycle in the node

@@ -165,14 +165,31 @@ the signature covers everything.
    lane**: a fresh lane picked at random, so it settles whatever else the wallet pays
    meanwhile, and in whatever order relayed payments arrive. The code is `xcrrelay1_…`.
 2. The sender hands the code to anyone who can reach the network:
-   - **a nearby phone** running Credits (Offline → Pass on), which scans it and sends it;
+   - **a nearby phone** running Credits (Offline → Pass on), which scans it and sends it. A phone
+     that can't reach the network either keeps the code in its own outbox and sends it by
+     itself once it can;
    - **a Credits gateway**, by text message or any channel that can post text
      (`POST /api/relay`). The code splits into about 57 messages of 160 characters; the gateway
      joins them in any order, and SMS gateways' form posts (a `Body` field) work as they are.
      `xcr-gateway --relay --node <ip:port>` runs a relay with no wallet.
 3. The sender's outbox shows each payment as **waiting**, **settled**, **refused** (with the
-   reason) or **cancelled**, updated whenever the sender's phone is online. While a payment
-   hasn't settled, the sender can send it themselves or cancel it.
+   reason), **cancelled** or **not sent** (below), updated whenever the sender's phone is
+   online.
+
+### The outbox
+
+The outbox holds the wallet's own payments signed to send later, and codes other people gave
+this phone to pass on. Each time the phone reaches the network it first asks whether each
+waiting payment has settled (by its transaction id; an offline payment is looked up in its
+allowance's record), so nothing is ever sent twice, then sends each one that is due, once. A
+try that can't reach the network waits 2 minutes before the next, then 10 minutes, then an
+hour; after 4 such tries the phone stops and the payment shows as **not sent** until the
+person sends it again or removes it. While a payment hasn't settled, the sender can send it
+themselves or cancel it.
+
+**Removing** an item only takes it off this phone's list. Removing your own payment that
+hasn't settled does **not** cancel it: the code is complete and signed, so anyone who has it can
+still send it. To stop it, cancel it first. A phone keeps at most 200 codes from other people.
 
 ### What's guaranteed
 
@@ -181,8 +198,9 @@ the signature covers everything.
   checks the signature before forwarding, so a changed code isn't even passed on.
 - **It settles at most once.** Passing it on twice, by two different people, pays once.
 - **A relay can't spend anything else.** The code authorises one payment, to one address.
-- **A relay that can't reach the network keeps the code** (on disk) and retries every 30
-  seconds: store and forward.
+- **A relay that can't reach the network keeps the code** (on disk) and sends it later: store
+  and forward. A phone does so as described under "The outbox"; a gateway relay retries every
+  30 seconds.
 - **Cancelling works until it settles.** Cancelling uses up the payment's lane with the
   smallest payment to yourself, so the relayed payment can never settle after that. If someone
   passes it on first, it has settled and can't be cancelled.
@@ -242,7 +260,14 @@ payments need no consensus change: they are ordinary lane payments.
   settle later; a recipient with no account gets one; **a double-spend attempt** against the
   allowance is held and never paid twice; a payment against an allowance never set aside isn't
   paid; a payment signed offline is passed on by a nearby phone, a changed copy is refused, and
-  a cancelled one can never settle.
+  a cancelled one can never settle; a phone with no connection keeps a code and passes it on,
+  once, when it's back online; an offline payment kept by a passer-by settles when it's handed
+  in later, and one from a double-spent allowance is reported as held.
+- `xcr-wallet`, `offline::tests`: a kept code survives a restart; a refresh sends each waiting
+  payment once, never one the network already has, and waits 2 minutes, 10 minutes and an hour
+  between tries before it stops; removing your own payment says it isn't cancelled; whether a
+  payment was refused, is already there or is held comes from the kind of reply and from the
+  network's record, never from its words; records written before tries were kept still read.
 - `crates/xcr-gateway/tests/relay_daemon.rs` in the `xcr-gateway` repository (real daemon): a
   payment texted to a relay in SMS-sized parts, out of order, settles; a relay whose node is down queues it on disk and sends it later.
 - App tests: the receiver's review shows what can't be checked offline; a code that doesn't

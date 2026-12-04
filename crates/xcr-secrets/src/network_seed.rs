@@ -48,7 +48,10 @@ pub const NETWORK_SEED_TAG: &str = "XCR.WALLET.NETWORK_SEED.V1";
 ///
 /// Apps pass this seed to every key derivation and SDK call that takes a "master seed". Only
 /// the recovery phrase, backups, wallet-file encryption and the release key use the master seed
-/// itself, so the one phrase still restores the wallet on every network.
+/// itself, so the one phrase still restores the wallet on every network. The apps' optional
+/// wallet for other chains (`xcr-ui`'s `xcr-multichain`) also starts from the master seed, but
+/// through BIP-32 / SLIP-0010 (HMAC-SHA512 under "Bitcoin seed" / "ed25519 seed"), a different
+/// function from the tagged SHA-256 here, so neither set of keys can be derived from the other.
 pub fn network_seed(master_seed: &[u8; 32], network: NetworkProfile) -> [u8; 32] {
     domain_hash(
         NETWORK_SEED_TAG,

@@ -311,6 +311,7 @@ One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SU
 - launch: required
 - proof: wiring
 - doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **8** | Proof of reserves |"
+- note: Found in the XCR-AUD-01 review (December 2026): `PqSolvencyAir` binds `customer_tree_root` into the transcript, but no constraint ties the committed `total_liabilities` to the balances under that root (a plain Merkle tree, not a sum tree), so a custodian can prove solvency for any liability total up to its assets. That link must be proven before this claim can be active.
 
 ## CLAIM-SAFE-09a: Spent stealth announcements and memos are pruned when a node starts
 

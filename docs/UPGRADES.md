@@ -192,6 +192,10 @@ These are constitutional. Neither a signalled deployment nor an emergency fix ma
    coins to anyone: not the project, a foundation, developers or early holders.
 3. **No freeze, blacklist, seizure or clawback.** No upgrade may add a way to freeze an account,
    block an address, take coins or reverse a settled payment.
+4. **The forwarding-pay formula, once active.** How the share of rewards paid for forwarding
+   traffic is set, including its self-adjusting target, floor and ceiling and the rule that it
+   never exceeds one half ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §2.3). The formula is not
+   active yet; when the release that activates it ships, it joins this list permanently.
 
 **How this is enforced, honestly.** No protocol can stop people from running different software.
 What this section means is: no Credits release will ever define a deployment that changes these

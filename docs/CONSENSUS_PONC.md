@@ -44,7 +44,20 @@ A class that Mainnet does not accept at genesis can be switched on only by a sig
 - **Where it is accepted:** the practice network. Mainnet's genesis rules refuse this class (§2).
 
 ### 2.3 Forwarding traffic (`EdgeRelay`)
-- **Status:** reserved. The share format has an `EdgeRelay` class that pays a node for forwarding other nodes' authenticated packets, but no network accepts it: such a share carries no work that another node can verify, so every node refuses it (`ShareError::EdgeRelayDisabled`, `crates/xcr-ponc/src/epoch_dag.rs`). Nodes forward traffic, but are not paid for it today; they earn through CPU work (§2.1).
+- **Status:** specified, being built; not active on any network. The share format has an `EdgeRelay` class that pays a node for forwarding other nodes' authenticated packets, but no network accepts it: such a share carries no work that another node can verify, so every node refuses it (`ShareError::EdgeRelayDisabled`, `crates/xcr-ponc/src/epoch_dag.rs`). Nodes forward traffic, but are not paid for it today; they earn through CPU work (§2.1).
+
+**Specification.** This is the agreed design for paying nodes to forward traffic. It takes effect only when the code below is built and tested, and this section will then point to it. Values written as *proposed* are starting points to be confirmed by long-horizon simulation before activation.
+
+1. **What earns.** A node earns forwarding credit only for packets it forwarded that the receiving peer acknowledges with a signed receipt, and only for traffic the sender had its own reason to send: its payments, votes, seal messages and committee traffic. Receipts are checked by the committee when the epoch is sealed; anything not checkable earns nothing.
+2. **Collusion limits.** Credit between any one pair of nodes is limited per epoch, and receipts must come from distinct peers that themselves did verified CPU work in recent epochs. Splitting one operator into many nodes must not earn more than running one.
+3. **Diminishing returns.** Within the forwarding pool, a node's share grows with the square root of its verified forwarding credit (*proposed*), so a data centre earns more than a home computer but not in proportion to its bandwidth.
+4. **The forwarding pool.** Each epoch, a share $\phi(E_k)$ of the epoch's rewards (issuance, the workers' fees and the Security Endurance Pool release) goes to forwarding; the rest is paid for work as in §3.
+5. **The thermostat.** $\phi$ moves in small, bounded steps (*proposed*: at most 1% of its value per day) according to how quickly payments are confirmed, measured as the median of the confirmation and seal timings that committees already sign. When confirmations are slower than the target, $\phi$ rises; when faster, it falls.
+6. **The target adjusts itself.** The target is the network's own long-run median confirmation time (*proposed*: over the trailing 525,600 epochs, about a year), not a fixed number of milliseconds. The rule therefore holds however fast or slow connections become.
+7. **The floor and ceiling adjust themselves.** $\phi$ stays between a floor and a ceiling. If $\phi$ sits at the ceiling for a long window, the ceiling rises slowly; if it sits at the floor, the floor falls slowly (*proposed*: a window of months, so a short attack cannot move them). The floor never reaches zero.
+8. **Fixed safety limit.** $\phi$ never exceeds one half. Most of every epoch's reward always goes to work that any node can verify.
+9. **Nobody can change it.** Once active, the formula, its self-adjusting target and bounds, and the one-half limit are permanent rules ([UPGRADES.md](UPGRADES.md) §5): no signalled deployment, emergency fix or poll may change them.
+10. **Built to last.** The formula uses integer arithmetic only, counts time in epochs rather than calendar dates, and must not overflow for at least 1,000 years of epochs. Before activation it is simulated over very long periods, including rapid growth, collapse, deliberate slowing of the network to raise forwarding pay, and very high latency, because a permanent rule cannot be corrected later.
 
 ### 2.4 Earn-only CPU work (`EarnOnlyCpu`)
 - **Hardware:** phones and other devices that can't stay online as a node. The practice network accepts this class; Mainnet's genesis rules do not.

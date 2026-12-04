@@ -120,6 +120,10 @@ pub struct LedgerState {
     pub cancel_copilots: BTreeMap<Address, StoredCopilot>,
     /// Protocol-native Heartbeat Legacy Split states, keyed by owner account.
     pub legacy_states: BTreeMap<Address, StoredLegacyState>,
+    /// Key records of accounts that changed their key or registered an escape key
+    /// (`key_records`). Committed through each Pocket's `aux_commitment`; kept when a Pocket is
+    /// archived.
+    pub key_records: BTreeMap<Address, xcr_contracts::key_rotation::KeyRecord>,
     pub finalized_legacy_owners: BTreeSet<Address>,
     /// Heirs' claim windows of distributed estates, keyed by the deceased owner
     /// (`legacy_splits::CascadingEstateEscrow`).
@@ -195,6 +199,7 @@ impl LedgerState {
             milestone_pledges: BTreeMap::new(),
             cancel_copilots: BTreeMap::new(),
             legacy_states: BTreeMap::new(),
+            key_records: BTreeMap::new(),
             estate_escrows: BTreeMap::new(),
             finalized_legacy_owners: BTreeSet::new(),
             archived_stubs: BTreeMap::new(),

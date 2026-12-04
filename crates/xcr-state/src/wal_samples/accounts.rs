@@ -371,3 +371,18 @@ pub(super) fn archive_snapshot(m: &mut Maker) -> WalRecord {
             .collect(),
     })
 }
+
+pub(super) fn key_record(m: &mut Maker) -> WalRecord {
+    WalRecord::SetKeyRecord {
+        tx_id: m.opt(Maker::hash),
+        address: m.addr(),
+        record: xcr_contracts::key_rotation::KeyRecord {
+            generation: m.u64() as u32,
+            active_pubkey: m.pubkey(),
+            escape_root: m.opt(Maker::hash),
+            escape_signed_only: m.flag(),
+        },
+        fee_burned: m.amt(),
+        pocket_updates: m.pockets(m.many()),
+    }
+}

@@ -298,6 +298,7 @@ const KINDS: &[(&str, Build, &[&str])] = &[
     ("OpenSeal", open_seal, &[]),
     ("ReleaseHandle", release_handle, &[]),
     ("UpsertEstateEscrow", estate_escrow, &[]),
+    ("SetKeyRecord", key_record, &["tx_id", "escape_root"]),
 ];
 
 /// Every sample: each kind at each size, each optional part alone, and the extra cases.

@@ -432,6 +432,11 @@ impl LedgerState {
     /// archived nonce floor, so payments it received while archived are neither lost nor
     /// spendable with an old nonce. `key_bundle`, if given, must be the one the pocket's key
     /// commits to.
+    ///
+    /// An address with a key record (it changed its key) comes back under the record's active
+    /// key, whatever key the archived leaf names: the leaf is proven by the archive root, and the
+    /// record outlives the Pocket (`key_records`). Without a record the leaf's key must hash to
+    /// the address, as before.
     pub fn revival_record(
         &self,
         archive_root: Hash32,
@@ -439,13 +444,15 @@ impl LedgerState {
         proof: &ArchiveInclusionProof,
         key_bundle: Option<&HybridKeyBundle>,
     ) -> Result<WalRecord, RevivalError> {
+        let record = self.key_records.get(&leaf.address);
+        let revived_key = record.map_or(leaf.public_key, |r| r.active_pubkey);
         if let Some(b) = key_bundle
-            && (leaf.public_key.scheme != SignatureScheme::HybridSchnorr25519MlDsa65
-                || b.commitment() != leaf.public_key.merkle_root)
+            && (revived_key.scheme != SignatureScheme::HybridSchnorr25519MlDsa65
+                || b.commitment() != revived_key.merkle_root)
         {
             return Err(RevivalError::InvalidKeyBundleCommitment);
         }
-        if leaf.public_key.to_address() != leaf.address {
+        if record.is_none() && leaf.public_key.to_address() != leaf.address {
             return Err(RevivalError::InvalidMerkleProof);
         }
         let nullifier = leaf.revival_nullifier(&archive_root);

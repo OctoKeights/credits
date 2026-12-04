@@ -288,10 +288,27 @@ impl NodeState {
                 "contract state this release can't read",
             ));
         };
-        // Every synced Pocket's key must hash to its address (and meet quantum-safe rules).
+        // Every synced Pocket's key must be the one that may act for its address (and meet
+        // quantum-safe rules): the key that hashes to it, or, for an account that changed its
+        // key, the active key of the key record synced with it. Its reserved slot must hold
+        // that record's commitment (zero without one), so the root the certificate attests
+        // commits to who may spend (`docs/KEY_ROTATION_PLAN.md` §4, problem 2).
         let target_rules = self.rules.rules_at(finished.active_epoch);
+        let synced_key_records: BTreeMap<Address, xcr_contracts::key_rotation::KeyRecord> =
+            contract_records
+                .iter()
+                .filter_map(|rec| match rec {
+                    WalRecord::SetKeyRecord {
+                        address, record, ..
+                    } => Some((*address, *record)),
+                    _ => None,
+                })
+                .collect();
         if finished.pockets.iter().any(|(addr, sp)| {
-            sp.public_key.to_address() != *addr
+            let record = synced_key_records.get(addr);
+            !xcr_contracts::key_rotation::authorised_spend_key(addr, record, &sp.public_key)
+                || sp.state.aux_commitment
+                    != xcr_contracts::key_rotation::key_record_commitment(addr, record)
                 || (target_rules.hybrid_accounts_only
                     && !sp.public_key.scheme.is_quantum_safe_account())
         }) {

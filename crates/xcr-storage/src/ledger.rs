@@ -400,6 +400,19 @@ impl PersistentLedger {
                 out.push(*address);
             }
         }
+        // A key change changes how the Pocket may spend: the seal that runs it must reserve
+        // the Pocket (`docs/CONSENSUS_PONC.md` §4.2.2, `docs/KEY_ROTATION_PLAN.md` §4,
+        // problem 3), so no payment signed by the old key is voted on across it.
+        if let WalRecord::SetKeyRecord {
+            address,
+            tx_id: Some(_),
+            ..
+        } = record
+            && self.pockets.contains_key(address)
+            && !out.contains(address)
+        {
+            out.push(*address);
+        }
         out
     }
 

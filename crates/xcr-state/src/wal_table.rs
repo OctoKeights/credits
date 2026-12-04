@@ -53,6 +53,7 @@ use crate::guardian_and_family::{
     GuardianKey, KeyLimits, KeySpend, TAG_LIMITED_KEY_SPEND_NOTE, TAG_UPSERT_GUARDIAN_KEY,
     TAG_UPSERT_LIMITED_KEY_LIMITS,
 };
+use crate::key_records::{KeyRec, TAG_SET_KEY_RECORD};
 use crate::legacy_splits::{
     EstateEscrow, LegacyState, TAG_UPSERT_ESTATE_ESCROW, TAG_UPSERT_LEGACY_STATE,
 };
@@ -168,6 +169,9 @@ payload_table! {
     },
     TAG_UPSERT_LEGACY_STATE => UpsertLegacyState { owner: Addr, state: LegacyState },
     TAG_UPSERT_ESTATE_ESCROW => UpsertEstateEscrow { owner: Addr, escrow: EstateEscrow },
+    TAG_SET_KEY_RECORD => SetKeyRecord {
+        tx_id: Opt(Hash), address: Addr, record: KeyRec, fee_burned: Amt, pocket_updates: POCKETS,
+    },
     TAG_UPSERT_VAULT_STATE => UpsertVaultState {
         tx_id: Opt(Hash), owner: Addr, vault: Vault, fee_burned: Amt, pocket_updates: POCKETS,
     },

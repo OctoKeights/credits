@@ -51,6 +51,7 @@ pub mod cancel_copilots;
 pub mod cancellable_sends;
 pub mod guardian_and_family;
 pub mod handle_expiry;
+pub mod key_records;
 pub mod ledger_apply;
 pub mod ledger_queries;
 pub mod ledger_state;
@@ -86,6 +87,7 @@ pub use cancellable_sends::{
 pub use guardian_and_family::{
     MAX_SPENDS_KEPT_PER_KEY, StoredGuardianKey, StoredLimitedKeyLimits, StoredLimitedKeySpend,
 };
+pub use key_records::TAG_SET_KEY_RECORD;
 pub use ledger_state::LedgerState;
 pub use legacy_splits::{
     CascadingEstateEscrow, DEFAULT_HEIR_CLAIM_WINDOW_EPOCHS, StoredLegacyState,

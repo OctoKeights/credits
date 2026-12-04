@@ -84,6 +84,14 @@ impl LedgerState {
         {
             stored.state.nonce = stub.nonce_floor;
         }
+        // An address with a key record answers to the record's key, whatever wrote its Pocket:
+        // a Pocket created again by a reward, a claim or a revival never comes back under the
+        // address's first key (`key_records`).
+        if let Some(record) = self.key_records.get(&address) {
+            stored.public_key = record.active_pubkey;
+            stored.state.aux_commitment =
+                xcr_contracts::key_rotation::key_record_commitment(&address, Some(record));
+        }
         let new_bal = stored.state.balance;
         let new_h = update_acc.then(|| pocket_leaf_hash(&address, &stored.state));
         let old = self.pockets.insert(address, stored);
@@ -681,6 +689,20 @@ impl LedgerState {
             }
             WalRecord::UpsertEstateEscrow { owner, escrow } => {
                 self.apply_estate_escrow_mem(owner, escrow, update_acc);
+            }
+            WalRecord::SetKeyRecord {
+                tx_id,
+                address,
+                record,
+                fee_burned,
+                pocket_updates,
+            } => {
+                self.apply_key_record_mem(address, record, update_acc);
+                self.apply_pocket_and_burn_updates(pocket_updates, fee_burned, update_acc);
+                if let Some(tx_id) = tx_id {
+                    self.insert_nullifier_mem(tx_id, update_acc);
+                    self.finalized_txs.insert(tx_id);
+                }
             }
             WalRecord::Archive(rec) => self.apply_archive_mem(rec, update_acc),
             WalRecord::RecordSpentNullifiers { nullifiers } => {

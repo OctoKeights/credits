@@ -127,4 +127,5 @@ pub const fn is_known_wal_tag(tag: u8) -> bool {
         || tag == crate::wal_record::TAG_OPEN_SEAL
         || tag == crate::wal_record::TAG_RELEASE_HANDLE
         || tag == crate::legacy_splits::TAG_UPSERT_ESTATE_ESCROW
+        || tag == crate::key_records::TAG_SET_KEY_RECORD
 }

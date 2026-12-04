@@ -97,6 +97,7 @@ fn kind(record: &WalRecord) -> &'static str {
         WalRecord::UpsertMilestonePledge { .. } => "UpsertMilestonePledge",
         WalRecord::UpsertLegacyState { .. } => "UpsertLegacyState",
         WalRecord::UpsertEstateEscrow { .. } => "UpsertEstateEscrow",
+        WalRecord::SetKeyRecord { .. } => "SetKeyRecord",
         WalRecord::UpsertVaultState { .. } => "UpsertVaultState",
         WalRecord::UpsertTradeKey { .. } => "UpsertTradeKey",
         WalRecord::Archive(ArchiveRecord::Archive { .. }) => "Archive.Archive",
@@ -105,7 +106,7 @@ fn kind(record: &WalRecord) -> &'static str {
     }
 }
 
-const KIND_COUNT: usize = 41;
+const KIND_COUNT: usize = 42;
 
 /// One line per sample: its name, size, tag, length and the SHA-256 of `tag ‖ payload`, and
 /// the bytes themselves when there are few.
@@ -219,6 +220,13 @@ fn state_leaves_built_from_record_bytes_match_the_pinned_vectors() {
                 Some(crate::estate_escrow_leaf_hash(owner, escrow))
             }
             WalRecord::UpsertOfflineAllowance { allowance, .. } => allowance.leaf_hash(),
+            // A key record is committed through its Pocket's slot, not as a leaf of its own.
+            WalRecord::SetKeyRecord {
+                address, record, ..
+            } => Some(xcr_contracts::key_rotation::key_record_commitment(
+                address,
+                Some(record),
+            )),
             WalRecord::UpsertPocket { address, state, .. } => {
                 Some(crate::state_leaves::pocket_leaf_hash(address, state))
             }

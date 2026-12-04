@@ -97,6 +97,7 @@ pub const TAG_OPEN_SEAL: u8 = 54;
 /// WAL record tag for [`WalRecord::ReleaseHandle`].
 pub const TAG_RELEASE_HANDLE: u8 = 55;
 // `TAG_UPSERT_ESTATE_ESCROW = 56` is in `legacy_splits`.
+// `TAG_SET_KEY_RECORD = 57` is in `key_records`.
 // A new tag goes after the last one; extend `is_known_wal_tag` to cover it.
 /// Most nullifiers in one `RecordSpentNullifiers` record (64 KiB).
 pub const MAX_NULLIFIERS_PER_RECORD: usize = 2_048;
@@ -384,6 +385,19 @@ pub enum WalRecord {
         owner: Address,
         escrow: crate::legacy_splits::CascadingEstateEscrow,
     },
+    /// An account's key record: set by a key change or an escape-key registration, and by
+    /// compaction and catch-up sync (no `tx_id`). Applying it also gives the account's Pocket
+    /// the record's key and commitment, drops a key bundle that is not the active key's, and
+    /// rewrites the key named by the account's handles (`key_records`,
+    /// `TAG_SET_KEY_RECORD = 57`, `docs/KEY_ROTATION_PLAN.md`). Written only once a signalled
+    /// upgrade has switched key rotation on.
+    SetKeyRecord {
+        tx_id: Option<Hash32>,
+        address: Address,
+        record: xcr_contracts::key_rotation::KeyRecord,
+        fee_burned: Amount,
+        pocket_updates: Vec<(Address, Amount)>,
+    },
     /// Full `Savings Vault` transition including `next_withdrawal_id`, queued `pending`
     /// withdrawals, optional `tx_id`, `Pocket` balance updates, and burned fee (`TAG_UPSERT_VAULT_STATE = 46`).
     UpsertVaultState {
@@ -447,7 +461,8 @@ impl WalRecord {
             | Self::UpsertCancellableSend { pocket_updates, .. }
             | Self::UpsertCopilot { pocket_updates, .. }
             | Self::UpsertMilestonePledge { pocket_updates, .. }
-            | Self::UpsertVaultState { pocket_updates, .. } => pocket_updates,
+            | Self::UpsertVaultState { pocket_updates, .. }
+            | Self::SetKeyRecord { pocket_updates, .. } => pocket_updates,
             _ => &[],
         }
     }

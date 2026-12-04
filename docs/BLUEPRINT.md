@@ -2,7 +2,7 @@
 
 # Credits (`XCR`): architecture blueprint
 
-**Version:** 0.5.5 (December 2026) · **Mainnet launch:** 1 January 2027, 00:00 UTC, or earlier if the network is ready
+**Version:** 0.5.6 (December 2026) · **Mainnet launch:** 1 January 2027, 00:00 UTC, or earlier if the network is ready
 
 This document gives a high-level view of Credits: the commitments behind its design, how it compares with other ways to pay, how its two layers of consensus fit together, and how the code is organised. For the full technical design, see the [whitepaper](WHITEPAPER.md). For the 50- to 1,000-year resilience analysis, see [Long-term sustainability](LONG_TERM_SUSTAINABILITY.md).
 

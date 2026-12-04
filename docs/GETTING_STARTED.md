@@ -41,9 +41,13 @@ The mobile wallets are in [`xcr-org/xcr-ios`](https://github.com/xcr-org/xcr-ios
 
 The first time you open Credits Desktop, three steps set up your wallet:
 
-1. **Set up your wallet.** Choose **Create a new wallet** or **Restore from 24 words**. You can set a password, which encrypts the wallet file and locks spending on a shared computer. Earning carries on in the background while the wallet is locked.
+1. **Set up your wallet.** Choose **Create a new wallet** or **Restore from 24 words**. You can set a password, which encrypts the wallet file and locks spending on a shared computer. Earning carries on in the background while the wallet is locked. If you skip it, you can add or change the password later under **Security and recovery → Checkup → Password on this computer**.
 2. **Save your recovery phrase.** Write the 24 words down on paper, or keep them in an offline password manager. Credits has no account server, so these words are the only way to restore your wallet on a new device. Never share them with anyone.
 3. **Start earning.** Leave **Earn in the background** on if you would like your computer to earn rewards, and **Move to mainnet when it opens** on if you would like earning to switch to mainnet by itself. You can enter a drop code from a friend here too.
+
+**A backup on metal.** Paper burns and fades. Both apps can show your recovery secret as a **metal plate backup**: the same secret as the 24 words, written as 44 three-digit groups in 11 rows, to stamp or engrave on steel or titanium. Either the words or the plate restores the wallet, and the wallet can still be rebuilt if up to 8 groups are scratched or worn away. Find it under **Security and recovery → Checkup** on the desktop, and under **You → Security → Metal plate backup** on Credits Mobile. The app shows the plate only when you ask, never saves it, and asks you to check three groups when you have finished. Anyone with the plate can take your money, so keep it as safe as your words.
+
+**Restoring from a damaged backup.** When you restore a wallet, choose **Restore from a metal plate** to type the groups row by row, marking any you can't read, or **Some words are missing or hard to read** to rebuild a phrase from the words and letters you can still make out. With one word missing, the app offers the few phrases that fit, each with its address. With two words missing, it needs your wallet's address to find the right phrase. All of this is worked out on your own device; nothing is sent to the network. The apps cannot read a plate with the camera; type the groups in.
 
 **When mainnet starts.** Mainnet launches on 1 January 2027 at 00:00 UTC, or earlier if the network is ready. Until then, the app earns on the public practice network.
 

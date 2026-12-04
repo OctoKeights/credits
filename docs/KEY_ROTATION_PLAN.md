@@ -63,7 +63,7 @@ Each of these is `pubkey.to_address() == actor && pubkey.verify(digest, sig)`. T
 | `paychan.rs` | `handle_close_pay_channel`, `handle_close_pay_channel_sub_bit` | voucher signature against the stored `ch.payer_pubkey` (no hash comparison; §3) |
 | `xcr-ops/src/checks.rs` | `checks::cash_or_cancel` | `DigitalCheck::from_bytes` (drawer key hashes to drawer); cancel: `actor_pubkey.to_address() != chk.drawer`; cash: `actor_pubkey.to_address() != chk.payee` |
 | `checks_and_swaps.rs` | `handle_post_swap_offer` | `AtomicSwapOffer::from_bytes` (maker key hashes to maker) |
-| `metered_checks.rs` | `handle_cash_or_cancel_metered_check` | `check_metered_cash`, `check_metered_cancel` (§2.1) |
+| `xcr-ops/src/metered_checks.rs` | `metered_checks::cash_or_cancel` | `check_metered_cash`, `check_metered_cancel` (§2.1) |
 | `xcr-ops/src/script_vaults.rs` | `script_vaults::lock` | `depositor_pubkey.to_address() != *depositor` |
 | `xcr-ops/src/limited_keys.rs` | `limited_keys::execute` | `LimitedKeyGrant::from_bytes` (owner key hashes to owner, and the owner key is inside the grant id); revoke: `actor_pubkey.to_address() != grant.owner`; fee sponsor: `sp_pk.to_address() != *sp_addr`. The spend itself compares `*actor_pubkey != grant.session_pubkey`, a delegated key that rotation does not affect |
 | `xcr-ops/src/tokens.rs` | `tokens::issue` | `TokenIssue::verify` |

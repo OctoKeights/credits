@@ -56,6 +56,7 @@ pub mod handles;
 pub mod htlc;
 pub mod lanes_and_bundles;
 pub mod limited_keys;
+pub mod metered_checks;
 pub mod orders;
 pub mod script_vaults;
 mod staged_ledger;
@@ -257,6 +258,9 @@ pub fn execute(
         NodeRpcRequest::RegisterCopilot { .. } => cancel_copilot::register(chain, req, state, ctx),
         NodeRpcRequest::ExecuteLimitedKey { .. } => limited_keys::execute(chain, req, state, ctx),
         NodeRpcRequest::CashOrCancelCheck { .. } => checks::cash_or_cancel(chain, req, state, ctx),
+        NodeRpcRequest::CashOrCancelMeteredCheck { .. } => {
+            metered_checks::cash_or_cancel(chain, req, state, ctx)
+        }
         NodeRpcRequest::GetCheckStatus { .. } => checks::status(req, state),
         NodeRpcRequest::GetSupplyAndContractsSummary => summary::supply_and_contracts(state),
         NodeRpcRequest::IssueToken { .. } => tokens::issue(chain, req, state, ctx),
@@ -301,6 +305,8 @@ mod htlc_tests;
 mod lanes_and_bundles_tests;
 #[cfg(test)]
 mod limited_keys_tests;
+#[cfg(test)]
+mod metered_checks_tests;
 #[cfg(test)]
 mod orders_tests;
 #[cfg(test)]

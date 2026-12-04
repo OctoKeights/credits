@@ -48,7 +48,6 @@ use xcr_types::ChainDomain;
 use xcr_consensus::ProtocolRules;
 #[cfg(test)]
 use xcr_contracts::checks::DigitalCheck;
-use xcr_contracts::checks::check_cancelled_marker;
 use xcr_contracts::group_pledges::{
     group_pledge_create_digest, group_pledge_deadline_ok, group_pledge_join_digest,
     group_pledge_total,
@@ -73,7 +72,6 @@ struct HandlerCtx {
     supply_floor_bps: u16,
     now_unix: u64,
     min_fee: Amount,
-    hybrid_accounts_only: bool,
 }
 
 /// [`execute_contract_rpc_with_rules`] under the local devnet's genesis rules, for tests.
@@ -158,7 +156,6 @@ fn execute_contract_rpc_unchecked(
         supply_floor_bps: rules.supply_floor_bps,
         now_unix,
         min_fee,
-        hybrid_accounts_only: rules.hybrid_accounts_only,
     };
     if let Some(outcome) = xcr_ops::execute(chain, req, ledger, &xcr_ops::Ctx::new(rules, now_unix))
     {
@@ -201,10 +198,6 @@ fn execute_contract_rpc_unchecked(
                 })
                 .collect();
             Ok((NodeRpcResponse::PayChannelList { channels }, false))
-        }
-
-        req @ NodeRpcRequest::CashOrCancelMeteredCheck { .. } => {
-            handle_cash_or_cancel_metered_check(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::PostSwapOffer { .. } => {
@@ -317,13 +310,11 @@ fn execute_contract_rpc_unchecked(
 
 mod checks_and_swaps;
 mod group_pledges;
-mod metered_checks;
 mod milestone_pledges;
 mod paychan;
 
 use checks_and_swaps::*;
 use group_pledges::*;
-use metered_checks::*;
 pub use milestone_pledges::settle_milestone_pledges;
 use milestone_pledges::*;
 use paychan::*;

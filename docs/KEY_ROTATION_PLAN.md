@@ -113,8 +113,8 @@ No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the ex
 | `xcr-node/src/vault_and_legacy/vault.rs` | `handle_vault_emergency_cancel` | `verify_owner_or_guardian_sig` (owner or guardian root) |
 | `xcr-node/src/vault_and_legacy/legacy_policy.rs` | `handle_set_legacy_policy`, `handle_heartbeat_ping` | `verify_owner_or_guardian_sig` (owner) |
 | `xcr-node/src/vault_and_legacy/legacy_policy.rs` | `handle_cancel_legacy_claim` | `verify_owner_or_guardian_sig` (owner or guardian root) |
-| `xcr-node/src/guardian_and_family.rs` | `register_guardian_key` | `verify_guardian_registration_sig` |
-| `xcr-node/src/guardian_and_family.rs` | `adjust_limited_key` | `verify_limited_key_adjust_sig` |
+| `xcr-ops/src/guardian_and_family.rs` | `register_guardian_key` (through `guardian_and_family::execute`) | `verify_guardian_registration_sig` |
+| `xcr-ops/src/guardian_and_family.rs` | `adjust_limited_key` (through `guardian_and_family::execute`) | `verify_limited_key_adjust_sig` |
 | `xcr-node/src/offline_allowance.rs` | `open` | `verify_allowance_open`; the handler stores `owner_pubkey` on the allowance (§3) |
 | `xcr-node/src/offline_allowance.rs` | `claim` | `OfflinePayment::verify_signature` and `p.terms.owner_pubkey != a.owner_pubkey`; also `recipient_pubkey ... to_address() == p.recipient`, which opens the recipient's Pocket with that key |
 | `xcr-node/src/pq_pool.rs` | `apply_pool_tx` | `verify_pocket_sig` on a deposit |

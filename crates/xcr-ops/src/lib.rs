@@ -49,6 +49,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod guardian_and_family;
 pub mod htlc;
 pub mod lanes_and_bundles;
 pub mod limited_keys;
@@ -235,6 +236,12 @@ pub fn execute(
         NodeRpcRequest::GetHtlcs | NodeRpcRequest::GetHtlcById { .. } => htlc::list(req, state),
         NodeRpcRequest::LockScriptVault { .. } => script_vaults::lock(chain, req, state, ctx),
         NodeRpcRequest::SpendScriptVault { .. } => script_vaults::spend(chain, req, state, ctx),
+        NodeRpcRequest::RegisterGuardianKey(_)
+        | NodeRpcRequest::GetGuardianKey { .. }
+        | NodeRpcRequest::AdjustLimitedKey(_)
+        | NodeRpcRequest::GetFamilyPocket { .. } => {
+            guardian_and_family::execute(chain, req, state, ctx)
+        }
         NodeRpcRequest::ExecuteLimitedKey { .. } => limited_keys::execute(chain, req, state, ctx),
         NodeRpcRequest::IssueToken { .. } => tokens::issue(chain, req, state, ctx),
         NodeRpcRequest::SendToken { .. } => tokens::send(chain, req, state, ctx),
@@ -259,6 +266,8 @@ pub fn execute(
     })
 }
 
+#[cfg(test)]
+mod guardian_and_family_tests;
 #[cfg(test)]
 mod htlc_tests;
 #[cfg(test)]

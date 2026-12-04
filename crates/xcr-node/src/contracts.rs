@@ -225,15 +225,6 @@ fn execute_contract_rpc_unchecked(
             Ok((NodeRpcResponse::SwapOfferList { offers }, false))
         }
 
-        req @ (NodeRpcRequest::RegisterGuardianKey(_)
-        | NodeRpcRequest::GetGuardianKey { .. }
-        | NodeRpcRequest::AdjustLimitedKey(_)
-        | NodeRpcRequest::GetFamilyPocket { .. }) => {
-            crate::guardian_and_family::execute_guardian_and_family_rpc_at(
-                chain, req, ledger, now_unix,
-            )
-        }
-
         req @ NodeRpcRequest::CreateGroupPledge { .. } => {
             handle_create_group_pledge(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }

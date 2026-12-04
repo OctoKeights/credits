@@ -420,6 +420,7 @@ impl NodeState {
         self.ledger
             .adopt_staged_wal(&stage_wal)
             .map_err(|_| SyncRefused::Invalid("the staged state could not be adopted"))?;
+        install_persisted_signal_tally(&mut self.rules, &self.ledger);
         // A snapshot taken after the handover says so: the release keys retire here too.
         self.swarm_updater
             .adopt_ledger_handover(self.ledger.release_keys_retired_at_epoch());

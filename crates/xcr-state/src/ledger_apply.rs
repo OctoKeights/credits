@@ -724,6 +724,16 @@ impl LedgerState {
                 }
                 self.pq_pool_fast = next;
             }
+            WalRecord::SetSignalTally { last_epoch, rows } => {
+                let next = crate::SignalTallyState { last_epoch, rows };
+                if update_acc && self.signal_tally != next {
+                    let old_h =
+                        (!self.signal_tally.is_empty()).then(|| self.signal_tally.leaf_hash());
+                    let new_h = (!next.is_empty()).then(|| next.leaf_hash());
+                    self.state_tree.replace(old_h.as_ref(), new_h);
+                }
+                self.signal_tally = next;
+            }
             WalRecord::RecordSpentNullifiers { nullifiers } => {
                 for nf in nullifiers {
                     self.insert_nullifier_mem(nf, update_acc);

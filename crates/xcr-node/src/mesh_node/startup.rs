@@ -137,7 +137,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
     known_targets.extend(anchors.addrs());
     known_targets.remove(&actual_bind);
 
-    let rules = match cfg.rules.clone() {
+    let mut rules = match cfg.rules.clone() {
         None => RuleSchedule::for_network(cfg.network),
         Some(s) if s.network() == cfg.network => s,
         Some(_) => {
@@ -147,6 +147,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
             ));
         }
     };
+    install_persisted_signal_tally(&mut rules, &ledger);
     let active_epoch = if ledger.circulating_supply.is_zero() {
         EpochId(0)
     } else {

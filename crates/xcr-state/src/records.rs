@@ -305,3 +305,96 @@ impl PqPoolFastState {
         }
     }
 }
+
+/// The upgrade-signalling tally the ledger keeps (`docs/UPGRADES.md` §3, §9): the last epoch
+/// counted, and one row per deployment whose window has begun. Every node holds the same, it
+/// is in the state root once it is non-empty, and a snapshot carries it. Empty until the first
+/// signalling window, so a network with no signalled deployment commits to the same root as before.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignalTallyState {
+    pub last_epoch: Option<EpochId>,
+    /// `(version, yes weight, total weight, activation epoch if locked in, basis points if failed)`.
+    pub rows: Vec<(u16, u128, u128, Option<u64>, Option<u64>)>,
+}
+
+impl SignalTallyState {
+    pub fn is_empty(&self) -> bool {
+        self.last_epoch.is_none() && self.rows.is_empty()
+    }
+
+    /// The state's leaf in the ledger's state root. Row order does not change it.
+    pub fn leaf_hash(&self) -> Hash32 {
+        let mut rows = self.rows.clone();
+        rows.sort_by_key(|row| row.0);
+        let mut body = Vec::with_capacity(rows.len() * 42);
+        for (version, yes, total, locked, failed) in &rows {
+            body.extend_from_slice(&version.to_le_bytes());
+            body.extend_from_slice(&yes.to_le_bytes());
+            body.extend_from_slice(&total.to_le_bytes());
+            body.extend_from_slice(&locked.unwrap_or(0).to_le_bytes());
+            body.push(u8::from(locked.is_some()));
+            body.extend_from_slice(&failed.unwrap_or(0).to_le_bytes());
+            body.push(u8::from(failed.is_some()));
+        }
+        let last = self.last_epoch.map_or(0, |epoch| epoch.0);
+        xcr_crypto::domain_hash(
+            "XCR.STATE.SIGNAL_TALLY.V1",
+            &[
+                &last.to_le_bytes(),
+                &[u8::from(self.last_epoch.is_some())],
+                &(rows.len() as u32).to_le_bytes(),
+                &body,
+            ],
+        )
+    }
+
+    /// The record that sets this state.
+    pub fn to_record(&self) -> WalRecord {
+        WalRecord::SetSignalTally {
+            last_epoch: self.last_epoch,
+            rows: self.rows.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod signal_tally_tests {
+    use super::*;
+    use crate::LedgerState;
+
+    /// An empty tally is not a leaf, so a network with no signalling window keeps its state root.
+    /// A counted window is a leaf, and rebuilding the tree from the ledger finds the same root.
+    #[test]
+    fn a_signal_tally_changes_the_state_root_only_once_a_window_is_counted() {
+        let mut ledger = LedgerState::new();
+        let before = ledger.compute_state_merkle_root();
+        ledger.apply_in_memory(
+            WalRecord::SetSignalTally {
+                last_epoch: None,
+                rows: Vec::new(),
+            },
+            true,
+        );
+        assert_eq!(ledger.compute_state_merkle_root(), before);
+        ledger.apply_in_memory(
+            WalRecord::SetSignalTally {
+                last_epoch: Some(EpochId(8)),
+                rows: vec![(2, 900, 1_000, Some(12), None)],
+            },
+            true,
+        );
+        let counted = ledger.compute_state_merkle_root();
+        assert_ne!(counted, before);
+        ledger.recompute_state_tree();
+        assert_eq!(ledger.compute_state_merkle_root(), counted);
+        ledger.apply_in_memory(
+            WalRecord::SetSignalTally {
+                last_epoch: None,
+                rows: Vec::new(),
+            },
+            true,
+        );
+        assert!(ledger.signal_tally.is_empty());
+        assert_eq!(ledger.compute_state_merkle_root(), before);
+    }
+}

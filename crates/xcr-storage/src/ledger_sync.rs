@@ -349,6 +349,10 @@ impl PersistentLedger {
         if !self.pq_pool_fast.is_empty() {
             out.push(self.pq_pool_fast.to_record());
         }
+        // The signalling tally names no transaction, so a snapshot carries it on its own.
+        if !self.signal_tally.is_empty() {
+            out.push(self.signal_tally.to_record());
+        }
         if let Some(anchor_tx) = anchor {
             for st in self.session_states.values() {
                 let rec = WalRecord::UpsertSessionState {

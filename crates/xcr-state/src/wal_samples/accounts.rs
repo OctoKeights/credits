@@ -129,6 +129,24 @@ pub(super) fn restore_release_handover(m: &mut Maker) -> WalRecord {
     }
 }
 
+pub(super) fn signal_tally(m: &mut Maker) -> WalRecord {
+    let n = m.pick(0, 2, 8);
+    WalRecord::SetSignalTally {
+        last_epoch: m.opt(Maker::u64).map(EpochId),
+        rows: (0..n)
+            .map(|i| {
+                (
+                    m.u64() as u16 ^ i as u16,
+                    (m.u64() as u128) << 64 | m.u64() as u128,
+                    m.u64() as u128,
+                    m.opt(Maker::u64),
+                    m.opt(Maker::u64),
+                )
+            })
+            .collect(),
+    }
+}
+
 pub(super) fn pool_fast_state(m: &mut Maker) -> WalRecord {
     WalRecord::SetPqPoolFastState {
         anchors: vec![m.hash(), m.hash()],

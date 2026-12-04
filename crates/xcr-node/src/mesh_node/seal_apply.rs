@@ -72,7 +72,7 @@ pub(crate) fn verify_seal_shares(
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_epoch_seal(
-    rules: &RuleSchedule,
+    rules: &mut RuleSchedule,
     sealing_epoch: EpochId,
     settled_fees: Amount,
     seal_time_unix: u64,
@@ -155,7 +155,7 @@ pub(crate) fn tidy_ledger_after_seal(
 /// that applies it does exactly the same thing whatever its own clock says.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_verified_seal(
-    rules: &RuleSchedule,
+    rules: &mut RuleSchedule,
     sealing_epoch: EpochId,
     settled_fees: Amount,
     supply: SupplyBeforeSeal,
@@ -265,6 +265,13 @@ pub(crate) fn apply_verified_seal(
             });
         }
     }
+    // The signalling tally is part of the same batch as the seal it counts, and only once a
+    // window has begun (`docs/UPGRADES.md` §9). A release with no signalled deployment writes
+    // nothing here, so its state root is unchanged.
+    xcr_kernel::seal::record_seal_signals(rules, sealing_epoch, sealed_shares);
+    if let Some(record) = signal_tally_record(rules, ledger) {
+        batch_records.push(record);
+    }
     ledger.append_batch(batch_records)?;
     *last_seal_shares = sealed_shares.to_vec();
     if let Some(dir) = data_dir {
@@ -300,4 +307,54 @@ pub(crate) fn apply_verified_seal(
     *epoch_started_at = Instant::now();
     *has_mined_current_epoch = false;
     Ok(())
+}
+
+/// The tally record this seal should append, if the tally changed and a signalling window has
+/// begun. `None` leaves the ledger, and so the state root, as it was.
+pub(super) fn signal_tally_record(
+    rules: &RuleSchedule,
+    ledger: &PersistentLedger,
+) -> Option<WalRecord> {
+    if !rules.has_signalled_deployment() {
+        return None;
+    }
+    let (last, rows) = rules.signal_tally_snapshot();
+    let next = xcr_storage::SignalTallyState {
+        last_epoch: last,
+        rows: rows
+            .iter()
+            .map(|row| {
+                (
+                    row.version,
+                    row.yes_weight,
+                    row.total_weight,
+                    row.locked_at.map(|epoch| epoch.0),
+                    row.failed_bps,
+                )
+            })
+            .collect(),
+    };
+    (next != ledger.signal_tally && !next.is_empty()).then(|| next.to_record())
+}
+
+/// Copies the tally the ledger restored from its log into the rule schedule, so a restart or a
+/// catch-up counts the same compute the seals already counted.
+pub(super) fn install_persisted_signal_tally(rules: &mut RuleSchedule, ledger: &PersistentLedger) {
+    let rows: Vec<xcr_consensus::SignalTallyRow> = ledger
+        .signal_tally
+        .rows
+        .iter()
+        .map(
+            |&(version, yes_weight, total_weight, locked, failed_bps)| {
+                xcr_consensus::SignalTallyRow {
+                    version,
+                    yes_weight,
+                    total_weight,
+                    locked_at: locked.map(EpochId),
+                    failed_bps,
+                }
+            },
+        )
+        .collect();
+    rules.install_signal_tally(ledger.signal_tally.last_epoch, &rows);
 }

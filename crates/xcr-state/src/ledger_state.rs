@@ -106,6 +106,8 @@ pub struct LedgerState {
     pub pq_pool_frontier: Vec<u8>,
     /// The pool fast path's anchors and frozen nullifiers (`docs/CONSENSUS_PONC.md` §4.3.1).
     pub pq_pool_fast: crate::PqPoolFastState,
+    /// The upgrade-signalling tally (`docs/UPGRADES.md` §3). Empty until a window begins.
+    pub signal_tally: crate::SignalTallyState,
     pub liquidity_pools: BTreeMap<Hash32, StoredLiquidityPool>,
     pub amm_lp_shares: BTreeMap<(Address, Hash32), u64>,
     pub price_feeds: BTreeMap<String, BTreeMap<Address, (u64, u64)>>,
@@ -194,6 +196,7 @@ impl LedgerState {
             pq_pool_balance: Amount::ZERO,
             pq_pool_frontier: Vec::new(),
             pq_pool_fast: crate::PqPoolFastState::default(),
+            signal_tally: crate::SignalTallyState::default(),
             liquidity_pools: BTreeMap::new(),
             amm_lp_shares: BTreeMap::new(),
             price_feeds: BTreeMap::new(),

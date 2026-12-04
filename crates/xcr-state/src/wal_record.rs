@@ -100,6 +100,10 @@ pub const TAG_RELEASE_HANDLE: u8 = 55;
 // `TAG_SET_KEY_RECORD = 57` is in `key_records`.
 /// WAL record tag for [`WalRecord::SetPqPoolFastState`].
 pub const TAG_SET_PQ_POOL_FAST_STATE: u8 = 61;
+/// WAL record tag for [`WalRecord::SetSignalTally`].
+pub const TAG_SET_SIGNAL_TALLY: u8 = 62;
+/// Most signalled deployments one [`WalRecord::SetSignalTally`] may carry.
+pub const MAX_SIGNAL_TALLY_ROWS: usize = 64;
 /// Most anchors [`WalRecord::SetPqPoolFastState`] may carry.
 pub const MAX_PQ_POOL_ANCHORS: usize = 64;
 /// Most frozen rows (a nullifier and one competing spend) [`WalRecord::SetPqPoolFastState`]
@@ -170,6 +174,15 @@ pub enum WalRecord {
         anchors: Vec<Hash32>,
         /// `(nullifier key, epoch frozen in, competing transaction id)`, sorted.
         frozen: Vec<(Hash32, EpochId, Hash32)>,
+    },
+    /// The upgrade-signalling tally after a seal (`TAG_SET_SIGNAL_TALLY = 62`,
+    /// `docs/UPGRADES.md` §3). It replaces [`crate::SignalTallyState`] whole. Written only once
+    /// a signalling window has begun, so a release with no signalled deployment leaves the
+    /// ledger unchanged. `rows` is `(version, yes weight, total weight, activation epoch if
+    /// locked in, basis points if the window failed)`.
+    SetSignalTally {
+        last_epoch: Option<EpochId>,
+        rows: Vec<(u16, u128, u128, Option<u64>, Option<u64>)>,
     },
     RecordEpochSettlement {
         epoch: EpochId,

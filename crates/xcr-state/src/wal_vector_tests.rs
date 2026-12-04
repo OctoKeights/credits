@@ -68,6 +68,7 @@ fn kind(record: &WalRecord) -> &'static str {
         WalRecord::RecordSealCompute { .. } => "RecordSealCompute",
         WalRecord::RestoreReleaseHandover { .. } => "RestoreReleaseHandover",
         WalRecord::SetPqPoolFastState { .. } => "SetPqPoolFastState",
+        WalRecord::SetSignalTally { .. } => "SetSignalTally",
         WalRecord::RecordEpochSettlement { .. } => "RecordEpochSettlement",
         WalRecord::UpsertVault { .. } => "UpsertVault",
         WalRecord::ClaimStealthUtxo { .. } => "ClaimStealthUtxo",

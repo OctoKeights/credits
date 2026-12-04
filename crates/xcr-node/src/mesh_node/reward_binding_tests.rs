@@ -81,7 +81,7 @@ fn miners() -> Miners {
 
 /// Applies a seal of `sealed` for epoch 0 to a fresh ledger at `dir/wal`.
 fn seal(
-    m: &Miners,
+    m: &mut Miners,
     dir: &Path,
     wal: &str,
     sealed: &[(ComputeShare, PublicKey, PublicKey)],
@@ -98,7 +98,7 @@ fn seal(
     let mut anns = BTreeMap::new();
     let mut last_shares = Vec::new();
     let result = apply_epoch_seal(
-        &m.rules,
+        &mut m.rules,
         EpochId(0),
         Amount::ZERO,
         1_800_000_000,
@@ -139,7 +139,7 @@ fn temp_dir(name: &str) -> PathBuf {
 /// the desktop miner's wallet and the solo miner's own key, and the thief nothing.
 #[test]
 fn a_relayed_share_with_a_swapped_reward_key_is_refused_and_the_miner_is_still_paid() {
-    let m = miners();
+    let mut m = miners();
     let mut dag = new_share_dag(&m.rules, EpochId(0), m.seed);
     let mut meta = BTreeMap::new();
     let mut take =
@@ -179,7 +179,7 @@ fn a_relayed_share_with_a_swapped_reward_key_is_refused_and_the_miner_is_still_p
     // The seal built from what this node took pays the miners' chosen keys.
     let dir = temp_dir("xcr_reward_relay");
     let sealed = collect_ordered_shares(&dag, &meta);
-    let (result, ledger) = seal(&m, &dir, "relay.wal", &sealed);
+    let (result, ledger) = seal(&mut m, &dir, "relay.wal", &sealed);
     result.expect("seal applies");
     assert!(balance(&ledger, &m.wallet) > Amount::ZERO);
     assert!(balance(&ledger, &m.solo) > Amount::ZERO);
@@ -193,7 +193,7 @@ fn a_relayed_share_with_a_swapped_reward_key_is_refused_and_the_miner_is_still_p
 /// one author. The honest seal applies.
 #[test]
 fn a_seal_that_pays_someone_else_is_refused() {
-    let m = miners();
+    let mut m = miners();
     let dir = temp_dir("xcr_reward_seal");
     let (node, wallet, solo, thief) = (
         m.node.public_key(),
@@ -201,8 +201,10 @@ fn a_seal_that_pays_someone_else_is_refused() {
         m.solo.public_key(),
         m.thief.public_key(),
     );
-    let bound = |reward| (m.bound_share.clone(), node, reward);
-    let unbound = |reward| (m.solo_share.clone(), solo, reward);
+    let bound_share = m.bound_share.clone();
+    let solo_share = m.solo_share.clone();
+    let bound = move |reward| (bound_share.clone(), node, reward);
+    let unbound = move |reward| (solo_share.clone(), solo, reward);
 
     for (name, sealed) in [
         ("bound.wal", vec![bound(thief), unbound(solo)]),
@@ -210,7 +212,7 @@ fn a_seal_that_pays_someone_else_is_refused() {
         // The wallet's work paid to the node key is still not where the miner chose.
         ("node.wal", vec![bound(node), unbound(solo)]),
     ] {
-        let (result, ledger) = seal(&m, &dir, name, &sealed);
+        let (result, ledger) = seal(&mut m, &dir, name, &sealed);
         assert!(
             result.is_err(),
             "{name}: a redirecting seal must be refused"
@@ -235,9 +237,9 @@ fn a_seal_that_pays_someone_else_is_refused() {
         })
         .unwrap();
     let split = vec![bound(wallet), (second, node, thief)];
-    assert!(seal(&m, &dir, "split.wal", &split).0.is_err());
+    assert!(seal(&mut m, &dir, "split.wal", &split).0.is_err());
 
-    let (result, ledger) = seal(&m, &dir, "honest.wal", &[bound(wallet), unbound(solo)]);
+    let (result, ledger) = seal(&mut m, &dir, "honest.wal", &[bound(wallet), unbound(solo)]);
     result.expect("the honest seal applies");
     assert!(balance(&ledger, &m.wallet) > Amount::ZERO);
     assert!(balance(&ledger, &m.solo) > Amount::ZERO);
@@ -293,7 +295,7 @@ fn the_reward_key_check_follows_the_rule_table() {
 /// nothing.
 #[test]
 fn a_seal_records_its_compute_for_the_release_handover() {
-    let m = miners();
+    let mut m = miners();
     assert!(m.rules.rules_at(EpochId(0)).records_release_handover);
     assert!(
         RuleSchedule::for_network(NetworkProfile::Mainnet)
@@ -313,7 +315,7 @@ fn a_seal_records_its_compute_for_the_release_handover() {
             m.solo.public_key(),
         ),
     ];
-    let (result, mut ledger) = seal(&m, &dir, "handover.wal", &sealed);
+    let (result, mut ledger) = seal(&mut m, &dir, "handover.wal", &sealed);
     result.expect("seal applies");
     let h = &ledger.release_handover;
     assert_eq!(h.summary.last_epoch, Some(0));
@@ -336,12 +338,12 @@ fn a_seal_records_its_compute_for_the_release_handover() {
     assert_eq!(compacted.state_merkle_root(), root);
 
     // The practice network's rules don't record it.
-    let testnet = Miners {
+    let mut testnet = Miners {
         rules: RuleSchedule::for_network(NetworkProfile::TestnetBeta),
         ..miners()
     };
     assert!(!testnet.rules.rules_at(EpochId(0)).records_release_handover);
-    let (result, ledger) = seal(&testnet, &dir, "testnet.wal", &sealed);
+    let (result, ledger) = seal(&mut testnet, &dir, "testnet.wal", &sealed);
     result.expect("seal applies");
     assert!(ledger.release_handover.is_empty());
     let _ = fs::remove_dir_all(&dir);

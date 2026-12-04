@@ -521,6 +521,16 @@ pub struct RuleSchedule {
     last_tallied_epoch: Option<EpochId>,
 }
 
+/// One signalled deployment's tally, as the ledger stores it (`docs/UPGRADES.md` §3, §9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignalTallyRow {
+    pub version: u16,
+    pub yes_weight: u128,
+    pub total_weight: u128,
+    pub locked_at: Option<EpochId>,
+    pub failed_bps: Option<u64>,
+}
+
 impl RuleSchedule {
     /// The rule table this release defines for `network`.
     pub fn for_network(network: NetworkProfile) -> Self {
@@ -650,6 +660,51 @@ impl RuleSchedule {
         self.active_signal_bits_at(epoch) | (version << SIGNAL_VERSION_SHIFT)
     }
 
+    /// Whether this release's table has a signalled deployment. While it has none, no tally is
+    /// kept and seals change no ledger state for signalling.
+    pub fn has_signalled_deployment(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| matches!(entry.activation, Activation::Signalled { .. }))
+    }
+
+    /// The tally a node writes into its ledger after a seal, and reads back after a restart or
+    /// a catch-up. Rows are in version order.
+    pub fn signal_tally_snapshot(&self) -> (Option<EpochId>, Vec<SignalTallyRow>) {
+        let rows = self
+            .tallies
+            .iter()
+            .map(
+                |(&version, &(yes_weight, total_weight, locked_at, failed_bps))| SignalTallyRow {
+                    version,
+                    yes_weight,
+                    total_weight,
+                    locked_at,
+                    failed_bps,
+                },
+            )
+            .collect();
+        (self.last_tallied_epoch, rows)
+    }
+
+    /// Restores a tally written by [`Self::signal_tally_snapshot`]. Replaces whatever this
+    /// schedule had counted.
+    pub fn install_signal_tally(&mut self, last_epoch: Option<EpochId>, rows: &[SignalTallyRow]) {
+        self.last_tallied_epoch = last_epoch;
+        self.tallies.clear();
+        for row in rows {
+            self.tallies.insert(
+                row.version,
+                (
+                    row.yes_weight,
+                    row.total_weight,
+                    row.locked_at,
+                    row.failed_bps,
+                ),
+            );
+        }
+    }
+
     /// Tallies verified Share-DAG `(weight, signal_bits)` pairs from sealed `epoch` (`Phase B` of
     /// `docs/UPGRADES.md` §3). Idempotent per monotonically advancing `epoch`.
     ///
@@ -699,7 +754,7 @@ impl RuleSchedule {
             else {
                 continue;
             };
-            if u32::from(bit) >= SIGNAL_VERSION_SHIFT {
+            if u32::from(bit) >= SIGNAL_VERSION_SHIFT || epoch < start_epoch {
                 continue;
             }
             let end_epoch = start_epoch.0.saturating_add(window_epochs);
@@ -1221,6 +1276,28 @@ mod tests {
         assert_eq!(s.rules_at(EpochId(11)).version, 1);
         assert_eq!(s.rules_at(EpochId(12)).version, 2);
         assert_eq!(s.rules_at(EpochId(12)).min_base_fee_bits, 777);
+
+        // A restart in the middle of the window keeps what was counted and does not count it again.
+        let (last, rows) = s.signal_tally_snapshot();
+        assert_eq!(last, Some(EpochId(8)));
+        let mut restarted = RuleSchedule::for_network(NetworkProfile::LocalDevnet)
+            .with_local_test_signalled_activation(3, EpochId(5), 4, 3, |r| {
+                r.min_base_fee_bits = 777;
+            })
+            .unwrap();
+        let (mid_last, mid_rows) = {
+            let mut mid = restarted.clone();
+            for ep in 5..=6 {
+                mid.record_epoch_share_signals(EpochId(ep), &[(900, 1 << 3), (100, 0)]);
+            }
+            mid.signal_tally_snapshot()
+        };
+        restarted.install_signal_tally(mid_last, &mid_rows);
+        for ep in 5..=8 {
+            restarted.record_epoch_share_signals(EpochId(ep), &[(900, 1 << 3), (100, 0)]);
+        }
+        assert_eq!(restarted.signal_tally_snapshot(), (last, rows));
+        assert_eq!(restarted.rules_at(EpochId(12)).min_base_fee_bits, 777);
 
         // Below 85% (`80%`) fails and never activates:
         let mut failed = RuleSchedule::for_network(NetworkProfile::LocalDevnet)

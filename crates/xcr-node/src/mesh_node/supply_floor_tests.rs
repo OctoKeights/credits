@@ -104,7 +104,7 @@ struct Settled {
 /// Charges an instant payment from Bob and a cancellable send from Alice under the floor rules,
 /// as a node does, then applies the seal that settles their fees.
 fn charge_and_seal(name: &str, burned_before: u64) -> Settled {
-    let schedule = floor_rules();
+    let mut schedule = floor_rules();
     let rules = *schedule.rules_at(EpochId(0));
     let (mut l, dir) = world(name, burned_before);
     let mut fees = 0i64;
@@ -206,7 +206,7 @@ fn charge_and_seal(name: &str, burned_before: u64) -> Settled {
     let mut dag = new_share_dag(&schedule, epoch, epoch_seed);
     let settled = Amount::from_bits(fees as u64);
     apply_epoch_seal(
-        &schedule,
+        &mut schedule,
         EpochId(1),
         settled,
         SEAL_TIME,

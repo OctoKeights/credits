@@ -43,7 +43,7 @@
 //! `is_known_wal_tag` to cover the tag and add a sample to `wal_samples`.
 
 use xcr_codec::payload_table;
-use xcr_contracts::wire::{Addr, Amt, Bundle, Epoch, Hash, Opt, Pubkey, U8, U32, U64};
+use xcr_contracts::wire::{Addr, Amt, Bundle, Epoch, Hash, Opt, Pubkey, U8, U16, U32, U64, U128};
 
 use crate::archival::TAG_ARCHIVE;
 use crate::archival::wire::ArchivePayload;
@@ -88,6 +88,10 @@ payload_table! {
     TAG_SET_PQ_POOL_FAST_STATE => SetPqPoolFastState {
         anchors: Counted32(MAX_PQ_POOL_ANCHORS, Hash),
         frozen: Counted32(MAX_PQ_POOL_FROZEN_ROWS, (Hash, Epoch, Hash)),
+    },
+    TAG_SET_SIGNAL_TALLY => SetSignalTally {
+        last_epoch: Opt(Epoch),
+        rows: Counted32(MAX_SIGNAL_TALLY_ROWS, (U16, U128, U128, Opt(U64), Opt(U64))),
     },
     TAG_RECORD_EPOCH_SETTLEMENT => RecordEpochSettlement {
         epoch: Epoch, minted_emission: Amt, worker_fees: Amt, burned_fees: Amt,

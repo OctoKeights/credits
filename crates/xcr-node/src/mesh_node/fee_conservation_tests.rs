@@ -261,7 +261,7 @@ fn every_fee_is_burned_once_and_the_rest_paid_out_by_the_seal_to_the_bit() {
 
     // The seal settles every unsettled fee: it mints the epoch's emission, burns nothing, and
     // what is held grows by exactly what it minted.
-    let schedule = RuleSchedule::for_network(NetworkProfile::LocalDevnet);
+    let mut schedule = RuleSchedule::for_network(NetworkProfile::LocalDevnet);
     let seed = Hash32::from_bytes([0x7a; 32]);
     let r1 = schedule.rules_at(EpochId(1));
     let miner = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x71; 32]);
@@ -280,7 +280,7 @@ fn every_fee_is_burned_once_and_the_rest_paid_out_by_the_seal_to_the_bit() {
     let mut dag = new_share_dag(&schedule, epoch, epoch_seed);
     let settled = Amount::from_bits(fees as u64);
     apply_epoch_seal(
-        &schedule,
+        &mut schedule,
         EpochId(1),
         settled,
         SEAL_TIME,

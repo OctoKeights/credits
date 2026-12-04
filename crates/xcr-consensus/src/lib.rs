@@ -94,6 +94,7 @@ pub use reserve_vault::{
 };
 pub use rules::{
     Activation, COMMITTEE_DECODE_BOUND, CancelWindowRules, HEIR_CLAIM_WINDOW_EPOCHS,
+    SignalTallyRow,
     HandleExpiryRules, KeyRotationRules, LegacyWindowRules, PRACTICE_SUPPLY_FLOOR_EPOCH,
     ProtocolRules, RuleEntry, RuleSchedule, SHIELDED_DEPOSITS_CLOSED, SIGNAL_VERSION_SHIFT,
     SUPPLY_FLOOR_BPS, SignalledDeploymentStatus, signalled_protocol_version,

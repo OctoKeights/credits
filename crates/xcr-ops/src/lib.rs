@@ -49,6 +49,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod cancel_copilot;
 pub mod guardian_and_family;
 pub mod htlc;
 pub mod lanes_and_bundles;
@@ -78,6 +79,10 @@ pub struct Ctx {
     pub demo_fiat_mediator_enabled: bool,
     /// Advisory polls are accepted ([`ProtocolRules::polls_enabled`]).
     pub polls_enabled: bool,
+    /// The longest cancel window a sender may choose
+    /// ([`ProtocolRules::cancel_window`]`.max_secs`), which is also how long a change to a
+    /// co-pilot in force waits.
+    pub cancel_window_max_secs: u64,
 }
 
 impl Ctx {
@@ -90,6 +95,7 @@ impl Ctx {
             hybrid_accounts_only: rules.hybrid_accounts_only,
             demo_fiat_mediator_enabled: rules.demo_fiat_mediator_enabled,
             polls_enabled: rules.polls_enabled,
+            cancel_window_max_secs: rules.cancel_window.max_secs,
         }
     }
 }
@@ -242,6 +248,7 @@ pub fn execute(
         | NodeRpcRequest::GetFamilyPocket { .. } => {
             guardian_and_family::execute(chain, req, state, ctx)
         }
+        NodeRpcRequest::RegisterCopilot { .. } => cancel_copilot::register(chain, req, state, ctx),
         NodeRpcRequest::ExecuteLimitedKey { .. } => limited_keys::execute(chain, req, state, ctx),
         NodeRpcRequest::IssueToken { .. } => tokens::issue(chain, req, state, ctx),
         NodeRpcRequest::SendToken { .. } => tokens::send(chain, req, state, ctx),
@@ -266,6 +273,8 @@ pub fn execute(
     })
 }
 
+#[cfg(test)]
+mod cancel_copilot_tests;
 #[cfg(test)]
 mod guardian_and_family_tests;
 #[cfg(test)]

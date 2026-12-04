@@ -33,12 +33,14 @@
 // ============================================================================================== //
 
 //! **A registered co-pilot for cancellable sends**, on the node
-//! (`xcr_sdk::cancel_copilot` has the rules; `xcr_storage::cancel_copilots` the record).
+//! (`xcr_sdk::cancel_copilot` has the rules; `xcr_storage::cancel_copilots` the record;
+//! `xcr_ops::cancel_copilot` runs the registration and answers `GetCopilot`).
 //!
 //! An owner may register one other key as their co-pilot. That key can cancel the owner's
 //! cancellable sends while their window is open, and do nothing else. The node:
 //!
-//! 1. **Registers** ([`NodeRpcRequest::RegisterCopilot`]) a co-pilot, a replacement or a
+//! 1. **Registers** ([`NodeRpcRequest::RegisterCopilot`], a sealed operation:
+//!    `xcr_ops::cancel_copilot::register`) a co-pilot, a replacement or a
 //!    removal with the owner's signature, and takes the ordinary fee from the owner. Adding a
 //!    co-pilot where there is none takes effect at the seal that runs the registration.
 //!    Removing or replacing the one in force waits for the network's longest cancel window
@@ -70,19 +72,25 @@ use xcr_types::ChainDomain;
 
 use xcr_consensus::ProtocolRules;
 use xcr_contracts::cancel_copilot::{
-    CopilotCancelSend, CopilotChange, SendState, check_copilot_cancel, check_copilot_registration,
-    copilot_cancel_digest, copilot_register_digest, effective_copilot,
+    CopilotCancelSend, SendState, check_copilot_cancel, copilot_cancel_digest,
 };
-use xcr_contracts::held_payments_and_drops::verify_gift_or_burn_sig;
+#[cfg(test)]
+use xcr_contracts::cancel_copilot::{CopilotChange, copilot_register_digest, effective_copilot};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
-use xcr_storage::{
-    CANCELLABLE_CANCELLED, CANCELLABLE_SETTLED, PersistentLedger, StoredCopilot, WalRecord,
-};
-use xcr_types::{Address, Amount};
+#[cfg(test)]
+use xcr_storage::WalRecord;
+use xcr_storage::{CANCELLABLE_CANCELLED, CANCELLABLE_SETTLED, PersistentLedger};
+#[cfg(test)]
+use xcr_types::Address;
+use xcr_types::Amount;
 
 use crate::cancellable_sends::{receipt, refund_to_sender, reject};
 
-/// Runs a [`NodeRpcRequest::RegisterCopilot`] at `now_unix`, the time of the seal that lists it.
+pub use xcr_ops::cancel_copilot::copilot_status_reply;
+
+/// Runs a [`NodeRpcRequest::RegisterCopilot`] at `now_unix`, the time of the seal that lists it,
+/// through the sealed operation (`xcr_ops::cancel_copilot::register`), for the cancellable
+/// send dispatch (the contract dispatch runs that operation itself).
 pub(crate) fn register(
     chain: &ChainDomain,
     req: &NodeRpcRequest,
@@ -91,78 +99,9 @@ pub(crate) fn register(
     rules: &ProtocolRules,
     now_unix: u64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let NodeRpcRequest::RegisterCopilot {
-        tx_id,
-        owner,
-        owner_pubkey,
-        copilot,
-        effective_from_unix,
-        fee,
-        salt,
-        sig,
-    } = req
-    else {
-        unreachable!("dispatched by request type")
-    };
-    let id = *tx_id;
-    if ledger.spent_nullifiers.contains(&id) {
-        return Ok((
-            receipt(
-                ledger,
-                id,
-                Amount::ZERO,
-                "co-pilot change already recorded".to_owned(),
-            ),
-            false,
-        ));
-    }
-    let change = match copilot {
-        Some(key) => CopilotChange::Set(*key),
-        None => CopilotChange::Remove,
-    };
-    let expected = copilot_register_digest(chain, owner, &change, *effective_from_unix, *fee, salt);
-    if expected != id || !verify_gift_or_burn_sig(owner_pubkey, owner, &id, sig) {
-        return reject(ledger, id, "invalid co-pilot registration signature");
-    }
-    if *fee < Amount::from_bits(rules.min_base_fee_bits) {
-        return reject(ledger, id, "fee below the network minimum");
-    }
-    let Some(balance) = ledger.pockets.get(owner).map(|p| p.state.balance) else {
-        return reject(ledger, id, "owner Pocket not found");
-    };
-    let Some(new_balance) = balance.checked_sub(*fee) else {
-        return reject(ledger, id, "insufficient balance for the fee");
-    };
-    let record = match check_copilot_registration(
-        owner,
-        ledger.copilot_record(owner).as_ref(),
-        &change,
-        *effective_from_unix,
-        now_unix,
-        rules.cancel_window.max_secs,
-    ) {
-        Ok(record) => record,
-        Err(e) => return reject(ledger, id, &e.to_string()),
-    };
-    let message = match (&record.pending, &change) {
-        (None, CopilotChange::Set(_)) => "your co-pilot is set and in force now".to_owned(),
-        (None, CopilotChange::Remove) => "you have no co-pilot now".to_owned(),
-        (Some(_), _) => format!(
-            "recorded: the change takes effect in {} s; until then your co-pilot stays as it is",
-            record.pending_effective_unix.saturating_sub(now_unix)
-        ),
-    };
-    let split = crate::charge_split(rules.supply_floor_bps, *fee);
-    crate::add_unsettled_fee(unsettled_fee_bits, &split);
-    // This one record takes the fee from the owner and stores the new co-pilot record.
-    ledger.append_nosync(WalRecord::UpsertCopilot {
-        tx_id: id,
-        copilot: StoredCopilot::from_record(*owner, &record),
-        pocket_updates: vec![(*owner, new_balance)],
-        fee_burned: split.burned,
-    })?;
-    ledger.flush_wal()?;
-    Ok((receipt(ledger, id, Amount::ZERO, message), true))
+    let outcome =
+        xcr_ops::cancel_copilot::register(chain, req, ledger, &xcr_ops::Ctx::new(rules, now_unix));
+    crate::contracts::write_outcome(ledger, unsettled_fee_bits, outcome)
 }
 
 /// Runs a [`NodeRpcRequest::CopilotCancelSend`] at `now_unix`, the time of the seal that lists
@@ -241,25 +180,6 @@ pub(crate) fn cancel(
             amount.format_symbolic()
         ),
     )
-}
-
-/// The reply to [`NodeRpcRequest::GetCopilot`]: `owner`'s co-pilot record, and the key in force
-/// at `now_unix` by this node's clock.
-pub fn copilot_status_reply(
-    ledger: &PersistentLedger,
-    owner: &Address,
-    rules: &ProtocolRules,
-    now_unix: u64,
-) -> NodeRpcResponse {
-    let record = ledger.copilot_record(owner);
-    let stored = record.map(|r| StoredCopilot::from_record(*owner, &r));
-    NodeRpcResponse::CopilotStatus {
-        now_unix,
-        change_delay_secs: rules.cancel_window.max_secs,
-        in_force: effective_copilot(record.as_ref(), now_unix),
-        current: stored.and_then(|s| s.current),
-        pending: stored.and_then(|s| s.pending),
-    }
 }
 
 #[cfg(test)]

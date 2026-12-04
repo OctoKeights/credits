@@ -108,7 +108,7 @@ No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the ex
 | File | Function | What is compared |
 | :--- | :--- | :--- |
 | `xcr-node/src/cancellable_sends.rs` | `create`, `cancel` | `verify_gift_or_burn_sig` |
-| `xcr-node/src/cancel_copilot.rs` | `register` | `verify_gift_or_burn_sig` (owner key). The co-pilot's `cancel` is checked against the key stored on the send, which rotation does not affect (§3) |
+| `xcr-ops/src/cancel_copilot.rs` | `cancel_copilot::register` | `verify_gift_or_burn_sig` (owner key). The co-pilot's `cancel` (still `xcr-node/src/cancel_copilot.rs`) is checked against the key stored on the send, which rotation does not affect (§3) |
 | `xcr-node/src/vault_and_legacy/vault.rs` | `handle_vault_deposit`, `handle_vault_queue_withdrawal` | `verify_owner_or_guardian_sig` (owner) |
 | `xcr-node/src/vault_and_legacy/vault.rs` | `handle_vault_emergency_cancel` | `verify_owner_or_guardian_sig` (owner or guardian root) |
 | `xcr-node/src/vault_and_legacy/legacy_policy.rs` | `handle_set_legacy_policy`, `handle_heartbeat_ping` | `verify_owner_or_guardian_sig` (owner) |

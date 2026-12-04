@@ -185,8 +185,21 @@ impl NodeSwarmUpdater {
             && Some(target) == PlatformTarget::current()
             && build_number > self.current_build
         {
-            match run_preflight_self_check(&final_path) {
-                Ok(_) => {
+            // The binary must also say it is the build the manifest names. The build number
+            // decides whether a release is newer than the running node, so a binary that
+            // reports another one would, once installed, see its own release as newer still
+            // and install it again without end, or run as an older build than was signed.
+            let checked = run_preflight_self_check(&final_path).and_then(|reported| {
+                if reported == build_number {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "the binary reports build {reported}, its manifest says {build_number}"
+                    ))
+                }
+            });
+            match checked {
+                Ok(()) => {
                     self.staged_verified_exes
                         .insert(build_number, final_path.clone());
                 }

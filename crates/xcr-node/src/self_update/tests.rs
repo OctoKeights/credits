@@ -137,3 +137,53 @@ fn boot_watchdog_rolls_back_after_two_failed_startups() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A release for this machine is staged only if the binary reports the build number its signed
+/// manifest names. The "binary" here is a shell script that prints the self-check banner.
+#[cfg(unix)]
+#[test]
+fn a_binary_that_reports_another_build_than_its_manifest_is_not_staged() {
+    let Some(target) = PlatformTarget::current() else {
+        return;
+    };
+    let dir = env::temp_dir().join(format!("xcr_swarm_build_binding_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let mut updater = NodeSwarmUpdater::open(
+        dir.clone(),
+        Address([3; 32]),
+        AutoUpdateMode::StageOnly,
+        ReleaseAuthority::single_signer(&[0x79; 32]),
+    );
+    let script = |reports: u64| {
+        format!("#!/bin/sh\necho \"SELF_CHECK_OK 0.0.{reports}.0000000 {reports}\"\n").into_bytes()
+    };
+    let signed = xcr_types::BUILD_NUMBER + 10;
+
+    // Signed as build +10, but the binary says it is the build already running.
+    let stale = script(xcr_types::BUILD_NUMBER);
+    let art = NodeBinaryArtifact::from_binary(target, &stale, None).unwrap();
+    let err = updater
+        .finalize_assembled_binary(signed, target, &art, stale)
+        .unwrap_err();
+    assert!(err.contains("reports build"), "{err}");
+    assert!(updater.staged_verified_exes.is_empty());
+    assert!(updater.rejected_builds.contains(&signed));
+    assert!(
+        !updater
+            .build_dir(signed)
+            .join(NodeSwarmUpdater::binary_file_name(target))
+            .exists()
+    );
+
+    // The same number in both is staged.
+    let honest_build = signed + 1;
+    let honest = script(honest_build);
+    let art = NodeBinaryArtifact::from_binary(target, &honest, None).unwrap();
+    updater
+        .finalize_assembled_binary(honest_build, target, &art, honest)
+        .unwrap();
+    assert!(updater.staged_verified_exes.contains_key(&honest_build));
+
+    let _ = fs::remove_dir_all(&dir);
+}

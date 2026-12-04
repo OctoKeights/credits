@@ -49,7 +49,8 @@ pub fn execute_local_self_check() -> Result<String, String> {
 }
 
 /// Runs `<staged_bin> --self-check` in a child process and verifies `SELF_CHECK_OK` output,
-/// catching OS/CPU/glibc mismatches or corrupted executables before swapping.
+/// catching OS/CPU/glibc mismatches or corrupted executables before swapping. Returns the
+/// build number the binary reports, which the caller compares with the signed manifest's.
 pub fn run_preflight_self_check(staged_bin: &Path) -> Result<u64, String> {
     #[cfg(unix)]
     {
@@ -107,10 +108,8 @@ pub fn run_preflight_self_check(staged_bin: &Path) -> Result<u64, String> {
         .lines()
         .find(|l| l.starts_with("SELF_CHECK_OK "))
         .ok_or_else(|| format!("staged binary missing SELF_CHECK_OK banner: {stdout}"))?;
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    let reported_build = parts
-        .get(2)
+    line.split_whitespace()
+        .nth(2)
         .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(0);
-    Ok(reported_build)
+        .ok_or_else(|| format!("staged binary's SELF_CHECK_OK banner names no build: {line}"))
 }

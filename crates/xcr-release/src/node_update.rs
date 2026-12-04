@@ -702,6 +702,11 @@ impl NodeReleaseManifest {
         out
     }
 
+    /// Parses a manifest. Each field may appear once; blank lines, `#` comments and fields
+    /// this release doesn't know are skipped. None of that text is trusted: the signatures
+    /// are over the parsed values ([`Self::signing_digest`]), so what a line says counts only
+    /// if [`Self::verify_signatures`] then accepts the result, and a skipped line counts for
+    /// nothing.
     pub fn from_manifest_text(text: &str) -> Option<Self> {
         if text.len() > MAX_NODE_RELEASE_MANIFEST_BYTES {
             return None;
@@ -721,14 +726,21 @@ impl NodeReleaseManifest {
         let mut multisig_policy_root = None;
         let mut multisig_sig = None;
 
+        let mut seen = std::collections::BTreeSet::new();
         for line in text.lines() {
             let trimmed = line.trim();
             if trimmed.is_empty() || trimmed.starts_with('#') {
                 continue;
             }
             let (k, v) = trimmed.split_once('=')?;
+            let key = k.trim();
             let val = v.trim();
-            match k.trim() {
+            // Every field but `artifact` appears at most once (and an artifact once per
+            // target, below), so a manifest never has two values for one field to choose from.
+            if key != "artifact" && !seen.insert(key) {
+                return None;
+            }
+            match key {
                 "format" => {
                     if val != NODE_RELEASE_MANIFEST_FORMAT {
                         return None;
@@ -858,6 +870,67 @@ mod tests {
                 &tree.root()
             ));
         }
+    }
+
+    /// A manifest gives each field once. A second value for any field, signed or not, is
+    /// refused outright, and lines that aren't fields change nothing.
+    #[test]
+    fn a_manifest_with_a_field_twice_is_refused() {
+        let art =
+            NodeBinaryArtifact::from_binary(PlatformTarget::LinuxX86_64, &[0xAA; 5_000], None)
+                .unwrap();
+        let (manifest, authority) = NodeReleaseManifest::sign(
+            &[0x5B; 32],
+            "0.5.300.cafebabe",
+            300,
+            1,
+            5,
+            None,
+            60,
+            "notes",
+            vec![art],
+        )
+        .unwrap();
+        let text = manifest.to_manifest_text();
+
+        for (key, _) in text.lines().filter_map(|line| line.split_once('=')) {
+            let again = match key {
+                "artifact" => text
+                    .lines()
+                    .find(|l| l.starts_with("artifact="))
+                    .unwrap()
+                    .to_owned(),
+                "build_number" => "build_number=299".to_owned(),
+                "format" => format!("format={NODE_RELEASE_MANIFEST_FORMAT}"),
+                other => text
+                    .lines()
+                    .find(|l| l.starts_with(&format!("{other}=")))
+                    .unwrap()
+                    .to_owned(),
+            };
+            for doubled in [format!("{again}\n{text}"), format!("{text}{again}\n")] {
+                assert!(
+                    NodeReleaseManifest::from_manifest_text(&doubled).is_none(),
+                    "a second `{key}` line was accepted"
+                );
+            }
+        }
+        // An optional field the signer left out can't be given twice either.
+        assert!(!text.contains("required_by_epoch="));
+        assert!(
+            NodeReleaseManifest::from_manifest_text(&format!(
+                "{text}required_by_epoch=7\nrequired_by_epoch=8\n"
+            ))
+            .is_none()
+        );
+
+        // Comments, blank lines and fields this release doesn't know are skipped, and the
+        // result is the signed manifest, value for value.
+        let padded = format!("# a comment\n\n{text}future_field=1\n");
+        let parsed = NodeReleaseManifest::from_manifest_text(&padded).unwrap();
+        assert_eq!(parsed, manifest);
+        assert!(parsed.verify_signatures(&authority));
+        assert_eq!(parsed.to_manifest_text(), text);
     }
 
     #[test]

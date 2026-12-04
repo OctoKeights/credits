@@ -97,6 +97,11 @@ pub(super) const PEERS_PER_RANGE: usize = 2;
 pub(super) const PEER_ONLINE_WINDOW: Duration = Duration::from_secs(180);
 /// Sessions silent for this long are dropped. A peer that comes back re-handshakes.
 pub(super) const PEER_SESSION_IDLE_DROP: Duration = Duration::from_secs(600);
+/// How long a session must have carried nothing this node could open before a packet it
+/// cannot open, from that address, makes it handshake again.
+pub(super) const REHANDSHAKE_SILENCE: Duration = Duration::from_secs(20);
+/// The shortest gap between two such handshakes toward one address.
+pub(super) const REHANDSHAKE_EVERY: Duration = Duration::from_secs(10);
 /// How far back the "peers seen" count looks.
 pub(super) const PEER_SEEN_WINDOW: Duration = Duration::from_secs(24 * 3600);
 

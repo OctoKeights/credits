@@ -36,7 +36,67 @@
 
 use super::*;
 
+/// Whether a packet of `payload_len` bytes from an address that no session opens may make this
+/// node handshake with that address again: only an address it already knows (`known`), whose
+/// session (if any, last heard at `last_heard`) has been silent for [`REHANDSHAKE_SILENCE`],
+/// and that it has not handshaken with this way within [`REHANDSHAKE_EVERY`] (`asked_at`).
+pub(super) fn should_rehandshake(
+    now: Instant,
+    payload_len: usize,
+    known: bool,
+    last_heard: Option<Instant>,
+    asked_at: Option<Instant>,
+) -> bool {
+    payload_len >= 24
+        && known
+        && last_heard.is_none_or(|at| now.saturating_duration_since(at) >= REHANDSHAKE_SILENCE)
+        && asked_at.is_none_or(|at| now.saturating_duration_since(at) >= REHANDSHAKE_EVERY)
+}
+
 impl NodeState {
+    /// An encrypted packet from `src` that no session of this node opens. Its source address
+    /// proves nothing (UDP), so it must neither cost the peer behind that address its session
+    /// nor make this node send anything to an address it does not already know: a cookie
+    /// request is padded to 1,200 bytes, and answering a 24-byte packet with one would turn
+    /// the node into an amplifier against any address an attacker writes into a packet.
+    ///
+    /// The packet may still be genuine: a peer that kept a session this node lost (a restart)
+    /// keeps sending under it. So this node starts a new handshake (the session in place is
+    /// replaced only once the new one completes), but only toward a peer it already knows,
+    /// only if it has heard nothing it could open from that address for
+    /// [`REHANDSHAKE_SILENCE`], and at most once per [`REHANDSHAKE_EVERY`] per address.
+    pub(super) fn rehandshake_after_unreadable_frame(
+        &mut self,
+        src: SocketAddr,
+        frame: &WireFrame,
+    ) {
+        let now = Instant::now();
+        let last_heard = self.sessions.get(&src).map(|peer| peer.last_heard);
+        let asked_at = self.rehandshake_at.get(&src).copied();
+        if !should_rehandshake(
+            now,
+            frame.payload.len(),
+            self.known_targets.contains(&src),
+            last_heard,
+            asked_at,
+        ) || self.pending_handshakes.contains_key(&src)
+            || self.pending_handshakes.len() >= 64
+        {
+            return;
+        }
+        self.rehandshake_at
+            .retain(|_, at| now.saturating_duration_since(*at) < REHANDSHAKE_EVERY);
+        self.rehandshake_at.insert(src, now);
+        let _ = initiate_handshake(
+            &mut self.endpoint,
+            &self.identity,
+            self.inbound_handshakes.network_id(),
+            src,
+            &mut self.pending_handshakes,
+            &mut self.handshake_counter,
+        );
+    }
+
     /// An encrypted packet from a peer: decrypt it and handle the message inside.
     pub(super) fn on_mesh_frame(&mut self, src: SocketAddr, frame: WireFrame) -> io::Result<Flow> {
         {
@@ -46,20 +106,7 @@ impl NodeState {
                 self.peers_seen.insert(peer.address, peer.last_heard);
                 Some(plain)
             }) else {
-                if frame.payload.len() >= 24
-                    && !self.pending_handshakes.contains_key(&src)
-                    && self.pending_handshakes.len() < 64
-                {
-                    self.sessions.remove(&src);
-                    let _ = initiate_handshake(
-                        &mut self.endpoint,
-                        &self.identity,
-                        self.inbound_handshakes.network_id(),
-                        src,
-                        &mut self.pending_handshakes,
-                        &mut self.handshake_counter,
-                    );
-                }
+                self.rehandshake_after_unreadable_frame(src, &frame);
                 return Ok(Flow::Continue);
             };
             let Some(msg) = P2pMessage::decode(&plaintext) else {

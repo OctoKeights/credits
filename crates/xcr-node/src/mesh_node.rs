@@ -224,6 +224,9 @@ struct NodeState {
     /// evicted for newcomers ([`ANCHORS_FILE`]).
     anchors: AnchorSet,
     known_targets: BTreeSet<SocketAddr>,
+    /// When this node last handshook again with a known peer because of a packet it could
+    /// not open ([`NodeState::rehandshake_after_unreadable_frame`]).
+    rehandshake_at: BTreeMap<SocketAddr, Instant>,
     lan_beacon: Option<LanRendezvousBeacon>,
     last_anti_entropy: Instant,
     last_maintenance: Instant,
@@ -301,6 +304,8 @@ enum Flow {
 mod epoch_state_tests;
 #[cfg(test)]
 mod fee_conservation_tests;
+#[cfg(test)]
+mod frames_tests;
 #[cfg(test)]
 mod gossip_outbox_tests;
 #[cfg(test)]

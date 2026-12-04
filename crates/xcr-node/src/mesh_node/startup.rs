@@ -455,6 +455,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         saved_peers: Vec::new(),
         anchors,
         known_targets,
+        rehandshake_at: BTreeMap::new(),
         lan_beacon,
         last_anti_entropy,
         last_maintenance,

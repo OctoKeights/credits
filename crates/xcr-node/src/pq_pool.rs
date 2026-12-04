@@ -45,7 +45,7 @@ use xcr_net::{
     MAX_PQ_NULLIFIER_QUERY, NodeRpcRequest, NodeRpcResponse, PQ_POOL_NOTES_PER_PAGE,
     PQ_POOL_PAGE_BYTES,
 };
-use xcr_stark::pool::{NoteFrontier, digest_bytes};
+use xcr_stark::pool::{MultiEraNoteForest, NoteFrontier, digest_bytes};
 use xcr_stark::pool_tx::{PoolTx, note_bytes};
 use xcr_storage::{PersistentLedger, StoredLegacyState, WalRecord, pq_nullifier_key};
 use xcr_types::{Address, Amount, ChainDomain, Hash32};
@@ -355,20 +355,33 @@ fn apply_pool_tx(
         return no(ledger, &format!("invalid spend proof: {e}"));
     }
 
-    let mut frontier = frontier;
+    // A full note tree starts a new era where the rules allow it (#17). The full era's root
+    // is recorded as an anchor like any other, so the notes in it stay spendable.
+    let mut forest = MultiEraNoteForest {
+        active_frontier: frontier,
+        ..MultiEraNoteForest::default()
+    };
     for o in &tx.outputs {
-        if frontier.append(o.cm).is_none() {
+        let fits = forest.active_frontier.clone().append(o.cm).is_some();
+        if (!fits && !rules.pool_note_eras) || forest.append(o.cm).is_none() {
             return no(ledger, "note tree full");
         }
     }
+    let frontier = forest.active_frontier;
     let new_root = frontier.root();
+    let mut roots: Vec<Hash32> = forest
+        .frozen_era_roots
+        .iter()
+        .map(|r| Hash32::from_bytes(digest_bytes(r)))
+        .collect();
+    roots.push(Hash32::from_bytes(digest_bytes(&new_root)));
     let fs = crate::charge_split(rules.supply_floor_bps, Amount::from_bits(tx.fee));
     crate::add_unsettled_fee(unsettled_fee_bits, &fs);
     ledger.append_nosync(WalRecord::UpsertPqPool {
         tx_id: id,
         nullifiers: nf_keys,
         notes: tx.outputs.iter().map(note_bytes).collect(),
-        roots: vec![Hash32::from_bytes(digest_bytes(&new_root))],
+        roots,
         frontier: frontier.to_bytes(),
         new_pool_balance: Amount::from_bits(new_pool),
         pocket_updates,
@@ -553,6 +566,148 @@ mod tests {
         let tx = deposit_tx(w, &chain, amount, seed);
         assert!(submit(w, &chain, &tx).0);
         w.tree.append(tx.outputs[0].cm)
+    }
+
+    /// A deposit of `amount` into two notes for Alice, under `rules`.
+    fn two_note_deposit(
+        w: &mut World,
+        amount: u64,
+        seed: u8,
+    ) -> (PoolTx, Vec<xcr_stark::pool::Note>) {
+        let chain = crate::test_chain();
+        let half = (amount - FEE) / 2;
+        let a = create_note(&w.alice.address(), half, b"", &[seed; 32]).unwrap();
+        let b = create_note(
+            &w.alice.address(),
+            amount - FEE - half,
+            b"",
+            &[seed ^ 0xff; 32],
+        )
+        .unwrap();
+        let notes = vec![a.0.clone(), b.0.clone()];
+        let deposit = Deposit {
+            from: w.pocket.address(),
+            amount,
+            public_key: w.pocket.public_key(),
+            signature: Vec::new(),
+        };
+        let mut tx = build_pool_tx(
+            &chain,
+            w.tree.root(),
+            &[],
+            &[a, b],
+            FEE,
+            Some(deposit),
+            None,
+            [seed; 32],
+        )
+        .unwrap();
+        let sig = w
+            .pocket
+            .sign_publishing_key_bundle(tx.tx_id(&chain).as_bytes())
+            .unwrap();
+        tx.deposit.as_mut().unwrap().signature = sig.to_bytes();
+        (tx, notes)
+    }
+
+    fn submit_under(w: &mut World, tx: &PoolTx, rules: &ProtocolRules) -> (bool, String) {
+        let req = NodeRpcRequest::PqPoolTransact {
+            tx_bytes: tx.to_bytes(),
+        };
+        match execute_pq_pool_rpc(
+            &crate::test_chain(),
+            &req,
+            &mut w.ledger,
+            &mut w.fees,
+            rules,
+        )
+        .unwrap()
+        .unwrap()
+        .0
+        {
+            NodeRpcResponse::ContractReceipt {
+                accepted, message, ..
+            } => (accepted, message),
+            other => panic!("unexpected response {other:?}"),
+        }
+    }
+
+    /// Proves CLAIM-SAFE-17.
+    #[test]
+    fn a_full_note_tree_starts_a_new_era_whose_notes_are_spendable() {
+        let mut w = world("note_eras");
+        // A note tree one note short of full (`2^32 - 1` notes), as the ledger would hold it.
+        let mut almost_full = ((1u64 << 32) - 1).to_le_bytes().to_vec();
+        almost_full.extend(std::iter::repeat_n(0u8, 32 * xcr_stark::pool::TREE_DEPTH));
+        let start = NoteFrontier::from_bytes(&almost_full).unwrap();
+        w.ledger
+            .append(WalRecord::UpsertPqPool {
+                tx_id: Hash32([0x5e; 32]),
+                nullifiers: Vec::new(),
+                notes: Vec::new(),
+                roots: Vec::new(),
+                frontier: almost_full,
+                new_pool_balance: Amount::ZERO,
+                pocket_updates: Vec::new(),
+                fee_burned: Amount::ZERO,
+            })
+            .unwrap();
+
+        // Refused: without eras, a deposit whose second note does not fit is refused whole.
+        let (tx, notes) = two_note_deposit(&mut w, 2_000, 0x50);
+        let no_eras = ProtocolRules {
+            pool_note_eras: false,
+            ..crate::test_genesis_rules()
+        };
+        let before = (w.ledger.pq_pool_balance, w.ledger.record_count());
+        let (accepted, msg) = submit_under(&mut w, &tx, &no_eras);
+        assert!(!accepted && msg.contains("note tree full"), "{msg}");
+        assert_eq!((w.ledger.pq_pool_balance, w.ledger.record_count()), before);
+
+        // With eras: the first note fills the tree, whose root becomes an anchor for good, and
+        // the second starts era 1 at position 0.
+        let eras = crate::test_genesis_rules();
+        assert!(eras.pool_note_eras);
+        let (accepted, msg) = submit_under(&mut w, &tx, &eras);
+        assert!(accepted, "{msg}");
+        let mut full = start.clone();
+        full.append(notes[0].commitment()).unwrap();
+        let frozen = Hash32::from_bytes(digest_bytes(&full.root()));
+        assert!(w.ledger.pq_pool_roots.contains(&frozen));
+        let mut era1 = NoteTree::new();
+        let pos = era1.append(notes[1].commitment());
+        assert_eq!(pos, 0);
+        let era1_root = Hash32::from_bytes(digest_bytes(&era1.root()));
+        assert!(w.ledger.pq_pool_roots.contains(&era1_root));
+        assert_eq!(
+            NoteFrontier::from_bytes(&w.ledger.pq_pool_frontier)
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // The new era's note is spent against the new era's root.
+        let input = SpendInput {
+            note: notes[1].clone(),
+            position: pos,
+            path: era1.path(pos).unwrap(),
+            ask: w.alice.ask,
+            nk: w.alice.nk,
+        };
+        let out = create_note(&w.alice.address(), notes[1].value - FEE, b"", &[0x52; 32]).unwrap();
+        let spend = build_pool_tx(
+            &crate::test_chain(),
+            era1.root(),
+            &[input],
+            &[out],
+            FEE,
+            None,
+            None,
+            [0x53; 32],
+        )
+        .unwrap();
+        let (accepted, msg) = submit_under(&mut w, &spend, &eras);
+        assert!(accepted, "{msg}");
     }
 
     #[test]

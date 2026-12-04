@@ -417,12 +417,22 @@ One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SU
 - test: crates/xcr-node/src/mesh_node/supply_floor_tests.rs::the_seal_burns_fees_above_the_supply_floor_and_pools_the_burn_below_it
 - test: crates/xcr-node/src/mesh_node/supply_floor_tests.rs::every_charge_path_leaves_its_whole_fee_for_the_seal_under_a_supply_floor
 
-## CLAIM-SAFE-17: The shielded pool rolls over to new note-tree eras and skips most decryptions with a view tag
+## CLAIM-SAFE-17: The shielded pool rolls over to a new note-tree era when its tree is full
+
+- status: active
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **17** | Shielded pool |" | "active"
+- test: crates/xcr-node/src/pq_pool.rs::a_full_note_tree_starts_a_new_era_whose_notes_are_spendable
+- note: `pool_note_eras` in the rule table: Mainnet from genesis, the practice network from `PRACTICE_SUPPLY_FLOOR_EPOCH`. Wallets do not yet follow a second era.
+
+## CLAIM-SAFE-17b: Wallets skip most note decryptions with a one-byte view tag
 
 - status: planned
 - launch: required
 - proof: wiring
-- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **17** | Shielded pool |"
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **17** | Shielded pool |" | "library only"
+- note: As built, `note_view_tag` comes from the `ML-KEM-768` shared secret, so computing it costs the decapsulation it was meant to skip. It needs a cheap per-note key exchange first (a note-format change).
 
 ## CLAIM-SAFE-18: The next epoch seed is bound to a sequential-delay proof, so withholding shares cannot bias it
 

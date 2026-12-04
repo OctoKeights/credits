@@ -129,6 +129,11 @@ pub struct ProtocolRules {
     /// (`docs/LONG_TERM_SUSTAINABILITY.md` #19, `CascadingEstateEscrow`). `0`: off, and every
     /// share stays where it was paid.
     pub heir_claim_window_epochs: u64,
+    /// When the shielded pool's note tree is full (`2^32` notes), the next note starts a new
+    /// tree (an era) instead of the pool refusing it; the full tree's root stays an accepted
+    /// anchor, so its notes stay spendable (`MultiEraNoteForest`,
+    /// `docs/LONG_TERM_SUSTAINABILITY.md` #17). Without it, a full tree stops the pool.
+    pub pool_note_eras: bool,
 }
 
 /// The heirs' claim window Mainnet launches with: two years of one-minute epochs, the same
@@ -330,6 +335,7 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     handle_expiry: HandleExpiryRules::OFF,
     stateless_guardian_keys: false,
     heir_claim_window_epochs: 0,
+    pool_note_eras: false,
 };
 
 /// The supply floor Mainnet launches with and the practice network takes at
@@ -339,7 +345,8 @@ pub const SUPPLY_FLOOR_BPS: u16 = 5_000;
 
 /// The epoch from which the practice network runs its rule version 2: its seals take the fee
 /// burn and keep the supply floor, handles can be released and freed (`handle_expiry`), and
-/// stateless hybrid guardian keys are accepted (`stateless_guardian_keys`), and unclaimed estate
+/// stateless hybrid guardian keys are accepted (`stateless_guardian_keys`), a full pool note tree
+/// starts a new era (`pool_note_eras`), and unclaimed estate
 /// shares go to the heirs who claimed theirs (`heir_claim_window_epochs`).
 /// Every practice node must run a release that knows it by then.
 pub const PRACTICE_SUPPLY_FLOOR_EPOCH: EpochId = EpochId(1_000_000);
@@ -363,6 +370,7 @@ static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
         handle_expiry: HandleExpiryRules::FIVE_YEARS,
         stateless_guardian_keys: true,
         heir_claim_window_epochs: HEIR_CLAIM_WINDOW_EPOCHS,
+        pool_note_eras: true,
         ..V1_BASE
     },
 }];
@@ -376,8 +384,9 @@ static TESTNET_TABLE: &[RuleEntry] = &[
         activation: Activation::Fixed {
             epoch: PRACTICE_SUPPLY_FLOOR_EPOCH,
             reason: "practice network: fees burn at the seal, above a supply floor, handles can \
-                     be released and freed, stateless guardian keys work, and unclaimed estate \
-                     shares go to the heirs who claimed, as on Mainnet",
+                     be released and freed, stateless guardian keys work, the pool rolls to new \
+                     note-tree eras, and unclaimed estate shares go to the heirs who claimed, as \
+                     on Mainnet",
         },
         rules: ProtocolRules {
             version: 2,
@@ -385,6 +394,7 @@ static TESTNET_TABLE: &[RuleEntry] = &[
             handle_expiry: HandleExpiryRules::FIVE_YEARS,
             stateless_guardian_keys: true,
             heir_claim_window_epochs: HEIR_CLAIM_WINDOW_EPOCHS,
+            pool_note_eras: true,
             ..V1_BASE
         },
     },
@@ -398,6 +408,7 @@ static DEVNET_TABLE: &[RuleEntry] = &[RuleEntry {
         handle_expiry: HandleExpiryRules::FIVE_YEARS,
         stateless_guardian_keys: true,
         heir_claim_window_epochs: HEIR_CLAIM_WINDOW_EPOCHS,
+        pool_note_eras: true,
         ..V1_BASE
     },
 }];
@@ -861,6 +872,8 @@ mod tests {
                 stateless_guardian_keys: true,
                 // Added before genesis (`docs/LONG_TERM_SUSTAINABILITY.md` #19): two years.
                 heir_claim_window_epochs: 1_051_200,
+                // Added before genesis (`docs/LONG_TERM_SUSTAINABILITY.md` #17).
+                pool_note_eras: true,
             }
         );
         for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {
@@ -903,6 +916,7 @@ mod tests {
                     } else {
                         0
                     },
+                    pool_note_eras: net == NetworkProfile::LocalDevnet,
                     ..main
                 }
             );
@@ -927,6 +941,7 @@ mod tests {
             ),
             (0, HEIR_CLAIM_WINDOW_EPOCHS)
         );
+        assert!(!before.pool_note_eras && after.pool_note_eras);
     }
 
     #[test]

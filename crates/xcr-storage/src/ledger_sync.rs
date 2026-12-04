@@ -344,6 +344,11 @@ impl PersistentLedger {
             };
             out.push(rec);
         }
+        // The pool fast path's anchors and frozen nullifiers name no transaction, so they go
+        // whether or not the snapshot has one to anchor the other records to.
+        if !self.pq_pool_fast.is_empty() {
+            out.push(self.pq_pool_fast.to_record());
+        }
         if let Some(anchor_tx) = anchor {
             for st in self.session_states.values() {
                 let rec = WalRecord::UpsertSessionState {
@@ -500,9 +505,6 @@ impl PersistentLedger {
                     };
                     out.push(rec);
                 }
-            }
-            if !self.pq_pool_fast.is_empty() {
-                out.push(self.pq_pool_fast.to_record());
             }
             for pool in self.liquidity_pools.values() {
                 if pool.total_lp_shares > 0 || !pool.reserve_xcr.is_zero() || pool.reserve_asset > 0

@@ -574,7 +574,13 @@ impl NodeState {
         if !rules.fast_pool_spends {
             return Ok(());
         }
-        let list = self.seal_pool_list(reserves).unwrap_or_default();
+        // A decided seal is held back until its list and every listed spend are here, so a
+        // missing list is never read as an empty one.
+        let Some(list) = self.seal_pool_list(reserves) else {
+            return Err(io::Error::other(
+                "a decided seal's pool-spend list is not here",
+            ));
+        };
         if list.is_empty() {
             return Ok(());
         }

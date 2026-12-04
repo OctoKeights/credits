@@ -513,3 +513,30 @@ fn archive_records_round_trip_and_refuse_damage() {
     assert_eq!(decode_payload(&[9]), None);
     assert_eq!(decode_payload(&[]), None);
 }
+
+/// The pool fast path's anchors and frozen nullifiers travel in a snapshot even when it has no
+/// transaction to anchor the other records to, so a joiner computes the attested state root
+/// (`docs/CONSENSUS_PONC.md` §4.3.1).
+#[test]
+fn the_pool_fast_path_state_travels_in_snapshot_records_without_an_anchor() {
+    let dir = temp_dir("pool_fast");
+    let mut source = PersistentLedger::open(dir.join("source.wal")).unwrap();
+    let fast = PqPoolFastState {
+        anchors: vec![Hash32([1; 32]), Hash32([2; 32])],
+        frozen: vec![(Hash32([3; 32]), EpochId(7), Hash32([4; 32]))],
+    };
+    source.append(fast.to_record()).unwrap();
+    assert_eq!(source.pq_pool_fast, fast);
+
+    let mut joiner = PersistentLedger::open(dir.join("joiner.wal")).unwrap();
+    assert_ne!(joiner.state_merkle_root(), source.state_merkle_root());
+    for rec in source.contract_snapshot_records(None) {
+        let bytes = rec.to_tagged_bytes();
+        joiner
+            .append(WalRecord::from_tagged_bytes(&bytes).unwrap())
+            .unwrap();
+    }
+    assert_eq!(joiner.pq_pool_fast, fast);
+    assert_eq!(joiner.state_merkle_root(), source.state_merkle_root());
+    let _ = fs::remove_dir_all(&dir);
+}

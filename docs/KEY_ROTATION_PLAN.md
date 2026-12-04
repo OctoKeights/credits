@@ -82,7 +82,7 @@ No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the ex
 | `xcr-ops/src/orders.rs` | `orders::place` | `LimitOrder::verify` |
 | `xcr-ops/src/orders.rs` | `orders::cancel` | `verify_bundle_or_lane_sig` |
 | `xcr-ops/src/token_payments.rs` | `token_payments::converting_payment`, `token_payments::token_fee_transfer` | `verify_bundle_or_lane_sig` |
-| `handles.rs` | `handle_register_or_transfer_handle`, `handle_release_handle` | `verify_handle_sig`; the register and transfer handler stores `owner_pubkey` on the handle (§3) |
+| `xcr-ops/src/handles.rs` | `handles::register_or_transfer`, `handles::release` | `verify_handle_sig`; the register and transfer operation stores `owner_pubkey` on the handle (§3) |
 | `xcr-ops/src/lanes_and_bundles.rs` | `lanes_and_bundles::lane_pay`, `lanes_and_bundles::lane_advance`, `lanes_and_bundles::bundle` | `verify_bundle_or_lane_sig` |
 | `deeds_and_endorsements.rs` | `handle_issue_or_transfer_deed`, `handle_issue_or_revoke_endorsement` | `verify_deed_or_endorsement_sig` |
 | `polls.rs` | `handle_poll_action` | `verify_gov_or_shield_sig` |

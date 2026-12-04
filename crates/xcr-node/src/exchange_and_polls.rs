@@ -42,29 +42,26 @@ use xcr_types::ChainDomain;
 
 #[cfg(test)]
 use std::collections::BTreeMap;
-use xcr_consensus::{HandleExpiryRules, ProtocolRules};
+use xcr_consensus::ProtocolRules;
 use xcr_contracts::deeds_and_endorsements::{
     deed_issue_digest, deed_transfer_digest, endorsement_issue_digest, endorsement_revoke_digest,
     verify_deed_or_endorsement_sig,
-};
-use xcr_contracts::onchain_names::{
-    format_xcr_handle, handle_register_digest, handle_release_digest, handle_transfer_digest,
-    normalize_xcr_handle, registration_fee_for_handle, verify_handle_sig,
 };
 use xcr_contracts::polls_and_deposit_filter::{
     check_poll_parameter, deposit_filter_digest, poll_create_digest, poll_delegate_digest,
     poll_vote_digest, verify_gov_or_shield_sig,
 };
 #[cfg(test)]
-use xcr_contracts::{lanes_and_bundles::BundleOp, order_book::LimitOrder};
+use xcr_contracts::{
+    lanes_and_bundles::BundleOp, onchain_names::registration_fee_for_handle, order_book::LimitOrder,
+};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_storage::{
-    PersistentLedger, StoredDeed, StoredDepositFilter, StoredEndorsement, StoredOnchainHandle,
-    StoredPoll, WalRecord,
+    PersistentLedger, StoredDeed, StoredDepositFilter, StoredEndorsement, StoredPoll, WalRecord,
 };
+use xcr_types::{Address, Amount, Hash32};
 #[cfg(test)]
-use xcr_types::MIN_BASE_FEE_BITS;
-use xcr_types::{Address, Amount, FeeSplit, Hash32};
+use xcr_types::{FeeSplit, MIN_BASE_FEE_BITS};
 
 mod deeds_and_endorsements;
 mod deposit_filter;
@@ -73,7 +70,6 @@ mod polls;
 
 use deeds_and_endorsements::*;
 use deposit_filter::*;
-use handles::*;
 pub use handles::{HANDLE_SWEEP_EVERY_EPOCHS, release_abandoned_handles_at_epoch};
 use polls::*;
 
@@ -88,8 +84,6 @@ struct HandlerCtx {
     polls_enabled: bool,
     /// The time the request runs at: for an operation, the time of the seal that lists it.
     now_unix: u64,
-    /// Handle release and expiry ([`ProtocolRules::handle_expiry`]).
-    handle_expiry: HandleExpiryRules,
 }
 
 /// Why a network without polls (mainnet) refuses polls, votes and vote
@@ -145,21 +139,8 @@ pub fn execute_exchange_and_polls_rpc_at(
         min_fee,
         polls_enabled: rules.polls_enabled,
         now_unix,
-        handle_expiry: rules.handle_expiry,
     };
     match req {
-        req @ NodeRpcRequest::RegisterOrTransferHandle { .. } => {
-            handle_register_or_transfer_handle(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
-
-        req @ NodeRpcRequest::ResolveHandle { .. } => {
-            handle_resolve_handle(req, ledger, unsettled_fee_bits)
-        }
-
-        req @ NodeRpcRequest::ReleaseHandle { .. } => {
-            handle_release_handle(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
-
         req @ NodeRpcRequest::GetDeedsAndEndorsements { .. } => {
             handle_get_deeds_and_endorsements(req, ledger, unsettled_fee_bits)
         }

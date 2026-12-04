@@ -52,6 +52,7 @@
 pub mod cancel_copilot;
 pub mod checks;
 pub mod guardian_and_family;
+pub mod handles;
 pub mod htlc;
 pub mod lanes_and_bundles;
 pub mod limited_keys;
@@ -62,7 +63,7 @@ pub mod summary;
 pub mod token_payments;
 pub mod tokens;
 
-use xcr_consensus::ProtocolRules;
+use xcr_consensus::{HandleExpiryRules, ProtocolRules};
 use xcr_state::{LedgerState, WalRecord};
 use xcr_types::{Amount, ChainDomain, FeeSplit, Hash32};
 use xcr_wire::rpc::{NodeRpcRequest, NodeRpcResponse};
@@ -85,6 +86,8 @@ pub struct Ctx {
     /// ([`ProtocolRules::cancel_window`]`.max_secs`), which is also how long a change to a
     /// co-pilot in force waits.
     pub cancel_window_max_secs: u64,
+    /// Handle release and expiry ([`ProtocolRules::handle_expiry`]).
+    pub handle_expiry: HandleExpiryRules,
 }
 
 impl Ctx {
@@ -98,6 +101,7 @@ impl Ctx {
             demo_fiat_mediator_enabled: rules.demo_fiat_mediator_enabled,
             polls_enabled: rules.polls_enabled,
             cancel_window_max_secs: rules.cancel_window.max_secs,
+            handle_expiry: rules.handle_expiry,
         }
     }
 }
@@ -274,6 +278,11 @@ pub fn execute(
             lanes_and_bundles::lane_advance(chain, req, state, ctx)
         }
         NodeRpcRequest::ExecuteBundle { .. } => lanes_and_bundles::bundle(chain, req, state, ctx),
+        NodeRpcRequest::RegisterOrTransferHandle { .. } => {
+            handles::register_or_transfer(chain, req, state, ctx)
+        }
+        NodeRpcRequest::ReleaseHandle { .. } => handles::release(chain, req, state, ctx),
+        NodeRpcRequest::ResolveHandle { .. } => handles::resolve(req, state),
         _ => return None,
     })
 }
@@ -284,6 +293,8 @@ mod cancel_copilot_tests;
 mod checks_tests;
 #[cfg(test)]
 mod guardian_and_family_tests;
+#[cfg(test)]
+mod handles_tests;
 #[cfg(test)]
 mod htlc_tests;
 #[cfg(test)]

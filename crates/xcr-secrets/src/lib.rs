@@ -51,8 +51,9 @@ pub mod seed_version;
 pub mod zeroizing_seed;
 
 pub use admin_cookie::{
-    ADMIN_COOKIE_ENV, ADMIN_COOKIE_FILE, load_or_create_admin_token, read_admin_token,
-    register_local_admin_token, resolve_admin_token_for_node, set_explicit_admin_cookie_path,
+    ADMIN_COOKIE_ENV, ADMIN_COOKIE_FILE, BOUND_PORT_FILE, load_or_create_admin_token,
+    read_admin_token, register_local_admin_token, resolve_admin_token_for_node,
+    set_explicit_admin_cookie_path,
 };
 pub use network_seed::{NETWORK_SEED_TAG, network_seed};
 pub use owner_only::{

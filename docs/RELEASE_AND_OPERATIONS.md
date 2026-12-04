@@ -95,7 +95,7 @@ All three check the archive against the `.sha256` file published in the same rel
 
 1. **No external crates in the node or the gateway.**
    - `xcr-core/Cargo.lock` must contain no `source =` line, and `xcr-gateway/Cargo.lock` no `registry+` entry (its only sources are the `xcr-core` Git tag). No CI step checks this today; it is a release step (§1) and can be checked by hand (`rg "source =" Cargo.lock`).
-   - `xcr-core` sets `unsafe_code = "forbid"` for the whole workspace (`[workspace.lints.rust]` in `Cargo.toml`). Two crates opt out to call the operating system: `xcr-os-rng` (`BCryptGenRandom` on Windows, `/dev/urandom` on Unix) and `xcr-gpu-sys` (optional OpenCL through `dlopen` on Linux). Platform bindings also live in `xcr-ios` (UIKit, Keychain, AVFoundation) and `xcr-android` (JNI, Keystore, NDK Camera2).
+   - `xcr-core` sets `unsafe_code = "forbid"` for the whole workspace (`[workspace.lints.rust]` in `Cargo.toml`). Two crates opt out to call the operating system: `xcr-os-rng` (`BCryptGenRandom` on Windows, `/dev/urandom` on Unix) and `xcr-gpu-sys` (optional OpenCL through `dlopen` on Linux). `xcr-secrets` sets `unsafe_code = "deny"` and allows it on one module only, `owner_only::windows_acl` (owner-only access-control lists for secret files on Windows); a test checks that no other file in the crate uses `unsafe`. Platform bindings also live in `xcr-ios` (UIKit, Keychain, AVFoundation) and `xcr-android` (JNI, Keystore, NDK Camera2).
 2. **Bundled open-source licence notices (`cargo fetch`, not `cargo update`).**
    - `xcr-mobile`, `xcr-ios` and `xcr-android` each have `tests/licence_notices.rs` (`bundled_notices_match_*`), which checks `assets/licences.txt` against `Cargo.lock` on every `cargo test`.
    - When moving to a new `core-X.Y.Z` or `ui-X.Y.Z`, run `cargo fetch` so that third-party interface and graphics crates keep their versions. Run `cargo update` only when you mean to update third-party dependencies, and regenerate `assets/licences.txt` in the same change.
@@ -146,10 +146,11 @@ All three check the archive against the `.sha256` file published in the same rel
 
 A running `xcr-node` keeps a 256-bit random token in `<data_dir>/admin.cookie` (`crates/xcr-secrets/src/admin_cookie.rs`). It creates the file at first start and replaces it if other users could read it. `ShutdownDaemon`, `UnlockMainnetGenesis`, `UnlockGenesisWithHeaders` and `SeedNodeReleaseChunk` are accepted only from `127.0.0.1` or `::1` and only inside `NodeRpcRequest::WithAdminToken` (tag 193) with that token.
 
-On Linux and macOS the file is created owner-only (`0600`). On Windows no access-control list is set, so the file is as private as the folder it is in; keep the data directory inside the user's profile ([SECURITY.md](SECURITY.md) §2).
+The file is created owner-only: mode `0600` on Linux and macOS, a protected access-control list for the current user and `SYSTEM` on Windows. A cookie that is not owner-only, is a link or belongs to another user is never read; the node replaces it. The CLI never sends a cookie to a node on another port than the one in the `bound_port.txt` beside it ([SECURITY.md](SECURITY.md) §2).
 
 ```bash
-# Same OS user on the host (finds the per-user runtime cookie or .xcr-data/admin.cookie):
+# Same OS user on the host (finds the per-user runtime cookie, or .xcr-data/admin.cookie when
+# .xcr-data/bound_port.txt names port 9500):
 xcr-cli shutdown --node 127.0.0.1:9500
 
 # A service account or a systemd data directory:

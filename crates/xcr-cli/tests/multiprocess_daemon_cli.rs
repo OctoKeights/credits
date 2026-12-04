@@ -125,7 +125,7 @@ fn spawn_daemon_child(data_dir: &Path) -> DaemonGuard {
                 .expect("parse bind socket address");
             guard.addr = bind_str.parse().expect("valid SocketAddr");
             if let Some(tok) = xcr_sdk::read_admin_token(data_dir) {
-                xcr_sdk::register_local_admin_token(guard.addr.port(), tok);
+                let _ = xcr_sdk::register_local_admin_token(guard.addr.port(), tok);
             }
             guard._stdout_guard = Some(reader);
             return guard;

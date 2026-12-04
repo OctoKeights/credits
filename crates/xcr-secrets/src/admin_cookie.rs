@@ -39,27 +39,37 @@
 //! unprivileged OS user or sandboxed process sharing `127.0.0.1` cannot shut down or mutate a
 //! running `xcr-node` without filesystem read access to the node owner's `admin.cookie`.
 //!
-//! On Unix the cookie is created owner-only (`0600`) in the same system call that creates the
-//! file, and the per-user runtime copies live in a directory that is checked to be this user's
-//! own. On Windows no access-control list is set: the file has whatever its directory gives it,
-//! which is private under `%LOCALAPPDATA%` and under a user's profile, and is not private in a
-//! data directory other users can read.
+//! The cookie is created owner-only in the call that creates the file (`0600` on Unix, a
+//! protected access-control list for this user and `SYSTEM` on Windows: see
+//! [`crate::owner_only`]), and is read back only while it is still private. The per-user runtime
+//! copies live in a folder checked to be this user's own and private, never in a shared
+//! temporary folder. A cookie is never sent to a node on another port than the one it was made
+//! for.
 
 use std::collections::BTreeMap;
 use std::env;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use crate::ZeroizingSeed;
+use crate::owner_only::{
+    ensure_owner_only_dir, is_owner_only, read_owner_only_file, write_owner_only_file,
+};
 
 /// File name written inside a node's `--data-dir`.
 pub const ADMIN_COOKIE_FILE: &str = "admin.cookie";
 
 /// Environment variable overriding the admin cookie file path (or raw 64-hex token).
 pub const ADMIN_COOKIE_ENV: &str = "XCR_ADMIN_COOKIE";
+
+/// File beside the cookie in which a node records the port it listens on.
+pub const BOUND_PORT_FILE: &str = "bound_port.txt";
+
+/// The data folder a node uses when started without `--data-dir`, relative to where it runs.
+const DEFAULT_DATA_DIR: &str = ".xcr-data";
 
 static LOCAL_ADMIN_TOKENS: OnceLock<Mutex<BTreeMap<u16, ZeroizingSeed>>> = OnceLock::new();
 static EXPLICIT_ADMIN_COOKIE_PATH: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
@@ -108,197 +118,83 @@ fn encode_hex_32(bytes: &[u8; 32]) -> String {
     s
 }
 
-/// Writes `contents` to `path` so that the secret is never readable by another user, not even
-/// for a moment, and never lands in a file someone else prepared.
-///
-/// The bytes go into a new file beside `path`, created with `O_EXCL` and mode `0600` in one
-/// system call, and that file is then renamed over `path`. Creating exclusively means an
-/// existing file is never opened, so nothing written here can end up in a file another user
-/// owns or holds open, or behind a symbolic link they planted; the rename replaces whatever
-/// was at `path` (a link included) instead of writing through it. A reader sees the old file
-/// or the complete new one, never a part.
-fn write_owner_only_file(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let dir = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    create_dir_owner_only(dir)?;
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "cookie path has no name"))?;
-    let mut nonce = [0u8; 8];
-    xcr_crypto::os_random_fill(&mut nonce);
-    let mut tmp_name = std::ffi::OsString::from(".");
-    tmp_name.push(name);
-    tmp_name.push(format!(".{:016x}.tmp", u64::from_le_bytes(nonce)));
-    let tmp = dir.join(tmp_name);
-
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut f = opts.open(&tmp)?;
-    let written = (|| {
-        #[cfg(unix)]
-        {
-            // The mode given at creation is reduced by the umask, never widened; this makes it
-            // exactly 0600 whatever the umask, before any byte of the secret is written.
-            use std::os::unix::fs::PermissionsExt;
-            f.set_permissions(fs::Permissions::from_mode(0o600))?;
-        }
-        f.write_all(contents)?;
-        f.sync_all()?;
-        drop(f);
-        xcr_durable_fs::rename_durably(&tmp, path)
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    written
-}
-
-/// Creates `dir` and any missing parents; on Unix the directories it creates are `0700`.
-fn create_dir_owner_only(dir: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-    }
-    #[cfg(not(unix))]
-    {
-        fs::create_dir_all(dir)
-    }
-}
-
-/// Makes sure `dir` is a directory only this user can use, creating it if need be: a real
-/// directory (not a symbolic link), owned by this user, with no access for anyone else.
-///
-/// The runtime cookie directories have predictable names, and the last fallback is under the
-/// shared temporary directory, where any local user could create the directory first and wait
-/// for a node to write its admin cookie into it. A directory that fails this check is not used.
-#[cfg(unix)]
-fn ensure_private_dir(dir: &Path) -> io::Result<()> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let refuse = |why: &str| {
-        Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("{} {why}", dir.display()),
-        ))
-    };
-    create_dir_owner_only(dir)?;
-    let meta = fs::symlink_metadata(dir)?;
-    if !meta.file_type().is_dir() {
-        return refuse("is not a directory");
-    }
-    // Only the owner (or root) can change a directory's mode, so this fails for a directory
-    // someone else made writable for us.
-    if meta.permissions().mode() & 0o077 != 0 {
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-    }
-    // The owner must be this user. The standard library can't name our user id, so compare
-    // with a file we create here ourselves.
-    let mut nonce = [0u8; 8];
-    xcr_crypto::os_random_fill(&mut nonce);
-    let probe = dir.join(format!(".owner-{:016x}.tmp", u64::from_le_bytes(nonce)));
-    let ours = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&probe)
-        .and_then(|f| f.metadata())
-        .map(|m| m.uid());
-    let _ = fs::remove_file(&probe);
-    let after = fs::symlink_metadata(dir)?;
-    if !after.file_type().is_dir() || after.uid() != ours? {
-        return refuse("belongs to another user");
-    }
-    if after.permissions().mode() & 0o077 != 0 {
-        return refuse("is open to other users");
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn ensure_private_dir(dir: &Path) -> io::Result<()> {
-    create_dir_owner_only(dir)
-}
-
 fn user_admin_runtime_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::with_capacity(3);
+    let mut dirs = Vec::with_capacity(2);
     #[cfg(windows)]
     {
-        if let Some(local) = env::var_os("LOCALAPPDATA") {
-            dirs.push(PathBuf::from(local).join("Credits").join("admin"));
+        if let Some(local) = usable_base_dir("LOCALAPPDATA") {
+            dirs.push(local.join("Credits").join("admin"));
         }
-        // On Windows, `%TEMP%` resolves to `%USERPROFILE%\AppData\Local\Temp`, which inherits
-        // the current user's private profile NTFS ACL while remaining writable in CI sandboxes.
+        // `%TEMP%` is under the user's profile; the folder made in it is owner-only all the same.
         dirs.push(env::temp_dir().join("xcr-admin"));
     }
     #[cfg(not(windows))]
     {
-        if let Some(xdg) = env::var_os("XDG_RUNTIME_DIR") {
-            dirs.push(PathBuf::from(xdg).join("xcr-admin"));
+        // Never the shared temporary folder: anyone could make a folder with a predictable
+        // name there first. With neither variable set, there is no runtime copy.
+        if let Some(xdg) = usable_base_dir("XDG_RUNTIME_DIR") {
+            dirs.push(xdg.join("xcr-admin"));
         }
-        if let Some(home) = env::var_os("HOME") {
-            dirs.push(PathBuf::from(home).join(".xcr").join("admin"));
+        if let Some(home) = usable_base_dir("HOME") {
+            dirs.push(home.join(".xcr").join("admin"));
         }
-        let user = env::var("USER")
-            .or_else(|_| env::var("LOGNAME"))
-            .unwrap_or_else(|_| String::from("uid"));
-        let safe_user: String = user
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-            .collect();
-        dirs.push(env::temp_dir().join(format!("xcr-admin-{safe_user}")));
     }
     dirs
 }
 
+/// The folder named by the environment variable `var`, if it is set to an absolute path.
+fn usable_base_dir(var: &str) -> Option<PathBuf> {
+    let dir = PathBuf::from(env::var_os(var)?);
+    dir.is_absolute().then_some(dir)
+}
+
 /// Reads a 32-byte admin token from either `<dir>/admin.cookie` or a direct cookie file path.
+///
+/// The file is read only if it is private ([`read_owner_only_file`]): a regular file, not a
+/// link, owned by this user and open to no one else. A cookie others can read may already be
+/// known to them, and one in a file someone else controls may be theirs, so either is ignored.
 pub fn read_admin_token(dir_or_file: &Path) -> Option<[u8; 32]> {
     let candidate = if dir_or_file.is_dir() {
         dir_or_file.join(ADMIN_COOKIE_FILE)
     } else {
         dir_or_file.to_path_buf()
     };
-    let raw = fs::read_to_string(candidate).ok()?;
-    parse_hex_32(&raw)
+    let raw = read_owner_only_file(&candidate).ok()?;
+    parse_hex_32(std::str::from_utf8(&raw).ok()?)
 }
 
-/// `true` if the cookie file at `path` is a regular file that only its owner can read. A cookie
-/// other users could read, or one reached through a symbolic link, may already be known to
-/// them, so it is replaced with a fresh one and not merely tightened.
-fn cookie_is_private(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file() && owner_only(&meta))
-}
-
-/// `true` if the file's mode gives no access to its group or to others. Windows has no such
-/// mode; see the module documentation.
-#[cfg(unix)]
-fn owner_only(meta: &fs::Metadata) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    meta.permissions().mode() & 0o077 == 0
-}
-
-#[cfg(not(unix))]
-fn owner_only(_meta: &fs::Metadata) -> bool {
-    true
+/// The cookie at `dir_or_file`, if it may be sent to the node on `port`.
+///
+/// A node writes the port it listens on to `bound_port.txt` beside its cookie. If that file is
+/// there and names another port, the cookie belongs to another node and is not sent: whatever
+/// listens on `port` could be anyone's. `require_port` is for the guessed `.xcr-data` folder,
+/// whose cookie is used only when the port file is there and matches.
+fn admin_token_for_port(dir_or_file: &Path, port: u16, require_port: bool) -> Option<[u8; 32]> {
+    let dir = if dir_or_file.is_dir() {
+        dir_or_file
+    } else {
+        dir_or_file
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."))
+    };
+    match fs::read_to_string(dir.join(BOUND_PORT_FILE)) {
+        Ok(text) if text.trim().parse::<u16>().ok() != Some(port) => return None,
+        Ok(_) => {}
+        Err(_) if require_port => return None,
+        Err(_) => {}
+    }
+    read_admin_token(dir_or_file)
 }
 
 /// Loads `<data_dir>/admin.cookie`, or creates a fresh 256-bit OS-random cookie that only the
-/// owner can read (`0600`, set when the file is created). An existing cookie that other users
-/// could read is replaced by a fresh one.
+/// owner can read (`0600` on Unix, an owner-only access-control list on Windows, set when the
+/// file is created). An existing cookie that other users could read, or that is a link or not
+/// this user's, is replaced by a fresh one.
 pub fn load_or_create_admin_token(data_dir: &Path) -> io::Result<[u8; 32]> {
     fs::create_dir_all(data_dir)?;
     let cookie_path = data_dir.join(ADMIN_COOKIE_FILE);
-    if cookie_is_private(&cookie_path)
-        && let Some(existing) = read_admin_token(&cookie_path)
-    {
+    if let Some(existing) = read_admin_token(&cookie_path) {
         return Ok(existing);
     }
     let fresh = xcr_crypto::os_random_32();
@@ -307,25 +203,50 @@ pub fn load_or_create_admin_token(data_dir: &Path) -> io::Result<[u8; 32]> {
     Ok(fresh)
 }
 
-/// Records `token` for `port` in-process and best-effort in the current OS user's private runtime
-/// cookie directory so local CLI commands run by the same user authenticate seamlessly.
-pub fn register_local_admin_token(port: u16, token: [u8; 32]) {
+/// Records `token` for `port` in this process, and in the current OS user's private runtime
+/// folder (`$XDG_RUNTIME_DIR/xcr-admin`, else `~/.xcr/admin`; on Windows
+/// `%LOCALAPPDATA%\Credits\admin`, else `%TEMP%\xcr-admin`) so that commands the same user
+/// runs find it.
+///
+/// The in-process record is always made. The error says that no runtime folder could take the
+/// copy: on Unix that includes having neither `XDG_RUNTIME_DIR` nor `HOME` set to an absolute
+/// path, since a shared temporary folder is never used. Commands can still name the cookie with
+/// `--admin-cookie`.
+pub fn register_local_admin_token(port: u16, token: [u8; 32]) -> io::Result<()> {
     let hex_line = encode_hex_32(&token);
     if let Ok(mut guard) = local_tokens().lock() {
         guard.insert(port, ZeroizingSeed::new(token));
     }
+    let mut last_error = io::Error::new(
+        io::ErrorKind::NotFound,
+        "no private runtime folder: set XDG_RUNTIME_DIR or HOME",
+    );
     for dir in user_admin_runtime_dirs() {
-        if write_runtime_cookie(&dir, port, hex_line.as_bytes()).is_ok() {
-            break;
+        match write_runtime_cookie(&dir, port, hex_line.as_bytes()) {
+            Ok(()) => return Ok(()),
+            Err(e) => last_error = e,
         }
     }
+    Err(last_error)
 }
 
-/// Writes one port's cookie into the runtime directory `dir`, which must be private to this
-/// user ([`ensure_private_dir`]).
+/// Writes one port's cookie into the runtime folder `dir`, which must be private to this user
+/// ([`ensure_owner_only_dir`]).
 fn write_runtime_cookie(dir: &Path, port: u16, hex_line: &[u8]) -> io::Result<()> {
-    ensure_private_dir(dir)?;
-    write_owner_only_file(&dir.join(format!("port-{port}.cookie")), hex_line)
+    ensure_owner_only_dir(dir)?;
+    write_owner_only_file(&runtime_cookie_path(dir, port), hex_line)
+}
+
+fn runtime_cookie_path(dir: &Path, port: u16) -> PathBuf {
+    dir.join(format!("port-{port}.cookie"))
+}
+
+/// The runtime copy of the cookie for `port`, if the runtime folder it is in is private too.
+fn read_runtime_cookie(dir: &Path, port: u16) -> Option<[u8; 32]> {
+    if !is_owner_only(dir) {
+        return None;
+    }
+    read_admin_token(&runtime_cookie_path(dir, port))
 }
 
 /// Configures an explicit cookie file or `--data-dir` path for subsequent admin RPC calls in this
@@ -336,12 +257,19 @@ pub fn set_explicit_admin_cookie_path(path: Option<PathBuf>) {
     }
 }
 
-/// Resolves the 32-byte admin token for `node_addr` from explicit CLI config, `XCR_ADMIN_COOKIE`,
-/// the in-process daemon registry, `.xcr-data`, or the current OS user's private runtime directory.
+/// Resolves the 32-byte admin token for `node_addr` from, in order: the explicit
+/// `--admin-cookie` path, `XCR_ADMIN_COOKIE` (a token, or a path), the in-process daemon
+/// registry, this user's private runtime copy for that port, and `./.xcr-data/admin.cookie` when
+/// `./.xcr-data/bound_port.txt` names that port.
+///
+/// Every cookie file is read only if it is private ([`read_admin_token`]), and a cookie whose
+/// node listens on another port (its `bound_port.txt` says so) is never returned: the token is
+/// sent to whatever listens on `node_addr`, which could be another user's program.
 pub fn resolve_admin_token_for_node(node_addr: SocketAddr) -> Option<[u8; 32]> {
+    let port = node_addr.port();
     if let Ok(guard) = explicit_cookie_slot().lock()
         && let Some(ref p) = *guard
-        && let Some(tok) = read_admin_token(p)
+        && let Some(tok) = admin_token_for_port(p, port, false)
     {
         return Some(tok);
     }
@@ -351,30 +279,22 @@ pub fn resolve_admin_token_for_node(node_addr: SocketAddr) -> Option<[u8; 32]> {
             if let Some(tok) = parse_hex_32(trimmed) {
                 return Some(tok);
             }
-            if let Some(tok) = read_admin_token(Path::new(trimmed)) {
+            if let Some(tok) = admin_token_for_port(Path::new(trimmed), port, false) {
                 return Some(tok);
             }
         }
     }
     if let Ok(guard) = local_tokens().lock()
-        && let Some(seed) = guard.get(&node_addr.port())
+        && let Some(seed) = guard.get(&port)
     {
         return Some(*seed.as_bytes());
     }
-    let default_dir = Path::new(".xcr-data");
-    if let Ok(port_str) = fs::read_to_string(default_dir.join("bound_port.txt"))
-        && port_str.trim().parse::<u16>().ok() == Some(node_addr.port())
-        && let Some(tok) = read_admin_token(default_dir)
-    {
-        return Some(tok);
-    }
     for dir in user_admin_runtime_dirs() {
-        if let Some(tok) = read_admin_token(&dir.join(format!("port-{}.cookie", node_addr.port())))
-        {
+        if let Some(tok) = read_runtime_cookie(&dir, port) {
             return Some(tok);
         }
     }
-    read_admin_token(default_dir)
+    admin_token_for_port(Path::new(DEFAULT_DATA_DIR), port, true)
 }
 
 #[cfg(test)]
@@ -389,7 +309,7 @@ mod tests {
         let t2 = load_or_create_admin_token(&dir).unwrap();
         assert_eq!(t1, t2);
         assert_eq!(read_admin_token(&dir), Some(t1));
-        register_local_admin_token(65431, t1);
+        let _ = register_local_admin_token(65431, t1);
         let addr: SocketAddr = "127.0.0.1:65431".parse().unwrap();
         assert_eq!(resolve_admin_token_for_node(addr), Some(t1));
         let _ = fs::remove_dir_all(&dir);
@@ -515,5 +435,108 @@ mod tests {
         assert!(write_runtime_cookie(&link, 9501, line.as_bytes()).is_err());
         assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A cookie is only ever sent to the node it was made for: one whose `bound_port.txt`
+    /// names another port is not returned, from the guessed `.xcr-data` folder or from a path
+    /// the operator gave. The guessed folder also needs the port file to be there.
+    #[cfg(unix)]
+    #[test]
+    fn a_cookie_for_another_port_is_never_returned() {
+        let dir = scratch("port");
+        let token = load_or_create_admin_token(&dir).unwrap();
+        let cookie = dir.join(ADMIN_COOKIE_FILE);
+
+        assert_eq!(admin_token_for_port(&dir, 9601, true), None);
+        assert_eq!(admin_token_for_port(&dir, 9601, false), Some(token));
+
+        fs::write(dir.join(BOUND_PORT_FILE), "9601\n").unwrap();
+        assert_eq!(admin_token_for_port(&dir, 9601, true), Some(token));
+        assert_eq!(admin_token_for_port(&cookie, 9601, false), Some(token));
+        assert_eq!(admin_token_for_port(&dir, 9602, true), None);
+        assert_eq!(admin_token_for_port(&dir, 9602, false), None);
+        assert_eq!(admin_token_for_port(&cookie, 9602, false), None);
+
+        // Through the explicit `--admin-cookie` path as the CLI sets it.
+        set_explicit_admin_cookie_path(Some(cookie.clone()));
+        let other_node: SocketAddr = "127.0.0.1:9602".parse().unwrap();
+        let this_node: SocketAddr = "127.0.0.1:9601".parse().unwrap();
+        assert_eq!(resolve_admin_token_for_node(this_node), Some(token));
+        assert_ne!(resolve_admin_token_for_node(other_node), Some(token));
+        set_explicit_admin_cookie_path(None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Reading checks what writing ensures: a cookie others can read, or one reached through a
+    /// symbolic link, is not used, even though it holds a well-formed token.
+    #[cfg(unix)]
+    #[test]
+    fn a_cookie_others_can_read_or_behind_a_link_is_ignored() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("read");
+        let line = encode_hex_32(&[9u8; 32]);
+
+        let open = dir.join("open.cookie");
+        fs::write(&open, &line).unwrap();
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(read_admin_token(&open), None);
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(read_admin_token(&open), Some([9u8; 32]));
+
+        let private = dir.join("private");
+        fs::create_dir(&private).unwrap();
+        let token = load_or_create_admin_token(&private).unwrap();
+        let link = dir.join("link.cookie");
+        std::os::unix::fs::symlink(private.join(ADMIN_COOKIE_FILE), &link).unwrap();
+        assert_eq!(read_admin_token(&private), Some(token));
+        assert_eq!(read_admin_token(&link), None);
+        assert_eq!(admin_token_for_port(&link, 9603, false), None);
+
+        // A runtime copy is read only from a private runtime folder.
+        let runtime = dir.join("runtime");
+        write_runtime_cookie(&runtime, 9603, line.as_bytes()).unwrap();
+        assert_eq!(read_runtime_cookie(&runtime, 9603), Some([9u8; 32]));
+        assert_eq!(read_runtime_cookie(&runtime, 9604), None);
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(read_runtime_cookie(&runtime, 9603), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The runtime copies never go to the shared temporary folder.
+    #[test]
+    fn runtime_folders_are_never_in_the_shared_temporary_folder() {
+        for dir in user_admin_runtime_dirs() {
+            assert!(dir.is_absolute(), "{}", dir.display());
+            #[cfg(not(windows))]
+            assert!(!dir.starts_with(env::temp_dir()), "{}", dir.display());
+        }
+    }
+
+    /// On Windows the cookie is created with an owner-only access-control list, and a cookie
+    /// file that merely inherits its folder's permissions is not read and is replaced.
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_the_cookie_has_an_owner_only_list() {
+        let dir = env::temp_dir().join(format!("xcr_admin_cookie_win_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cookie = dir.join(ADMIN_COOKIE_FILE);
+        let token = load_or_create_admin_token(&dir).unwrap();
+        assert!(is_owner_only(&cookie));
+        assert_eq!(read_admin_token(&dir), Some(token));
+
+        fs::remove_file(&cookie).unwrap();
+        fs::write(&cookie, encode_hex_32(&token)).unwrap();
+        assert!(!is_owner_only(&cookie));
+        assert_eq!(read_admin_token(&dir), None);
+        let fresh = load_or_create_admin_token(&dir).unwrap();
+        assert_ne!(fresh, token);
+        assert!(is_owner_only(&cookie));
+
+        let runtime = dir.join("runtime");
+        write_runtime_cookie(&runtime, 9605, encode_hex_32(&fresh).as_bytes()).unwrap();
+        assert!(is_owner_only(&runtime));
+        assert_eq!(read_runtime_cookie(&runtime, 9605), Some(fresh));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

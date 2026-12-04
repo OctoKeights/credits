@@ -84,11 +84,16 @@ pub fn run_mesh_peer_with_reward_pubkey(
     endpoint.spawn_receive_thread()?;
     let actual_bind = endpoint.local_addr();
     let _ = fs::write(
-        cfg.data_dir.join("bound_port.txt"),
+        cfg.data_dir.join(xcr_secrets::BOUND_PORT_FILE),
         actual_bind.port().to_string(),
     );
     let raw_admin_token = xcr_secrets::load_or_create_admin_token(&cfg.data_dir)?;
-    xcr_secrets::register_local_admin_token(actual_bind.port(), raw_admin_token);
+    if let Err(e) = xcr_secrets::register_local_admin_token(actual_bind.port(), raw_admin_token) {
+        eprintln!(
+            "note: no per-user copy of the admin cookie ({e}); local commands need --admin-cookie {}",
+            cfg.data_dir.join(xcr_secrets::ADMIN_COOKIE_FILE).display()
+        );
+    }
     let admin_token = xcr_secrets::ZeroizingSeed::new(raw_admin_token);
 
     let dht = KademliaRoutingTable::new(local_address);

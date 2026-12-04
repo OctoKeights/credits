@@ -71,6 +71,7 @@ pub mod milestone_pledges;
 pub mod orders;
 pub mod paychan;
 pub mod polls;
+pub mod prices;
 pub mod script_vaults;
 mod staged_ledger;
 pub mod summary;
@@ -316,6 +317,11 @@ pub fn execute(
         NodeRpcRequest::CreateDrop { .. } => drops::create(chain, req, state, ctx),
         NodeRpcRequest::ClaimDrop { .. } => drops::claim(chain, req, state, ctx),
         NodeRpcRequest::ReclaimDrop { .. } => drops::reclaim(chain, req, state, ctx),
+        NodeRpcRequest::GetPoolsAndPrices => prices::pools_and_prices(req, state),
+        NodeRpcRequest::SubmitPriceReport { .. } => prices::submit_report(chain, req, state),
+        NodeRpcRequest::LocalCurrencyPayment { .. } => {
+            prices::local_currency_payment(chain, req, state, ctx)
+        }
         NodeRpcRequest::BurnWithReceipt { .. } => burns::burn_with_receipt(chain, req, state, ctx),
         NodeRpcRequest::RegisterCopilot { .. } => cancel_copilot::register(chain, req, state, ctx),
         NodeRpcRequest::CopilotCancelSend { .. } => cancel_copilot::cancel(chain, req, state, ctx),
@@ -447,6 +453,8 @@ mod orders_tests;
 mod paychan_tests;
 #[cfg(test)]
 mod polls_tests;
+#[cfg(test)]
+mod prices_tests;
 #[cfg(test)]
 mod script_vaults_tests;
 #[cfg(test)]

@@ -46,13 +46,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use xcr_types::ChainDomain;
 
 use xcr_consensus::ProtocolRules;
-use xcr_contracts::free_transfers::FREE_TRANSFER_MIN_BALANCE_BITS;
 use xcr_contracts::liquidity_pools::{best_price_swap_digest, pool_swap_out, verify_pool_sig};
 use xcr_contracts::order_book::LimitOrder;
-use xcr_contracts::price_feeds::{
-    compute_trimmed_median_micros, fiat_cents_to_xcr, is_valid_feed_id, local_currency_pay_digest,
-    price_report_digest, verify_price_sig,
-};
 use xcr_contracts::restricted_keys::{
     KEY_ROLE_POLL_ONLY, KEY_ROLE_TRADE_ONLY, TradeKeyBand, TradeKeyUsage,
     check_trade_key_order_with_caps, restricted_key_bind_digest, restricted_key_use_digest,
@@ -141,17 +136,23 @@ pub fn execute_pools_and_onboarding_rpc_at(
         // ====================================================================
         // 2. Reference prices (trimmed median) and local-currency invoices
         // ====================================================================
-        req @ NodeRpcRequest::GetPoolsAndPrices => {
-            handle_get_pools_and_prices(req, ledger, unsettled_fee_bits)
-        }
+        req @ NodeRpcRequest::GetPoolsAndPrices => crate::contracts::write_outcome(
+            ledger,
+            unsettled_fee_bits,
+            xcr_ops::prices::pools_and_prices(req, ledger),
+        ),
 
-        req @ NodeRpcRequest::SubmitPriceReport { .. } => {
-            handle_submit_price_report(chain, req, ledger, unsettled_fee_bits)
-        }
+        req @ NodeRpcRequest::SubmitPriceReport { .. } => crate::contracts::write_outcome(
+            ledger,
+            unsettled_fee_bits,
+            xcr_ops::prices::submit_report(chain, req, ledger),
+        ),
 
-        req @ NodeRpcRequest::LocalCurrencyPayment { .. } => {
-            handle_local_currency_payment(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
+        req @ NodeRpcRequest::LocalCurrencyPayment { .. } => crate::contracts::write_outcome(
+            ledger,
+            unsettled_fee_bits,
+            xcr_ops::prices::local_currency_payment(chain, req, ledger, &ops_ctx),
+        ),
 
         // ====================================================================
         // 3. Free daily transfers
@@ -231,12 +232,10 @@ pub fn execute_pools_and_onboarding_rpc_at(
 
 mod best_price_swap;
 mod orderbook_quotes;
-mod prices;
 mod restricted_keys;
 
 use best_price_swap::*;
 use orderbook_quotes::*;
-use prices::*;
 use restricted_keys::*;
 
 fn already_ok(ledger: &PersistentLedger, id: Hash32, amt: Amount, msg: &str) -> NodeRpcResponse {

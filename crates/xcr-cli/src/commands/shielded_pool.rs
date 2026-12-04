@@ -107,6 +107,15 @@ pub(crate) fn cmd_pool_balance(opts: &CliOpts) {
     }
 }
 
+/// Why `pool-shield` can't work on `network` with this release, if it can't: no entry of the
+/// network's rule table opens shielded-pool deposits (Mainnet until the external audit of the
+/// pool's proof system). Said before anything is proven or sent. Once a release schedules the
+/// opening, the node answers for the epoch it is at.
+fn shield_refusal(network: xcr_consensus::NetworkProfile) -> Option<&'static str> {
+    (!xcr_consensus::RuleSchedule::for_network(network).shielded_pool_deposits_scheduled())
+        .then_some(xcr_consensus::SHIELDED_DEPOSITS_CLOSED)
+}
+
 /// `xcr-cli pool-shield`.
 pub(crate) fn cmd_pool_shield(opts: &CliOpts) {
     let CliOpts {
@@ -125,6 +134,9 @@ pub(crate) fn cmd_pool_shield(opts: &CliOpts) {
         let fee = Amount::from_bits(500);
         let result = match cmd {
             "pool-shield" => {
+                if let Some(closed) = shield_refusal(xcr_cli::cli_network()) {
+                    fail(&format!("pool-shield: {closed}"));
+                }
                 xcr_cli::pq_wallet::cli_pool_shield(&wallet_path, amount, fee, node_addr)
             }
             "pool-send" => xcr_cli::pq_wallet::cli_pool_send(
@@ -145,8 +157,30 @@ pub(crate) fn cmd_pool_shield(opts: &CliOpts) {
                 message,
                 ..
             }) => println!("{message}"),
+            // The node's own reason, as it gave it (for a deposit before the pool opens on this
+            // network: `SHIELDED_DEPOSITS_CLOSED`).
+            Ok(NodeRpcResponse::ContractReceipt { message, .. }) => {
+                fail(&format!("{cmd} refused: {message}"))
+            }
             Ok(other) => fail(&format!("{cmd} refused: {other:?}")),
             Err(e) => fail(&format!("{cmd} failed: {e}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xcr_consensus::NetworkProfile;
+
+    /// On Mainnet the wallet says shielded deposits open after the external audit before it
+    /// proves or sends anything; on the practice network and a local devnet it goes ahead.
+    #[test]
+    fn pool_shield_says_deposits_open_after_the_audit_on_mainnet() {
+        let said = shield_refusal(NetworkProfile::Mainnet).unwrap();
+        assert!(said.starts_with("shielded deposits open after the external audit"));
+        assert_eq!(said, xcr_consensus::SHIELDED_DEPOSITS_CLOSED);
+        assert_eq!(shield_refusal(NetworkProfile::TestnetBeta), None);
+        assert_eq!(shield_refusal(NetworkProfile::LocalDevnet), None);
     }
 }

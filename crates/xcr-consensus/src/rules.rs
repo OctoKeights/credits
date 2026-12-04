@@ -134,6 +134,12 @@ pub struct ProtocolRules {
     /// anchor, so its notes stay spendable (`MultiEraNoteForest`,
     /// `docs/LONG_TERM_SUSTAINABILITY.md` #17). Without it, a full tree stops the pool.
     pub pool_note_eras: bool,
+    /// Shielded-pool deposits are accepted: a pool transaction that moves XCR in from a Pocket
+    /// (`docs/ZK_COMPLIANCE.md` §3). Off on Mainnet at genesis. Deposits open there only through
+    /// a later signalled entry (`docs/UPGRADES.md` §3), once an external audit of `xcr-stark`
+    /// has signed off. Spends inside the pool and withdrawals from it are never gated by this:
+    /// a note that exists can always be spent.
+    pub shielded_pool_deposits: bool,
     /// Whether an account may change its key in place, and the limits on a change
     /// (`docs/KEY_ROTATION_PLAN.md`, `docs/FORMAL_SPECIFICATION.md` §8.5). Every network
     /// launches with [`KeyRotationRules::OFF`]; it switches on only through a signalled upgrade
@@ -186,6 +192,12 @@ impl KeyRotationRules {
         ..Self::DEPLOYMENT
     };
 }
+
+/// What a node answers, and a wallet says, when a shielded-pool deposit is refused because
+/// [`ProtocolRules::shielded_pool_deposits`] is off.
+pub const SHIELDED_DEPOSITS_CLOSED: &str = "shielded deposits open after the external audit of \
+     the shielded pool's proof system; until then this network accepts no deposits into the \
+     pool (spending and withdrawing notes that exist still work)";
 
 /// The heirs' claim window Mainnet launches with: two years of one-minute epochs, the same
 /// value as `xcr_state::DEFAULT_HEIR_CLAIM_WINDOW_EPOCHS`.
@@ -388,6 +400,7 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     heir_claim_window_epochs: 0,
     pool_note_eras: false,
     key_rotation: KeyRotationRules::OFF,
+    shielded_pool_deposits: true,
 };
 
 /// The supply floor Mainnet launches with and the practice network takes at
@@ -423,6 +436,8 @@ static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
         stateless_guardian_keys: true,
         heir_claim_window_epochs: HEIR_CLAIM_WINDOW_EPOCHS,
         pool_note_eras: true,
+        // Closed until an external audit of `xcr-stark` signs off; a signalled entry opens them.
+        shielded_pool_deposits: false,
         ..V1_BASE
     },
 }];
@@ -501,6 +516,13 @@ impl RuleSchedule {
 
     pub fn entries(&self) -> &[RuleEntry] {
         &self.entries
+    }
+
+    /// Whether any entry this release knows accepts shielded-pool deposits
+    /// ([`ProtocolRules::shielded_pool_deposits`]). `false` means deposits stay closed on this
+    /// network at every epoch, so a wallet can say so before it proves anything.
+    pub fn shielded_pool_deposits_scheduled(&self) -> bool {
+        self.entries.iter().any(|e| e.rules.shielded_pool_deposits)
     }
 
     /// Adds a fixed-epoch entry that changes the latest rules with `change`, for multi-node
@@ -929,6 +951,8 @@ mod tests {
                 // Built before genesis and dormant: on only through a signalled upgrade
                 // (`docs/KEY_ROTATION_PLAN.md`).
                 key_rotation: KeyRotationRules::OFF,
+                // Added before genesis: deposits open after the external audit of `xcr-stark`.
+                shielded_pool_deposits: false,
             }
         );
         for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {
@@ -972,6 +996,9 @@ mod tests {
                         0
                     },
                     pool_note_eras: net == NetworkProfile::LocalDevnet,
+                    // The practice network and local devnets keep the pool open, so it stays
+                    // exercised before Mainnet opens it.
+                    shielded_pool_deposits: true,
                     ..main
                 }
             );
@@ -997,6 +1024,36 @@ mod tests {
             (0, HEIR_CLAIM_WINDOW_EPOCHS)
         );
         assert!(!before.pool_note_eras && after.pool_note_eras);
+    }
+
+    /// Shielded-pool deposits are closed on Mainnet at genesis and in every entry this release
+    /// defines for it, and open on the practice network and local devnets. A later entry is
+    /// what opens them.
+    #[test]
+    fn shielded_pool_deposits_are_closed_on_mainnet_until_a_later_entry_opens_them() {
+        let main = RuleSchedule::for_network(NetworkProfile::Mainnet);
+        assert!(!main.rules_at(EpochId(0)).shielded_pool_deposits);
+        assert!(!main.rules_at(EpochId(u64::MAX)).shielded_pool_deposits);
+        assert!(!main.shielded_pool_deposits_scheduled());
+        for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {
+            let s = RuleSchedule::for_network(net);
+            assert!(s.shielded_pool_deposits_scheduled());
+            for e in s.entries() {
+                assert!(
+                    e.rules.shielded_pool_deposits,
+                    "{net:?} v{}",
+                    e.rules.version
+                );
+            }
+        }
+        // A network that starts closed opens from the epoch its later entry takes effect.
+        let s = RuleSchedule::for_network(NetworkProfile::LocalDevnet)
+            .with_local_test_activation(EpochId(10), |r| r.shielded_pool_deposits = false)
+            .unwrap()
+            .with_local_test_activation(EpochId(20), |r| r.shielded_pool_deposits = true)
+            .unwrap();
+        assert!(!s.rules_at(EpochId(19)).shielded_pool_deposits);
+        assert!(s.rules_at(EpochId(20)).shielded_pool_deposits);
     }
 
     #[test]

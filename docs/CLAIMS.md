@@ -115,6 +115,7 @@ The ledger is being filled in document by document. It starts with the long-hori
 - launch: required
 - proof: wiring
 - doc: docs/ZK_COMPLIANCE.md | "**Closed on Mainnet until audited (decided December 2026).**" | "planned"
+- note: Decided by Sam on 4 December 2026. The rule is `ProtocolRules::shielded_pool_deposits`: false in Mainnet's genesis rules, true on the practice network and local devnets, and `xcr-cli pool-shield` already refuses on Mainnet. The node's check of the rule lands with the private-payments changes to the pool handler. Stealth payments are on from day one. The opening is a signalled entry (UPGRADES.md §3 and §9), which also needs the signalling tally to survive restarts.
 
 # Consensus
 

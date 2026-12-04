@@ -178,4 +178,44 @@ refused "a verifier that isn't the pinned one" "SHA-256 pinned in this installer
 pinned_script "" "$WORK/install-no-verifier.sh"
 refused "to run with the key pinned but no verifier pinned" "not the xcr-release-verify program" "$WORK/install-no-verifier.sh" "$REL"
 
+# 3. Mainnet: only a k-of-n release policy. A Mainnet release that one key signed is refused;
+# one that 2 of 3 members of a policy signed (the commands of docs/KEY_CEREMONY.md) installs.
+MTAG="v0.0.1"
+MSTAGE="credits-$MTAG-linux-x86_64"
+MREL="$WORK/mainnet-release"
+mkdir -p "$MREL" "$WORK/$MSTAGE"
+cp "$BIN/xcr-node" "$BIN/xcr-cli" "$WORK/$MSTAGE/"
+tar -czf "$MREL/$MSTAGE.tar.gz" -C "$WORK" "$MSTAGE"
+(cd "$MREL" && sha256sum "$MSTAGE.tar.gz" > "$MSTAGE.tar.gz.sha256")
+"$BIN/xcr-cli" release-archives-sign --wallet "$WORK/release.wallet" --tag "$MTAG" --channel mainnet \
+    --archive linux-x86_64 "$MREL/$MSTAGE.tar.gz" --out "$MREL/credits-archives.manifest" >/dev/null
+refused "a Mainnet release signed by a single key" "only under a pinned k-of-n release authority" \
+    "$WORK/install-pinned.sh" "$MREL" XCR_VERSION="$MTAG"
+
+for m in 1 2 3; do keys "$WORK/member$m.wallet"; done
+CLASSICAL="$(cat "$WORK/release.wallet.classical")"
+"$BIN/xcr-cli" release-policy --threshold 2 \
+    --members "$(cat "$WORK/member1.wallet.authority"),$(cat "$WORK/member2.wallet.authority"),$(cat "$WORK/member3.wallet.authority")" \
+    --pubkey "$CLASSICAL" >"$WORK/policy.txt"
+POLICY="$(sed -n 's/^Release policy (share with every member): //p' "$WORK/policy.txt")"
+POLICY_KEY="$(sed -n 's/^Release authority key (pin this) *: //p' "$WORK/policy.txt")"
+case "$POLICY_KEY" in 05*) ;; *) cat "$WORK/policy.txt"; fail "release-policy printed no 05 key to pin" ;; esac
+"$BIN/xcr-cli" release-archives-sign --wallet "$WORK/release.wallet" --tag "$MTAG" --channel mainnet \
+    --archive linux-x86_64 "$MREL/$MSTAGE.tar.gz" --policy "$POLICY" --out "$MREL/credits-archives.manifest" >/dev/null
+SHARES=""
+for m in 1 3; do
+    share="$("$BIN/xcr-cli" release-cosign --wallet "$WORK/member$m.wallet" --policy "$POLICY" \
+        --pubkey "$CLASSICAL" --manifest "$MREL/credits-archives.manifest" </dev/null |
+        sed -n 's/^Member signature (send to the combiner): //p')"
+    SHARES="${SHARES:+$SHARES,}$share"
+done
+"$BIN/xcr-cli" release-combine --policy "$POLICY" --pubkey "$CLASSICAL" --signatures "$SHARES" \
+    --manifest "$MREL/credits-archives.manifest" >/dev/null || fail "release-combine"
+sed -e "s/^RELEASE_AUTHORITY_KEY=.*/RELEASE_AUTHORITY_KEY=\"$POLICY_KEY\"/" "$WORK/install-pinned.sh" >"$WORK/install-policy.sh"
+run "$WORK/install-policy.sh" "$MREL" XCR_VERSION="$MTAG" || { cat "$WORK/out.txt"; fail "Mainnet install of a 2-of-3 release"; }
+installed || fail "the 2-of-3 Mainnet release installed nothing"
+pass "pinned: a Mainnet release signed by 2 of 3 members of the release policy installs"
+run "$WORK/install-policy.sh" "$MREL" XCR_CHANNEL=mainnet || { cat "$WORK/out.txt"; fail "Mainnet channel install"; }
+pass "pinned: the mainnet channel installs it too"
+
 echo "All install.sh checks passed."

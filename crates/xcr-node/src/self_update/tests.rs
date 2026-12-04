@@ -447,3 +447,94 @@ fn the_swap_installs_only_a_newer_build_whose_whole_binary_matches_the_manifest(
     assert!(verified_staged_binary(&staged, &good, current).is_err());
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Proves CLAIM-REL-05.
+#[test]
+fn a_mainnet_node_without_a_pinned_threshold_authority_refuses_every_release() {
+    // Which authority Mainnet trusts: only a pinned k-of-n policy compiled into the build, and
+    // never one an operator names.
+    let placeholder = ReleaseAuthority::official();
+    let single = ReleaseAuthority::single_signer(&[0x61; 32]);
+    let member =
+        |seed: u8| Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [seed; 32]);
+    let policy = xcr_crypto::MultisigPolicy::new(
+        2,
+        vec![
+            member(1).public_key(),
+            member(2).public_key(),
+            member(3).public_key(),
+        ],
+    )
+    .unwrap();
+    let threshold = ReleaseAuthority::threshold(*single.classical_pubkey(), &policy).unwrap();
+    if !placeholder.is_mainnet_ready() {
+        assert_eq!(
+            settings::mainnet_release_authority(placeholder, false),
+            Ok(None)
+        );
+    }
+    assert_eq!(settings::mainnet_release_authority(single, false), Ok(None));
+    assert_eq!(
+        settings::mainnet_release_authority(threshold, false),
+        Ok(Some(threshold))
+    );
+    let named = settings::mainnet_release_authority(threshold, true).unwrap_err();
+    assert!(named.contains(RELEASE_AUTHORITY_ENV), "{named}");
+    // Test networks keep the authority they are given.
+    assert!(release_authority_for_network(NetworkProfile::LocalDevnet).is_ok());
+
+    // The updater such a node runs: a release signed under a key that otherwise verifies, its
+    // binary, a release document, and releases stored earlier are all refused.
+    let dir = env::temp_dir().join(format!("xcr_refusing_updater_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let rel_seed = [0x62; 32];
+    let target = PlatformTarget::MacosX86_64;
+    let payload = vec![0x3A; 40_000];
+    let art = NodeBinaryArtifact::from_binary(target, &payload, None).unwrap();
+    let (manifest, _) = NodeReleaseManifest::sign(
+        &rel_seed,
+        "0.6.900.deadbeef",
+        900,
+        1,
+        3,
+        None,
+        10,
+        "refused release",
+        vec![art],
+    )
+    .unwrap();
+    let text = manifest.to_manifest_text();
+    // An ordinary updater under that key takes it, and stores it under the data directory.
+    let mut trusting = NodeSwarmUpdater::open(
+        dir.clone(),
+        Address([3; 32]),
+        AutoUpdateMode::StageOnly,
+        ReleaseAuthority::single_signer(&rel_seed),
+    );
+    assert_eq!(trusting.ingest_manifest(&text, 1), Ok(true));
+    drop(trusting);
+
+    let mut refusing = NodeSwarmUpdater::open_refusing(dir.clone(), Address([3; 32]));
+    assert!(refusing.refuses_releases());
+    assert_eq!(refusing.mode(), AutoUpdateMode::Off);
+    assert!(
+        refusing.latest_manifest_text().is_none(),
+        "a stored release was loaded"
+    );
+    let why = refusing.ingest_manifest(&text, 1).unwrap_err();
+    assert!(why.contains("no pinned k-of-n release authority"), "{why}");
+    assert!(refusing.ingest_release_document(&text, 1).is_err());
+    let tree = BinaryChunkTree::build(&payload).unwrap();
+    let chunk = SeedNodeReleaseChunkWire {
+        manifest_text: text.clone(),
+        target: target.as_str().to_owned(),
+        chunk_index: 0,
+        total_chunks: tree.total_chunks(),
+        chunk_bytes: payload[..NODE_RELEASE_CHUNK_BYTES].to_vec(),
+        merkle_proof: tree.prove(0).unwrap(),
+    };
+    assert!(refusing.ingest_rpc_seed_chunk(&chunk, 1).is_err());
+    assert!(refusing.latest_manifest_text().is_none());
+    let _ = fs::remove_dir_all(&dir);
+}

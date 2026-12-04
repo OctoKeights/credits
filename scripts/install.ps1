@@ -130,7 +130,9 @@ try {
         $ArchivePath = Join-Path $TmpDir $Archive
         Write-Host "==> Downloading $Archive..."
         Get-Url "$(Get-ReleaseBase $ResolvedTag)/$Archive" $ArchivePath
-        & $Verifier $Manifest --target $Target @Expect --archive $ArchivePath @Keys | Out-Null
+        # A Mainnet release must be signed by a k-of-n release policy, never a single key.
+        $Mainnet = if ($Channel -eq "mainnet" -or $ResolvedTag -notlike "*testnet*") { @("--mainnet") } else { @() }
+        & $Verifier $Manifest --target $Target @Expect --archive $ArchivePath @Mainnet @Keys | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "$Archive doesn't match the signed release manifest; nothing was installed." }
         Write-Host "==> Verified: signed by the release authority."
     } else {

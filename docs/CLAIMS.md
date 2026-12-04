@@ -291,6 +291,26 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 - doc: README.md | "**A Mainnet release is never installed that way:**"
 - test: crates/xcr-release/tests/install_scripts.rs::unsigned_mainnet_installs_are_refused
 
+## CLAIM-REL-05: On Mainnet, the node updater and the install scripts accept a release only under a pinned k-of-n release authority, with no unsigned fallback
+
+- status: active
+- launch: required
+- proof: unit
+- doc: docs/RELEASE_AND_OPERATIONS.md | "**Mainnet needs k of n.**"
+- test: crates/xcr-release/src/release_authority.rs::mainnet_trusts_only_a_pinned_threshold_authority
+- test: crates/xcr-node/src/self_update/tests.rs::a_mainnet_node_without_a_pinned_threshold_authority_refuses_every_release
+- test: crates/xcr-release/tests/verifier_program.rs::on_mainnet_the_verifier_refuses_a_single_key_or_the_placeholder
+- note: CI also runs `scripts/test-install-scripts.sh`, which installs a Mainnet release signed by 2 of 3 members of a policy and refuses one signed by a single key. Credits Desktop takes the same rule in `xcr-desktop` (`update_release_authority`, tested there).
+
+## CLAIM-REL-06: The desktop installers install only a build that the release authority's signed update manifest names for that tag
+
+- status: active
+- launch: required
+- proof: unit
+- doc: docs/RELEASE_AND_OPERATIONS.md | "**What each check proves.**"
+- test: crates/xcr-release/tests/verifier_program.rs::the_verifier_checks_a_desktop_build_against_its_signed_update_manifest
+- note: the installers are in `xcr-desktop` (`scripts/install-desktop.sh`, `.ps1`); its CI runs `scripts/test-install-desktop.sh` against a release made in the job.
+
 # Long-horizon safeguards
 
 One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md) §2.

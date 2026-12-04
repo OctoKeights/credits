@@ -171,3 +171,45 @@ pub fn active_release_authority() -> Result<ReleaseAuthority, String> {
         Err(_) => Ok(ReleaseAuthority::official()),
     }
 }
+
+/// `true` when this process was given a release authority other than the compiled-in one, with
+/// [`set_node_release_authority_override`] or [`RELEASE_AUTHORITY_ENV`].
+fn release_authority_overridden() -> bool {
+    let set_in_process = RELEASE_AUTHORITY_OVERRIDE
+        .get()
+        .and_then(|cell| cell.lock().ok().map(|g| g.is_some()))
+        .unwrap_or(false);
+    set_in_process || env::var_os(RELEASE_AUTHORITY_ENV).is_some()
+}
+
+/// The release authority a node on `network` trusts. `Ok(None)` means its updater must refuse
+/// every release (see [`NodeSwarmUpdater::open_refusing`]).
+///
+/// Mainnet trusts only the authority compiled into the build, and only once the key ceremony
+/// pinned a `k`-of-`n` policy there ([`ReleaseAuthority::is_mainnet_ready`]). Until then a
+/// Mainnet updater refuses every release: there is no fallback to an unsigned hash or to a key
+/// an operator names. Naming one on Mainnet is an error. Test and private networks keep
+/// [`active_release_authority`].
+pub fn release_authority_for_network(
+    network: NetworkProfile,
+) -> Result<Option<ReleaseAuthority>, String> {
+    if network != NetworkProfile::Mainnet {
+        return active_release_authority().map(Some);
+    }
+    mainnet_release_authority(ReleaseAuthority::official(), release_authority_overridden())
+}
+
+/// [`release_authority_for_network`] on Mainnet, given the compiled-in authority and whether the
+/// operator named another one.
+pub(super) fn mainnet_release_authority(
+    official: ReleaseAuthority,
+    overridden: bool,
+) -> Result<Option<ReleaseAuthority>, String> {
+    if overridden {
+        return Err(format!(
+            "{RELEASE_AUTHORITY_ENV} is for test and private networks: a Mainnet node trusts only \
+             the release authority compiled into it. Unset it and start again."
+        ));
+    }
+    Ok(official.is_mainnet_ready().then_some(official))
+}

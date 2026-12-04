@@ -58,6 +58,10 @@ pub(super) struct ActiveSwarmDownload {
     pub(super) peer_cursor: usize,
 }
 
+/// Why an updater opened with [`NodeSwarmUpdater::open_refusing`] turned a release down.
+pub(super) const REFUSING_RELEASES: &str = "refused release document: this Mainnet build has no \
+     pinned k-of-n release authority, so it installs no update (docs/KEY_CEREMONY.md)";
+
 /// Node-side P2P release gossip, `32 KiB` Merkle-swarm downloader/seeder, and canary wave scheduler.
 pub struct NodeSwarmUpdater {
     pub(super) data_dir: PathBuf,
@@ -96,6 +100,9 @@ pub struct NodeSwarmUpdater {
     pub(super) active_download: Option<ActiveSwarmDownload>,
     /// The program run for the HTTPS fallback: `curl` (a test puts a stand-in here).
     pub(super) curl_program: std::ffi::OsString,
+    /// Set when this updater refuses every release: a Mainnet build with no pinned `k`-of-`n`
+    /// release authority ([`Self::open_refusing`]).
+    pub(super) refuses_releases: bool,
 }
 
 impl NodeSwarmUpdater {
@@ -105,7 +112,20 @@ impl NodeSwarmUpdater {
         mode: AutoUpdateMode,
         authority: ReleaseAuthority,
     ) -> Self {
-        let mut updater = Self {
+        let mut updater = Self::unloaded(data_dir, local_address, mode, authority);
+        updater.load_release_authority_state();
+        updater.reload_persisted_releases();
+        updater
+    }
+
+    /// An updater holding nothing from `<data_dir>/releases` yet.
+    fn unloaded(
+        data_dir: PathBuf,
+        local_address: Address,
+        mode: AutoUpdateMode,
+        authority: ReleaseAuthority,
+    ) -> Self {
+        Self {
             data_dir,
             local_address,
             current_build: xcr_types::BUILD_NUMBER,
@@ -125,10 +145,27 @@ impl NodeSwarmUpdater {
             rejected_builds: BTreeSet::new(),
             active_download: None,
             curl_program: "curl".into(),
-        };
-        updater.load_release_authority_state();
-        updater.reload_persisted_releases();
+            refuses_releases: false,
+        }
+    }
+
+    /// An updater that refuses every release document and installs nothing: what a Mainnet node
+    /// runs while its build has no pinned `k`-of-`n` release authority. It loads no stored
+    /// release, never downloads or serves a binary, and [`Self::mode`] is `Off`.
+    pub fn open_refusing(data_dir: PathBuf, local_address: Address) -> Self {
+        let mut updater = Self::unloaded(
+            data_dir,
+            local_address,
+            AutoUpdateMode::Off,
+            ReleaseAuthority::official(),
+        );
+        updater.refuses_releases = true;
         updater
+    }
+
+    /// `true` when this updater refuses every release ([`Self::open_refusing`]).
+    pub const fn refuses_releases(&self) -> bool {
+        self.refuses_releases
     }
 
     pub const fn mode(&self) -> AutoUpdateMode {
@@ -213,6 +250,9 @@ impl NodeSwarmUpdater {
         manifest_text: &str,
         active_epoch: u64,
     ) -> Result<bool, String> {
+        if self.refuses_releases {
+            return Err(REFUSING_RELEASES.to_owned());
+        }
         let Some(manifest) = NodeReleaseManifest::from_manifest_text(manifest_text) else {
             return Err("malformed NodeReleaseManifest".to_owned());
         };
@@ -237,6 +277,9 @@ impl NodeSwarmUpdater {
         manifest: NodeReleaseManifest,
         active_epoch: u64,
     ) -> Result<bool, String> {
+        if self.refuses_releases {
+            return Err(REFUSING_RELEASES.to_owned());
+        }
         let build = manifest.build_number;
         let is_new = !self.manifests.contains_key(&build);
         if is_new {

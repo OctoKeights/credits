@@ -156,6 +156,20 @@ impl ReleaseAuthority {
         self.quantum_safe_key.scheme == SignatureScheme::HybridMultisig
     }
 
+    /// `true` once a real quantum-safe key is pinned: the all-zero commitment is the placeholder
+    /// that stands in until the key ceremony (`docs/KEY_CEREMONY.md`).
+    #[inline]
+    pub fn is_pinned(&self) -> bool {
+        self.commitment() != &[0u8; 32]
+    }
+
+    /// `true` when Mainnet may trust this authority: pinned, and a `k`-of-`n` policy. A Mainnet
+    /// updater or installer never accepts a release from a single key or the placeholder.
+    #[inline]
+    pub fn is_mainnet_ready(&self) -> bool {
+        self.is_pinned() && self.is_threshold()
+    }
+
     pub fn classical_pubkey_hex(&self) -> String {
         hex_encode(&self.classical_pubkey)
     }
@@ -295,10 +309,40 @@ mod tests {
     #[ignore = "mainnet readiness gate: run with --ignored (release.yml enforces it)"]
     fn official_release_authority_is_pinned() {
         let official = ReleaseAuthority::official();
-        assert_ne!(
-            official.commitment(),
-            &[0u8; 32],
-            "pin OFFICIAL_RELEASE_AUTHORITY_KEY_HEX to the value printed by `xcr-cli release-keygen` or `xcr-cli release-policy`"
+        assert!(
+            official.is_pinned(),
+            "pin OFFICIAL_RELEASE_AUTHORITY_KEY_HEX to the value printed by `xcr-cli release-policy` at the key ceremony (docs/KEY_CEREMONY.md)"
         );
+        assert!(
+            official.is_threshold(),
+            "Mainnet needs a k-of-n release policy (prefix 05), not a single key: pin the value `xcr-cli release-policy` printed at the key ceremony (docs/KEY_CEREMONY.md)"
+        );
+        assert!(official.is_mainnet_ready());
+    }
+
+    /// Proves CLAIM-REL-05.
+    #[test]
+    fn mainnet_trusts_only_a_pinned_threshold_authority() {
+        // The placeholder compiled in until the ceremony is not pinned.
+        let placeholder = ReleaseAuthority::from_hex(
+            OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX,
+            "040000000000000000000000000000000000000000000000000000000000000000",
+        )
+        .unwrap();
+        assert!(!placeholder.is_pinned());
+        assert!(!placeholder.is_mainnet_ready());
+
+        // A single key is pinned, but not enough for Mainnet.
+        let single = ReleaseAuthority::single_signer(&[7u8; 32]);
+        assert!(single.is_pinned());
+        assert!(!single.is_mainnet_ready());
+
+        // A k-of-n policy is.
+        let (a, b, c) = (member(1), member(2), member(3));
+        let policy =
+            MultisigPolicy::new(2, vec![a.public_key(), b.public_key(), c.public_key()]).unwrap();
+        let classical = *ReleaseAuthority::single_signer(&[8u8; 32]).classical_pubkey();
+        let authority = ReleaseAuthority::threshold(classical, &policy).unwrap();
+        assert!(authority.is_mainnet_ready());
     }
 }

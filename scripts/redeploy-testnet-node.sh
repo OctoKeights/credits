@@ -262,6 +262,11 @@ download_release_archive() {
             say "Couldn't download $NAME."
             return 1
         fi
+        # A Mainnet node or release must be signed by a k-of-n release policy, never a single key.
+        MAINNET_RELEASE=0
+        case "$TAG" in *testnet*) ;; *) MAINNET_RELEASE=1 ;; esac
+        if [ "$MAINNET" = 1 ]; then MAINNET_RELEASE=1; fi
+        if [ "$MAINNET_RELEASE" = 1 ]; then set -- "$@" --mainnet; fi
         if ! "$verifier" "$dir/manifest" "$@" --archive "$dir/$NAME" >/dev/null; then
             echo "error: $NAME doesn't match the signed release manifest; nothing was changed" >&2
             exit 1

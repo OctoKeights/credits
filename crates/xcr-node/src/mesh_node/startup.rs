@@ -364,14 +364,26 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let last_anti_entropy = Instant::now();
     let last_peer_gossip = Instant::now() - Duration::from_secs(1);
 
-    let release_authority = crate::self_update::active_release_authority()
+    // Mainnet trusts only a pinned k-of-n release authority; without one its updater refuses
+    // every release, with no unsigned fallback (docs/UPGRADES.md §11).
+    let release_authority = crate::self_update::release_authority_for_network(cfg.network)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-    let swarm_updater = crate::self_update::NodeSwarmUpdater::open(
-        cfg.data_dir.clone(),
-        local_address,
-        crate::self_update::current_node_auto_update_mode(),
-        release_authority,
-    );
+    let swarm_updater = match release_authority {
+        Some(authority) => crate::self_update::NodeSwarmUpdater::open(
+            cfg.data_dir.clone(),
+            local_address,
+            crate::self_update::current_node_auto_update_mode(),
+            authority,
+        ),
+        None => {
+            eprintln!(
+                "[self-update] WARNING: this Mainnet build has no pinned k-of-n release authority. \
+                 Automatic updates are OFF and every release is refused. Install a release \
+                 built after the key ceremony (docs/KEY_CEREMONY.md)."
+            );
+            crate::self_update::NodeSwarmUpdater::open_refusing(cfg.data_dir.clone(), local_address)
+        }
+    };
     crate::self_update::mark_boot_healthy(&cfg.data_dir);
 
     println!(

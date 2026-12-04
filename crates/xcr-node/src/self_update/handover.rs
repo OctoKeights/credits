@@ -141,6 +141,9 @@ impl NodeSwarmUpdater {
         text: &str,
         active_epoch: u64,
     ) -> Result<bool, String> {
+        if self.refuses_releases {
+            return Err(REFUSING_RELEASES.to_owned());
+        }
         match document_kind(text) {
             ReleaseDocument::Manifest => self.ingest_manifest(text, active_epoch),
             ReleaseDocument::Rotation => self.ingest_policy_rotation(text, active_epoch),

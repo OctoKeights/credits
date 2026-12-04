@@ -176,6 +176,11 @@ if [ "$PINNED" = 1 ]; then
   echo "==> Downloading ${ARCHIVE}..."
   fetch "$(release_base "$RESOLVED_TAG")/${ARCHIVE}" "${TMP_DIR}/${ARCHIVE}"
   echo "==> Checking it against the signed manifest..."
+  # A Mainnet release must be signed by a k-of-n release policy, never a single key.
+  MAINNET_RELEASE=0
+  case "$RESOLVED_TAG" in *testnet*) ;; *) MAINNET_RELEASE=1 ;; esac
+  if [ "$CHANNEL" = mainnet ]; then MAINNET_RELEASE=1; fi
+  if [ "$MAINNET_RELEASE" = 1 ]; then set -- "$@" --mainnet; fi
   if ! "$VERIFIER" "${TMP_DIR}/manifest" --target "$TARGET_LABEL" "$@" --archive "${TMP_DIR}/${ARCHIVE}" \
       --pubkey "$RELEASE_CLASSICAL_KEY" --authority "$RELEASE_AUTHORITY_KEY" >/dev/null; then
     echo "error: ${ARCHIVE} doesn't match the signed release manifest; nothing was installed" >&2

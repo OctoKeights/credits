@@ -6,12 +6,14 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   package:
-    name: Package Release Binaries (${{ matrix.target_label }})
+    name: Build release binaries (${{ matrix.target_label }})
     runs-on: ${{ matrix.os }}
+    # Launch platforms: Linux and Windows. macOS binaries are not published until Credits for
+    # macOS ships (coming soon); the code still builds and is tested there in ci.yml.
     strategy:
       fail-fast: false
       matrix:
@@ -24,14 +26,6 @@ jobs:
             rust_target: x86_64-pc-windows-msvc
             target_label: windows-x86_64
             ext: ".exe"
-          - os: macos-15-intel
-            rust_target: x86_64-apple-darwin
-            target_label: macos-x86_64
-            ext: ""
-          - os: macos-15-intel
-            rust_target: aarch64-apple-darwin
-            target_label: macos-arm64
-            ext: ""
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -57,7 +51,6 @@ jobs:
         run: cargo run -q -p xcr-claims -- report --require-launch
 
       - name: Run workspace test suite before packaging
-        if: matrix.rust_target != 'aarch64-apple-darwin'
         run: cargo test --workspace --lib
 
       - name: Build release binaries
@@ -65,22 +58,139 @@ jobs:
         run: |
           cargo build --release --target ${{ matrix.rust_target }}
 
-      - name: Bundle archive & SHA-256 checksums
+      - name: Stage the binaries
         shell: bash
         run: |
-          STAGE="credits-${GITHUB_REF_NAME}-${{ matrix.target_label }}"
-          BIN_DIR="target/${{ matrix.rust_target }}/release"
-          mkdir -p "$STAGE"
-          cp "${BIN_DIR}/xcr-node${{ matrix.ext }}" "$STAGE/"
-          cp "${BIN_DIR}/xcr-cli${{ matrix.ext }}" "$STAGE/"
-          cp README.md TRADEMARK.md BUILD_NUMBER LICENSE "$STAGE/"
-          cp -r docs "$STAGE/"
-          tar -czf "${STAGE}.tar.gz" "$STAGE"
-          if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256"
+          mkdir -p bin
+          cp "target/${{ matrix.rust_target }}/release/xcr-node${{ matrix.ext }}" bin/
+          cp "target/${{ matrix.rust_target }}/release/xcr-cli${{ matrix.ext }}" bin/
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bin-${{ matrix.target_label }}
+          path: bin/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Signs xcr-node.exe and xcr-cli.exe with the project's Authenticode certificate in Azure
+  # Artifact Signing (formerly Trusted Signing), so Windows SmartScreen and antivirus software
+  # see a named publisher. A separate job from the build, so the signing identity is never
+  # present while anything is compiled. It logs in with OpenID Connect: no long-lived Azure
+  # secret is stored in GitHub, and only this repository's `release-signing` environment can get
+  # a token (docs/RELEASE_AND_OPERATIONS.md, "Windows code signing").
+  #
+  # Until the repository variable ARTIFACT_SIGNING_ACCOUNT is set, a testnet release is published
+  # unsigned with a warning; a Mainnet release refuses to publish unsigned Windows binaries.
+  sign-windows:
+    name: Sign Windows binaries
+    needs: package
+    runs-on: windows-2025
+    environment: release-signing
+    permissions:
+      contents: read
+      id-token: write # exchange this job's OpenID Connect token for an Azure token
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: bin-windows-x86_64
+          path: bin
+
+      - name: Signing is configured, or this is a testnet release
+        id: config
+        shell: bash
+        env:
+          ACCOUNT: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+        run: |
+          if [ -n "$ACCOUNT" ]; then
+            echo "sign=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF_NAME" == *testnet* ]]; then
+            echo "::warning::Windows signing is not configured (ARTIFACT_SIGNING_ACCOUNT is unset): publishing unsigned testnet binaries."
+            echo "sign=false" >> "$GITHUB_OUTPUT"
           else
-            shasum -a 256 "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256"
+            echo "::error::A Mainnet release must ship signed Windows binaries. Set up Azure Artifact Signing (docs/RELEASE_AND_OPERATIONS.md, \"Windows code signing\")."
+            exit 1
           fi
+
+      - name: Azure login (OpenID Connect)
+        if: steps.config.outputs.sign == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign with Azure Artifact Signing
+        if: steps.config.outputs.sign == 'true'
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          files: |
+            ${{ github.workspace }}\bin\xcr-node.exe
+            ${{ github.workspace }}\bin\xcr-cli.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          # Use only the Azure CLI login above.
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-azure-cli-credential: false
+
+      - name: Check the signatures
+        if: steps.config.outputs.sign == 'true'
+        shell: pwsh
+        run: |
+          foreach ($f in 'bin\xcr-node.exe', 'bin\xcr-cli.exe') {
+            $sig = Get-AuthenticodeSignature $f
+            if ($sig.Status -ne 'Valid') { throw "$f is not validly signed: $($sig.Status) $($sig.StatusMessage)" }
+            if (-not $sig.TimeStamperCertificate) { throw "$f has no timestamp" }
+            Write-Host "$f signed by $($sig.SignerCertificate.Subject)"
+          }
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-windows-x86_64
+          path: bin/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Bundle and publish the release archives
+    needs: [package, sign-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: bin-linux-x86_64
+          path: bins/linux-x86_64
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signed-windows-x86_64
+          path: bins/windows-x86_64
+
+      - name: Bundle archives & SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          for label in linux-x86_64 windows-x86_64; do
+            ext=""; [ "$label" = windows-x86_64 ] && ext=".exe"
+            STAGE="credits-${GITHUB_REF_NAME}-${label}"
+            mkdir -p "$STAGE"
+            install -m 0755 "bins/${label}/xcr-node${ext}" "$STAGE/"
+            install -m 0755 "bins/${label}/xcr-cli${ext}" "$STAGE/"
+            cp README.md TRADEMARK.md BUILD_NUMBER LICENSE "$STAGE/"
+            cp -r docs "$STAGE/"
+            tar -czf "${STAGE}.tar.gz" "$STAGE"
+            sha256sum "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256"
+          done
 
       - name: Publish release archives to GitHub Release
         shell: bash
@@ -103,6 +213,8 @@ jobs:
   node-linux:
     name: Package xcr-node (linux-${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:

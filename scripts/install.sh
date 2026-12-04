@@ -33,7 +33,7 @@
 ##                            :::::::::::                                                         ##
 ## ============================================================================================== ##
 
-# Credits (∀ / XCR) — Zero-Dependency Binary Installer (Linux & macOS)
+# Credits (∀ / XCR) — Zero-Dependency Binary Installer (Linux x86-64; Windows uses install.ps1)
 # Usage: curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.sh | sh
 #
 # Installs xcr-node and xcr-cli from a GitHub release: the latest, or the one named in
@@ -53,11 +53,10 @@ case "${OS}-${ARCH}" in
   Linux-x86_64|Linux-amd64)
     TARGET_LABEL="linux-x86_64"
     ;;
-  Darwin-arm64|Darwin-aarch64)
-    TARGET_LABEL="macos-arm64"
-    ;;
-  Darwin-x86_64)
-    TARGET_LABEL="macos-x86_64"
+  Darwin-*)
+    echo "Prebuilt Credits binaries for macOS are coming soon. Until then, build from source:" >&2
+    echo "  git clone https://github.com/xcr-org/xcr-core && cd xcr-core && cargo build --release" >&2
+    exit 1
     ;;
   *)
     echo "error: unsupported platform ${OS}-${ARCH} (build from source with: cargo build --release)" >&2

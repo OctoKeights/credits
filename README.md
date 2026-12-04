@@ -26,9 +26,9 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
 | Repository | Contents |
 | :--- | :--- |
 | **[`xcr-org/xcr-core`](https://github.com/xcr-org/xcr-core)** *(this repository)* | Zero-dependency core protocol, `xcr-node`, `xcr-cli`, the wallet libraries (`xcr-sdk`, `xcr-wallet`) and the protocol specifications (`docs/`) |
-| **[`xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop)** | Credits Desktop (`xcr-desktop`) for Windows, macOS, and Linux, plus signed desktop release manifests |
-| **[`xcr-org/xcr-ios`](https://github.com/xcr-org/xcr-ios)** | Credits for iPhone & iPad (`xcr-ios`: UIKit, Keychain/Face ID, AVFoundation camera) |
-| **[`xcr-org/xcr-android`](https://github.com/xcr-org/xcr-android)** | Credits for Android (`xcr-android`: NativeActivity, Android Keystore JNI, NDK Camera2) |
+| **[`xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop)** | Credits Desktop (`xcr-desktop`) for Windows and Linux (macOS coming soon), plus signed desktop release manifests |
+| **[`xcr-org/xcr-ios`](https://github.com/xcr-org/xcr-ios)** | Credits for iPhone & iPad, coming soon (`xcr-ios`: UIKit, Keychain/Face ID, AVFoundation camera) |
+| **[`xcr-org/xcr-android`](https://github.com/xcr-org/xcr-android)** | Credits for Android, coming soon (`xcr-android`: NativeActivity, Android Keystore JNI, NDK Camera2) |
 | **[`xcr-org/xcr-ui`](https://github.com/xcr-org/xcr-ui)** | Shared `#![forbid(unsafe_code)]` design system (`xcr-ui`) and mobile light-client engine (`xcr-mobile`) |
 | **[`xcr-org/xcr-gateway`](https://github.com/xcr-org/xcr-gateway)** | Self-hosted merchant HTTP/JSON-RPC POS (`xcr-gateway`), live browser wallet, explorer feed, and EVM HTLC contracts |
 | **[`xcr-org/xcr-web`](https://github.com/xcr-org/xcr-web)** | Official websites (`xcr-credits.com`, `.org`, `.dev`, `.net`), shared design tokens, and brand kit |
@@ -103,8 +103,10 @@ The workspace is kept in three layers. A crate may depend on the layers above it
 
 ### Install a release build
 
+**Launch platforms.** At launch, Credits ships as headless nodes (`xcr-node` for Linux x86-64 and ARM64), Credits Desktop for Windows and Linux (x86-64), and the command-line tools for Windows and Linux. Credits for macOS, iPhone and iPad, and Android is coming soon: its code is developed in the open, but no release is published until it has been tested.
+
 ```bash
-# Linux (x86_64) and macOS (Apple Silicon or Intel)
+# Linux (x86_64)
 curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.sh | sh
 ```
 

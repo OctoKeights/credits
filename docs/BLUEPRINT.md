@@ -90,9 +90,9 @@ Credits is organised into seven repositories under [`github.com/xcr-org`](https:
 - **`xcr-core`** *(this repository)*: 20 Rust crates with **zero external dependencies**, protocol documentation, and node and CLI installers.
 - **`xcr-gateway`**: Zero-dependency HTTP/JSON-RPC merchant POS, live browser wallet, explorer snapshotter, HTTP 402 / MCP agent payments, and `swaps/CreditAtomicSwap.sol`.
 - **`xcr-ui`**: Shared `#![forbid(unsafe_code)]` `egui` design system (`xcr-ui`) and platform-independent mobile wallet engine (`xcr-mobile`).
-- **`xcr-desktop`**: Credits Desktop for Windows, macOS, and Linux (`wgpu` prover, embedded background node, Safety Vault, built-in exchange, and signed auto-updater).
-- **`xcr-ios`**: Credits for iPhone & iPad (UIKit, Keychain + Face ID/Touch ID, AVFoundation QR scanner).
-- **`xcr-android`**: Credits for Android (`NativeActivity`, Hardware Keystore JNI, NDK Camera2 QR scanner, 16 KB ELF page alignment).
+- **`xcr-desktop`**: Credits Desktop for Windows and Linux; macOS coming soon (`wgpu` prover, embedded background node, Safety Vault, built-in exchange, and signed auto-updater).
+- **`xcr-ios`**: Credits for iPhone & iPad, coming soon (UIKit, Keychain + Face ID/Touch ID, AVFoundation QR scanner).
+- **`xcr-android`**: Credits for Android, coming soon (`NativeActivity`, Hardware Keystore JNI, NDK Camera2 QR scanner, 16 KB ELF page alignment).
 - **`xcr-web`**: Static websites (`xcr-credits.com`, `.org`, `.dev`, `.net`), brand kit, and source-generated reference checkers (`scripts/dev-site.rs`).
 
 ### `xcr-core` workspace layout (zero external crates)

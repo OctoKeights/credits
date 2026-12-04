@@ -4,7 +4,7 @@
 
 Welcome to Credits. This guide walks you through installing Credits Desktop, setting up your wallet, sending and receiving, trading, protecting your savings, and earning by taking part in the network.
 
-Credits Desktop groups its screens in a sidebar: **Home**, **Activity**, **Pay**, **Trade**, **Grow**, **Other assets**, **Together**, **Ownership**, **Mining and proving**, **Node**, **Security and recovery**, **Settings** and **Advanced**. Credits Mobile has five tabs: **Home**, **Pay**, **Trade**, **Grow** and **You**. Some features are available only in the command-line wallet, `xcr-cli`; this guide says so where that is the case. Give `xcr-cli` the network with `--testnet` (or `--devnet` for a local development network); without one it uses mainnet's keys and signs for mainnet. Every signature names the network it was made for, so use the same network as the node you send to: a node refuses anything signed for another network.
+Credits Desktop groups its screens in a sidebar: **Home**, **Activity**, **Pay**, **Trade**, **Grow**, **Other assets**, **Together**, **Ownership**, **Mining and proving**, **Node**, **Security and recovery**, **Settings** and **Advanced**. Credits Mobile (coming soon) has five tabs: **Home**, **Pay**, **Trade**, **Grow** and **You**. Some features are available only in the command-line wallet, `xcr-cli`; this guide says so where that is the case. Give `xcr-cli` the network with `--testnet` (or `--devnet` for a local development network); without one it uses mainnet's keys and signs for mainnet. Every signature names the network it was made for, so use the same network as the node you send to: a node refuses anything signed for another network.
 
 **`xcr-cli` and your wallet passphrase.** `xcr-cli` never takes a passphrase on the command line or from an environment variable, where other programs on the computer can read it. When a command opens an encrypted wallet it asks for the passphrase without showing what you type. For scripts, add `--password-stdin` and pipe it in: the first line of standard input is the `--wallet` file's passphrase (it also encrypts a wallet the command creates, such as `init-wallet` or `recover`), and a command that sets a new passphrase reads that from the second line. `xcr-cli encrypt-wallet` gives an unencrypted wallet a passphrase, or changes it (a duress PIN set in the apps stays as it was). `xcr-cli decrypt-wallet --out <new file>` writes an unencrypted copy to a new file and leaves the encrypted wallet as it is; anyone who can read that copy can spend, so delete it when you're done. Every encrypted wallet file, from the apps or `xcr-cli`, has the same two-slot shape (`XCRENC06`, Argon2id), so a file with a duress decoy looks like any other.
 
@@ -22,7 +22,7 @@ irm https://github.com/xcr-org/xcr-desktop/releases/download/<tag>/install-deskt
 
 This installs `xcr-desktop.exe` in `%LOCALAPPDATA%\Programs\Credits` and adds a **Credits Wallet & Miner** shortcut to your desktop and Start menu.
 
-On macOS (Apple Silicon or Intel) and Linux (x86-64):
+On Linux (x86-64):
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL \
@@ -35,7 +35,7 @@ This installs `xcr-desktop` in `~/.local/bin`. The [`xcr-org/xcr-desktop` README
 cargo run --release -p xcr-desktop
 ```
 
-The mobile wallets are in [`xcr-org/xcr-ios`](https://github.com/xcr-org/xcr-ios) (iPhone and iPad) and [`xcr-org/xcr-android`](https://github.com/xcr-org/xcr-android) (Android). Both use the shared interface and light-client engine in [`xcr-org/xcr-ui`](https://github.com/xcr-org/xcr-ui).
+Credits Desktop for macOS, and the mobile wallets for iPhone, iPad and Android, are coming soon. They are not part of the launch release, so that nobody relies on an app before it has been tested. Their code is developed in the open in [`xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop), [`xcr-org/xcr-ios`](https://github.com/xcr-org/xcr-ios) and [`xcr-org/xcr-android`](https://github.com/xcr-org/xcr-android), and the mobile apps share the interface and light-client engine in [`xcr-org/xcr-ui`](https://github.com/xcr-org/xcr-ui).
 
 ---
 
@@ -111,7 +111,7 @@ We suggest keeping everyday spending money in your Pocket and moving larger savi
 
 - **Choose how much of your computer to use.** On the **Mining and proving** screen of Credits Desktop you can switch at any time between **Eco**, **Balanced** and **Max**; the screen shows how many processor threads each uses. Eco keeps the computer quiet, and Max earns most. Your graphics card stays idle when the network is quiet, and only helps with proofs when there are transactions to prove.
 - **Practice network, then mainnet.** Until launch, the app connects to the public practice network (`xcr-testnet-beta-2027`). The mainnet (`xcr-mainnet-2027`) genesis time is 00:00 UTC on 1 January 2027. Mainnet starts with the first Bitcoin block dated at or after that time, once six more blocks are built on it (about an hour later).
-- **Signed updates.** The app installs only updates signed with the pinned Credits release key. A desktop update (`XCR_UPDATE_V1` manifest) and a node update (`XCR_NODE_RELEASE_V1` manifest, shared between nodes in 32 KiB chunks with Merkle proofs) are each checked against the hybrid classical and post-quantum signature and the SHA-256 of the download. Credits Desktop updates itself on Windows, macOS (Apple Silicon and Intel) and Linux (x86-64): when you open it and a newer signed release exists, it shows **A new update is available.** with **Update now** and **Later**, and it installs nothing until you choose **Update now** (also under **Settings → Updates**). **Later** reminds you again after 24 hours. Only nodes may update on their own.
+- **Signed updates.** The app installs only updates signed with the pinned Credits release key. A desktop update (`XCR_UPDATE_V1` manifest) and a node update (`XCR_NODE_RELEASE_V1` manifest, shared between nodes in 32 KiB chunks with Merkle proofs) are each checked against the hybrid classical and post-quantum signature and the SHA-256 of the download. Credits Desktop updates itself on Windows and Linux (x86-64): when you open it and a newer signed release exists, it shows **A new update is available.** with **Update now** and **Later**, and it installs nothing until you choose **Update now** (also under **Settings → Updates**). **Later** reminds you again after 24 hours. Only nodes may update on their own.
 - **Mining stays on computers.** Credits Mobile is a wallet; see [section 14](#14-phones-dont-mine).
 
 ---

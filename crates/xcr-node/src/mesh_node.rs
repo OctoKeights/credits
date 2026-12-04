@@ -121,6 +121,8 @@ mod payment_verify;
 mod peer_handlers;
 mod peers;
 mod ponc_miner;
+mod pool_spend_handlers;
+mod pool_spends;
 mod rate_limits;
 mod seal_agreement;
 mod seal_apply;
@@ -150,6 +152,8 @@ use payment_guards::check_reserves;
 use payment_verify::*;
 pub use peers::*;
 pub use ponc_miner::*;
+use pool_spend_handlers::*;
+pub(crate) use pool_spends::*;
 use rate_limits::*;
 pub(crate) use seal_apply::*;
 pub use startup::*;
@@ -247,6 +251,10 @@ struct NodeState {
     peers_seen: BTreeMap<Address, Instant>,
     pending_handshakes: BTreeMap<SocketAddr, (InitiatorHandshake, Instant)>,
     pending_votes: BTreeMap<u64, PendingQuorumRequest>,
+    /// Pool spends this node collects committee votes for (`pool_spend_handlers.rs`).
+    pending_pool_votes: BTreeMap<u64, PendingPoolSpend>,
+    /// Pool spends, their certificates, this member's votes and seals' lists (`pool_spends.rs`).
+    pool_book: PoolSpendBook,
     /// The protocol rules this release defines for the network, looked up by epoch.
     rules: RuleSchedule,
     saved_epoch_state: Option<EpochStateSnapshot>,
@@ -317,6 +325,10 @@ mod miner_thread_tests;
 mod paged_sync_tests;
 #[cfg(test)]
 mod payment_rejection_tests;
+#[cfg(test)]
+mod pool_spend_attack_tests;
+#[cfg(test)]
+mod pool_spend_tests;
 #[cfg(test)]
 mod reward_binding_tests;
 #[cfg(test)]

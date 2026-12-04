@@ -136,8 +136,59 @@ fn execute_pq_pool_rpc_full_unchecked(
         }
         _ => return Ok(None),
     };
+    write_outcome(
+        outcome,
+        estate,
+        ledger,
+        stealth_announcements,
+        data_dir,
+        unsettled_fee_bits,
+    )
+    .map(Some)
+}
+
+pub(crate) use xcr_ops::pq_pool::RootCheck;
+
+/// Applies a decoded pool transaction: every check of the pool's rules (`xcr_ops::pq_pool`),
+/// the deposit gate included, with the roots `roots` allows. `proof_verified` skips verifying
+/// the proof a second time when the caller has just verified it against the same transaction.
+/// The caller wraps it in [`crate::conserving`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_decoded_pool_tx(
+    chain: &ChainDomain,
+    tx: &xcr_stark::pool_tx::PoolTx,
+    ledger: &mut PersistentLedger,
+    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
+    data_dir: Option<&Path>,
+    unsettled_fee_bits: &mut i64,
+    rules: &ProtocolRules,
+    roots: RootCheck<'_>,
+    proof_verified: bool,
+) -> io::Result<PoolRpcOutcome> {
+    let ctx = xcr_ops::Ctx::new(rules, 0);
+    let t = xcr_ops::pq_pool::transact_decoded(chain, tx, ledger, &ctx, roots, proof_verified)
+        .map_err(corrupt)?;
+    write_outcome(
+        t.outcome,
+        t.estate,
+        ledger,
+        stealth_announcements,
+        data_dir,
+        unsettled_fee_bits,
+    )
+}
+
+/// Writes what the pool's rules decided, pays a legacy sweep's estate, and returns the reply.
+fn write_outcome(
+    outcome: xcr_ops::Outcome,
+    estate: Option<xcr_ops::pq_pool::EstatePayout>,
+    ledger: &mut PersistentLedger,
+    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
+    data_dir: Option<&Path>,
+    unsettled_fee_bits: &mut i64,
+) -> io::Result<PoolRpcOutcome> {
     let change = match outcome {
-        xcr_ops::Outcome::Answer(response) => return Ok(Some((response, false, Vec::new()))),
+        xcr_ops::Outcome::Answer(response) => return Ok((response, false, Vec::new())),
         xcr_ops::Outcome::Write(change) => change,
     };
     for split in &change.fees {
@@ -159,11 +210,11 @@ fn execute_pq_pool_rpc_full_unchecked(
         )?;
     }
     ledger.flush_wal()?;
-    Ok(Some((
+    Ok((
         change.reply.into_response(ledger.state_merkle_root()),
         true,
         new_announcements,
-    )))
+    ))
 }
 
 /// The node's side of the pool against a cheating client: a forged note tree, a note spent

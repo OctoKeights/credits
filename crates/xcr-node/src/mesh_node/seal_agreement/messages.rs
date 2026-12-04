@@ -47,6 +47,19 @@ impl NodeState {
         let Some(state) = self.seal.round.as_ref() else {
             return Ok(());
         };
+        // What a member makes of the seal's pool spends (`docs/CONSENSUS_PONC.md` §4.3.1).
+        let pool_reserves = state
+            .bodies
+            .get(&proposal.seal_id)
+            .filter(|_| state.engine.is_validator() && !state.rejected.contains(&proposal.seal_id))
+            .map(|body| body.reserves.clone());
+        let pool_verdict = match pool_reserves {
+            Some(reserves) => self.judge_seal_pool_spends(&reserves, from),
+            None => None,
+        };
+        let Some(state) = self.seal.round.as_ref() else {
+            return Ok(());
+        };
         let mut reserve_check = None;
         let mut reserves = None;
         let verdict = if state.rejected.contains(&proposal.seal_id) {
@@ -56,6 +69,8 @@ impl NodeState {
                 Verdict::Valid
             } else if !self.contract_ops.missing(&body.ops).is_empty() {
                 Verdict::AwaitingOps
+            } else if let Some(pool_verdict) = pool_verdict {
+                pool_verdict
             } else {
                 let check = check_reserves(&body.reserves, &self.ledger);
                 if check.pocket_ahead.is_some() {

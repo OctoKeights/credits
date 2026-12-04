@@ -355,6 +355,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let verified_cache: BTreeMap<Hash32, ([u8; 32], Hash32)> = BTreeMap::new();
     let in_flight_peer_votes: BTreeMap<Hash32, Vec<(SocketAddr, u64)>> = BTreeMap::new();
     let in_flight_client_txs: BTreeSet<Hash32> = BTreeSet::new();
+    let pool_book = PoolSpendBook::open(&cfg.data_dir);
     let mut commit_tracker = CommitTracker::open(&cfg.data_dir);
     commit_tracker.note_epoch_opened(active_epoch, last_seal_time_unix);
     let contract_ops = contract_ops::ContractOps::open(&cfg.data_dir);
@@ -489,6 +490,8 @@ pub fn run_mesh_peer_with_reward_pubkey(
         peers_seen,
         pending_handshakes,
         pending_votes,
+        pending_pool_votes: BTreeMap::new(),
+        pool_book,
         rules,
         saved_epoch_state,
         seal: seal_agreement::SealAgreement::new(last_seal_time_unix),

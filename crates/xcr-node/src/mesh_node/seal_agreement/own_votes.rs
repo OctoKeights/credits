@@ -73,7 +73,34 @@ impl NodeState {
                     self.seal_time_cap_epoch().map(epoch_interval_ms),
                 );
                 let settled_fees = Amount::from_bits(self.unsettled_fee_bits.max(0) as u64);
-                let (ops, reserves) = self.choose_seal_ops();
+                let (ops, mut reserves) = self.choose_seal_ops();
+                // Every pool spend this node holds for the epoch, its own votes first
+                // (`docs/CONSENSUS_PONC.md` §4.3.1). Proposing is voting: from now on it votes
+                // for no more pool spends of this epoch.
+                if self.rules.rules_at(epoch).fast_pool_spends {
+                    if self.pool_book.begin_seal(epoch).is_err() {
+                        return Vec::new();
+                    }
+                    let list = self.pool_book.build_list(
+                        &self.chain,
+                        epoch,
+                        &self.ledger,
+                        self.rules.rules_at(epoch).min_base_fee_bits,
+                    );
+                    reserves.pool = list.reference();
+                    if !list.is_empty() {
+                        broadcast_encrypted(
+                            &mut self.endpoint,
+                            &mut self.sessions,
+                            None,
+                            &P2pMessage::SealPoolSpends {
+                                spends: list.spends.clone(),
+                                releases: list.releases.clone(),
+                            },
+                        );
+                        self.pool_book.keep_list(list);
+                    }
+                }
                 let (header, next_committee) = header_of(
                     &self.seal_place(),
                     time_unix,
@@ -204,6 +231,17 @@ impl NodeState {
         seal_id: Option<Hash32>,
     ) -> Vec<SealAction> {
         let epoch = self.active_epoch;
+        // A member that votes on the seal votes for no more pool spends of the epoch, and that
+        // is on disk first (`docs/CONSENSUS_PONC.md` §4.3.1).
+        if self.rules.rules_at(epoch).fast_pool_spends
+            && let Err(e) = self.pool_book.begin_seal(epoch)
+        {
+            eprintln!(
+                "[seal] not voting in epoch {}: could not save that its vote began ({e})",
+                epoch.0
+            );
+            return Vec::new();
+        }
         // This validator attests the state it held right after the seal that opened the epoch.
         let state_root = self.seal_chain.last_root();
         let Some(state) = self.seal.round.as_ref() else {
@@ -274,6 +312,24 @@ impl NodeState {
         // The seal's operations run only on the Pockets and stealth outputs it reserves, as
         // they stood when the committee voted: wait for payments this node has yet to apply.
         let mut held_back = self.request_missing_ops(&body.ops, from);
+        // And every pool spend it lists, and the list itself.
+        if self.rules.rules_at(certificate.epoch).fast_pool_spends {
+            match self.seal_pool_list(&body.reserves) {
+                None => {
+                    if let Some(named) = body.reserves.pool {
+                        self.request_seal_pool_list(named.digest, from);
+                    }
+                    held_back = true;
+                }
+                Some(list) => {
+                    let missing = self.pool_book.missing(&list);
+                    if !missing.is_empty() {
+                        self.request_pool_spends(&missing, from);
+                        held_back = true;
+                    }
+                }
+            }
+        }
         if !held_back {
             let check = check_reserves(&body.reserves, &self.ledger);
             if let Some(pocket) = check.pocket_ahead {

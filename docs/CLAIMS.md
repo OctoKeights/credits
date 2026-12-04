@@ -130,6 +130,27 @@ The ledger is being filled in document by document. It starts with the long-hori
 - test: crates/xcr-node/src/pq_pool_turnstile_attack_tests.rs::pool_operations_conserve_money_and_the_pool_total_survives_restart
 - note: The ledger's own check (`xcr-state/src/pq_pool_check.rs`, E18) refuses a pool record that creates money on append and on WAL replay (`crates/xcr-storage/src/tests.rs::shielded_pool_records_that_create_money_are_refused_on_append_and_replay`). A catching-up node adopts the pool total only inside a certified state root.
 
+## CLAIM-PRIV-10: A shielded-pool spend is final when the committee certifies its nullifiers in one round trip, and the epoch seal applies every certified spend even if its proposer leaves it out
+
+- status: active
+- launch: required
+- proof: wiring
+- doc: docs/CONSENSUS_PONC.md | "in the node, under the rule `fast_pool_spends`"
+- doc: docs/ZK_COMPLIANCE.md | "**Fast confirmation (active).**"
+- test: crates/xcr-node/src/mesh_node/pool_spend_tests.rs::a_certified_pool_spend_is_final_and_the_seal_applies_it
+- test: crates/xcr-node/src/mesh_node/pool_spend_tests.rs::a_conflicting_second_spend_is_refused
+- test: crates/xcr-node/src/mesh_node/pool_spend_tests.rs::a_seal_that_omits_a_certified_spend_is_refused_and_the_spend_still_applies
+
+## CLAIM-PRIV-11: No pool note is spent twice through the fast path: a double spend raced across the committee settles at most once, a stale root is refused, and a certificate proves nothing on another network or genesis
+
+- status: active
+- launch: required
+- proof: attack
+- doc: docs/CONSENSUS_PONC.md | "**The conflict rule.**"
+- test: crates/xcr-node/src/mesh_node/pool_spend_attack_tests.rs::a_double_spend_raced_across_two_halves_of_a_committee_settles_at_most_once
+- test: crates/xcr-node/src/mesh_node/pool_spend_attack_tests.rs::a_spend_against_a_stale_root_is_refused_at_the_vote_and_at_the_seal
+- test: crates/xcr-node/src/mesh_node/pool_spend_attack_tests.rs::a_certificate_replayed_on_another_network_or_genesis_proves_nothing
+
 # Consensus
 
 ## CLAIM-CONS-01: Shared multi-party state (such as Reserve Vault positions) is ordered by a certified BFT DAG, with sharded fast paths and the epoch lifecycle in the node

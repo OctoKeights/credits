@@ -164,21 +164,50 @@ pub fn transact(
     state: &LedgerState,
     ctx: &Ctx,
 ) -> Result<Transact, CorruptFrontier> {
+    let Some(tx) = PoolTx::from_bytes(tx_bytes) else {
+        return Ok(Transact {
+            outcome: Outcome::Answer(receipt(
+                state,
+                Hash32::ZERO,
+                false,
+                Amount::ZERO,
+                "malformed pool transaction".into(),
+            )),
+            estate: None,
+        });
+    };
+    transact_decoded(chain, &tx, state, ctx, RootCheck::AnyKnown, false)
+}
+
+/// Which note-tree roots a pool transaction may prove against.
+#[derive(Clone, Copy, Debug)]
+pub enum RootCheck<'a> {
+    /// Any root the tree has had, or its current root: a pool transaction run as a contract
+    /// operation.
+    AnyKnown,
+    /// Only these anchors: a pool spend confirmed by committee vote, as the ledger stood before
+    /// the seal that applies it (`docs/CONSENSUS_PONC.md` §4.3.1).
+    Anchors(&'a [Hash32]),
+}
+
+/// [`transact`] for a decoded transaction, with the roots `roots` allows. `proof_verified`
+/// skips verifying the proof a second time when the caller has just verified it against the
+/// same transaction. Every check of [`transact`] applies, the deposit gate included.
+pub fn transact_decoded(
+    chain: &ChainDomain,
+    tx: &PoolTx,
+    state: &LedgerState,
+    ctx: &Ctx,
+    roots: RootCheck<'_>,
+    proof_verified: bool,
+) -> Result<Transact, CorruptFrontier> {
     let answer = |response| {
         Ok(Transact {
             outcome: Outcome::Answer(response),
             estate: None,
         })
     };
-    let Some(tx) = PoolTx::from_bytes(tx_bytes) else {
-        return answer(receipt(
-            state,
-            Hash32::ZERO,
-            false,
-            Amount::ZERO,
-            "malformed pool transaction".into(),
-        ));
-    };
+    let tx = tx.clone();
     // The id, the proof's statement and the deposit signature all commit to this network and
     // its genesis, so a pool transaction made for another network or run is refused here.
     let id = tx.tx_id(chain);
@@ -219,11 +248,20 @@ pub fn transact(
     // Every root a pool record makes is stored under its era's key; the current root is also
     // accepted as is while the pool is still in its first tree.
     let first_tree = state.pq_pool_notes.len() as u64 == frontier.len();
-    if !tx.nullifiers.is_empty()
-        && !state.pq_pool_roots.contains(&anchor_key(tx.era, &tx.root))
-        && !(tx.era == 0 && first_tree && tx.root == frontier.root())
-    {
-        return no("unknown note-tree root");
+    // The pool fast path accepts only the anchors of recent seals, keyed the same way
+    // (`docs/CONSENSUS_PONC.md` §4.3.1).
+    if !tx.nullifiers.is_empty() {
+        let key = anchor_key(tx.era, &tx.root);
+        let known = match roots {
+            RootCheck::AnyKnown => {
+                state.pq_pool_roots.contains(&key)
+                    || (tx.era == 0 && first_tree && tx.root == frontier.root())
+            }
+            RootCheck::Anchors(anchors) => anchors.contains(&key),
+        };
+        if !known {
+            return no("unknown note-tree root");
+        }
     }
     let nf_keys: Vec<Hash32> = tx
         .nullifiers
@@ -234,6 +272,11 @@ pub fn transact(
         || (nf_keys.len() == 2 && nf_keys[0] == nf_keys[1])
     {
         return no("double spend: nullifier already used");
+    }
+    // A nullifier whose owner signed two competing spends waits for the certificate of one of
+    // them (`docs/CONSENSUS_PONC.md` §4.3.1); nothing else may spend it.
+    if nf_keys.iter().any(|k| state.pq_pool_fast.is_frozen(k)) {
+        return no("nullifier frozen: its owner signed two competing spends");
     }
     let mut pocket_updates = Vec::new();
     let deposit = tx.deposit.as_ref().map_or(0, |d| d.amount);
@@ -312,7 +355,7 @@ pub fn transact(
     }
 
     // Verify STARK proof (`SpendAir` Branch A or `LegacySweepAir` Branch B).
-    if let Err(e) = tx.verify_proof(chain) {
+    if !proof_verified && let Err(e) = tx.verify_proof(chain) {
         return no(&format!("invalid spend proof: {e}"));
     }
 

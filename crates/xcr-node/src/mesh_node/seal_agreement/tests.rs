@@ -212,14 +212,17 @@ fn the_seal_id_changes_with_any_part_of_the_seal() {
     let pocket = SealReserves {
         pockets: vec![(Address::from_bytes([4; 32]), 2)],
         stealth: Vec::new(),
+        pool: None,
     };
     let later = SealReserves {
         pockets: vec![(Address::from_bytes([4; 32]), 3)],
         stealth: Vec::new(),
+        pool: None,
     };
     let output = SealReserves {
         pockets: Vec::new(),
         stealth: vec![(Address::from_bytes([4; 32]), Amount::from_bits(2))],
+        pool: None,
     };
     let id = id_of(&CHAIN, EpochId(0), &b.seed, NOW, &ops, &none, fees, &shares);
     assert_eq!(

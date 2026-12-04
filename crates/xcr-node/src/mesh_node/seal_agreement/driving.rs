@@ -61,6 +61,15 @@ impl NodeState {
             && epoch_over
         {
             round.started = true;
+            // From here on this member votes for no more pool spends of the epoch.
+            if self.rules.rules_at(self.active_epoch).fast_pool_spends
+                && let Err(e) = self.pool_book.begin_seal(self.active_epoch)
+            {
+                eprintln!("[pool] could not save that the seal vote began ({e})");
+            }
+            let Some(round) = self.seal.round.as_mut() else {
+                return Ok(());
+            };
             let actions = match load_seal_safety_state(&self.cfg.data_dir) {
                 Some(state) if state.epoch == round.engine.epoch() => round.engine.resume(&state),
                 _ => round.engine.start(),
@@ -138,6 +147,16 @@ impl NodeState {
             let (proposal, votes) = round.engine.gossip_messages();
             let mut messages = Vec::with_capacity(votes.len() + 2);
             if let Some(body) = proposal.and_then(|p| round.bodies.get(&p.seal_id)) {
+                if let Some(list) = body
+                    .reserves
+                    .pool
+                    .and_then(|named| self.pool_book.lists.get(&named.digest))
+                {
+                    messages.push(P2pMessage::SealPoolSpends {
+                        spends: list.spends.clone(),
+                        releases: list.releases.clone(),
+                    });
+                }
                 messages.push(body.message());
             }
             messages.extend(votes.into_iter().map(|vote| P2pMessage::SealVote { vote }));
@@ -178,6 +197,9 @@ impl NodeState {
         // The supply the seal's outcome was computed with: before its own operations.
         let supply = supply_before_seal(&self.ledger);
         self.ledger.begin_group();
+        // Pool spends first: a certified spend is applied before any operation could touch its
+        // nullifiers (`docs/CONSENSUS_PONC.md` §4.3.1).
+        self.apply_sealed_pool_spends(epoch, reserves)?;
         self.run_sealed_contract_ops(epoch, time_unix, ops, reserves)?;
         apply_verified_seal(
             &self.rules,
@@ -202,8 +224,10 @@ impl NodeState {
             &mut self.epoch_started_at,
             &mut self.has_mined_current_epoch,
         )?;
+        self.after_seal_pool_spends(epoch)?;
         self.ledger.commit_group()?;
         tidy_ledger_after_seal(&mut self.ledger, epoch, time_unix);
+        self.tidy_pool_spends(epoch);
         self.on_post_epoch_sealed(epoch);
         debug_assert!(
             self.committee

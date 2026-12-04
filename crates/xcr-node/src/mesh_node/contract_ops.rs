@@ -313,6 +313,7 @@ impl ReservesInProgress {
         xcr_net::SealReserves {
             pockets: self.pockets.into_iter().collect(),
             stealth: self.stealth.into_iter().collect(),
+            pool: None,
         }
     }
 }

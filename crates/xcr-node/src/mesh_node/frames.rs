@@ -176,6 +176,21 @@ impl NodeState {
                 msg @ P2pMessage::SealLinkProof { .. } => {
                     return self.on_seal_link_proof(src, msg);
                 }
+                msg @ P2pMessage::PoolSpendVoteRequest { .. } => {
+                    return self.on_pool_spend_vote_request(src, msg);
+                }
+                msg @ P2pMessage::PoolSpendCommit { .. } => {
+                    return self.on_pool_spend_commit(src, msg);
+                }
+                msg @ P2pMessage::SealPoolSpends { .. } => {
+                    return self.on_seal_pool_spends(src, msg);
+                }
+                msg @ P2pMessage::RequestSealPoolSpends { .. } => {
+                    return self.on_request_seal_pool_spends(src, msg);
+                }
+                msg @ P2pMessage::RequestPoolSpends { .. } => {
+                    return self.on_request_pool_spends(src, msg);
+                }
                 msg @ P2pMessage::QuorumVoteRequest { .. } => {
                     return self.on_quorum_vote_request(src, msg);
                 }

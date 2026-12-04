@@ -181,6 +181,14 @@ impl NodeState {
                     return self.rpc_register_pocket(src, req);
                 }
                 req @ NodeRpcRequest::GetPocket { .. } => return self.rpc_get_pocket(src, req),
+                NodeRpcRequest::PqPoolTransact { ref tx_bytes }
+                    if self.takes_fast_pool_spend(tx_bytes) =>
+                {
+                    return self.rpc_pool_spend(src, tx_bytes);
+                }
+                NodeRpcRequest::GetPoolSpendStatus { tx_id } => {
+                    self.rpc_pool_spend_status(src, tx_id);
+                }
                 req @ NodeRpcRequest::SubmitBulletproofFastPay { .. } => {
                     return self.rpc_submit_bulletproof_fast_pay(src, req);
                 }

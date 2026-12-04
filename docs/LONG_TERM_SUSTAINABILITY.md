@@ -83,6 +83,7 @@ The practice network (`TestnetBeta`, chain ID `xcr-testnet-beta-2027`) and Mainn
    - `pool_note_eras: true` (item 17)
    - `records_release_handover: true` (item 3)
    - `seal_time_cap: true` (item 10)
+   - `fast_pool_spends: true` (private payments confirmed by committee vote, [CONSENSUS_PONC.md](CONSENSUS_PONC.md) §4.3.1; the practice network takes it at epoch 1,000,000, development networks have it from genesis)
 
    The other active safeguards (items 13, 15, 22 and 27, and the stealth pruning in item 9) change no wire or ledger format and apply on every network. Item 3's release checks (`k`-of-`n` signers, replacement policies and the founder-key sunset) are not consensus and apply on every network; its handover is recorded in the ledger only where the rules above say so, and the practice network's rules don't.
    The own-vault rescue past a stale daily limit (item 25) applies on every network.

@@ -78,6 +78,26 @@ pub(super) fn run_contract_request(
     )? {
         return Ok(outcome);
     }
+    // Where pool spends are confirmed by committee vote, a pool transaction that spends notes
+    // runs only where a seal lists it as one (`docs/CONSENSUS_PONC.md` §4.3.1), never as a
+    // contract operation, which could spend a nullifier the committee certified for another.
+    if rules_now.fast_pool_spends
+        && let NodeRpcRequest::PqPoolTransact { tx_bytes } = req
+        && xcr_stark::pool_tx::PoolTx::from_bytes(tx_bytes)
+            .is_some_and(|tx| crate::mesh_node::is_fast_spend(&tx))
+    {
+        return Ok((
+            NodeRpcResponse::ContractReceipt {
+                accepted: false,
+                contract_id: Hash32::ZERO,
+                amount: Amount::ZERO,
+                new_state_root: ledger.state_merkle_root(),
+                message: "rejected: a pool spend is confirmed by committee vote, not as a contract operation".to_owned(),
+            },
+            false,
+            Vec::new(),
+        ));
+    }
     if let Some(outcome) = crate::pq_pool::execute_pq_pool_rpc_full(
         chain,
         req,

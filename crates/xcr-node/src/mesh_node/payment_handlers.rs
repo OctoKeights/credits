@@ -196,6 +196,11 @@ impl NodeState {
                 proof,
                 signature: vote_signature,
             };
+            // A vote for a pool spend this node collects (`pool_spend_handlers.rs`).
+            if request_id & POOL_REQUEST_BIT != 0 {
+                self.record_pool_vote(request_id, tx_id, vote, epoch);
+                return Ok(Flow::Continue);
+            }
             record_vote(
                 request_id,
                 tx_id,

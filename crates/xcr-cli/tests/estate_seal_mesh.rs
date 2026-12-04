@@ -459,9 +459,23 @@ fn guardian_cards_carry_an_estate_from_split_to_pool_sweep() {
     assert_eq!(again.swept_total(), Amount::ZERO);
 
     // The recipients collect exactly 60% / 40% of the public balance and of the sweep: the
-    // charity's Pocket is paid directly, and the spouse finds the gift and its note.
+    // charity claims its share, which waits for it in one held payment while the heirs' claim
+    // window is open (claiming shows it is still there), and the spouse finds the gift and its
+    // note.
     let public = split_bits_by_bps(owner_public, &[6_000, 4_000]).unwrap();
     let pool = split_bits_by_bps(swept.bits(), &[6_000, 4_000]).unwrap();
+    let charity_seed = load_wallet_seed(&charity_wallet).unwrap();
+    let charity_share = scan_and_optionally_claim_finalized_legacies_with_seed(
+        &charity_seed,
+        Some(&charity_wallet),
+        true,
+        peer_b.addr,
+    )
+    .unwrap();
+    assert_eq!(charity_share.len(), 1);
+    assert!(charity_share[0].claimed, "{charity_share:?}");
+    assert_eq!(charity_share[0].share_bps, 4_000);
+    assert_eq!(charity_share[0].claimed_amount.bits(), public[1] + pool[1]);
     wait_until("charity paid on peer_b", 20, || {
         pocket_bits(&charity_wallet, peer_b.addr)
             .is_some_and(|b| b >= charity_initial + public[1] + pool[1])

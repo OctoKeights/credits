@@ -64,9 +64,10 @@ use xcr_net::{
 use xcr_sdk::{
     DEFAULT_SAFETY_VAULT_TIMELOCK_MS, EncryptedActivityLog, MAX_LEGACY_NOTE_TEXT_BYTES,
     build_direct_legacy_allocation, build_stealth_legacy_allocation, heartbeat_ping_digest,
-    hex_decode, legacy_cancel_claim_digest, legacy_set_policy_digest, legacy_status_query_digest,
-    scan_finalized_legacy_allocation, sign_vault_or_legacy_owner, vault_deposit_digest,
-    vault_emergency_cancel_digest, vault_queue_withdrawal_digest,
+    heir_escrow_claim_id, hex_decode, legacy_cancel_claim_digest, legacy_set_policy_digest,
+    legacy_status_query_digest, scan_finalized_legacy_allocation, sign_held_payment_claim,
+    sign_vault_or_legacy_owner, vault_deposit_digest, vault_emergency_cancel_digest,
+    vault_queue_withdrawal_digest,
 };
 use xcr_types::{
     Address, Amount, EpochId, LEGACY_BPS_TOTAL, LegacySplitPolicy, MAX_LEGACY_RECIPIENTS,
@@ -83,6 +84,10 @@ use crate::{
 };
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Most waves of one estate share a scan claims (`heir_escrow_claim_id`): a payout tops up the
+/// first wave not yet claimed, so there is one more wave only for each earlier claim.
+const MAX_HEIR_ESCROW_WAVES: u32 = 256;
 
 fn bad_input(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, msg.into())
@@ -674,7 +679,10 @@ pub struct DiscoveredFinalizedLegacy {
 /// Pages through **finalized** estates (`GetFinalizedLegacies { start_index }`),
 /// trial-decrypts stealth allocations addressed to `seed`'s `StealthKeypair`, opens any 512-byte
 /// encrypted personal message, and (when `claim_now == true`) claims any unclaimed stealth XCR
-/// directly into `seed`'s Pocket!
+/// directly into `seed`'s Pocket! A share left to `seed`'s Pocket address waits in a held
+/// payment while the heirs' claim window is open (`heir_escrow_claim_id`), and is claimed too.
+/// Claiming is how an heir shows they are alive: shares nobody claims within the window go to
+/// the heirs who did (`docs/LONG_TERM_SUSTAINABILITY.md` #19).
 pub fn scan_and_optionally_claim_finalized_legacies_with_seed(
     seed: &[u8; 32],
     wallet_path_opt: Option<&Path>,
@@ -689,7 +697,50 @@ pub fn scan_and_optionally_claim_finalized_legacies_with_seed(
 
     let mut found = Vec::new();
     for entry in &all_entries {
-        for alloc in &entry.allocations {
+        for (idx, alloc) in entry.allocations.iter().enumerate() {
+            if alloc.kem_ciphertext.is_empty() && alloc.destination == pocket_addr {
+                let mut claimed_amount = Amount::ZERO;
+                let mut claimed = false;
+                // Each wave in turn, until one that does not exist: one already claimed
+                // answers as done, with nothing more to pay.
+                for wave in 0..MAX_HEIR_ESCROW_WAVES {
+                    if !claim_now {
+                        break;
+                    }
+                    let claim_id = heir_escrow_claim_id(&entry.deceased_owner, idx, wave);
+                    let (actor, actor_pubkey, _, sig65) =
+                        sign_held_payment_claim(&crate::cli_chain(), seed, &claim_id);
+                    let Ok(NodeRpcResponse::ContractReceipt {
+                        accepted: true,
+                        amount,
+                        ..
+                    }) = rpc_call(
+                        node,
+                        &NodeRpcRequest::ClaimOrReclaimHeldPayment {
+                            claim_id,
+                            actor,
+                            actor_pubkey,
+                            sig65,
+                        },
+                        RPC_TIMEOUT,
+                    )
+                    else {
+                        break;
+                    };
+                    claimed_amount = claimed_amount.saturating_add(amount);
+                    claimed = true;
+                }
+                found.push(DiscoveredFinalizedLegacy {
+                    deceased_owner: entry.deceased_owner,
+                    finalized_epoch: entry.finalized_epoch,
+                    one_time_address: pocket_addr,
+                    share_bps: alloc.share_bps,
+                    personal_note: String::new(),
+                    claimed_amount,
+                    claimed,
+                });
+                continue;
+            }
             if let Some((one_time_address, share_bps, kdf, personal_note)) =
                 scan_finalized_legacy_allocation(&stealth_kp, alloc)
             {

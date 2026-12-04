@@ -57,40 +57,15 @@ pub fn distribute_amount_to_legacy_allocations(
             continue;
         }
         if alloc.kem_ciphertext.len() == STEALTH_KEM_CT_BYTES {
-            let sub_tx = domain_hash(
-                "XCR.LEGACY.STEALTH_PAYOUT.V1",
-                &[tx_anchor.as_bytes(), &(idx as u32).to_le_bytes()],
-            );
-            ledger.append_nosync(WalRecord::RecordFastFinality {
-                tx_id: sub_tx,
-                sender: Address::from_bytes([0u8; 32]),
-                new_nonce: 0,
-                new_balance: Amount::ZERO,
-                new_daily_spent: Amount::ZERO,
-                day_index: 0,
-                recipient_stealth: alloc.destination,
-                stealth_amount: share_amt,
-                fee_worker: Amount::ZERO,
-                fee_burned: Amount::ZERO,
-                nullifier: None,
-                epoch: xcr_types::EpochId(0),
-            })?;
-            let ann = (
-                alloc.ephemeral_pub,
-                alloc.view_tag,
-                alloc.kem_ciphertext.clone(),
-            );
-            stealth_announcements.insert(alloc.destination, ann.clone());
-            if let Some(dir) = data_dir {
-                append_stealth_announcement(
-                    dir,
-                    &alloc.destination,
-                    &alloc.ephemeral_pub,
-                    alloc.view_tag,
-                    &alloc.kem_ciphertext,
-                );
-            }
-            new_announcements.push((alloc.destination, ann));
+            new_announcements.push(pay_stealth_share(
+                tx_anchor,
+                idx,
+                alloc,
+                share_amt,
+                ledger,
+                stealth_announcements,
+                data_dir,
+            )?);
         } else if let Some(cur) = direct_pocket_credits
             .get(&alloc.destination)
             .copied()
@@ -133,22 +108,75 @@ pub fn distribute_amount_to_legacy_allocations(
         })?;
     }
     for (claim_id, hp) in held_onboards {
-        ledger.append_nosync(WalRecord::UpsertHeldGiftOrBurn {
-            tx_id: claim_id,
-            held_payment: Some(hp),
-            drop_entry: None,
-            auto_onboard_pocket: None,
-            asset_supply_update: None,
-            asset_updates: Vec::new(),
-            pocket_updates: Vec::new(),
-            total_burned_delta: Amount::ZERO,
-        })?;
+        ledger.append_nosync(held_share_record(claim_id, hp))?;
     }
 
     Ok(new_announcements)
 }
 
+/// Pays `share` of an estate into allocation `idx`'s one-time stealth output and announces it.
+pub(super) fn pay_stealth_share(
+    tx_anchor: Hash32,
+    idx: usize,
+    alloc: &LegacyAllocation,
+    share: Amount,
+    ledger: &mut PersistentLedger,
+    stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
+    data_dir: Option<&Path>,
+) -> io::Result<(Address, StealthAnnouncement)> {
+    let sub_tx = domain_hash(
+        "XCR.LEGACY.STEALTH_PAYOUT.V1",
+        &[tx_anchor.as_bytes(), &(idx as u32).to_le_bytes()],
+    );
+    ledger.append_nosync(WalRecord::RecordFastFinality {
+        tx_id: sub_tx,
+        sender: Address::from_bytes([0u8; 32]),
+        new_nonce: 0,
+        new_balance: Amount::ZERO,
+        new_daily_spent: Amount::ZERO,
+        day_index: 0,
+        recipient_stealth: alloc.destination,
+        stealth_amount: share,
+        fee_worker: Amount::ZERO,
+        fee_burned: Amount::ZERO,
+        nullifier: None,
+        epoch: xcr_types::EpochId(0),
+    })?;
+    let ann = (
+        alloc.ephemeral_pub,
+        alloc.view_tag,
+        alloc.kem_ciphertext.clone(),
+    );
+    stealth_announcements.insert(alloc.destination, ann.clone());
+    if let Some(dir) = data_dir {
+        append_stealth_announcement(
+            dir,
+            &alloc.destination,
+            &alloc.ephemeral_pub,
+            alloc.view_tag,
+            &alloc.kem_ciphertext,
+        );
+    }
+    Ok((alloc.destination, ann))
+}
+
+/// The record that writes `held` (an estate share waiting for its heir, or taken back) under
+/// `tx_id`.
+pub(super) fn held_share_record(tx_id: Hash32, held: StoredHeldPayment) -> WalRecord {
+    WalRecord::UpsertHeldGiftOrBurn {
+        tx_id,
+        held_payment: Some(held),
+        drop_entry: None,
+        auto_onboard_pocket: None,
+        asset_supply_update: None,
+        asset_updates: Vec::new(),
+        pocket_updates: Vec::new(),
+        total_burned_delta: Amount::ZERO,
+    }
+}
+
 pub(super) fn handle_finalize_legacy_distribution(
+    rules: &ProtocolRules,
     target_owner: &Address,
     ledger: &mut PersistentLedger,
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
@@ -271,18 +299,19 @@ pub(super) fn handle_finalize_legacy_distribution(
             owner: *target_owner,
             state: st.clone(),
         })?;
+        // The heirs' claim window opens with the first distribution (#19).
+        open_estate_escrow(rules, ledger, target_owner, &policy, active_epoch)?;
     }
 
-    // 2. Distribute 100% of divisible XCR (`Pocket + Safety Vault`) by exact basis points.
+    // 2. Distribute 100% of divisible XCR (`Pocket + Safety Vault`) by exact basis points, or,
+    // once the heirs' claim window has closed, between the heirs who claimed.
     let mut new_announcements = Vec::new();
-    if !total_xcr.is_zero()
-        && let Some(splits) = policy.split_amount(total_xcr)
-    {
-        new_announcements = distribute_amount_to_legacy_allocations(
+    if !total_xcr.is_zero() {
+        new_announcements = pay_estate(
             dist_tx_id,
             *target_owner,
-            &policy.allocations,
-            splits,
+            &policy,
+            total_xcr,
             ledger,
             stealth_announcements,
             data_dir,
@@ -513,7 +542,12 @@ pub fn estates_due_at(ledger: &PersistentLedger, next_epoch: EpochId) -> Vec<Add
 /// payments the seal counted before it, and none that could race it. An owner without a
 /// Pocket has nothing a payment could take. A due estate the seal did not reserve waits for a
 /// later seal, on every node alike.
+///
+/// `rules` are those of the seal; under them a first distribution opens the heirs' claim
+/// window, and every due window closes here ([`close_due_estate_windows`]).
 pub fn advance_legacy_policies_at_epoch(
+    chain: &ChainDomain,
+    rules: &ProtocolRules,
     ledger: &mut PersistentLedger,
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
     data_dir: Option<&Path>,
@@ -539,6 +573,7 @@ pub fn advance_legacy_policies_at_epoch(
         .collect();
     for owner in due_finalizations {
         let _ = handle_finalize_legacy_distribution(
+            rules,
             &owner,
             ledger,
             stealth_announcements,
@@ -546,5 +581,5 @@ pub fn advance_legacy_policies_at_epoch(
             next_epoch,
         )?;
     }
-    Ok(())
+    close_due_estate_windows(chain, ledger, stealth_announcements, data_dir, next_epoch)
 }

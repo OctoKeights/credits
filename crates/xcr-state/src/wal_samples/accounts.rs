@@ -286,6 +286,25 @@ pub(super) fn legacy_state(m: &mut Maker) -> WalRecord {
     }
 }
 
+pub(super) fn estate_escrow(m: &mut Maker) -> WalRecord {
+    let count = m.pick(1, 3, MAX_LEGACY_RECIPIENTS);
+    let each = 10_000 / count as u16;
+    let mut shares = vec![each; count];
+    shares[count - 1] = 10_000 - each * (count as u16 - 1);
+    let mut escrow =
+        crate::legacy_splits::CascadingEstateEscrow::new(m.u64(), m.u64().max(1), shares)
+            .expect("shares add up");
+    for i in 0..count {
+        escrow.claimed[i] = m.flag();
+        escrow.stealth_paid_bits[i] = m.u64();
+    }
+    escrow.cascaded = m.flag();
+    WalRecord::UpsertEstateEscrow {
+        owner: m.addr(),
+        escrow,
+    }
+}
+
 pub(super) fn pending(m: &mut Maker) -> PendingWithdrawal {
     PendingWithdrawal {
         id: m.u64(),

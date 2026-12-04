@@ -679,6 +679,9 @@ impl LedgerState {
             WalRecord::UpsertLegacyState { owner, state } => {
                 self.apply_legacy_state_mem(owner, state, update_acc);
             }
+            WalRecord::UpsertEstateEscrow { owner, escrow } => {
+                self.apply_estate_escrow_mem(owner, escrow, update_acc);
+            }
             WalRecord::Archive(rec) => self.apply_archive_mem(rec, update_acc),
             WalRecord::RecordSpentNullifiers { nullifiers } => {
                 for nf in nullifiers {

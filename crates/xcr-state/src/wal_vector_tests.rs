@@ -96,6 +96,7 @@ fn kind(record: &WalRecord) -> &'static str {
         WalRecord::UpsertCopilot { .. } => "UpsertCopilot",
         WalRecord::UpsertMilestonePledge { .. } => "UpsertMilestonePledge",
         WalRecord::UpsertLegacyState { .. } => "UpsertLegacyState",
+        WalRecord::UpsertEstateEscrow { .. } => "UpsertEstateEscrow",
         WalRecord::UpsertVaultState { .. } => "UpsertVaultState",
         WalRecord::UpsertTradeKey { .. } => "UpsertTradeKey",
         WalRecord::Archive(ArchiveRecord::Archive { .. }) => "Archive.Archive",
@@ -104,7 +105,7 @@ fn kind(record: &WalRecord) -> &'static str {
     }
 }
 
-const KIND_COUNT: usize = 40;
+const KIND_COUNT: usize = 41;
 
 /// One line per sample: its name, size, tag, length and the SHA-256 of `tag ‖ payload`, and
 /// the bytes themselves when there are few.
@@ -213,6 +214,9 @@ fn state_leaves_built_from_record_bytes_match_the_pinned_vectors() {
         let leaf = match &sample.record {
             WalRecord::UpsertLegacyState { owner, state } => {
                 Some(crate::legacy_leaf_hash(owner, state))
+            }
+            WalRecord::UpsertEstateEscrow { owner, escrow } => {
+                Some(crate::estate_escrow_leaf_hash(owner, escrow))
             }
             WalRecord::UpsertOfflineAllowance { allowance, .. } => allowance.leaf_hash(),
             WalRecord::UpsertPocket { address, state, .. } => {

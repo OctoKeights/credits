@@ -78,7 +78,7 @@ pub use xcr_state::guardian_and_family::{
 };
 pub use xcr_state::legacy_splits::{
     CascadingEstateEscrow, DEFAULT_HEIR_CLAIM_WINDOW_EPOCHS, StoredLegacyState,
-    TAG_UPSERT_LEGACY_STATE, legacy_leaf_hash,
+    TAG_UPSERT_ESTATE_ESCROW, TAG_UPSERT_LEGACY_STATE, estate_escrow_leaf_hash, legacy_leaf_hash,
 };
 pub use xcr_state::milestone_pledges::{
     MILESTONE_COMPLETED, MILESTONE_FUNDED, MILESTONE_OPEN, MILESTONE_REFUNDED, MILESTONE_VETOED,

@@ -638,11 +638,23 @@ fn zero_server_mesh_safety_vault_wots_cancel_and_multi_recipient_legacy_splits_w
         "Build the workshop we talked about."
     );
 
+    // The charity's 20% waits for it in one held payment while the heirs' claim window is open:
+    // claiming it shows the charity is still there. Later payouts wait in its next held payment.
+    let charity_seed = load_wallet_seed(&charity_wallet).unwrap();
+    let charity_wave1 = scan_and_optionally_claim_finalized_legacies_with_seed(
+        &charity_seed,
+        Some(&charity_wallet),
+        true,
+        peer_b.addr,
+    )
+    .unwrap();
+    assert_eq!(charity_wave1.len(), 1);
+    assert!(charity_wave1[0].claimed, "{charity_wave1:?}");
+    assert_eq!(charity_wave1[0].share_bps, 2_000);
+    wait_until("charity's Wave 1 share claimed on peer_b", 15, || {
+        pocket_bits(&charity_wallet, peer_b.addr).is_some_and(|b| b > charity_initial)
+    });
     let charity_after_wave1 = pocket_bits(&charity_wallet, peer_b.addr).unwrap();
-    assert!(
-        charity_after_wave1 > charity_initial,
-        "charity foundation direct Pocket must automatically receive its 20% Wave 1 share"
-    );
 
     // WAVE 2: Executor sweeps private STARK `pq_pool` notes without `ask` strictly into the
     // finalized 50% / 30% / 20% router!
@@ -653,11 +665,21 @@ fn zero_server_mesh_safety_vault_wots_cancel_and_multi_recipient_legacy_splits_w
         NodeRpcResponse::ContractReceipt { accepted: true, .. }
     ));
 
-    // Wait for Wave 2 sweep to gossip to Peer B so charity's balance rises again and spouse/friend
-    // claim Wave 2 at the same stealth destination!
-    wait_until("Wave 2 pool sweep replicated to peer_b", 15, || {
-        pocket_bits(&charity_wallet, peer_b.addr).unwrap_or(0) > charity_after_wave1
-    });
+    // The charity claims Wave 2 from its next held payment, once the sweep reaches Peer B;
+    // spouse and friend claim Wave 2 at the same stealth destinations.
+    wait_until(
+        "Wave 2 pool sweep claimed by the charity on peer_b",
+        30,
+        || {
+            let _ = scan_and_optionally_claim_finalized_legacies_with_seed(
+                &charity_seed,
+                Some(&charity_wallet),
+                true,
+                peer_b.addr,
+            );
+            pocket_bits(&charity_wallet, peer_b.addr).unwrap_or(0) > charity_after_wave1
+        },
+    );
 
     let spouse_wave2 = scan_and_optionally_claim_finalized_legacies_with_seed(
         &spouse_seed,

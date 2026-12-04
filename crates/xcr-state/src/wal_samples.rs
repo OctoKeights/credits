@@ -297,6 +297,7 @@ const KINDS: &[(&str, Build, &[&str])] = &[
     ("UpsertMilestonePledge", milestone_pledge, &[]),
     ("OpenSeal", open_seal, &[]),
     ("ReleaseHandle", release_handle, &[]),
+    ("UpsertEstateEscrow", estate_escrow, &[]),
 ];
 
 /// Every sample: each kind at each size, each optional part alone, and the extra cases.

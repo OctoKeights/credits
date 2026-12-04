@@ -124,7 +124,16 @@ pub struct ProtocolRules {
     /// key (Schnorr + ML-DSA-65, `xcr_sdk::guardian_keys::StatelessGuardianKey`) as well as by a
     /// stateful `WOTS+` one (`docs/LONG_TERM_SUSTAINABILITY.md` #20).
     pub stateless_guardian_keys: bool,
+    /// How long, in epochs after an estate is distributed, each named heir has to claim their
+    /// share before the shares nobody claimed go to the heirs who did, pro rata
+    /// (`docs/LONG_TERM_SUSTAINABILITY.md` #19, `CascadingEstateEscrow`). `0`: off, and every
+    /// share stays where it was paid.
+    pub heir_claim_window_epochs: u64,
 }
+
+/// The heirs' claim window Mainnet launches with: two years of one-minute epochs, the same
+/// value as `xcr_state::DEFAULT_HEIR_CLAIM_WINDOW_EPOCHS`.
+pub const HEIR_CLAIM_WINDOW_EPOCHS: u64 = 1_051_200;
 
 /// How `@name.xcr` handles return to the open namespace (`docs/LONG_TERM_SUSTAINABILITY.md` #9).
 ///
@@ -320,6 +329,7 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     supply_floor_bps: 0,
     handle_expiry: HandleExpiryRules::OFF,
     stateless_guardian_keys: false,
+    heir_claim_window_epochs: 0,
 };
 
 /// The supply floor Mainnet launches with and the practice network takes at
@@ -329,7 +339,8 @@ pub const SUPPLY_FLOOR_BPS: u16 = 5_000;
 
 /// The epoch from which the practice network runs its rule version 2: its seals take the fee
 /// burn and keep the supply floor, handles can be released and freed (`handle_expiry`), and
-/// stateless hybrid guardian keys are accepted (`stateless_guardian_keys`).
+/// stateless hybrid guardian keys are accepted (`stateless_guardian_keys`), and unclaimed estate
+/// shares go to the heirs who claimed theirs (`heir_claim_window_epochs`).
 /// Every practice node must run a release that knows it by then.
 pub const PRACTICE_SUPPLY_FLOOR_EPOCH: EpochId = EpochId(1_000_000);
 
@@ -351,6 +362,7 @@ static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
         supply_floor_bps: SUPPLY_FLOOR_BPS,
         handle_expiry: HandleExpiryRules::FIVE_YEARS,
         stateless_guardian_keys: true,
+        heir_claim_window_epochs: HEIR_CLAIM_WINDOW_EPOCHS,
         ..V1_BASE
     },
 }];
@@ -364,13 +376,15 @@ static TESTNET_TABLE: &[RuleEntry] = &[
         activation: Activation::Fixed {
             epoch: PRACTICE_SUPPLY_FLOOR_EPOCH,
             reason: "practice network: fees burn at the seal, above a supply floor, handles can \
-                     be released and freed, and stateless guardian keys work, as on Mainnet",
+                     be released and freed, stateless guardian keys work, and unclaimed estate \
+                     shares go to the heirs who claimed, as on Mainnet",
         },
         rules: ProtocolRules {
             version: 2,
             supply_floor_bps: SUPPLY_FLOOR_BPS,
             handle_expiry: HandleExpiryRules::FIVE_YEARS,
             stateless_guardian_keys: true,
+            heir_claim_window_epochs: HEIR_CLAIM_WINDOW_EPOCHS,
             ..V1_BASE
         },
     },
@@ -383,6 +397,7 @@ static DEVNET_TABLE: &[RuleEntry] = &[RuleEntry {
         legacy_window: LegacyWindowRules::LOCAL,
         handle_expiry: HandleExpiryRules::FIVE_YEARS,
         stateless_guardian_keys: true,
+        heir_claim_window_epochs: HEIR_CLAIM_WINDOW_EPOCHS,
         ..V1_BASE
     },
 }];
@@ -844,6 +859,8 @@ mod tests {
                 // Added before genesis (`docs/LONG_TERM_SUSTAINABILITY.md` #9).
                 handle_expiry: HandleExpiryRules::FIVE_YEARS,
                 stateless_guardian_keys: true,
+                // Added before genesis (`docs/LONG_TERM_SUSTAINABILITY.md` #19): two years.
+                heir_claim_window_epochs: 1_051_200,
             }
         );
         for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {
@@ -881,6 +898,11 @@ mod tests {
                     supply_floor_bps: 0,
                     handle_expiry,
                     stateless_guardian_keys: net == NetworkProfile::LocalDevnet,
+                    heir_claim_window_epochs: if net == NetworkProfile::LocalDevnet {
+                        HEIR_CLAIM_WINDOW_EPOCHS
+                    } else {
+                        0
+                    },
                     ..main
                 }
             );
@@ -898,6 +920,13 @@ mod tests {
         assert!(!before.handle_expiry.is_on());
         assert_eq!(after.handle_expiry, HandleExpiryRules::FIVE_YEARS);
         assert!(!before.stateless_guardian_keys && after.stateless_guardian_keys);
+        assert_eq!(
+            (
+                before.heir_claim_window_epochs,
+                after.heir_claim_window_epochs
+            ),
+            (0, HEIR_CLAIM_WINDOW_EPOCHS)
+        );
     }
 
     #[test]

@@ -96,6 +96,7 @@ pub const TAG_UPSERT_TRADE_KEY: u8 = 49;
 pub const TAG_OPEN_SEAL: u8 = 54;
 /// WAL record tag for [`WalRecord::ReleaseHandle`].
 pub const TAG_RELEASE_HANDLE: u8 = 55;
+// `TAG_UPSERT_ESTATE_ESCROW = 56` is in `legacy_splits`.
 // A new tag goes after the last one; extend `is_known_wal_tag` to cover it.
 /// Most nullifiers in one `RecordSpentNullifiers` record (64 KiB).
 pub const MAX_NULLIFIERS_PER_RECORD: usize = 2_048;
@@ -374,6 +375,14 @@ pub enum WalRecord {
     UpsertLegacyState {
         owner: Address,
         state: StoredLegacyState,
+    },
+    /// A distributed estate's heirs' claim window: opened when the estate is first paid out,
+    /// updated as it pays into heirs' stealth outputs, and closed when unclaimed shares go to
+    /// the heirs who claimed (`TAG_UPSERT_ESTATE_ESCROW = 56`, `docs/LONG_TERM_SUSTAINABILITY.md`
+    /// #19).
+    UpsertEstateEscrow {
+        owner: Address,
+        escrow: crate::legacy_splits::CascadingEstateEscrow,
     },
     /// Full `Savings Vault` transition including `next_withdrawal_id`, queued `pending`
     /// withdrawals, optional `tx_id`, `Pocket` balance updates, and burned fee (`TAG_UPSERT_VAULT_STATE = 46`).

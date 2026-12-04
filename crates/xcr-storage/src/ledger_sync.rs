@@ -604,6 +604,7 @@ impl PersistentLedger {
         }
         self.push_guardian_and_family_snapshot(anchor, &mut out);
         self.push_legacy_snapshot(&mut out);
+        self.push_estate_escrow_snapshot(&mut out);
         self.push_archive_snapshot(&mut out);
 
         out

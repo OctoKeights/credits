@@ -186,6 +186,23 @@ pub fn build_direct_legacy_allocation(
     })
 }
 
+/// The held payments in which a finalized estate keeps what it pays heir `recipient_index` (an
+/// allocation that is not a stealth address), when the plan has an heirs' claim window
+/// (`docs/LONG_TERM_SUSTAINABILITY.md` #19). Wave `0` holds the heir's share until they claim
+/// it; claiming it is their proof of life. Each later payout tops up the first wave the heir has
+/// not claimed yet, so an heir finds everything by claiming waves `0, 1, 2, …` in turn until one
+/// does not exist.
+pub fn heir_escrow_claim_id(owner: &Address, recipient_index: usize, wave: u32) -> Hash32 {
+    domain_hash(
+        "XCR.LEGACY.HEIR_ESCROW.V1",
+        &[
+            owner.as_bytes(),
+            &(recipient_index as u32).to_le_bytes(),
+            &wave.to_le_bytes(),
+        ],
+    )
+}
+
 /// Recipient-side scanner for a **finalized** [`LegacyAllocation`]: returns `(one_time_address,
 /// share_bps, kdf, decrypted_personal_note)` if `alloc` belongs to `stealth_kp`.
 pub fn scan_finalized_legacy_allocation(

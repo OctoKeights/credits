@@ -114,7 +114,8 @@ impl LedgerState {
             + self.cancellable_sends.len()
             + self.cancel_copilots.len()
             + self.milestone_pledges.len()
-            + self.legacy_states.len();
+            + self.legacy_states.len()
+            + self.estate_escrows.len();
         let mut tree = RadixMerkleSet::with_capacity(approx_leaves);
         let mut pockets_bits = 0u128;
         let mut stealth_bits = 0u128;
@@ -257,6 +258,7 @@ impl LedgerState {
         locked_bits += self.offline_allowances_into_tree(&mut tree);
         self.add_guardian_and_family_leaves(&mut tree);
         self.add_legacy_leaves(&mut tree);
+        self.add_estate_escrow_leaves(&mut tree);
         locked_bits += cancellable_sends::accumulate(&self.cancellable_sends, &mut tree);
         self.add_copilot_leaves(&mut tree);
         locked_bits += self.milestone_pledges_into_tree(&mut tree);

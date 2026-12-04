@@ -51,7 +51,7 @@ use xcr_storage::{PersistentLedger, StoredLegacyState, WalRecord, pq_nullifier_k
 use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 use crate::mesh_node::StealthAnnouncement;
-use crate::vault_and_legacy::distribute_amount_to_legacy_allocations;
+use crate::vault_and_legacy::pay_estate;
 
 fn receipt(
     ledger: &PersistentLedger,
@@ -376,14 +376,12 @@ fn apply_pool_tx(
     })?;
 
     let mut new_announcements = Vec::new();
-    if let Some((deceased, sweep_bits, pol)) = legacy_policy
-        && let Some(splits) = pol.split_amount(Amount::from_bits(sweep_bits))
-    {
-        new_announcements = distribute_amount_to_legacy_allocations(
+    if let Some((deceased, sweep_bits, pol)) = legacy_policy {
+        new_announcements = pay_estate(
             id,
             deceased,
-            &pol.allocations,
-            splits,
+            &pol,
+            Amount::from_bits(sweep_bits),
             ledger,
             stealth_announcements,
             data_dir,

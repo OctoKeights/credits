@@ -44,7 +44,7 @@
 //!   and survives WAL replay and `compact_checkpoint()`.
 
 use xcr_codec::struct_codec;
-use xcr_contracts::wire::{Addr, Codec, Hash, Opt, Raw, SampleMode, Sampler, U8, U16, U64};
+use xcr_contracts::wire::{Addr, Codec, Flag01, Hash, Opt, Raw, SampleMode, Sampler, U8, U16, U64};
 use xcr_crypto::domain_hash;
 use xcr_types::{
     Address, Hash32, LEGACY_BPS_TOTAL, LEGACY_KEM_CT_BYTES, LegacyAllocation, LegacySplitPolicy,
@@ -383,17 +383,37 @@ impl LedgerState {
 
 /// Default post-finalization window (`2 years` = `1,051,200` 1-minute epochs) for named heirs to
 /// claim before unclaimed (pre-deceased / lost-key) shares cascade pro-rata to surviving heirs
-/// (`docs/LONG_TERM_SUSTAINABILITY.md` #19).
+/// (`docs/LONG_TERM_SUSTAINABILITY.md` #19). The rule table carries it as
+/// `ProtocolRules::heir_claim_window_epochs`.
 pub const DEFAULT_HEIR_CLAIM_WINDOW_EPOCHS: u64 = 1_051_200;
+
+/// WAL record tag for [`WalRecord::UpsertEstateEscrow`].
+pub const TAG_UPSERT_ESTATE_ESCROW: u8 = 56;
 
 /// Claimable cascading estate distribution tracker preventing pre-deceased or co-disaster heir
 /// allocations from burning permanently into unspendable black-hole addresses.
+///
+/// The node keeps one for every estate distributed while the rule table's
+/// `heir_claim_window_epochs` is non-zero. Each heir's share is paid where only that heir can
+/// take it (their one-time stealth output, or a held payment to their address), and taking it
+/// proves the heir alive. When the window closes (`finalized_epoch + claim_window_epochs`), what
+/// was paid to the heirs who never claimed goes to those who did, pro rata to their shares, and
+/// everything the estate receives afterwards goes to them alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CascadingEstateEscrow {
+    /// Epoch the estate was first distributed.
     pub finalized_epoch: u64,
+    /// Epochs after `finalized_epoch` the heirs have to claim.
     pub claim_window_epochs: u64,
+    /// Each heir's share, in the plan's order.
     pub shares_bps: Vec<u16>,
+    /// Which heirs claimed: filled in when the window closes.
     pub claimed: Vec<bool>,
+    /// Bits of the estate paid into each heir's one-time stealth output before the window
+    /// closed. Anyone can pay into such an output, and those payments reach nodes at different
+    /// moments, so at the close only these bits are taken back from an heir who never claimed.
+    pub stealth_paid_bits: Vec<u64>,
+    /// The window has closed and any cascade was paid.
     pub cascaded: bool,
 }
 
@@ -404,6 +424,7 @@ impl CascadingEstateEscrow {
         shares_bps: Vec<u16>,
     ) -> Option<Self> {
         if shares_bps.is_empty()
+            || shares_bps.len() > MAX_LEGACY_RECIPIENTS
             || claim_window_epochs == 0
             || shares_bps.iter().map(|&b| b as u32).sum::<u32>() != LEGACY_BPS_TOTAL as u32
         {
@@ -415,8 +436,76 @@ impl CascadingEstateEscrow {
             claim_window_epochs,
             shares_bps,
             claimed: vec![false; n],
+            stealth_paid_bits: vec![0; n],
             cascaded: false,
         })
+    }
+
+    /// The first epoch at which the window is closed.
+    pub const fn window_closes_at(&self) -> u64 {
+        self.finalized_epoch
+            .saturating_add(self.claim_window_epochs)
+    }
+
+    /// Whether the window closes at `current_epoch` (it has not closed already).
+    pub const fn is_due(&self, current_epoch: u64) -> bool {
+        !self.cascaded && current_epoch >= self.window_closes_at()
+    }
+
+    /// Records `bits` of the estate paid into heir `recipient_index`'s stealth output while the
+    /// window is open.
+    pub fn record_stealth_payment(&mut self, recipient_index: usize, bits: u64) {
+        if !self.cascaded
+            && let Some(paid) = self.stealth_paid_bits.get_mut(recipient_index)
+        {
+            *paid = paid.saturating_add(bits);
+        }
+    }
+
+    /// Closes the window at `current_epoch`, recording which heirs claimed. `false` (and
+    /// nothing changes) if it is not due or `claimed` does not name every heir.
+    pub fn close_window(&mut self, current_epoch: u64, claimed: &[bool]) -> bool {
+        if !self.is_due(current_epoch) || claimed.len() != self.shares_bps.len() {
+            return false;
+        }
+        self.claimed = claimed.to_vec();
+        self.cascaded = true;
+        true
+    }
+
+    /// Splits `amount` between the heirs who claimed, pro rata to their shares, with any
+    /// rounding remainder to the first of them; every other heir gets zero. `None` if nobody
+    /// claimed.
+    pub fn survivor_split(&self, amount: xcr_types::Amount) -> Option<Vec<xcr_types::Amount>> {
+        let weight: u128 = self
+            .shares_bps
+            .iter()
+            .zip(&self.claimed)
+            .filter(|&(_, &c)| c)
+            .map(|(&b, _)| b as u128)
+            .sum();
+        if weight == 0 {
+            return None;
+        }
+        let mut split: Vec<xcr_types::Amount> = self
+            .shares_bps
+            .iter()
+            .zip(&self.claimed)
+            .map(|(&b, &c)| {
+                let bits = if c {
+                    ((amount.bits() as u128) * (b as u128) / weight) as u64
+                } else {
+                    0
+                };
+                xcr_types::Amount::from_bits(bits)
+            })
+            .collect();
+        let allocated: u64 = split.iter().map(|a| a.bits()).sum();
+        let rem = amount.bits().saturating_sub(allocated);
+        if let Some(first) = self.claimed.iter().position(|&c| c) {
+            split[first] = split[first].saturating_add(xcr_types::Amount::from_bits(rem));
+        }
+        Some(split)
     }
 
     pub fn claim_initial_share(
@@ -440,49 +529,128 @@ impl CascadingEstateEscrow {
         current_epoch: u64,
         total_estate: xcr_types::Amount,
     ) -> Option<Vec<(usize, xcr_types::Amount)>> {
-        if self.cascaded
-            || current_epoch
-                < self
-                    .finalized_epoch
-                    .saturating_add(self.claim_window_epochs)
-        {
+        if !self.is_due(current_epoch) {
             return None;
         }
-        let mut already_paid_bits: u64 = 0;
-        let mut survivor_weight_sum: u128 = 0;
-        let mut survivors = Vec::new();
-        for (idx, (&bps, &is_claimed)) in
-            self.shares_bps.iter().zip(self.claimed.iter()).enumerate()
-        {
-            if is_claimed {
-                let paid = ((total_estate.bits() as u128) * (bps as u128)
-                    / (LEGACY_BPS_TOTAL as u128)) as u64;
-                already_paid_bits = already_paid_bits.saturating_add(paid);
-                survivor_weight_sum += bps as u128;
-                survivors.push((idx, bps as u128));
-            }
-        }
-        if survivors.is_empty() || survivor_weight_sum == 0 {
-            return None;
-        }
+        let already_paid_bits: u64 = self
+            .shares_bps
+            .iter()
+            .zip(&self.claimed)
+            .filter(|&(_, &c)| c)
+            .map(|(&bps, _)| {
+                ((total_estate.bits() as u128) * (bps as u128) / (LEGACY_BPS_TOTAL as u128)) as u64
+            })
+            .sum();
+        let remaining =
+            xcr_types::Amount::from_bits(total_estate.bits().saturating_sub(already_paid_bits));
+        let split = self.survivor_split(remaining)?;
         self.cascaded = true;
-        let remaining_bits = total_estate.bits().saturating_sub(already_paid_bits);
-        if remaining_bits == 0 {
+        if remaining.is_zero() {
             return Some(Vec::new());
         }
-        let mut allocated: u64 = 0;
-        let mut payouts = Vec::with_capacity(survivors.len());
-        for &(idx, w) in &survivors {
-            let bonus = ((remaining_bits as u128) * w / survivor_weight_sum) as u64;
-            allocated += bonus;
-            payouts.push((idx, xcr_types::Amount::from_bits(bonus)));
+        Some(
+            split
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| self.claimed[*i])
+                .collect(),
+        )
+    }
+}
+
+/// An estate escrow as a log record stores it, after the deceased owner's address. Refused
+/// unless it names at least one heir, the shares add up to the whole and the window is not
+/// zero.
+pub struct EstateEscrow;
+impl Codec<CascadingEstateEscrow> for EstateEscrow {
+    fn put(&self, value: &CascadingEstateEscrow, out: &mut Vec<u8>) {
+        U64.put(&value.finalized_epoch, out);
+        U64.put(&value.claim_window_epochs, out);
+        Flag01.put(&value.cascaded, out);
+        // Each heir: share, whether they claimed, and the estate bits paid into their output.
+        Counted8(MAX_LEGACY_RECIPIENTS, (U16, Flag01, U64)).put(&heirs(value), out);
+    }
+    fn take(&self, bytes: &[u8], pos: &mut usize) -> Option<CascadingEstateEscrow> {
+        let finalized_epoch = U64.take(bytes, pos)?;
+        let claim_window_epochs = U64.take(bytes, pos)?;
+        let cascaded = Flag01.take(bytes, pos)?;
+        let heirs: Vec<(u16, bool, u64)> =
+            Counted8(MAX_LEGACY_RECIPIENTS, (U16, Flag01, U64)).take(bytes, pos)?;
+        let mut escrow = CascadingEstateEscrow::new(
+            finalized_epoch,
+            claim_window_epochs,
+            heirs.iter().map(|h| h.0).collect(),
+        )?;
+        escrow.claimed = heirs.iter().map(|h| h.1).collect();
+        escrow.stealth_paid_bits = heirs.iter().map(|h| h.2).collect();
+        escrow.cascaded = cascaded;
+        Some(escrow)
+    }
+    fn len(&self, value: &CascadingEstateEscrow) -> usize {
+        8 + 8 + 1 + 1 + value.shares_bps.len() * 11
+    }
+    fn sample(&self, s: &mut Sampler) -> CascadingEstateEscrow {
+        let heirs: Vec<(u16, bool, u64)> =
+            Counted8(MAX_LEGACY_RECIPIENTS, (U16, Flag01, U64)).sample(s);
+        let count = heirs.len().max(1);
+        let mut shares = vec![LEGACY_BPS_TOTAL / count as u16; count];
+        shares[0] += LEGACY_BPS_TOTAL % count as u16;
+        let mut escrow = CascadingEstateEscrow::new(U64.sample(s), U64.sample(s).max(1), shares)
+            .expect("sampled shares add up");
+        for (i, h) in heirs.iter().enumerate() {
+            escrow.claimed[i] = h.1;
+            escrow.stealth_paid_bits[i] = h.2;
         }
-        let rem = remaining_bits.saturating_sub(allocated);
-        if rem > 0
-            && let Some(first) = payouts.first_mut()
-        {
-            first.1 = first.1.saturating_add(xcr_types::Amount::from_bits(rem));
+        escrow.cascaded = Flag01.sample(s);
+        escrow
+    }
+}
+
+fn heirs(e: &CascadingEstateEscrow) -> Vec<(u16, bool, u64)> {
+    e.shares_bps
+        .iter()
+        .zip(&e.claimed)
+        .zip(&e.stealth_paid_bits)
+        .map(|((&b, &c), &p)| (b, c, p))
+        .collect()
+}
+
+/// Computes the canonical state-tree leaf digest for `(owner, escrow)`.
+pub fn estate_escrow_leaf_hash(owner: &Address, escrow: &CascadingEstateEscrow) -> Hash32 {
+    let mut encoded = Vec::with_capacity(32 + EstateEscrow.len(escrow));
+    Addr.put(owner, &mut encoded);
+    EstateEscrow.put(escrow, &mut encoded);
+    domain_hash("XCR.STATE.ESTATE_ESCROW.V1", &[&encoded])
+}
+
+impl LedgerState {
+    /// Applies an estate escrow update in memory, keeping the state tree in step.
+    pub fn apply_estate_escrow_mem(
+        &mut self,
+        owner: Address,
+        escrow: CascadingEstateEscrow,
+        update_tree: bool,
+    ) {
+        let new_leaf = update_tree.then(|| estate_escrow_leaf_hash(&owner, &escrow));
+        let old = self.estate_escrows.insert(owner, escrow);
+        if update_tree {
+            let old_leaf = old.as_ref().map(|o| estate_escrow_leaf_hash(&owner, o));
+            self.state_tree.replace(old_leaf.as_ref(), new_leaf);
         }
-        Some(payouts)
+    }
+
+    pub fn add_estate_escrow_leaves(&self, tree: &mut RadixMerkleSet) {
+        for (owner, escrow) in &self.estate_escrows {
+            tree.insert(estate_escrow_leaf_hash(owner, escrow));
+        }
+    }
+
+    pub fn push_estate_escrow_snapshot(&self, out: &mut Vec<WalRecord>) {
+        for (&owner, escrow) in &self.estate_escrows {
+            out.push(WalRecord::UpsertEstateEscrow {
+                owner,
+                escrow: escrow.clone(),
+            });
+        }
     }
 }

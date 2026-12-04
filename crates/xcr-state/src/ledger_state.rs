@@ -121,6 +121,9 @@ pub struct LedgerState {
     /// Protocol-native Heartbeat Legacy Split states, keyed by owner account.
     pub legacy_states: BTreeMap<Address, StoredLegacyState>,
     pub finalized_legacy_owners: BTreeSet<Address>,
+    /// Heirs' claim windows of distributed estates, keyed by the deceased owner
+    /// (`legacy_splits::CascadingEstateEscrow`).
+    pub estate_escrows: BTreeMap<Address, crate::legacy_splits::CascadingEstateEscrow>,
     /// Addresses with archived pockets not yet revived, each with its nonce floor (`archival`).
     pub archived_stubs: BTreeMap<Address, ArchivedPocketStub>,
     /// Archive roots that still have pockets to revive, with how many.
@@ -192,6 +195,7 @@ impl LedgerState {
             milestone_pledges: BTreeMap::new(),
             cancel_copilots: BTreeMap::new(),
             legacy_states: BTreeMap::new(),
+            estate_escrows: BTreeMap::new(),
             finalized_legacy_owners: BTreeSet::new(),
             archived_stubs: BTreeMap::new(),
             archive_roots: BTreeMap::new(),

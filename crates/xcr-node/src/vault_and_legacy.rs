@@ -284,15 +284,20 @@ fn execute_vault_and_legacy_rpc_unchecked(
 // =============================================================================================
 
 mod btc_genesis_fetch;
+mod estate_cascade;
 mod legacy_distribution;
 mod legacy_policy;
 mod vault;
 
 pub use btc_genesis_fetch::*;
+use estate_cascade::open_estate_escrow;
+pub use estate_cascade::{close_due_estate_windows, heir_escrow_claim_id, pay_estate};
 pub use legacy_distribution::*;
 use legacy_policy::*;
 pub use vault::*;
 
+#[cfg(test)]
+mod estate_cascade_tests;
 #[cfg(test)]
 mod stateless_guardian_tests;
 #[cfg(test)]

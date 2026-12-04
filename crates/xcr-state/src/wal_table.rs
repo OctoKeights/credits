@@ -53,7 +53,9 @@ use crate::guardian_and_family::{
     GuardianKey, KeyLimits, KeySpend, TAG_LIMITED_KEY_SPEND_NOTE, TAG_UPSERT_GUARDIAN_KEY,
     TAG_UPSERT_LIMITED_KEY_LIMITS,
 };
-use crate::legacy_splits::{LegacyState, TAG_UPSERT_LEGACY_STATE};
+use crate::legacy_splits::{
+    EstateEscrow, LegacyState, TAG_UPSERT_ESTATE_ESCROW, TAG_UPSERT_LEGACY_STATE,
+};
 use crate::milestone_pledges::{MilestonePledge, TAG_UPSERT_MILESTONE_PLEDGE};
 use crate::offline_allowances::{Allowance, TAG_UPSERT_OFFLINE_ALLOWANCE};
 use crate::trade_keys::TradeKey;
@@ -165,6 +167,7 @@ payload_table! {
         tx_id: Hash, send: CancellableSend, fee_burned: Amt, pocket_updates: POCKETS,
     },
     TAG_UPSERT_LEGACY_STATE => UpsertLegacyState { owner: Addr, state: LegacyState },
+    TAG_UPSERT_ESTATE_ESCROW => UpsertEstateEscrow { owner: Addr, escrow: EstateEscrow },
     TAG_UPSERT_VAULT_STATE => UpsertVaultState {
         tx_id: Opt(Hash), owner: Addr, vault: Vault, fee_burned: Amt, pocket_updates: POCKETS,
     },

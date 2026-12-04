@@ -231,6 +231,8 @@ pub(crate) fn apply_verified_seal(
     let next_epoch = EpochId(sealing_epoch.0 + 1);
     let reserved: BTreeSet<Address> = reserves.pockets.iter().map(|(pocket, _)| *pocket).collect();
     crate::vault_and_legacy::advance_legacy_policies_at_epoch(
+        &rules.network().chain_domain(),
+        rules.rules_at(sealing_epoch),
         ledger,
         stealth_announcements,
         data_dir,

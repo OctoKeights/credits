@@ -409,10 +409,13 @@ One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SU
 
 ## CLAIM-SAFE-19b: Unclaimed estate shares cascade to surviving heirs
 
-- status: planned
+- status: active
 - launch: required
 - proof: wiring
-- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **19** | Inheritance |" | "library only"
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **19** | Inheritance |" | "Active"
+- test: crates/xcr-node/src/vault_and_legacy/estate_cascade_tests.rs::unclaimed_estate_shares_go_to_the_heirs_who_claimed_when_the_window_closes
+- test: crates/xcr-node/src/vault_and_legacy/estate_cascade_tests.rs::shares_stay_where_they_were_paid_when_nobody_claims_or_the_rules_have_no_window
+- note: The window is `heir_claim_window_epochs` (two years) on Mainnet from genesis and on the practice network from `PRACTICE_SUPPLY_FLOOR_EPOCH` (its rule version 2). XCR only: tokens and deeds are paid out once.
 
 ## CLAIM-SAFE-20: Stateless hybrid guardian keys are accepted by the node's vault and legacy handlers
 

@@ -210,6 +210,12 @@ fn safety_vault_deposit_queue_and_wots_guardian_emergency_cancel_conserve_supply
 fn multi_recipient_legacy_splits_hide_living_plans_veto_premature_claims_and_split_exact_bps() {
     let (dir, mut ledger) = temp_ledger("legacy_splits");
     let rules = crate::test_genesis_rules();
+    // Rules without the heirs' claim window, under which an heir with a Pocket is paid into it
+    // (`estate_cascade_tests` covers the window).
+    let before_windows = ProtocolRules {
+        heir_claim_window_epochs: 0,
+        ..rules
+    };
     let mut owner_kp = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x41; 32]);
     let charity_pocket_kp =
         Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x42; 32]);
@@ -403,8 +409,16 @@ fn multi_recipient_legacy_splits_hide_living_plans_veto_premature_claims_and_spl
     // The seals below reserve the owner's Pocket, as a proposer does for a due estate.
     let reserved = BTreeSet::from([owner_kp.address()]);
     // Premature claim at epoch 15 (`10 + 5`) enters grace...
-    advance_legacy_policies_at_epoch(&mut ledger, &mut anns, Some(&dir), EpochId(15), &reserved)
-        .unwrap();
+    advance_legacy_policies_at_epoch(
+        &crate::test_chain(),
+        &before_windows,
+        &mut ledger,
+        &mut anns,
+        Some(&dir),
+        EpochId(15),
+        &reserved,
+    )
+    .unwrap();
     assert!(ledger.legacy_states[&owner_kp.address()].is_claim_in_grace());
     // Still invisible to recipients during grace!
     let scan_grace = handle_get_finalized_legacies(0, &ledger);
@@ -449,8 +463,16 @@ fn multi_recipient_legacy_splits_hide_living_plans_veto_premature_claims_and_spl
     assert!(!ledger.legacy_states[&owner_kp.address()].is_claim_in_grace());
 
     // Now genuine inactivity (`16 + 5 = 21` begins claim, `21 + 3 = 24` finalizes automatically!):
-    advance_legacy_policies_at_epoch(&mut ledger, &mut anns, Some(&dir), EpochId(21), &reserved)
-        .unwrap();
+    advance_legacy_policies_at_epoch(
+        &crate::test_chain(),
+        &before_windows,
+        &mut ledger,
+        &mut anns,
+        Some(&dir),
+        EpochId(21),
+        &reserved,
+    )
+    .unwrap();
     assert!(ledger.legacy_states[&owner_kp.address()].is_claim_in_grace());
     // A seal that does not reserve the owner's Pocket pays nothing out: a payment from it
     // could be final at the same moment. The estate waits for a seal that reserves it.
@@ -460,6 +482,8 @@ fn multi_recipient_legacy_splits_hide_living_plans_veto_premature_claims_and_spl
     );
     let records = ledger.record_count();
     advance_legacy_policies_at_epoch(
+        &crate::test_chain(),
+        &before_windows,
         &mut ledger,
         &mut anns,
         Some(&dir),
@@ -469,8 +493,16 @@ fn multi_recipient_legacy_splits_hide_living_plans_veto_premature_claims_and_spl
     .unwrap();
     assert!(!ledger.legacy_states[&owner_kp.address()].is_finalized());
     assert_eq!(ledger.record_count(), records);
-    advance_legacy_policies_at_epoch(&mut ledger, &mut anns, Some(&dir), EpochId(24), &reserved)
-        .unwrap();
+    advance_legacy_policies_at_epoch(
+        &crate::test_chain(),
+        &before_windows,
+        &mut ledger,
+        &mut anns,
+        Some(&dir),
+        EpochId(24),
+        &reserved,
+    )
+    .unwrap();
     assert!(ledger.legacy_states[&owner_kp.address()].is_finalized());
 
     // Verify exact 50% / 30% / 20% split of remaining XCR (`1,000 XCR - fee`) and 10,000 `FOUND` tokens!
@@ -539,8 +571,16 @@ fn multi_recipient_legacy_splits_hide_living_plans_veto_premature_claims_and_spl
             state: pocket,
         })
         .unwrap();
-    advance_legacy_policies_at_epoch(&mut ledger, &mut anns, Some(&dir), EpochId(25), &reserved)
-        .unwrap();
+    advance_legacy_policies_at_epoch(
+        &crate::test_chain(),
+        &before_windows,
+        &mut ledger,
+        &mut anns,
+        Some(&dir),
+        EpochId(25),
+        &reserved,
+    )
+    .unwrap();
     assert!(ledger.pockets[&owner_kp.address()].state.balance.is_zero());
     assert_eq!(
         ledger.pockets[&charity_pocket_kp.address()].state.balance,
@@ -550,8 +590,16 @@ fn multi_recipient_legacy_splits_hide_living_plans_veto_premature_claims_and_spl
     );
     // Nothing left: the next seal changes nothing.
     let records = ledger.record_count();
-    advance_legacy_policies_at_epoch(&mut ledger, &mut anns, Some(&dir), EpochId(26), &reserved)
-        .unwrap();
+    advance_legacy_policies_at_epoch(
+        &crate::test_chain(),
+        &before_windows,
+        &mut ledger,
+        &mut anns,
+        Some(&dir),
+        EpochId(26),
+        &reserved,
+    )
+    .unwrap();
     assert_eq!(ledger.record_count(), records);
 
     let _ = std::fs::remove_dir_all(&dir);

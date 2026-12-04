@@ -132,6 +132,7 @@ pub(super) fn is_contract_request(req: &NodeRpcRequest) -> bool {
             | NodeRpcRequest::CreateMilestonePledge { .. }
             | NodeRpcRequest::VetoGroupPledge { .. }
             | NodeRpcRequest::GetMilestonePledge { .. }
+            | NodeRpcRequest::ListMilestonePledges { .. }
             | NodeRpcRequest::GetCheckStatus { .. }
             | NodeRpcRequest::GetSupplyAndContractsSummary
             | NodeRpcRequest::PlaceOrder { .. }
@@ -205,6 +206,7 @@ pub(super) fn is_contract_query(req: &NodeRpcRequest) -> bool {
             | NodeRpcRequest::GetTokenBalances { .. }
             | NodeRpcRequest::GetSupplyAndContractsSummary
             | NodeRpcRequest::GetMilestonePledge { .. }
+            | NodeRpcRequest::ListMilestonePledges { .. }
             | NodeRpcRequest::GetCheckStatus { .. }
             | NodeRpcRequest::GetRestrictedKey { .. }
             | NodeRpcRequest::GetOrderBook { .. }

@@ -253,6 +253,7 @@ wire_table! {
     72 => ReclaimPayChannel { channel_id: Hash, sig65: Sig },
     73 => GetCheckStatus { check_id: Hash },
     74 => GetRestrictedKey { owner: Addr, delegate: Addr },
+    75 => ListMilestonePledges { address: Addr },
     90 => LookupDeedOrEndorsement { id: Hash },
     91 => GetDepositFilter { owner: Addr },
     92 => GetHtlcById { escrow_id: Hash },

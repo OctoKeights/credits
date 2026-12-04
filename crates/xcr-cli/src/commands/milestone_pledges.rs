@@ -36,8 +36,8 @@
 //! veto. Backers join one with `group-pledge-join`, like any group pledge.
 
 use xcr_cli::{
-    MilestoneOutcome, cli_create_milestone_pledge, cli_milestone_pledge_status,
-    cli_veto_milestone_pledge, parse_tranches,
+    MilestoneOutcome, cli_create_milestone_pledge, cli_list_milestone_pledges,
+    cli_milestone_pledge_status, cli_veto_milestone_pledge, parse_tranches,
 };
 use xcr_crypto::domain_hash;
 use xcr_net::NodeRpcResponse;
@@ -182,6 +182,40 @@ pub(crate) fn cmd_milestone_pledge_show(opts: &CliOpts) {
                 view.my_owed.format_symbolic()
             );
         }
+    }
+}
+
+/// `xcr-cli milestone-pledge-list`: the milestone pledges this wallet created, receives or
+/// backs, as the node holds them.
+pub(crate) fn cmd_milestone_pledge_list(opts: &CliOpts) {
+    let (list, truncated) = match cli_list_milestone_pledges(&opts.wallet_path, opts.node_addr) {
+        Ok(found) => found,
+        Err(e) => fail(&format!("milestone-pledge-list failed: {e}")),
+    };
+    if list.is_empty() {
+        println!("Milestone Pledges : none");
+    }
+    for p in &list {
+        let mut roles = Vec::new();
+        if p.is_creator {
+            roles.push("created");
+        }
+        if p.is_beneficiary {
+            roles.push("beneficiary");
+        }
+        if p.is_backer {
+            roles.push("backed");
+        }
+        println!(
+            "GroupPledge ID    : {} {} [{}] ({})",
+            p.id,
+            p.title,
+            p.outcome.label(),
+            roles.join(", ")
+        );
+    }
+    if truncated {
+        println!("More              : the node sent the first 64 only");
     }
 }
 

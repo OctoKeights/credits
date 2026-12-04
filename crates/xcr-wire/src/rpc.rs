@@ -779,6 +779,11 @@ pub enum NodeRpcRequest {
         owner: Address,
         delegate: Address,
     },
+    /// The milestone pledges the node holds that `address` created, receives or backs
+    /// (`tag 75`), answered with [`NodeRpcResponse::MilestonePledgeList`].
+    ListMilestonePledges {
+        address: Address,
+    },
     /// What happened to a plain or metered cheque on chain (`tag 73`): answered with
     /// [`NodeRpcResponse::CheckStatus`].
     GetCheckStatus {
@@ -1208,6 +1213,15 @@ pub enum NodeRpcResponse {
         day: u64,
         units_today: u64,
         fee_bits_today: u64,
+    },
+    /// The milestone pledges an address takes part in (`tag 125`): `(id, title, status,
+    /// relation)`, where `status` is as in [`NodeRpcResponse::MilestonePledgeStatus`] and
+    /// `relation` has bit 1 set if the address created the pledge, bit 2 if it is the
+    /// beneficiary and bit 4 if it backs it. At most [`MAX_MILESTONE_PLEDGE_LIST`], open and
+    /// funded pledges first; `truncated` says more were left out.
+    MilestonePledgeList {
+        pledges: Vec<(Hash32, String, u8, u8)>,
+        truncated: bool,
     },
     /// What happened to a cheque (`tag 123`): `status` is 0 neither cashed nor cancelled,
     /// 1 cashed, 2 cancelled by its drawer (`xcr_contracts::checks::CHECK_STATUS_*`).

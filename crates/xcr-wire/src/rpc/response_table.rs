@@ -43,8 +43,8 @@ use xcr_crypto::STEALTH_META_ADDRESS_BYTES;
 use super::NodeRpcResponse;
 use super::offline_wire::{Allowance, MAX_OFFLINE_ALLOWANCE_QUERY};
 use super::wire::{
-    MAX_CANCELLABLE_SENDS_REPLY, MAX_LIMITED_KEY_QUERY, MAX_PQ_NOTE_WIRE_BYTES,
-    MAX_PQ_NULLIFIER_QUERY, PQ_POOL_NOTES_PER_PAGE,
+    MAX_CANCELLABLE_SENDS_REPLY, MAX_LIMITED_KEY_QUERY, MAX_MILESTONE_PLEDGE_LIST,
+    MAX_PQ_NOTE_WIRE_BYTES, MAX_PQ_NULLIFIER_QUERY, PQ_POOL_NOTES_PER_PAGE,
 };
 use xcr_codec::wire_table;
 use xcr_contracts::restricted_keys::TradeKeyBand;
@@ -165,6 +165,9 @@ wire_table! {
         pending: Opt((Opt(Pubkey), U64)),
     },
     123 => CheckStatus { check_id: Hash, status: U8 },
+    125 => MilestonePledgeList {
+        pledges: List32(0..=MAX_MILESTONE_PLEDGE_LIST, (Hash, Str(48), U8, U8)), truncated: Flag,
+    },
     124 => RestrictedKeyInfo {
         found: Flag, role: U8, proxy_pubkey: Opt(Pubkey), bind_id: Hash,
         band_bytes: Bytes(TradeKeyBand::ENCODED_LEN), day: U64, units_today: U64,

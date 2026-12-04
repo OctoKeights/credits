@@ -1418,3 +1418,58 @@ fn creating_a_pledge_costs_the_fee_and_its_deadline_is_bounded() {
     w.reopen_and_compact();
     w.done();
 }
+
+/// `ListMilestonePledges` lists the pledges an address created, receives or backs, with how
+/// it takes part, open ones before funded ones, and nothing for an address in none (R1).
+#[test]
+fn the_list_query_finds_every_pledge_an_address_takes_part_in() {
+    let mut w = World::new("list");
+    let (funded_id, _) = funded(&mut w);
+    let open_id = w.create(xcr(40), 2);
+    w.ok(&join_req(&ALICE, &open_id, xcr(1), 2), T0 + 10);
+    let list = |w: &mut World, who: &[u8; 32]| {
+        let (resp, mutated) = execute_contract_rpc_at(
+            &crate::test_chain(),
+            &NodeRpcRequest::ListMilestonePledges { address: addr(who) },
+            &mut w.l,
+            &mut BTreeMap::new(),
+            &mut 0i64,
+            &crate::test_genesis_rules(),
+            T0 + 20,
+        )
+        .unwrap();
+        assert!(!mutated);
+        let NodeRpcResponse::MilestonePledgeList { pledges, truncated } = resp else {
+            panic!("unexpected {resp:?}")
+        };
+        assert!(!truncated);
+        pledges
+            .into_iter()
+            .map(|(id, _, status, relation)| (id, status, relation))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        list(&mut w, &CREATOR),
+        vec![
+            (open_id, MILESTONE_OPEN, 1),
+            (funded_id, MILESTONE_FUNDED, 1)
+        ]
+    );
+    assert_eq!(
+        list(&mut w, &BEN),
+        vec![
+            (open_id, MILESTONE_OPEN, 2),
+            (funded_id, MILESTONE_FUNDED, 2)
+        ]
+    );
+    assert_eq!(
+        list(&mut w, &ALICE),
+        vec![
+            (open_id, MILESTONE_OPEN, 4),
+            (funded_id, MILESTONE_FUNDED, 4)
+        ]
+    );
+    assert_eq!(list(&mut w, &BOB), vec![(funded_id, MILESTONE_FUNDED, 4)]);
+    assert!(list(&mut w, &MALLORY).is_empty());
+    w.done();
+}

@@ -52,6 +52,8 @@ pub const MAX_PQ_NULLIFIER_QUERY: usize = 64;
 pub const MAX_LIMITED_KEY_QUERY: usize = 64;
 /// Most pending cancellable sends in one `CancellableSends` reply.
 pub const MAX_CANCELLABLE_SENDS_REPLY: usize = 64;
+/// Most milestone pledges in one `MilestonePledgeList` reply.
+pub const MAX_MILESTONE_PLEDGE_LIST: usize = 64;
 /// Most peers one [`NodeRpcResponse::Peers`] carries: enough for a wallet's introductions, small
 /// enough for one datagram.
 pub const MAX_PEERS_IN_REPLY: usize = 32;

@@ -382,6 +382,10 @@ fn execute_contract_rpc_unchecked(
             false,
         )),
 
+        NodeRpcRequest::ListMilestonePledges { address } => {
+            Ok((milestone_pledge_list(ledger, address), false))
+        }
+
         req @ NodeRpcRequest::JoinGroupPledge { .. } => {
             handle_join_group_pledge(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }

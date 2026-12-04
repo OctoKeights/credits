@@ -680,3 +680,36 @@ pub fn settle_milestone_pledges(
     }
     Ok(changed)
 }
+
+/// The reply to [`NodeRpcRequest::ListMilestonePledges`]: every milestone pledge the node
+/// holds that `address` created, receives or backs, open and funded ones first, at most
+/// [`xcr_net::MAX_MILESTONE_PLEDGE_LIST`].
+pub(super) fn milestone_pledge_list(
+    ledger: &PersistentLedger,
+    address: &Address,
+) -> NodeRpcResponse {
+    let mut found: Vec<(Hash32, String, u8, u8)> = ledger
+        .milestone_pledges
+        .values()
+        .filter_map(|p| {
+            let relation = u8::from(p.creator == *address)
+                | (u8::from(p.beneficiary == *address) << 1)
+                | (u8::from(p.pledges.iter().any(|(b, _)| b == address)) << 2);
+            (relation != 0).then(|| (p.group_pledge_id, p.title.clone(), p.status, relation))
+        })
+        .collect();
+    // Live first (open, then funded), then the ones that ended; by id within each.
+    found.sort_by_key(|(id, _, status, _)| {
+        (
+            !matches!(*status, MILESTONE_OPEN | MILESTONE_FUNDED),
+            *status,
+            *id,
+        )
+    });
+    let truncated = found.len() > xcr_net::MAX_MILESTONE_PLEDGE_LIST;
+    found.truncate(xcr_net::MAX_MILESTONE_PLEDGE_LIST);
+    NodeRpcResponse::MilestonePledgeList {
+        pledges: found,
+        truncated,
+    }
+}

@@ -413,6 +413,55 @@ pub fn milestone_pledge_status(
     }
 }
 
+/// One milestone pledge an address takes part in, as [`list_milestone_pledges`] gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MilestonePledgeEntry {
+    pub id: Hash32,
+    pub title: String,
+    pub outcome: MilestoneOutcome,
+    pub is_creator: bool,
+    pub is_beneficiary: bool,
+    pub is_backer: bool,
+}
+
+/// The milestone pledges the node holds that `address` created, receives or backs, open and
+/// funded ones first. The flag is true if the node left some out (it sends at most 64).
+pub fn list_milestone_pledges(
+    address: &Address,
+    node_addr: SocketAddr,
+) -> io::Result<(Vec<MilestonePledgeEntry>, bool)> {
+    match rpc_call(
+        node_addr,
+        &NodeRpcRequest::ListMilestonePledges { address: *address },
+        DEFAULT_RPC_TIMEOUT,
+    )? {
+        NodeRpcResponse::MilestonePledgeList { pledges, truncated } => Ok((
+            pledges
+                .into_iter()
+                .map(|(id, title, status, relation)| MilestonePledgeEntry {
+                    id,
+                    title,
+                    outcome: MilestoneOutcome::from_code(status),
+                    is_creator: relation & 1 != 0,
+                    is_beneficiary: relation & 2 != 0,
+                    is_backer: relation & 4 != 0,
+                })
+                .collect(),
+            truncated,
+        )),
+        other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
+    }
+}
+
+/// [`list_milestone_pledges`] for the wallet at `wallet_path`.
+pub fn cli_list_milestone_pledges(
+    wallet_path: &WalletFile,
+    node_addr: SocketAddr,
+) -> io::Result<(Vec<MilestonePledgeEntry>, bool)> {
+    let seed = load_wallet_seed(wallet_path)?;
+    list_milestone_pledges(&xcr_sdk::pocket_keypair(&seed).address(), node_addr)
+}
+
 /// [`milestone_pledge_status`] with the pledge's id as 64 hex characters, answering for the
 /// wallet at `wallet_path` if there is one.
 pub fn cli_milestone_pledge_status(

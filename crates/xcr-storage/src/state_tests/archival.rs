@@ -4,7 +4,6 @@
 
 use xcr_crypto::SignatureScheme;
 use xcr_state::WalRecord;
-use xcr_state::archival::*;
 use xcr_types::{Amount, EpochId, Hash32, PocketState};
 
 use crate::*;

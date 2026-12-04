@@ -3,7 +3,6 @@
 //! `cancellable_sends` through the ledger store.
 
 use xcr_state::WalRecord;
-use xcr_state::cancellable_sends::*;
 use xcr_types::{Address, Amount, Hash32};
 
 use crate::*;

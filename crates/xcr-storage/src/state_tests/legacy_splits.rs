@@ -3,7 +3,6 @@
 //! `legacy_splits` through the ledger store.
 
 use xcr_state::WalRecord;
-use xcr_state::legacy_splits::*;
 use xcr_types::{Address, Hash32, LEGACY_KEM_CT_BYTES, LegacyAllocation, LegacySplitPolicy};
 
 use crate::*;

@@ -3,7 +3,6 @@
 //! `guardian_and_family` through the ledger store.
 
 use xcr_state::WalRecord;
-use xcr_state::guardian_and_family::*;
 use xcr_types::{Address, Amount, Hash32};
 
 use crate::*;

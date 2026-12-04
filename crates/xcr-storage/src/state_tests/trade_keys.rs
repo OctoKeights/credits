@@ -4,7 +4,6 @@
 
 use xcr_contracts::restricted_keys::{KEY_ROLE_TRADE_ONLY, TradeKeyBand, TradeKeyUsage};
 use xcr_state::WalRecord;
-use xcr_state::trade_keys::*;
 use xcr_types::{Address, Amount, Hash32};
 
 use crate::*;

@@ -52,7 +52,7 @@ impl Sampler {
         let mut out = String::with_capacity(len);
         while out.len() < len {
             let r = self.next();
-            if len - out.len() >= 2 && r % 7 == 0 {
+            if len - out.len() >= 2 && r.is_multiple_of(7) {
                 out.push('é');
             } else {
                 out.push((b'a' + (r % 26) as u8) as char);

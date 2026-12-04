@@ -480,7 +480,7 @@ fn an_expired_held_payment_is_refunded_at_the_seal_and_only_once() {
     ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    let mut ledger = PersistentLedger::open(&dir.join("ledger.wal")).unwrap();
+    let mut ledger = PersistentLedger::open(dir.join("ledger.wal")).unwrap();
     let rules = crate::test_genesis_rules();
     let alice_seed = [0x11; 32];
     let carol_seed = [0x33; 32];
@@ -625,7 +625,7 @@ fn an_expired_held_payment_is_refunded_at_the_seal_and_only_once() {
     // A node that replays the log arrives at the same state.
     let root = ledger.state_merkle_root();
     drop(ledger);
-    let reopened = PersistentLedger::open(&dir.join("ledger.wal")).unwrap();
+    let reopened = PersistentLedger::open(dir.join("ledger.wal")).unwrap();
     assert_eq!(reopened.state_merkle_root(), root);
     let _ = fs::remove_dir_all(&dir);
 }

@@ -97,7 +97,7 @@ pub(super) fn zero_sum_partition(values: &[i128]) -> Vec<Vec<usize>> {
         let mut most = 0u8;
         let mut rest = mask;
         while rest != 0 {
-            most = most.max(best[mask & !(rest & rest.wrapping_neg())]);
+            most = most.max(best[mask & !rest.isolate_lowest_one()]);
             rest &= rest - 1;
         }
         best[mask] = most + u8::from(sum[mask] == 0);

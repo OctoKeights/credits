@@ -657,6 +657,7 @@ impl NodeState {
                 .held
                 .get(&tx_id)
                 .map(|(spend, _)| spend.tx.outputs.iter().map(note_bytes).collect())
+                .or_else(|| self.pool_book.settled_outputs.get(&tx_id).cloned())
                 .unwrap_or_default(),
             _ => Vec::new(),
         };

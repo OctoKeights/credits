@@ -46,7 +46,7 @@ use super::*;
 
 use xcr_net::{MAX_SEAL_POOL_RELEASES, MAX_SEAL_POOL_SPENDS, SealPoolSpendList};
 use xcr_stark::pool::{NoteFrontier, anchor_key, digest_bytes};
-use xcr_stark::pool_tx::PoolTx;
+use xcr_stark::pool_tx::{PoolTx, note_bytes};
 use xcr_storage::{PqPoolFastState, pq_nullifier_key};
 
 /// Seals whose note-tree roots a pool spend may prove against.
@@ -61,6 +61,8 @@ pub(super) const POOL_REQUEST_BIT: u64 = 1 << 63;
 const MAX_HELD_SPENDS: usize = 4 * MAX_SEAL_POOL_SPENDS;
 /// Most statuses a node remembers for wallets asking about a spend.
 const MAX_KEPT_STATUS: usize = 16_384;
+/// Most settled spends whose encrypted outputs a node keeps for wallets asking after them.
+const MAX_KEPT_OUTPUTS: usize = 4_096;
 /// Most seal pool-spend lists a node keeps for the active epoch.
 const MAX_KEPT_LISTS: usize = 16;
 
@@ -145,6 +147,11 @@ pub(crate) fn check_spend(
     if ledger.spent_nullifiers.contains(&spend.id) {
         return Err("pool spend already recorded");
     }
+    // A deposit or a legacy sweep is a contract operation, whatever list names it: it never
+    // enters the pool through the fast path, so the deposit gate of the contract path holds.
+    if !is_fast_spend(&spend.tx) {
+        return Err("not a pool spend: deposits and legacy sweeps are contract operations");
+    }
     if spend.tx.fee < min_fee_bits {
         return Err("fee below the minimum");
     }
@@ -204,6 +211,10 @@ pub(crate) struct PoolSpendBook {
     status_order: VecDeque<Hash32>,
     /// Seal pool-spend lists by digest.
     pub(crate) lists: BTreeMap<Hash32, SealPoolSpendList>,
+    /// The encrypted outputs of recently settled spends, so a recipient that asks after the
+    /// seal still learns what it was paid.
+    pub(crate) settled_outputs: BTreeMap<Hash32, Vec<Vec<u8>>>,
+    settled_order: VecDeque<Hash32>,
     data_dir: Option<PathBuf>,
 }
 
@@ -502,6 +513,7 @@ impl PoolSpendBook {
     /// ones still waiting for a certificate, and the seal's lists.
     pub(crate) fn after_seal(&mut self, ledger: &PersistentLedger, sealed: EpochId) {
         let fast = &ledger.pq_pool_fast;
+        let mut settled = Vec::new();
         self.held.retain(|id, (spend, seen)| {
             let done = ledger.spent_nullifiers.contains(id)
                 || spend
@@ -512,8 +524,24 @@ impl PoolSpendBook {
                 fast.frozen_candidates(nf)
                     .is_some_and(|(_, candidates)| candidates.contains(id))
             });
+            if ledger.spent_nullifiers.contains(id) {
+                settled.push((
+                    *id,
+                    spend.tx.outputs.iter().map(note_bytes).collect::<Vec<_>>(),
+                ));
+            }
             !done && (waits_for_certificate || seen.0 + 1 >= sealed.0)
         });
+        for (id, outputs) in settled {
+            if self.settled_outputs.insert(id, outputs).is_none() {
+                self.settled_order.push_back(id);
+            }
+            while self.settled_order.len() > MAX_KEPT_OUTPUTS {
+                if let Some(old) = self.settled_order.pop_front() {
+                    self.settled_outputs.remove(&old);
+                }
+            }
+        }
         let held = &self.held;
         self.certs.retain(|id, _| held.contains_key(id));
         self.lists.clear();

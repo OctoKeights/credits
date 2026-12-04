@@ -330,6 +330,20 @@ fn a_certified_pool_spend_is_final_and_the_seal_applies_it() {
         w.ledger.pq_pool_balance,
         Amount::from_bits(pool_before.bits() - FEE)
     );
+    // The proposer lets go of the settled spend but keeps its outputs for the recipient.
+    books[3].after_seal(&w.ledger, EPOCH);
+    assert!(!books[3].held.contains_key(&spend.id));
+    assert_eq!(
+        books[3].settled_outputs.get(&spend.id),
+        Some(
+            &spend
+                .tx
+                .outputs
+                .iter()
+                .map(xcr_stark::pool_tx::note_bytes)
+                .collect()
+        )
+    );
     assert_eq!(w.ledger.pq_pool_notes.len(), notes_before + 2);
     let bobs = note_from_bytes(&w.ledger.pq_pool_notes[notes_before]).unwrap();
     assert_eq!(

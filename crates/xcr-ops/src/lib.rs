@@ -50,6 +50,7 @@
 #![forbid(unsafe_code)]
 
 pub mod htlc;
+pub mod limited_keys;
 pub mod script_vaults;
 pub mod tokens;
 
@@ -215,6 +216,7 @@ pub fn execute(
         NodeRpcRequest::GetHtlcs | NodeRpcRequest::GetHtlcById { .. } => htlc::list(req, state),
         NodeRpcRequest::LockScriptVault { .. } => script_vaults::lock(chain, req, state, ctx),
         NodeRpcRequest::SpendScriptVault { .. } => script_vaults::spend(chain, req, state, ctx),
+        NodeRpcRequest::ExecuteLimitedKey { .. } => limited_keys::execute(chain, req, state, ctx),
         NodeRpcRequest::IssueToken { .. } => tokens::issue(chain, req, state, ctx),
         NodeRpcRequest::SendToken { .. } => tokens::send(chain, req, state, ctx),
         NodeRpcRequest::GetTokenBalances { .. } => tokens::balances(req, state),
@@ -224,6 +226,8 @@ pub fn execute(
 
 #[cfg(test)]
 mod htlc_tests;
+#[cfg(test)]
+mod limited_keys_tests;
 #[cfg(test)]
 mod script_vaults_tests;
 #[cfg(test)]

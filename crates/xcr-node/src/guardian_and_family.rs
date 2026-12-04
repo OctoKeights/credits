@@ -83,14 +83,7 @@ fn receipt(ledger: &PersistentLedger, accepted: bool, id: Hash32, msg: String) -
     }
 }
 
-/// A limited key's cap and end date: the owner's latest change if there is one, else the
-/// grant's own.
-pub fn effective_limits(ledger: &PersistentLedger, grant: &LimitedKeyGrant) -> (Amount, u64) {
-    match ledger.limited_key_limits.get(&grant.session_id) {
-        Some(l) => (l.max_spend, l.expiry_unix),
-        None => (grant.max_spend, grant.expiry_unix),
-    }
-}
+pub use xcr_ops::limited_keys::effective_limits;
 
 /// Handles the four guardian and Family Pocket requests. Returns `(reply, changed_state)`.
 pub fn execute_guardian_and_family_rpc(

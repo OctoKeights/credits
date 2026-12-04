@@ -54,18 +54,13 @@ use xcr_contracts::group_pledges::{
     group_pledge_total,
 };
 use xcr_contracts::htlc_offers::AtomicSwapOffer;
-use xcr_contracts::limited_keys::{
-    LimitedKeyGrant, covered_fee_digest, limited_key_revoke_digest, limited_key_spend_digest,
-};
 use xcr_contracts::paychan::{
     ChannelCloseProof, PayChanVoucher, SubBitPayChanVoucher, paychan_open_signing_digest,
     paychan_reclaim_opens_at, verify_paychan_reclaim,
 };
 use xcr_crypto::Signature;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
-use xcr_storage::{
-    PersistentLedger, StoredGroupPledge, StoredPayChannel, StoredSessionState, WalRecord,
-};
+use xcr_storage::{PersistentLedger, StoredGroupPledge, StoredPayChannel, WalRecord};
 #[cfg(test)]
 use xcr_types::MIN_BASE_FEE_BITS;
 use xcr_types::{Amount, Hash32, PocketState};
@@ -240,10 +235,6 @@ fn execute_contract_rpc_unchecked(
             )
         }
 
-        req @ NodeRpcRequest::ExecuteLimitedKey { .. } => {
-            handle_execute_limited_key(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
-        }
-
         req @ NodeRpcRequest::CreateGroupPledge { .. } => {
             handle_create_group_pledge(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
@@ -352,7 +343,6 @@ fn execute_contract_rpc_unchecked(
 
 mod checks_and_swaps;
 mod group_pledges;
-mod limited_keys;
 mod metered_checks;
 mod milestone_pledges;
 mod paychan;
@@ -360,12 +350,12 @@ mod summary;
 
 use checks_and_swaps::*;
 use group_pledges::*;
-pub use limited_keys::*;
 use metered_checks::*;
 pub use milestone_pledges::settle_milestone_pledges;
 use milestone_pledges::*;
 use paychan::*;
 use summary::*;
+pub use xcr_ops::limited_keys::limited_key_states;
 
 /// The context the sealed operations (`xcr-ops`) take.
 const fn ops_ctx(ctx: &HandlerCtx) -> xcr_ops::Ctx {

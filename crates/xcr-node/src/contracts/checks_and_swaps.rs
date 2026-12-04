@@ -104,10 +104,28 @@ pub(super) fn handle_cash_or_cancel_check(
                     false,
                 ));
             }
+            // A cancel writes state (the spent id) like any other operation, so it pays the
+            // network's minimum fee, taken from the drawer by the one record it writes.
+            let Some(new_drawer_bal) = ledger
+                .pockets
+                .get(&chk.drawer)
+                .and_then(|sp| sp.state.balance.checked_sub(min_fee))
+            else {
+                return Ok((
+                    reject(
+                        ledger,
+                        *check_id,
+                        "the drawer's Pocket cannot pay the fee to cancel",
+                    ),
+                    false,
+                ));
+            };
+            let fs = FeeSplit::compute(min_fee);
+            crate::add_unsettled_fee(unsettled_fee_bits, &fs);
             ledger.append_nosync(WalRecord::SettleCheck {
                 check_id: *check_id,
-                pocket_updates: Vec::new(),
-                fee_burned: Amount::ZERO,
+                pocket_updates: vec![(chk.drawer, new_drawer_bal)],
+                fee_burned: fs.burned,
                 auto_onboard_pocket: None,
             })?;
             ledger.flush_wal()?;
@@ -117,7 +135,10 @@ pub(super) fn handle_cash_or_cancel_check(
                     contract_id: *check_id,
                     amount: Amount::ZERO,
                     new_state_root: ledger.state_merkle_root(),
-                    message: "digital check cancelled on-chain (0 XCR debited)".to_owned(),
+                    message: format!(
+                        "digital check cancelled on-chain (fee {})",
+                        min_fee.format_symbolic()
+                    ),
                 },
                 true,
             ));

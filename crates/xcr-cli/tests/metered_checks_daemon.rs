@@ -363,8 +363,8 @@ fn a_station_cashes_a_metered_cheque_at_the_latest_reading_and_only_once() {
     let out = cash(&station_w, node, &cheque2, &reading2);
     assert!(out.contains("Check Cashed   : false"), "{out}");
     assert!(out.contains("already cashed or cancelled"), "{out}");
-    // Cancelling cost the driver nothing.
-    assert_eq!(balance(driver, node), d0 - bits("3.5") - FEE);
+    // Cancelling cost the driver the minimum fee.
+    assert_eq!(balance(driver, node), d0 - bits("3.5") - 2 * FEE);
     assert_eq!(balance(station, node), s0 + bits("3.5"));
 
     // ------------------------------------------------------------------------------------
@@ -387,7 +387,7 @@ fn a_station_cashes_a_metered_cheque_at_the_latest_reading_and_only_once() {
     );
     assert!(err.contains("cannot go down"), "{err}");
     assert_eq!(balance(station, node), s0 + bits("3.5"));
-    assert_eq!(balance(driver, node), d0 - bits("3.5") - FEE);
+    assert_eq!(balance(driver, node), d0 - bits("3.5") - 2 * FEE);
 
     // ------------------------------------------------------------------------------------
     // 7. A plain cheque from the same kind of wallet still works beside the metered kind: the
@@ -429,7 +429,7 @@ fn a_station_cashes_a_metered_cheque_at_the_latest_reading_and_only_once() {
     assert_eq!(balance(station, node), s0 + bits("3.5") + bits("0.75"));
     assert_eq!(
         balance(driver, node),
-        d0 - bits("3.5") - bits("0.75") - 2 * FEE
+        d0 - bits("3.5") - bits("0.75") - 3 * FEE
     );
 
     assert_eq!(

@@ -504,8 +504,8 @@ fn a_cheque_the_drawer_cancelled_cannot_be_cashed() {
     }
     let (ok, msg, mutated) = run(&mut l, &cancel(&chk, &ALICE), T0);
     assert!(ok && mutated, "{msg}");
-    // A cancel costs nothing.
-    assert_eq!(balance(&l, &ALICE), 50_000_000);
+    // A cancel costs the drawer the network's minimum fee.
+    assert_eq!(balance(&l, &ALICE), 50_000_000 - FEE);
     assert!(l.spent_nullifiers.contains(&chk.check_id));
     refused(
         &mut l,
@@ -763,6 +763,75 @@ fn a_request_that_names_another_id_or_carries_rubbish_is_refused() {
         &with(raised.to_bytes(), chk.check_id),
         T0,
         "does not match its contents",
+    );
+    done(path);
+}
+
+/// Cancelling a plain cheque costs the drawer the minimum fee, taken by the one record it
+/// writes; only the drawer can, and a drawer who cannot pay the fee cannot.
+#[test]
+fn cancelling_a_plain_cheque_costs_the_drawer_the_fee() {
+    let (mut l, path) = ledger("plain_cancel");
+    let plain = DigitalCheck::issue(
+        &crate::test_chain(),
+        &ALICE,
+        addr(&BOB),
+        xcr(20),
+        EXPIRY,
+        [9; 16],
+    )
+    .unwrap();
+    let cancel_by = |seed: &[u8; 32], chk: &DigitalCheck| {
+        let (_, pk, sig) = sign_check_cancel(&crate::test_chain(), seed, &chk.check_id);
+        NodeRpcRequest::CashOrCancelCheck {
+            is_cancel: true,
+            check_bytes: chk.to_bytes(),
+            check_id: chk.check_id,
+            actor_pubkey: pk,
+            actual_amount: Amount::ZERO,
+            actor_sig65: sig,
+        }
+    };
+    refused(
+        &mut l,
+        &cancel_by(&MALLORY, &plain),
+        T0,
+        "only check drawer",
+    );
+    let records = l.record_count();
+    let (ok, msg, mutated) = run(&mut l, &cancel_by(&ALICE, &plain), T0);
+    assert!(ok && mutated, "{msg}");
+    assert_eq!(balance(&l, &ALICE), 50_000_000 - FEE);
+    assert!(l.spent_nullifiers.contains(&plain.check_id));
+    assert!(l.record_count() > records);
+    // Sent again: nothing more is charged.
+    let (_, _, mutated) = run(&mut l, &cancel_by(&ALICE, &plain), T0 + 1);
+    assert!(!mutated);
+    assert_eq!(balance(&l, &ALICE), 50_000_000 - FEE);
+
+    // A drawer whose Pocket cannot pay the fee cannot cancel.
+    let broke = [0x5A; 32];
+    let kp = xcr_sdk::pocket_keypair(&broke);
+    l.append(WalRecord::UpsertPocket {
+        address: kp.address(),
+        public_key: kp.public_key(),
+        state: PocketState::new(Amount::from_bits(FEE - 1), xcr(50)),
+    })
+    .unwrap();
+    let theirs = DigitalCheck::issue(
+        &crate::test_chain(),
+        &broke,
+        addr(&BOB),
+        xcr(1),
+        EXPIRY,
+        [1; 16],
+    )
+    .unwrap();
+    refused(
+        &mut l,
+        &cancel_by(&broke, &theirs),
+        T0,
+        "cannot pay the fee",
     );
     done(path);
 }

@@ -40,8 +40,8 @@
 //! payee signs) or cancels one (the drawer signs).
 //!
 //! It is the plain cheque's handler with one more condition, and it keeps the plain cheque's
-//! bookkeeping: the drawer pays the amount and the network's fee on top, a cancel costs
-//! nothing, and both are recorded with the same record (`WalRecord::SettleCheck`), which puts
+//! bookkeeping: the drawer pays the amount and the network's fee on top, a cancel costs the
+//! drawer the network's minimum fee, and both are recorded with the same record (`WalRecord::SettleCheck`), which puts
 //! the cheque's id among the spent ids so that it is cashed or cancelled once.
 //!
 //! The request is a contract operation: it runs at the time of the seal that lists it
@@ -123,10 +123,28 @@ pub(super) fn handle_cash_or_cancel_metered_check(
         if let Err(e) = check_metered_cancel(chain, &chk, actor_pubkey, actor_sig) {
             return Ok((reject(ledger, id, &e.to_string()), false));
         }
+        // A cancel writes state like any other operation, so the drawer pays the network's
+        // minimum fee, taken by the one record it writes.
+        let Some(drawer_after) = ledger
+            .pockets
+            .get(&chk.drawer)
+            .and_then(|p| p.state.balance.checked_sub(min_fee))
+        else {
+            return Ok((
+                reject(
+                    ledger,
+                    id,
+                    "the drawer's Pocket cannot pay the fee to cancel",
+                ),
+                false,
+            ));
+        };
+        let split = FeeSplit::compute(min_fee);
+        crate::add_unsettled_fee(unsettled_fee_bits, &split);
         ledger.append_nosync(WalRecord::SettleCheck {
             check_id: id,
-            pocket_updates: Vec::new(),
-            fee_burned: Amount::ZERO,
+            pocket_updates: vec![(chk.drawer, drawer_after)],
+            fee_burned: split.burned,
             auto_onboard_pocket: None,
         })?;
         ledger.flush_wal()?;
@@ -136,9 +154,10 @@ pub(super) fn handle_cash_or_cancel_metered_check(
                 contract_id: id,
                 amount: Amount::ZERO,
                 new_state_root: ledger.state_merkle_root(),
-                message: "metered cheque cancelled: nothing was taken and it can no longer be \
-                          cashed"
-                    .to_owned(),
+                message: format!(
+                    "metered cheque cancelled for the fee of {}: it can no longer be cashed",
+                    min_fee.format_symbolic()
+                ),
             },
             true,
         ));

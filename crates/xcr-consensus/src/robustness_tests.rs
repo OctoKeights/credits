@@ -128,6 +128,7 @@ fn hostile_seal_messages_never_panic() {
         round: 2,
         kind: SealVoteKind::Precommit,
         seal_id,
+        state_root: id(6),
         validator: Address::from_bytes([4; 32]),
         signature: vec![5; 65],
     };
@@ -137,6 +138,7 @@ fn hostile_seal_messages_never_panic() {
         seal_id: id(1),
         precommits: (0..4)
             .map(|i| SealPrecommit {
+                state_root: id(6),
                 validator: Address::from_bytes([i; 32]),
                 signature: vec![i; 65],
             })

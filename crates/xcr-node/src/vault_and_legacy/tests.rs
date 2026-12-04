@@ -498,10 +498,10 @@ fn finalized_legacy_pages_fit_one_packet_and_reach_every_estate() {
 fn mainnet_legacy_plans_allow_a_25_year_window_and_no_longer() {
     use xcr_consensus::{NetworkProfile, RuleSchedule};
     const TWENTY_FIVE_YEARS: u64 = 13_140_000;
-    let mainnet = *RuleSchedule::for_network(NetworkProfile::Mainnet).rules_at(EpochId(0));
-    let testnet = *RuleSchedule::for_network(NetworkProfile::TestnetBeta).rules_at(EpochId(0));
 
-    let try_plan = |tag: &str, rules: &ProtocolRules, inactivity_epochs: u64| -> bool {
+    let try_plan = |tag: &str, network: NetworkProfile, inactivity_epochs: u64| -> bool {
+        let rules = *RuleSchedule::for_network(network).rules_at(EpochId(0));
+        let chain = network.chain_domain();
         let (dir, mut ledger) = temp_ledger(tag);
         let mut owner_kp =
             Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x51; 32]);
@@ -526,8 +526,16 @@ fn mainnet_legacy_plans_allow_a_25_year_window_and_no_longer() {
         };
         let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
         let salt = [7u8; 16];
-        let id = legacy_set_policy_digest(&owner_kp.address(), false, Some(&policy), fee, &salt);
+        let id = legacy_set_policy_digest(
+            &chain,
+            &owner_kp.address(),
+            false,
+            Some(&policy),
+            fee,
+            &salt,
+        );
         let (resp, _, _) = execute_vault_and_legacy_rpc(
+            &chain,
             &NodeRpcRequest::SetLegacySplitPolicy(LegacySetPolicyWire {
                 tx_id: id,
                 owner: owner_kp.address(),
@@ -544,7 +552,7 @@ fn mainnet_legacy_plans_allow_a_25_year_window_and_no_longer() {
             &mut 0i64,
             EpochId(10),
             2_000,
-            rules,
+            &rules,
         )
         .unwrap()
         .unwrap();
@@ -555,8 +563,20 @@ fn mainnet_legacy_plans_allow_a_25_year_window_and_no_longer() {
         }
     };
 
-    assert!(try_plan("main25", &mainnet, TWENTY_FIVE_YEARS));
-    assert!(!try_plan("main25p", &mainnet, TWENTY_FIVE_YEARS + 1));
-    assert!(!try_plan("test25", &testnet, TWENTY_FIVE_YEARS));
-    assert!(try_plan("test5", &testnet, 2_628_000));
+    assert!(try_plan(
+        "main25",
+        NetworkProfile::Mainnet,
+        TWENTY_FIVE_YEARS
+    ));
+    assert!(!try_plan(
+        "main25p",
+        NetworkProfile::Mainnet,
+        TWENTY_FIVE_YEARS + 1
+    ));
+    assert!(!try_plan(
+        "test25",
+        NetworkProfile::TestnetBeta,
+        TWENTY_FIVE_YEARS
+    ));
+    assert!(try_plan("test5", NetworkProfile::TestnetBeta, 2_628_000));
 }

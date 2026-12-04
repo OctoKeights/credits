@@ -77,8 +77,10 @@ jobs:
       - name: Verify zero Clippy warnings (#![forbid(unsafe_code)])
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # The network and attack tests (crates/xcr-testnet) start networks of real nodes and
+      # take minutes, so they run in the network-tests job below, on merges to main.
       - name: Run full unit, Byzantine fuzz, and multi-process P2P test suite
-        run: cargo test --workspace
+        run: cargo test --workspace --exclude xcr-testnet
 
       # The Mainnet readiness gates (pinned Bitcoin genesis checkpoint, pinned release authority)
       # can only pass shortly before launch. Here they are a warning on every run; release.yml
@@ -105,6 +107,31 @@ jobs:
 
       - name: Run release-optimized build & smoke simulation
         run: cargo run --release -p xcr-node --example genesis_simulation
+
+  # Testing layers 3 and 4 (docs/TESTING.md): scenarios and attack tests on a private network
+  # of real xcr-node processes (crates/xcr-testnet). Run on every merge to main; the long ones
+  # run nightly (nightly.yml).
+  network-tests:
+    name: Network and attack tests (Linux)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-12-04
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build the node the tests start
+        run: cargo build -p xcr-node --bin xcr-node
+
+      - name: Network scenarios and attack tests
+        run: cargo test -p xcr-testnet
 
   # xcr-core takes no crates from outside the workspace. cargo-deny (rules in deny.toml) fails
   # the build if one comes in from a registry or a git repository, and checks every crate's

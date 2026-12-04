@@ -1,0 +1,65 @@
+name: Nightly long tests and simulations
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+# Reads the repository and uploads the simulation results as a workflow artifact; nothing else.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Testing layers 3 to 5 (docs/TESTING.md): the long network tests that are #[ignore]d in
+  # `cargo test`, and the 1,000-year simulations kept as evidence.
+  nightly:
+    name: Long network tests and 1,000-year simulations (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-12-04
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build the node the network tests start
+        run: cargo build -p xcr-node --bin xcr-node
+
+      # Every ignored test except the two Mainnet readiness gates (release.yml runs those) and
+      # the attack tests of open weaknesses (named open_weakness_*, expected to fail; next step).
+      - name: Long tests
+        run: |
+          cargo test --workspace -- --ignored \
+            --skip mainnet_bitcoin_genesis_checkpoint_is_pinned \
+            --skip official_release_authority_is_pinned \
+            --skip open_weakness_
+
+      # Open weaknesses (docs/CLAIMS.md, status open) are expected to fail. If they all pass,
+      # the weakness may be fixed and its claim can be promoted.
+      - name: Open weaknesses (expected to fail)
+        shell: bash
+        run: |
+          if cargo test --workspace -- --ignored open_weakness_; then
+            echo "::warning title=Open weakness test passes::An open weakness's attack test now passes; promote its claim in docs/CLAIMS.md."
+          else
+            echo "Open weaknesses still fail, as the ledger says."
+          fi
+
+      - name: 1,000-year simulations
+        run: cargo run --release -p xcr-sim -- 1000 target/sim
+
+      - name: Keep the simulation results
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: simulations-${{ github.sha }}
+          path: target/sim
+          if-no-files-found: error

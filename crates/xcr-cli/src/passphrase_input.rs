@@ -44,7 +44,7 @@
 //!    `move-wallet` (for the `--new-wallet` file).
 
 use std::collections::VecDeque;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -144,6 +144,7 @@ fn terminal_prompt() -> PassphrasePrompt {
 #[cfg(unix)]
 fn read_hidden(label: &str) -> io::Result<ZeroizingPassphrase> {
     use std::fs::OpenOptions;
+    use std::io::Write;
     use std::process::{Command, Stdio};
     let no_tty = |_| {
         io::Error::new(

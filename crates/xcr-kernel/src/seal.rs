@@ -58,6 +58,52 @@ pub type SealShares = Vec<(ComputeShare, PublicKey, PublicKey)>;
 pub const SEAL_TIME_MAX_BEHIND_SECS: u64 = 30;
 /// A seal may be dated at most this far ahead of a node's clock.
 pub const SEAL_TIME_MAX_AHEAD_SECS: u64 = 10;
+/// How many epoch lengths a seal's time may move past the previous seal's
+/// ([`seal_time_cap_secs`], `docs/CONSENSUS_PONC.md` §4.2.4). One is the seal's own epoch; the
+/// second covers rounds that fail and a seal that is slow to spread (a whole epoch of failed
+/// rounds, far more than the round timeouts of §4.2 add up to in practice); the third lets
+/// consensus time, once it has fallen behind (after a halt, say), catch up with the clocks at
+/// twice the speed they run, without ever jumping.
+pub const SEAL_TIME_CAP_EPOCHS: u64 = 3;
+
+/// The least a seal's time must move past the previous seal's: one second, the resolution of
+/// seal times, so seal times strictly increase. Epochs shorter than a second (test networks
+/// only) cannot each take a new second without running ahead of every clock, so there seal times
+/// only may not go back.
+pub const fn seal_time_floor_secs(epoch_interval_ms: u64) -> u64 {
+    if epoch_interval_ms >= 1_000 { 1 } else { 0 }
+}
+
+/// The most a seal's time may move past the previous seal's: [`SEAL_TIME_CAP_EPOCHS`] epoch
+/// lengths, in whole seconds rounded up, and never less than the floor. A quorum whose clocks are
+/// all wrong (spoofed NTP, say) can move consensus time this far per seal and no further, so no
+/// single seal makes every timelock expire at once.
+pub const fn seal_time_cap_secs(epoch_interval_ms: u64) -> u64 {
+    let cap = (SEAL_TIME_CAP_EPOCHS.saturating_mul(epoch_interval_ms)).div_ceil(1_000);
+    let floor = seal_time_floor_secs(epoch_interval_ms);
+    if cap > floor { cap } else { floor }
+}
+
+/// The time a proposer gives a new seal: its clock, kept between the floor and the cap from the
+/// previous seal ([`seal_time_floor_secs`], [`seal_time_cap_secs`]) where the rules turn them on
+/// (`seal_time_cap_epoch_ms` is the epoch length then, `None` otherwise: the clock, never
+/// earlier than the previous seal). Epoch 0's seal, with no previous seal
+/// (`last_seal_time_unix == 0`), takes the clock as it is.
+pub fn proposed_seal_time(
+    now_unix: u64,
+    last_seal_time_unix: u64,
+    seal_time_cap_epoch_ms: Option<u64>,
+) -> u64 {
+    let Some(epoch_interval_ms) = seal_time_cap_epoch_ms else {
+        return now_unix.max(last_seal_time_unix);
+    };
+    if last_seal_time_unix == 0 {
+        return now_unix;
+    }
+    let floor = last_seal_time_unix.saturating_add(seal_time_floor_secs(epoch_interval_ms));
+    let cap = last_seal_time_unix.saturating_add(seal_time_cap_secs(epoch_interval_ms));
+    now_unix.clamp(floor, cap)
+}
 
 /// The contents of a seal, as its id commits to them: the contract operations in the order they
 /// run, what is reserved for them, the fees it settles, and every share exactly as it is
@@ -292,7 +338,12 @@ pub struct SealToJudge<'a> {
 /// has had for the grace period, its own Share-DAG and the fees it has seen paid.
 pub struct ValidatorView<'a> {
     pub now_unix: u64,
+    /// The previous seal's time (0 before Epoch 0's seal).
     pub last_seal_time_unix: u64,
+    /// The network's epoch length where the rules bound how far one seal's time may move
+    /// (`ProtocolRules::seal_time_cap`; [`seal_time_floor_secs`], [`seal_time_cap_secs`]).
+    /// `None` where they don't: a seal's time then only may not go back.
+    pub seal_time_cap_epoch_ms: Option<u64>,
     /// Each author's weight this validator has known of for the grace period.
     pub settled_work: &'a [(Address, u64)],
     pub dag: &'a EpochShareDag,
@@ -492,14 +543,32 @@ pub fn judge_seal(
     first_proposal: bool,
     view: &ValidatorView<'_>,
 ) -> Verdict {
-    if seal.time_unix < view.last_seal_time_unix
-        || seal.time_unix > view.now_unix.saturating_add(SEAL_TIME_MAX_AHEAD_SECS)
-    {
+    if seal.time_unix > view.now_unix.saturating_add(SEAL_TIME_MAX_AHEAD_SECS) {
         return Verdict::Invalid;
     }
+    // Consensus time moves forward by at least the floor and at most the cap per seal, whatever
+    // the clocks say (`docs/CONSENSUS_PONC.md` §4.2.4). Epoch 0's seal has no previous seal.
+    let last = view.last_seal_time_unix;
+    let catching_up = match view.seal_time_cap_epoch_ms {
+        None if seal.time_unix < last => return Verdict::Invalid,
+        None => false,
+        Some(_) if last == 0 => false,
+        Some(epoch_interval_ms) => {
+            let floor = last.saturating_add(seal_time_floor_secs(epoch_interval_ms));
+            let cap = last.saturating_add(seal_time_cap_secs(epoch_interval_ms));
+            if seal.time_unix < floor || seal.time_unix > cap {
+                return Verdict::Invalid;
+            }
+            seal.time_unix == cap
+        }
+    };
     // A seal proposed again in a later round was dated when it was first proposed, and a quorum
-    // of the committee accepted its time then.
-    if first_proposal && seal.time_unix.saturating_add(SEAL_TIME_MAX_BEHIND_SECS) < view.now_unix {
+    // of the committee accepted its time then. A seal dated exactly at the cap is consensus time
+    // catching up after falling behind, so it may be further behind the clock.
+    if first_proposal
+        && !catching_up
+        && seal.time_unix.saturating_add(SEAL_TIME_MAX_BEHIND_SECS) < view.now_unix
+    {
         return Verdict::Invalid;
     }
     if seal.verified.voting_author_count() == 0 {

@@ -325,7 +325,12 @@ fn decode_contract_op(encoded: &[u8]) -> Option<NodeRpcRequest> {
 impl NodeState {
     /// The time a contract operation would run at if the next seal were made now.
     fn next_seal_time_estimate(&self) -> u64 {
-        current_unix_secs().max(self.seal.last_seal_time_unix)
+        xcr_kernel::seal::proposed_seal_time(
+            current_unix_secs(),
+            self.seal.last_seal_time_unix,
+            self.seal_time_cap_epoch()
+                .map(super::seal_agreement::epoch_interval_ms),
+        )
     }
 
     /// What `req` would do as the ledger stands, without doing it.

@@ -132,6 +132,11 @@ pub(in crate::mesh_node) fn header_of(
     (header, outcome.next_committee)
 }
 
+/// An epoch length in whole milliseconds, as the seal-time floor and cap take it.
+pub(in crate::mesh_node) fn epoch_interval_ms(epoch_interval: Duration) -> u64 {
+    u64::try_from(epoch_interval.as_millis()).unwrap_or(u64::MAX)
+}
+
 /// A validator's verdict on a seal whose shares already verified (`xcr_kernel::seal::judge_seal`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn judge_seal(
@@ -139,6 +144,7 @@ pub(super) fn judge_seal(
     first_proposal: bool,
     now_unix: u64,
     last_seal_time_unix: u64,
+    seal_time_cap_epoch: Option<Duration>,
     known: &KnownWork,
     dag: &EpochShareDag,
     share_meta: &BTreeMap<Address, (PublicKey, PublicKey)>,
@@ -153,6 +159,7 @@ pub(super) fn judge_seal(
     let view = ValidatorView {
         now_unix,
         last_seal_time_unix,
+        seal_time_cap_epoch_ms: seal_time_cap_epoch.map(epoch_interval_ms),
         settled_work: &known.settled(),
         dag,
         share_meta,
@@ -195,6 +202,8 @@ pub(super) fn judge_genesis_seal(
     let view = ValidatorView {
         now_unix,
         last_seal_time_unix: 0,
+        // No previous seal, so no floor or cap applies.
+        seal_time_cap_epoch_ms: None,
         settled_work: &known.settled(),
         dag,
         share_meta,

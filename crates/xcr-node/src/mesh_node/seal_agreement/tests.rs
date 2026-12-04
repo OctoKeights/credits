@@ -191,6 +191,7 @@ fn verdict(b: &Bench, known: &KnownWork, body: &SealBody, first: bool, fees_seen
         first,
         NOW,
         NOW - 60,
+        Some(Duration::from_secs(60)),
         known,
         &b.dag,
         &b.meta,
@@ -629,6 +630,91 @@ fn a_validator_checks_the_time_a_seal_carries() {
     assert_eq!(
         verdict(&b, &known, &at(NOW - SEAL_TIME_MAX_BEHIND_SECS), true, 0),
         Verdict::Valid
+    );
+}
+
+/// Proves CLAIM-SAFE-10.
+#[test]
+fn consensus_time_moves_at_least_a_second_and_at_most_three_epochs_per_seal() {
+    use xcr_kernel::seal::{proposed_seal_time, seal_time_cap_secs};
+    let b = bench(2);
+    let known = settled_knowledge(&b);
+    let shares = select_seal_shares(&b.dag, &b.meta);
+    let at = |time| body_of(&b, shares.clone(), time, 0);
+    let epoch = Duration::from_secs(60);
+    let judge_under = |body: &SealBody, now: u64, last: u64, cap_epoch: Option<Duration>| {
+        judge_seal(body, true, now, last, cap_epoch, &known, &b.dag, &b.meta, 0)
+    };
+    let judge = |body: &SealBody, now: u64, last: u64, epoch: Duration| {
+        judge_under(body, now, last, Some(epoch))
+    };
+    let cap = seal_time_cap_secs(60_000);
+    assert_eq!(cap, 180, "three 60-second epochs");
+
+    // The floor: a seal must take a later second than the last one.
+    let last = NOW - 5;
+    assert_eq!(judge(&at(last), NOW, last, epoch), Verdict::Invalid);
+    assert_eq!(judge(&at(last + 1), NOW, last, epoch), Verdict::Valid);
+    // Test networks with sub-second epochs keep only "not earlier".
+    let fast = Duration::from_millis(700);
+    assert_eq!(judge(&at(last), NOW, last, fast), Verdict::Valid);
+    assert_eq!(judge(&at(last - 1), NOW, last, fast), Verdict::Invalid);
+
+    // The cap: a quorum whose clocks were all moved a day ahead still can't move consensus
+    // time more than three epochs in one seal, even when the seal matches their clocks.
+    let last = NOW;
+    let spoofed_now = NOW + 86_400;
+    assert_eq!(
+        judge(&at(spoofed_now), spoofed_now, last, epoch),
+        Verdict::Invalid
+    );
+    assert_eq!(
+        judge(&at(last + cap + 1), spoofed_now, last, epoch),
+        Verdict::Invalid
+    );
+    // After a halt (or against such clocks), a seal dated exactly at the cap is consensus time
+    // catching up: it may be far behind the clock. One short of the cap may not.
+    assert_eq!(
+        judge(&at(last + cap), spoofed_now, last, epoch),
+        Verdict::Valid
+    );
+    assert_eq!(
+        judge(&at(last + cap - 1), spoofed_now, last, epoch),
+        Verdict::Invalid
+    );
+    // The proposer dates its seals by the same rule, so its committee accepts them.
+    for now in [last, last + 1, last + 60, last + cap, spoofed_now] {
+        let t = proposed_seal_time(now, last, Some(60_000));
+        assert!(t > last && t <= last + cap, "{now} -> {t}");
+        assert_eq!(judge(&at(t), now, last, epoch), Verdict::Valid, "{now}");
+    }
+
+    // Where the rules leave the cap off (the practice network before its second entry), the
+    // old rule stands: not earlier than the last seal, and as far ahead as the clocks say.
+    assert_eq!(
+        judge_under(&at(spoofed_now), spoofed_now, last, None),
+        Verdict::Valid
+    );
+    assert_eq!(judge_under(&at(last), NOW, last, None), Verdict::Valid);
+    assert_eq!(
+        judge_under(&at(last - 1), NOW, last, None),
+        Verdict::Invalid
+    );
+    assert_eq!(proposed_seal_time(spoofed_now, last, None), spoofed_now);
+    // The rule table turns it on where this release says.
+    for net in [NetworkProfile::Mainnet, NetworkProfile::LocalDevnet] {
+        assert!(
+            RuleSchedule::for_network(net)
+                .rules_at(EpochId(0))
+                .seal_time_cap
+        );
+    }
+    let practice = RuleSchedule::for_network(NetworkProfile::TestnetBeta);
+    assert!(!practice.rules_at(EpochId(0)).seal_time_cap);
+    assert!(
+        practice
+            .rules_at(xcr_consensus::PRACTICE_SUPPLY_FLOOR_EPOCH)
+            .seal_time_cap
     );
 }
 

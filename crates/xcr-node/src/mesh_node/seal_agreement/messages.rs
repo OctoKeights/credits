@@ -71,6 +71,7 @@ impl NodeState {
                         proposal.valid_round.is_none(),
                         now_unix,
                         self.seal.last_seal_time_unix,
+                        self.seal_time_cap_epoch(),
                         &self.seal.known_work,
                         &self.share_dag,
                         &self.share_meta,

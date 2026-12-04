@@ -109,7 +109,7 @@ An epoch closes when its **seal** is applied. The seal carries the time the epoc
 1. **Propose.** When the epoch's time is up, one committee member (its turn fixed by the epoch seed) builds a seal from the shares it holds and signs a proposal for it.
 2. **Prevote.** Each member checks the proposal and prevotes for it, or prevotes nil if it fails a check or doesn't arrive in time. A member votes for a seal only if:
    - every share in it verifies for this epoch and pays the key its miner chose (§3, item 5), with no more shares per author than a node keeps;
-   - its time is not earlier than the previous seal's and is close to the member's own clock (at most 30 seconds behind it or 10 seconds ahead);
+   - its time moves past the previous seal's by at least a second and by at most three epochs, and is close to the member's own clock (at most 30 seconds behind it or 10 seconds ahead), unless it is dated exactly three epochs after the previous seal (§4.2.5);
    - it credits every miner the member has itself known of for a short while (up to two seconds) with at least the work the member knows of. A miner may be left out only when the seal is full, and then only the lightest. So a proposer cannot drop miners to tilt the rewards or the next committee;
    - it settles no more fees than the member has itself seen paid;
    - the member holds every contract operation it lists (§4.2.1).
@@ -199,6 +199,17 @@ A registration is kept rather than letting Pockets appear only when first credit
 **The state root commits to the limit.** A Pocket's state-root leaf (`XCR.STATE.POCKET_LEAF.V4`, `pocket_leaf_hash`) holds its balance, nonce, daily limit, what it has spent on its current day, that day, and its spare commitment. Two nodes that disagree on what a Pocket may still spend today therefore have different roots and cannot certify the same seal, and a wallet's light-client proof (`LightAccountProof`, leaf `XCR.LIGHT.ACCOUNT_LEAF.V2`) proves the limit and the day's spending along with the balance. The leaf does not hold the Pocket's public key: the address is the key's hash, so it pins the key until accounts can rotate keys ([KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md)). All nodes upgrade together to the new leaf.
 
 **Free transfers.** Three transfers a day from a Pocket pay no fee (`FreeDailyTransfer`), as long as each leaves at least 1 XCR in the Pocket (`FREE_TRANSFER_MIN_BALANCE_BITS`). The minimum is measured after the transfer, so fee-free transfers cannot spend it. A Pocket's balance is already its unlocked money: what it put into a contract is no longer in it.
+
+#### 4.2.5 Seal time: a floor and a cap per seal
+A seal's time is consensus time: the epoch and the UTC day its operations run at, daily limits, and every timelock, expiry and estate window measured in seconds. A member checks it against the previous seal's time and its own clock (`judge_seal`, `crates/xcr-kernel/src/seal.rs`):
+
+- **Floor:** at least one second later than the previous seal, the resolution of seal times, so seal times strictly increase. Test networks whose epochs are shorter than a second keep only "not earlier", since each seal taking a new second would run ahead of every clock.
+- **Cap:** at most three epoch lengths later (`SEAL_TIME_CAP_EPOCHS`, `seal_time_cap_secs`, rounded up to whole seconds; 180 seconds with 60-second epochs). One epoch is the seal's own; the second covers rounds that fail and a seal slow to spread; the third lets consensus time that has fallen behind catch up at twice the speed clocks run. So even a quorum whose host clocks were all moved (spoofed NTP or GNSS) moves consensus time by at most three epochs per seal, and no single seal makes every timelock expire at once.
+- **Clock:** at most 10 seconds ahead of the member's clock, and, when first proposed, at most 30 seconds behind it, except for a seal dated exactly at the cap: that is consensus time catching up (after a halt, say), and it may be any distance behind.
+
+A proposer dates its seal by its clock kept between the floor and the cap (`proposed_seal_time`), so after a halt the network seals at the cap until consensus time has caught up with the clocks. Epoch 0's seal has no previous seal, and only the clock checks apply. The epoch length is the network's (60 seconds on Mainnet and the practice network); every node of a network runs the same one.
+
+**The median clock (being built).** [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md) #10 calls for a compute-weighted median-time-past clock (`ConsensusClock`, `crates/xcr-consensus/src/consensus_clock.rs`) but does not say where its time samples come from. The reading this specification takes, as the one it implies: each precommit carries the member's signed clock reading, the seal certificate keeps them, and a seal's time is the vote-weighted median of the readings in the previous seal's certificate, clamped to the floor and cap above. Then no proposer and no minority of the committee chooses the time. This needs a new precommit signing message and certificate format, so it is not active yet; the floor and cap above are.
 
 ### 4.3 Path 1: the single-owner fast path (about 150–250 ms)
 A single-owner payment changes only the sender's own state, so it needs protection against equivocation rather than a global ordering of unrelated accounts:

@@ -117,7 +117,7 @@ mod known_work;
 mod messages;
 mod own_votes;
 
-pub(in crate::mesh_node) use judging::{SealPlace, header_of};
+pub(in crate::mesh_node) use judging::{SealPlace, epoch_interval_ms, header_of};
 use judging::{Verdict, *};
 use known_work::*;
 
@@ -201,6 +201,15 @@ impl SealAgreement {
 }
 
 impl NodeState {
+    /// The epoch length that bounds how far the active epoch's seal may move consensus time,
+    /// where the rules turn that on (`ProtocolRules::seal_time_cap`, §4.2.5).
+    pub(in crate::mesh_node) fn seal_time_cap_epoch(&self) -> Option<Duration> {
+        self.rules
+            .rules_at(self.active_epoch)
+            .seal_time_cap
+            .then_some(self.cfg.epoch_interval)
+    }
+
     /// Where a seal for the active epoch sits: its epoch and seed, the seal before it (the last
     /// one this node applied) and the Security Endurance Pool before it.
     pub(in crate::mesh_node) fn seal_place(&self) -> SealPlace<'_> {

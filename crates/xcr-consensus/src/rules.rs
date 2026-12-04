@@ -134,6 +134,12 @@ pub struct ProtocolRules {
     /// anchor, so its notes stay spendable (`MultiEraNoteForest`,
     /// `docs/LONG_TERM_SUSTAINABILITY.md` #17). Without it, a full tree stops the pool.
     pub pool_note_eras: bool,
+    /// Each seal's time moves past the previous seal's by at least a second and at most three
+    /// epoch lengths, and a seal dated exactly at that cap may lag the clocks (consensus time
+    /// catching up after a halt); proposers date seals the same way (`judge_seal`,
+    /// `docs/CONSENSUS_PONC.md` §4.2.5, `docs/LONG_TERM_SUSTAINABILITY.md` #10). Without it a
+    /// seal's time only may not go back, and a quorum with spoofed clocks can move it any distance.
+    pub seal_time_cap: bool,
     /// Shielded-pool deposits are accepted: a pool transaction that moves XCR in from a Pocket
     /// (`docs/ZK_COMPLIANCE.md` §3). Off on Mainnet at genesis. Deposits open there only through
     /// a later signalled entry (`docs/UPGRADES.md` §3), once an external audit of `xcr-stark`
@@ -404,6 +410,7 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     stateless_guardian_keys: false,
     heir_claim_window_epochs: 0,
     pool_note_eras: false,
+    seal_time_cap: false,
     key_rotation: KeyRotationRules::OFF,
     shielded_pool_deposits: true,
     records_release_handover: false,
@@ -417,7 +424,8 @@ pub const SUPPLY_FLOOR_BPS: u16 = 5_000;
 /// The epoch from which the practice network runs its rule version 2: its seals take the fee
 /// burn and keep the supply floor, handles can be released and freed (`handle_expiry`), and
 /// stateless hybrid guardian keys are accepted (`stateless_guardian_keys`), a full pool note tree
-/// starts a new era (`pool_note_eras`), and unclaimed estate
+/// starts a new era (`pool_note_eras`), seal times move by a floor and a cap (`seal_time_cap`),
+/// and unclaimed estate
 /// shares go to the heirs who claimed theirs (`heir_claim_window_epochs`).
 /// Every practice node must run a release that knows it by then.
 pub const PRACTICE_SUPPLY_FLOOR_EPOCH: EpochId = EpochId(1_000_000);
@@ -442,6 +450,7 @@ static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
         stateless_guardian_keys: true,
         heir_claim_window_epochs: HEIR_CLAIM_WINDOW_EPOCHS,
         pool_note_eras: true,
+        seal_time_cap: true,
         // Closed until an external audit of `xcr-stark` signs off; a signalled entry opens them.
         shielded_pool_deposits: false,
         records_release_handover: true,
@@ -459,8 +468,8 @@ static TESTNET_TABLE: &[RuleEntry] = &[
             epoch: PRACTICE_SUPPLY_FLOOR_EPOCH,
             reason: "practice network: fees burn at the seal, above a supply floor, handles can \
                      be released and freed, stateless guardian keys work, the pool rolls to new \
-                     note-tree eras, and unclaimed estate shares go to the heirs who claimed, as \
-                     on Mainnet",
+                     note-tree eras, seal times move by at most three epochs, and unclaimed \
+                     estate shares go to the heirs who claimed, as on Mainnet",
         },
         rules: ProtocolRules {
             version: 2,
@@ -469,6 +478,7 @@ static TESTNET_TABLE: &[RuleEntry] = &[
             stateless_guardian_keys: true,
             heir_claim_window_epochs: HEIR_CLAIM_WINDOW_EPOCHS,
             pool_note_eras: true,
+            seal_time_cap: true,
             ..V1_BASE
         },
     },
@@ -484,6 +494,7 @@ static DEVNET_TABLE: &[RuleEntry] = &[RuleEntry {
         heir_claim_window_epochs: HEIR_CLAIM_WINDOW_EPOCHS,
         pool_note_eras: true,
         records_release_handover: true,
+        seal_time_cap: true,
         ..V1_BASE
     },
 }];
@@ -956,6 +967,8 @@ mod tests {
                 heir_claim_window_epochs: 1_051_200,
                 // Added before genesis (`docs/LONG_TERM_SUSTAINABILITY.md` #17).
                 pool_note_eras: true,
+                // Added before genesis (`docs/LONG_TERM_SUSTAINABILITY.md` #10).
+                seal_time_cap: true,
                 // Built before genesis and dormant: on only through a signalled upgrade
                 // (`docs/KEY_ROTATION_PLAN.md`).
                 key_rotation: KeyRotationRules::OFF,
@@ -1006,6 +1019,7 @@ mod tests {
                         0
                     },
                     pool_note_eras: net == NetworkProfile::LocalDevnet,
+                    seal_time_cap: net == NetworkProfile::LocalDevnet,
                     // The practice network and local devnets keep the pool open, so it stays
                     // exercised before Mainnet opens it.
                     shielded_pool_deposits: true,
@@ -1035,6 +1049,7 @@ mod tests {
             (0, HEIR_CLAIM_WINDOW_EPOCHS)
         );
         assert!(!before.pool_note_eras && after.pool_note_eras);
+        assert!(!before.seal_time_cap && after.seal_time_cap);
     }
 
     /// Proves CLAIM-PRIV-04: shielded-pool deposits are closed on Mainnet at genesis and in

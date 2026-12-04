@@ -515,12 +515,22 @@ One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SU
 - test: crates/xcr-node/src/exchange_and_polls/handle_expiry_tests.rs::an_empty_wallet_with_recent_signed_activity_keeps_its_handle
 - test: crates/xcr-node/src/exchange_and_polls/handle_expiry_tests.rs::an_owner_can_release_its_handle_and_nobody_else_can
 
-## CLAIM-SAFE-10: Seal times are checked against a compute-weighted median-time-past clock
+## CLAIM-SAFE-10: Each seal moves consensus time by at least a second and at most three epochs
+
+- status: active
+- launch: required
+- proof: wiring
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **10** | Timekeeping |" | "active"
+- test: crates/xcr-node/src/mesh_node/seal_agreement/tests.rs::consensus_time_moves_at_least_a_second_and_at_most_three_epochs_per_seal
+- note: `seal_time_cap` in the rule table: Mainnet and local devnets from genesis, the practice network from `PRACTICE_SUPPLY_FLOOR_EPOCH`. The cap is `SEAL_TIME_CAP_EPOCHS` (3) epoch lengths; a seal dated exactly at it may lag the clocks, so consensus time catches up after a halt (CONSENSUS_PONC §4.2.5).
+
+## CLAIM-SAFE-10b: Seal times come from a compute-weighted median-time-past clock
 
 - status: planned
 - launch: required
 - proof: wiring
-- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **10** | Timekeeping |"
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **10** | Timekeeping |" | "library only"
+- note: Needs each precommit to carry a signed clock reading and the certificate to keep them (CONSENSUS_PONC §4.2.5, "The median clock"), a vote and certificate format change.
 
 ## CLAIM-SAFE-11: Stale protocol versions are discounted in the upgrade-signalling denominator
 

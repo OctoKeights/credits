@@ -65,7 +65,13 @@ impl NodeState {
                 if verified.voting_author_count() == 0 {
                     return Vec::new();
                 }
-                let time_unix = current_unix_secs().max(self.seal.last_seal_time_unix);
+                // The clock, kept within the floor and cap from the last seal (§4.2.4): after a
+                // halt the seal is dated at the cap and consensus time catches up seal by seal.
+                let time_unix = xcr_kernel::seal::proposed_seal_time(
+                    current_unix_secs(),
+                    self.seal.last_seal_time_unix,
+                    self.seal_time_cap_epoch().map(epoch_interval_ms),
+                );
                 let settled_fees = Amount::from_bits(self.unsettled_fee_bits.max(0) as u64);
                 let (ops, reserves) = self.choose_seal_ops();
                 let (header, next_committee) = header_of(

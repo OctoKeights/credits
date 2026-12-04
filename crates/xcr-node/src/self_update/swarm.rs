@@ -103,6 +103,9 @@ pub struct NodeSwarmUpdater {
     /// Set when this updater refuses every release: a Mainnet build with no pinned `k`-of-`n`
     /// release authority ([`Self::open_refusing`]).
     pub(super) refuses_releases: bool,
+    /// The checks every release passes before it may install, and the health watch after
+    /// (`docs/UPGRADES.md` §12).
+    pub(super) safeguards: super::safeguards::Safeguards,
 }
 
 impl NodeSwarmUpdater {
@@ -115,6 +118,7 @@ impl NodeSwarmUpdater {
         let mut updater = Self::unloaded(data_dir, local_address, mode, authority);
         updater.load_release_authority_state();
         updater.reload_persisted_releases();
+        updater.load_safeguard_state();
         updater
     }
 
@@ -146,6 +150,7 @@ impl NodeSwarmUpdater {
             active_download: None,
             curl_program: "curl".into(),
             refuses_releases: false,
+            safeguards: super::safeguards::Safeguards::new(),
         }
     }
 
@@ -243,6 +248,7 @@ impl NodeSwarmUpdater {
         shares: &[(Address, u64)],
         ledger_retired_at: Option<u64>,
     ) {
+        self.note_seal_for_health();
         for count in self.epochs_sealed_since_seen.values_mut() {
             *count = count.saturating_add(1);
         }

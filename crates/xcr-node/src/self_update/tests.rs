@@ -171,7 +171,10 @@ fn boot_watchdog_rolls_back_after_two_failed_startups() {
 }
 
 /// A release for this machine is staged only if the binary reports the build number its signed
-/// manifest names. The "binary" here is a shell script that prints the self-check banner.
+/// manifest names, and answers the money-rule check with the running node's money rules. The
+/// "binary" here is a shell script that prints the self-check banner and a money report.
+///
+/// Proves CLAIM-UPG-01.
 #[cfg(unix)]
 #[test]
 fn a_binary_that_reports_another_build_than_its_manifest_is_not_staged() {
@@ -187,9 +190,24 @@ fn a_binary_that_reports_another_build_than_its_manifest_is_not_staged() {
         AutoUpdateMode::StageOnly,
         ReleaseAuthority::single_signer(&[0x79; 32]),
     );
-    let script = |reports: u64| {
-        format!("#!/bin/sh\necho \"SELF_CHECK_OK 0.0.{reports}.0000000 {reports}\"\n").into_bytes()
+    // It answers the money-rule check with this build's own report, for a fixed challenge.
+    let challenge = Hash32([0x5c; 32]);
+    super::constitution::TEST_CHALLENGE.with(|c| c.set(Some(challenge)));
+    let report = dir.join("money-report.txt");
+    fs::write(
+        &report,
+        super::constitution::node_money_report(&challenge).join("\n") + "\n",
+    )
+    .unwrap();
+    let script_with = |reports: u64, report: &Path| {
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"--constitution-report\" ]; then cat '{}'; exit 0; fi\n\
+             echo \"SELF_CHECK_OK 0.0.{reports}.0000000 {reports}\"\n",
+            report.display()
+        )
+        .into_bytes()
     };
+    let script = |reports: u64| script_with(reports, &report);
     let signed = xcr_types::BUILD_NUMBER + 10;
 
     // Signed as build +10, but the binary says it is the build already running.
@@ -208,7 +226,33 @@ fn a_binary_that_reports_another_build_than_its_manifest_is_not_staged() {
             .exists()
     );
 
-    // The same number in both is staged.
+    // A correctly signed release that would pay one bit more at some epoch is refused, and
+    // never staged.
+    let greedy_report = dir.join("greedy-report.txt");
+    let mut greedy: Vec<String> = super::constitution::node_money_report(&challenge);
+    let line = greedy
+        .iter_mut()
+        .find(|l| l.starts_with("emission "))
+        .unwrap();
+    *line = format!("{line}1");
+    fs::write(&greedy_report, greedy.join("\n") + "\n").unwrap();
+    let greedy_build = signed + 2;
+    let greedy = script_with(greedy_build, &greedy_report);
+    let art = NodeBinaryArtifact::from_binary(target, &greedy, None).unwrap();
+    let err = updater
+        .finalize_assembled_binary(greedy_build, target, &art, greedy)
+        .unwrap_err();
+    assert!(err.contains("money"), "{err}");
+    assert!(!updater.staged_verified_exes.contains_key(&greedy_build));
+    assert!(updater.rejected_builds.contains(&greedy_build));
+    assert!(
+        updater
+            .build_dir(greedy_build)
+            .join("rejected.txt")
+            .exists()
+    );
+
+    // The same number in both, and the same money rules, is staged.
     let honest_build = signed + 1;
     let honest = script(honest_build);
     let art = NodeBinaryArtifact::from_binary(target, &honest, None).unwrap();

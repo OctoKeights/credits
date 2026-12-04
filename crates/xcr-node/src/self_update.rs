@@ -87,11 +87,15 @@ const CHUNK_REQUEST_TIMEOUT: Duration = Duration::from_millis(600);
 const BOOT_GUARD_FILE: &str = "update_boot_guard.txt";
 
 mod binary_swap;
+pub mod constitution;
 mod handover;
+pub mod health;
 mod https_fallback;
 mod rollout;
+mod safeguards;
 mod self_check;
 mod settings;
+pub mod shadow;
 mod swarm;
 mod swarm_chunks;
 
@@ -101,6 +105,8 @@ pub use self_check::*;
 pub use settings::*;
 pub use swarm::*;
 
+#[cfg(test)]
+mod notice_tests;
 #[cfg(test)]
 mod release_authority_attack_tests;
 #[cfg(test)]

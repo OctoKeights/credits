@@ -329,6 +329,16 @@ impl NodeState {
         if self.awaiting_initial_sync || self.wan_sync.peer.is_some() {
             return Ok(None);
         }
+        // A release this node switched to that made seals or confirmations clearly slower is
+        // put back by the node itself, before any new rule of its activates (§12).
+        if let Some(why) = self.swarm_updater.health_rollback_due(self.active_epoch.0) {
+            self.ledger.flush_wal()?;
+            let previous = self.swarm_updater.roll_back_to_previous(&why)?;
+            return Ok(Some(previous));
+        }
+        let wal_path = self.cfg.data_dir.join("credit.wal");
+        self.swarm_updater
+            .drive_safeguards(self.active_epoch.0, &wal_path);
         let peer_hellos: Vec<(u16, u16, u64)> =
             self.sessions.values().filter_map(|p| p.hello).collect();
         if let Some((staged_path, manifest)) =
@@ -349,6 +359,16 @@ impl NodeState {
                 &self.validator_bundles,
             );
             let _ = save_epoch_state(&self.cfg.data_dir, &snap);
+            let first_new_rule = self
+                .swarm_updater
+                .first_new_rule_epoch(manifest.build_number);
+            if let Err(e) = self.swarm_updater.arm_health_watch(
+                manifest.build_number,
+                self.active_epoch.0,
+                first_new_rule,
+            ) {
+                eprintln!("[upgrade] could not write the health watch for the switch: {e}");
+            }
             let new_exe = crate::self_update::stage_atomic_binary_swap(
                 self.cfg.network,
                 &self.cfg.data_dir,

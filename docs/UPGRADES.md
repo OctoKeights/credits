@@ -339,7 +339,8 @@ in item 3.
        node's peers already know that version.
      - `stage`: downloads, verifies, self-checks and passes chunks on, then waits for the
        operator to restart.
-     - `eager`: installs as soon as the self-check passes.
+     - `eager`: installs as soon as the self-check, the money-rule check and the shadow run
+       (§12) have passed, without waiting for a rollout wave.
      - `off`: never downloads or replaces the binary. Protocol version warnings stay on.
      - Any other value stops the node at start with an error, in the flag and in the variable
        alike, so a mistyped `off` never leaves a node on `canary`.
@@ -495,7 +496,8 @@ This table is the authority on what works now.
 | Peer-to-peer node updater (`AnnounceNodeRelease`, P2P tag 31; `RequestReleaseChunk`, tag 32; `ReleaseChunkData`, tag 33; `SeedNodeReleaseChunk`, request tag 191) | **Built and tested** (`crates/xcr-node/src/self_update.rs` and `self_update/`; end-to-end test `crates/xcr-cli/tests/p2p_self_update_swarm.rs`), with rollout waves, `--self-check` and rollback to `.prev`. It installs nothing under the official authority until the release key is pinned. |
 | Who may publish releases (§11): `k`-of-`n` policy, signed replacement policies checked from the pinned authority, and the one-way handover to 85% compute signals | **Built and enforced** by the node updater (`crates/xcr-node/src/self_update/handover.rs`). The handover starts by itself: the ledger measures every seal against the thresholds of §11 item 4 and records the epoch the keys retire at (`crates/xcr-state/src/release_handover.rs`), on Mainnet and the local development network from genesis (`records_release_handover`); the practice network does not record it. Credits Desktop follows its pinned authority only. |
 | Forward-version safety: framed catch-up sync items, and a write-ahead log that refuses records it doesn't know | **Built and tested.** |
-| Upgrades that can't touch the money (§12): the money-rule check before install, the shadow run, two-sided consent, automatic rollback and the notice period | **Being built** (Sam's decision, 4 December 2026). Until each part is built, the release keys and compute signalling protect alone. |
+| Upgrades that can't touch the money (§12): the money-rule check before install, the money guard on every seal, the shadow run, automatic rollback, and the notice period with its countdown | **Built** (Sam's decision, 4 December 2026). Every node's updater runs them. |
+| Two-sided consent (§12 item 3): private holder signals over coins held at the snapshot | **Being built** (Sam's decision, 4 December 2026). Until it is built, and while the shielded pool is closed on Mainnet, compute decides alone. |
 
 ---
 
@@ -725,12 +727,10 @@ cannot switch the safeguards off before they have judged it. Together they mean 
 can neither change the money rules nor cripple the network: it is refused before it installs,
 or it rolls itself back after.
 
-**Status.** Safeguards 1, 2, 4 and 5 are being built in the node updater
-(`crates/xcr-node/src/self_update/`). Safeguard 3 is being built: the private holder proof and
-its counting rule come first, and the holder side starts to count once the shielded pool is open
-on Mainnet (see item 3). Until each is built, the release keys (§11) and signalling (§3) protect
-alone. The claims ledger tracks each one ([CLAIMS.md](CLAIMS.md), `CLAIM-UPG-01` to
-`CLAIM-UPG-06`).
+**Where each stands.** Safeguards 1, 2, 4 and 5 run in every node's updater
+(`crates/xcr-node/src/self_update/`), and the money guard of item 1 in the sealed rules layer.
+Safeguard 3, holder consent, is the one still being built (see item 3). The claims ledger tracks
+each one ([CLAIMS.md](CLAIMS.md), `CLAIM-UPG-01` to `CLAIM-UPG-06`).
 
 ### 1. The money rules can't be changed by any vote
 
@@ -748,22 +748,27 @@ The **money rules** are these, and they are constitutional (§5):
 
 **What every node checks before it installs a release.** After the release's self-check
 (§7) the node runs the downloaded binary once more, in a separate process, with
-`--constitution-report` and a random challenge, and compares the answer with its own. It
-refuses the release, whoever signed it and however compute signalled, if:
+`--constitution-report` and a random challenge, and compares the answer line by line with its
+own report for the same challenge (`xcr_kernel::constitution`). It refuses the release, whoever
+signed it and however compute signalled, if:
 
-- the release computes a different emission for any of 4,096 epochs: every halving boundary over
-  the first thousand years and epochs drawn from the challenge;
-- an epoch settlement drawn from the challenge, at an epoch the release does not change, pays
-  out anything different, or any settlement at all pays out more than the epoch's emission,
-  fees and pool drip, or pays anyone who did no work;
-- the release no longer refuses ledger records that break the money rules: a settlement that
-  mints more than the schedule or mints twice for one epoch, money created outside a seal, a
-  pool payment above what the pool holds. The challenge builds these records; a release must
-  refuse every one;
+- the release computes a different emission, or a different total issued, for any of 4,096
+  epochs: every halving boundary over the first thousand years and epochs drawn from the
+  challenge;
+- it splits a fee differently between workers, the Security Endurance Pool and burning, for 64
+  fees and supplies drawn from the challenge, or a split does not add up to the fee;
+- it no longer refuses records that break the money rules: settlements, built from the
+  challenge, that mint one bit more than the epoch's emission, mint twice for one epoch or go
+  one bit above the schedule, and a shielded-pool record that would create money or pay out more
+  than the pool holds. It must refuse every one and accept the exact settlement;
 - any entry of the running node's rule tables, on any network, is missing or changed. New
-  entries may only be added after the existing ones (§8);
+  entries may only be added after the existing ones (§8), and a new entry must be signalled or
+  at a fixed epoch, never a second genesis;
 - a new fixed-epoch entry activates less than 1,440 epochs (one day) after the node first saw
   the release (item 5).
+
+A refused build is written to `releases/build-<N>/rejected.txt` with the reason and logged as
+`[upgrade] RELEASE REJECTED`; the node never installs it.
 
 **Every node guards the money while it runs.** A seal whose settlement would mint more than its
 epoch's emission, or mint for an epoch the ledger has already settled, is refused instead of
@@ -790,17 +795,19 @@ new binary runs beside the old one, in its own low-priority process with
 follows it as live payments and seals arrive. It is never in charge: it opens no socket, signs
 nothing and writes nothing but its reports.
 
-Before every seal it reports the ledger's state root and its money totals: supply in
-circulation, everything burned, the shielded pool, and everything held in accounts and
-contracts. The running node compares each report with what it held itself at the same record.
-Until a release's new rules activate it may change nothing that nodes compute (§8), so every
-report must match exactly.
+Just before every seal opens it reports the ledger's state root and its money totals: supply
+in circulation, everything burned, the shielded pool, Pockets, stealth outputs and archived
+balances (contracts are covered by the root). The running node takes the same checkpoint of its
+own ledger at the same point and compares. Until a release's new rules activate it may change
+nothing that nodes compute (§8), so every report must match exactly. The shadow also applies the
+money guard of item 1 to every record it replays. When the log is compacted (every 50 epochs)
+the shadow notices and replays the new log from its start.
 
 - **Passed:** 1,440 seals in a row agree (one day of live traffic). The release then installs in
   its rollout wave (§7). A release whose manifest sets a required-by epoch shadows for half the
   time left before that epoch, at least 60 seals and at most 1,440.
-- **Rejected:** a report that differs, a record the release cannot read, a crash, or ten
-  minutes without a report. The node never installs that build, writes the reason to
+- **Rejected:** a report that differs, a record the release cannot read, a money rule it says
+  is broken, a crash, or ten minutes without a report. The node never installs that build, writes the reason to
   `releases/build-<N>/rejected.txt` and logs `[upgrade] SHADOW RUN REJECTED`.
 
 The shadow run holds a second copy of the ledger in memory while it runs. It checks how the new
@@ -856,10 +863,15 @@ rolls nodes back, which costs nothing but a retry with the next release.
 
 Nothing changes without warning:
 
-- **Releases:** no node installs a release earlier than a day after it first sees it, because
-  the shadow run takes that long. `xcr-cli node-update-status` shows where each release stands:
-  the check, the shadow run with the number of seals agreed, the epoch from which it may
-  install, and whether it was rejected or rolled back.
+- **Releases:** no node installs a release before its shadow run has passed, in any update
+  mode, so ordinarily not until a day after it first sees it; a release with a required-by
+  epoch shadows for at least 60 seals (item 2), and a new practice-network run, which starts a
+  new chain with no ledger to compare, passes at once. The rollout waves (§7) count from the
+  end of the shadow run. `xcr-cli node-update-status` shows where each release stands: checked
+  and waiting, the shadow run with the number of seals agreed, rejected with the reason, and
+  the soonest epoch it may install.
+- **Countdown:** the same status lists every rule change scheduled ahead, fixed or signalled
+  and locked in, with its activation epoch and the epochs left.
 - **Rule changes:** a signalled change takes at least 60 days from the start of signalling
   (§3), shown in the same status.
 - **Fixed-epoch fixes (§4):** a node refuses a release whose new fixed entry activates less than

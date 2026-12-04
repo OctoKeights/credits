@@ -60,6 +60,9 @@ impl NodeSwarmUpdater {
         if !self.release_installable(manifest, active_epoch) {
             return None;
         }
+        // The money-rule check passed when the build was staged; the shadow run must have
+        // passed too, in every mode (`docs/UPGRADES.md` §12). Its day is the notice period.
+        let cleared_at = self.shadow_passed_at(build)?;
         let max_known_ver = rules.max_known_version();
 
         if self.mode == AutoUpdateMode::LockedIn && manifest.protocol_version > max_known_ver {
@@ -78,12 +81,9 @@ impl NodeSwarmUpdater {
             return Some((staged_path.clone(), manifest.clone()));
         }
 
-        let seen_at = self
-            .first_seen_epoch
-            .get(&build)
-            .copied()
-            .unwrap_or(active_epoch);
-        let (wave, unlock_epoch) = manifest.rollout_schedule_for_node(&self.local_address, seen_at);
+        // The rollout waves count from the end of the shadow run.
+        let (wave, unlock_epoch) =
+            manifest.rollout_schedule_for_node(&self.local_address, cleared_at);
         if active_epoch < unlock_epoch {
             return None;
         }
@@ -139,13 +139,34 @@ impl NodeSwarmUpdater {
                 .get(&latest_seen_build)
                 .copied()
                 .unwrap_or(active_epoch.0);
-            let (w, u) = m.rollout_schedule_for_node(&self.local_address, seen);
+            let base = self.shadow_passed_at(latest_seen_build).unwrap_or(seen);
+            let (w, u) = m.rollout_schedule_for_node(&self.local_address, base);
+            // Eager installs as soon as the shadow run has passed, without waiting for a wave.
+            let u = if self.mode == AutoUpdateMode::Eager {
+                base
+            } else {
+                u
+            };
             let label = match w {
                 CanaryWave::CanaryOnePercent => "canary-1%",
                 CanaryWave::EarlyNinePercent => "early-9%",
                 CanaryWave::MainRollingWave => "main-90%",
             };
-            (label.to_owned(), u)
+            // Before the release may install: where it stands in the safeguards (§12), and the
+            // soonest it could install.
+            match self.safeguard_status(latest_seen_build) {
+                Some(stage) => {
+                    let soonest = match &self.safeguards.shadow {
+                        Some(s) if s.build == latest_seen_build => {
+                            let (agreed, required) = s.progress();
+                            active_epoch.0 + required.saturating_sub(agreed)
+                        }
+                        _ => u,
+                    };
+                    (stage, soonest)
+                }
+                None => (label.to_owned(), u),
+            }
         } else {
             ("current".to_owned(), active_epoch.0)
         };
@@ -153,51 +174,70 @@ impl NodeSwarmUpdater {
             .iter()
             .filter(|(_, max_v, b)| *max_v > max_proto || *b > self.current_build)
             .count() as u32;
-        let sig_parts: Vec<String> = rules
-            .signalled_statuses(active_epoch)
+        let signalled = rules.signalled_statuses(active_epoch);
+        // The public countdown (§12 item 5): every rule change scheduled at a fixed epoch, with
+        // the epochs left. Signalled ones that locked in say so below.
+        let mut sig_parts: Vec<String> = rules
+            .upcoming(active_epoch)
             .into_iter()
-            .map(|st| match st {
-                SignalledDeploymentStatus::Pending {
-                    bit,
-                    version,
-                    start_epoch,
-                    ..
-                } => format!("v{version}(bit {bit}): pending@{}", start_epoch.0),
-                SignalledDeploymentStatus::Signaling {
-                    bit,
-                    version,
-                    yes_weight,
-                    total_weight,
-                    window_end_epoch,
-                } => {
-                    let pct = (yes_weight * 100).checked_div(total_weight).unwrap_or(0);
-                    format!(
-                        "v{version}(bit {bit}): signaling {pct}% until epoch {}",
-                        window_end_epoch.0
-                    )
-                }
-                SignalledDeploymentStatus::LockedIn {
-                    bit,
-                    version,
-                    achieved_bps,
-                    activates_at,
-                } => format!(
-                    "v{version}(bit {bit}): locked-in ({}.{:02}%) -> active@{}",
-                    achieved_bps / 100,
-                    achieved_bps % 100,
-                    activates_at.0
-                ),
-                SignalledDeploymentStatus::Failed {
-                    bit,
-                    version,
-                    achieved_bps,
-                } => format!(
-                    "v{version}(bit {bit}): failed ({}.{:02}%)",
-                    achieved_bps / 100,
-                    achieved_bps % 100
-                ),
+            .filter(|(version, _)| {
+                !signalled.iter().any(|st| match st {
+                    SignalledDeploymentStatus::Pending { version: v, .. }
+                    | SignalledDeploymentStatus::Signaling { version: v, .. }
+                    | SignalledDeploymentStatus::LockedIn { version: v, .. }
+                    | SignalledDeploymentStatus::Failed { version: v, .. } => v == version,
+                })
+            })
+            .map(|(version, at)| {
+                format!(
+                    "v{version}: fixed -> active@{} (in {} epochs)",
+                    at.0,
+                    at.0.saturating_sub(active_epoch.0)
+                )
             })
             .collect();
+        sig_parts.extend(signalled.into_iter().map(|st| match st {
+            SignalledDeploymentStatus::Pending {
+                bit,
+                version,
+                start_epoch,
+                ..
+            } => format!("v{version}(bit {bit}): pending@{}", start_epoch.0),
+            SignalledDeploymentStatus::Signaling {
+                bit,
+                version,
+                yes_weight,
+                total_weight,
+                window_end_epoch,
+            } => {
+                let pct = (yes_weight * 100).checked_div(total_weight).unwrap_or(0);
+                format!(
+                    "v{version}(bit {bit}): signaling {pct}% until epoch {}",
+                    window_end_epoch.0
+                )
+            }
+            SignalledDeploymentStatus::LockedIn {
+                bit,
+                version,
+                achieved_bps,
+                activates_at,
+            } => format!(
+                "v{version}(bit {bit}): locked-in ({}.{:02}%) -> active@{} (in {} epochs)",
+                achieved_bps / 100,
+                achieved_bps % 100,
+                activates_at.0,
+                activates_at.0.saturating_sub(active_epoch.0)
+            ),
+            SignalledDeploymentStatus::Failed {
+                bit,
+                version,
+                achieved_bps,
+            } => format!(
+                "v{version}(bit {bit}): failed ({}.{:02}%)",
+                achieved_bps / 100,
+                achieved_bps % 100
+            ),
+        }));
 
         NodeUpdateStatusWire {
             current_version: xcr_types::FULL_VERSION.to_owned(),

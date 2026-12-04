@@ -68,6 +68,32 @@ use xcr_types::{Amount, EpochId};
 const ENV_SWARM_DIR: &str = "XCR_TEST_SWARM_UPD_DIR";
 const ENV_SWARM_SEED: &str = "XCR_TEST_SWARM_UPD_SEED";
 const ENV_SWARM_SIGNALLED: &str = "XCR_TEST_SWARM_SIGNALLED";
+/// Set on a run of this test binary that answers for a mock release: the node command to run
+/// (`--constitution-report` or `--shadow-replay`, one argument per line).
+const ENV_FORWARD: &str = "XCR_TEST_SWARM_FORWARD";
+/// The test that answers for a mock release.
+const FORWARD_TEST: &str = "a_mock_release_answers_the_money_rule_check_with_the_node_code";
+
+/// A mock release has no node code of its own: for the money-rule report and the shadow run
+/// (`docs/UPGRADES.md` §12) it runs this test binary, which answers with the real node code.
+#[test]
+fn a_mock_release_answers_the_money_rule_check_with_the_node_code() {
+    let Ok(forwarded) = env::var(ENV_FORWARD) else {
+        return;
+    };
+    let args: Vec<String> = forwarded.lines().map(str::to_owned).collect();
+    match args.first().map(String::as_str) {
+        Some("--constitution-report") => {
+            let challenge = args.get(1).map(String::as_str).unwrap_or("");
+            xcr_node::self_update::constitution::print_money_report(challenge).unwrap();
+            std::process::exit(0);
+        }
+        Some("--shadow-replay") => std::process::exit(
+            xcr_node::self_update::shadow::shadow_replay_command(&args[1..]),
+        ),
+        _ => std::process::exit(2),
+    }
+}
 
 struct PeerGuard {
     child: Option<Child>,
@@ -146,6 +172,8 @@ fn spawn_peer_with_exe(
         .env(ENV_SWARM_DIR, dir.as_os_str())
         .env(ENV_SWARM_SIGNALLED, if signalled_rules { "1" } else { "0" })
         .env("XCR_AUTO_UPDATE", auto_update_mode)
+        // A practice network: two agreeing seals in the shadow run are enough.
+        .env("XCR_SHADOW_SEALS", "2")
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
     if let Some(s) = seed {
@@ -203,6 +231,9 @@ fn compile_mock_upgraded_node_binary(
         name.to_owned()
     };
     let out_path = work_dir.join(bin_name);
+    let runner = env::current_exe().unwrap();
+    // `xcr_kernel::constitution::REPORT_MAGIC`, the first line of every report.
+    let magic = "XCR_MONEY_CONSTITUTION_V1";
     let src = format!(
         r#"use std::env;
 use std::fs;
@@ -224,6 +255,31 @@ fn main() {{
             eprintln!("intentional --self-check failure for quarantine test");
             std::process::exit(1);
         }}
+    }}
+    // The money-rule report and the shadow run come from the real node code in the test binary.
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--constitution-report" || a == "--shadow-replay") {{
+        let mut cmd = std::process::Command::new({runner:?});
+        cmd.args(["--exact", "{FORWARD_TEST}", "--nocapture"])
+            .env("{ENV_FORWARD}", args.join("\n"))
+            .env_remove("{ENV_SWARM_DIR}");
+        if args[0] == "--constitution-report" {{
+            let out = cmd.output().expect("test runner");
+            let text = String::from_utf8_lossy(&out.stdout);
+            let mut on = false;
+            for line in text.lines() {{
+                on |= line.starts_with("{magic}");
+                if on {{
+                    println!("{{line}}");
+                    if line == "end" {{
+                        break;
+                    }}
+                }}
+            }}
+            std::process::exit(if out.status.success() {{ 0 }} else {{ 1 }});
+        }}
+        let status = cmd.status().expect("test runner");
+        std::process::exit(status.code().unwrap_or(1));
     }}
     if let Ok(dir) = env::var("{ENV_SWARM_DIR}") {{
         let p = PathBuf::from(dir).join("UPGRADED_BOOT_PROOF.txt");
@@ -417,6 +473,10 @@ fn phase_b_compute_signalling_locks_in_at_85_percent_and_activates_across_live_m
     let _ = fs::remove_dir_all(&root);
 }
 
+/// A release spreads over the swarm and installs on the eager node only after its money-rule
+/// check and its shadow run beside the node's own live ledger have passed.
+///
+/// Proves CLAIM-UPG-02.
 #[test]
 fn p2p_merkle_swarm_distributes_multi_chunk_release_and_executes_live_binary_swap_with_zero_cdn() {
     let test_name = "p2p_merkle_swarm_distributes_multi_chunk_release_and_executes_live_binary_swap_with_zero_cdn";
@@ -562,7 +622,8 @@ fn p2p_merkle_swarm_distributes_multi_chunk_release_and_executes_live_binary_swa
         peer_c_exe.with_extension("prev")
     };
 
-    let deadline = Instant::now() + Duration::from_secs(45);
+    // Peer C installs only after its shadow run of the release has agreed on two seals.
+    let deadline = Instant::now() + Duration::from_secs(90);
     let mut peer_b_staged = false;
     let mut peer_c_swapped = false;
     while Instant::now() < deadline {

@@ -416,42 +416,50 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 
 ## CLAIM-UPG-01: Before installing any release, a node checks it against the money rules and refuses one that changes them, whoever signed it and however compute signalled
 
-- status: planned
+- status: active
 - launch: required
 - proof: wiring
-- doc: docs/UPGRADES.md | "| Upgrades that can't touch the money (§12)" | "being built"
-- note: Sam's decision (4 December 2026), UPGRADES.md §12.
+- doc: docs/UPGRADES.md | "**What every node checks before it installs a release.**"
+- doc: docs/UPGRADES.md | "| Upgrades that can't touch the money (§12)"
+- test: crates/xcr-kernel/src/constitution.rs::a_release_that_changes_the_money_rules_is_refused
+- test: crates/xcr-node/src/self_update/tests.rs::a_binary_that_reports_another_build_than_its_manifest_is_not_staged
+- note: Sam's decision (4 December 2026), UPGRADES.md §12. The node runs the staged binary with `--constitution-report` after its self-check (`self_update/safeguards.rs`).
 
 ## CLAIM-UPG-02: A release runs in a shadow beside the running node on its own live ledger and is refused on any difference before its new rules activate
 
-- status: planned
+- status: active
 - launch: required
 - proof: wiring
-- doc: docs/UPGRADES.md | "| Upgrades that can't touch the money (§12)" | "being built"
-- note: Sam's decision (4 December 2026), UPGRADES.md §12.
+- doc: docs/UPGRADES.md | "### 2. Shadow run before switching"
+- test: crates/xcr-node/src/self_update/shadow.rs::a_shadow_passes_on_agreeing_seals_and_is_rejected_on_one_difference
+- test: crates/xcr-cli/tests/p2p_self_update_swarm.rs::p2p_merkle_swarm_distributes_multi_chunk_release_and_executes_live_binary_swap_with_zero_cdn
+- note: Sam's decision (4 December 2026), UPGRADES.md §12. The release replays the node's write-ahead log read-only (`xcr_storage::WalFollower`) and checkpoints before each seal; the three-node swarm test installs only after it passes.
 
 ## CLAIM-UPG-03: Holders consent privately, with zero-knowledge proofs over coins held before the snapshot, and can refuse a rule change but never start one
 
 - status: planned
 - launch: not required
 - proof: unit
-- doc: docs/UPGRADES.md | "| Upgrades that can't touch the money (§12)" | "being built"
+- doc: docs/UPGRADES.md | "| Two-sided consent (§12 item 3)" | "being built"
 - note: Sam's decision (4 December 2026), UPGRADES.md §12.
 
 ## CLAIM-UPG-04: A node goes back to its previous release by itself if seals or confirmations get clearly slower after a switch
 
-- status: planned
+- status: active
 - launch: required
 - proof: wiring
-- doc: docs/UPGRADES.md | "| Upgrades that can't touch the money (§12)" | "being built"
+- doc: docs/UPGRADES.md | "### 4. Automatic rollback"
+- test: crates/xcr-node/src/self_update/health.rs::a_clear_slowdown_after_a_switch_rolls_back_and_noise_does_not
 - note: Sam's decision (4 December 2026), UPGRADES.md §12.
 
 ## CLAIM-UPG-05: No release installs, and no fixed-epoch fix activates, without a notice period and a public countdown
 
-- status: planned
+- status: active
 - launch: required
 - proof: wiring
-- doc: docs/UPGRADES.md | "| Upgrades that can't touch the money (§12)" | "being built"
+- doc: docs/UPGRADES.md | "### 5. A notice period with a public countdown"
+- test: crates/xcr-node/src/self_update/notice_tests.rs::no_release_installs_without_its_notice_and_the_countdown_is_public
+- test: crates/xcr-kernel/src/constitution.rs::a_release_that_changes_the_money_rules_is_refused
 - note: Sam's decision (4 December 2026), UPGRADES.md §12.
 
 ## CLAIM-UPG-06: Issuance never exceeds the emission schedule: a seal that mints more than its epoch's emission, or mints for an epoch already settled, is refused, and a Mainnet ledger above the schedule does not start

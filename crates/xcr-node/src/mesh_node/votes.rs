@@ -189,6 +189,7 @@ pub(super) fn record_vote(
         .remove(&request_id)
         .expect("pending request present");
     let rtt_ms = (completed.started_at.elapsed().as_millis() as u16).max(1);
+    crate::self_update::health::note_confirmation_ms(u64::from(rtt_ms));
     let voters = completed.votes.len();
     // Split as the rules of the certificate's epoch charge it, which is what every node checks
     // ([`verify_certified_commit`]).

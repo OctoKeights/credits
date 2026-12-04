@@ -51,6 +51,7 @@ mod ledger_ops;
 pub mod ledger_sync;
 pub mod wal_codec;
 pub mod wal_damage;
+pub mod wal_follow;
 pub mod wal_scrub;
 
 pub use xcr_state::{
@@ -60,6 +61,7 @@ pub use xcr_state::{
 };
 
 pub use wal_damage::{WalDamage, WalDamageCut, cut_wal_at_damage};
+pub use wal_follow::{FollowPoll, WalFollower};
 pub use wal_scrub::{
     SCRUB_SECTOR_BYTES, SCRUB_STRIPE_SECTORS, parity_sidecar_path, verify_and_heal_wal_file,
     write_wal_parity_sidecar,

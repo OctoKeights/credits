@@ -671,6 +671,12 @@ impl NodeState {
         ops: &[Hash32],
         reserves: &xcr_net::SealReserves,
     ) -> io::Result<()> {
+        // A release in its shadow run replays this log and states the ledger at this same point,
+        // just before the seal opens; the two must agree (docs/UPGRADES.md §12).
+        if self.swarm_updater.shadow_running() {
+            self.swarm_updater
+                .expect_shadow_checkpoint(epoch.0, &self.ledger);
+        }
         // Everything the seal does from here runs at its epoch and time (`pocket_spending`).
         self.ledger
             .append_nosync(WalRecord::OpenSeal { epoch, time_unix })?;

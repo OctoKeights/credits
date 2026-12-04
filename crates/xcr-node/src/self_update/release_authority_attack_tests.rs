@@ -365,6 +365,8 @@ fn after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace
     );
     node.staged_verified_exes
         .insert(build(1), staged_bin.clone());
+    // It has passed its money-rule check and shadow run (`docs/UPGRADES.md` §12).
+    node.pass_safeguards_for_test(build(1), 5);
 
     // Seals the ledger has not recorded a handover for: the keys hold, however much compute
     // the node's own window shows.
@@ -420,6 +422,7 @@ fn after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace
     assert!(node.manifests.contains_key(&build(3)));
     node.staged_verified_exes
         .insert(build(3), staged_bin.clone());
+    node.pass_safeguards_for_test(build(3), 12);
 
     // Not before the grace period, in any mode; then it installs.
     assert!(node.ready_to_apply(30, &schedule, &[]).is_none());

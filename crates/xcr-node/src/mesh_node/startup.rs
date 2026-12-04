@@ -393,7 +393,8 @@ pub fn run_mesh_peer_with_reward_pubkey(
             local_address,
             crate::self_update::current_node_auto_update_mode(),
             authority,
-        ),
+        )
+        .with_network(cfg.network),
         None => {
             eprintln!(
                 "[self-update] WARNING: this Mainnet build has no pinned k-of-n release authority. \
@@ -401,6 +402,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
                  built after the key ceremony (docs/KEY_CEREMONY.md)."
             );
             crate::self_update::NodeSwarmUpdater::open_refusing(cfg.data_dir.clone(), local_address)
+                .with_network(cfg.network)
         }
     };
     swarm_updater.adopt_ledger_handover(ledger.release_keys_retired_at_epoch());

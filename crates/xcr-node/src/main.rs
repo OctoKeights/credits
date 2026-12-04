@@ -67,6 +67,10 @@ Commands:
   compact-wal     Rewrite a node's log as one checkpoint (--data-dir <dir>)
   repair-wal      Cut a log damaged in the middle at the damage, keeping a copy (--data-dir <dir>)
   self-check      Check that this binary can start on this machine
+  constitution-report <hex>
+                  (internal) Print this release's money rules for a running node to check
+  shadow-replay <wal> --network <name> --from-epoch <n>
+                  (internal) Replay a running node's log read-only, as a release's shadow run
   version         Print the version
   gpu-worker      (internal) The process a node starts to run OpenCL outside itself
 
@@ -116,6 +120,27 @@ fn main() {
                 process::exit(1);
             }
         }
+    }
+    // A running node asks a release it is about to install for its money rules, and later runs
+    // it read-only beside itself on its own log (docs/UPGRADES.md §12).
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--constitution-report" | "constitution-report")
+    ) {
+        let challenge = args.get(1).map(String::as_str).unwrap_or("");
+        if let Err(err) = xcr_node::self_update::constitution::print_money_report(challenge) {
+            eprintln!("constitution-report: {err}");
+            process::exit(2);
+        }
+        return;
+    }
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--shadow-replay" | "shadow-replay")
+    ) {
+        process::exit(xcr_node::self_update::shadow::shadow_replay_command(
+            &args[1..],
+        ));
     }
     if args.first().map(String::as_str) == Some("genesis-status") {
         let now_unix = SystemTime::now()

@@ -230,6 +230,12 @@ impl NodeSwarmUpdater {
                     ))
                 }
             });
+            // Then the money rules (`docs/UPGRADES.md` §12 item 1): a release that changes
+            // them is refused, whoever signed it and however compute signalled.
+            let checked = checked.and_then(|()| {
+                self.check_money_rules(build_number, &final_path)
+                    .map_err(|why| format!("money-rule check: {why}"))
+            });
             match checked {
                 Ok(()) => {
                     self.staged_verified_exes

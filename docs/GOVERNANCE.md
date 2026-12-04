@@ -16,8 +16,11 @@ force today and parts are not active yet:
 - **In force since December 2026:** reproducible builds checked by several builders (§7,
   [REPRODUCIBLE_BUILDS.md](REPRODUCIBLE_BUILDS.md)), and the Phase 2 release rule (§8,
   [UPGRADES.md](UPGRADES.md) §11): the ledger records the handover and nodes enforce it.
-- **Being built:** the safeguards that keep any upgrade away from the money (§8,
-  [UPGRADES.md](UPGRADES.md) §12).
+- **In force since December 2026:** the safeguards that keep any upgrade away from the money
+  (§8, [UPGRADES.md](UPGRADES.md) §12): the money-rule check, the shadow run, automatic
+  rollback and the notice period.
+- **Being built:** private holder consent, the second side of those safeguards (§8,
+  [UPGRADES.md](UPGRADES.md) §12 item 3).
 
 This document says who decides what, how a change travels from an idea to a running network,
 and which branches and tags carry it. [CONTRIBUTING.md](../CONTRIBUTING.md) is the short version
@@ -263,7 +266,7 @@ by Sam Keightley on 2026-12-04, [UPGRADES.md](UPGRADES.md) §11 item 4). Miners 
 build with `xcr-cli node-release-signal`.
 
 **In both phases: upgrades that can't touch the money** (decided by Sam, 4 December 2026;
-[UPGRADES.md](UPGRADES.md) §12, being built). Signatures and signalling decide which release is
+[UPGRADES.md](UPGRADES.md) §12; points 1, 2, 4 and 5 are in force, point 3 is being built). Signatures and signalling decide which release is
 offered, never what it may do to the money. Every running node:
 
 1. checks each release against the money rules (emission, issuance only at seals, no premine,

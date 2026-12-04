@@ -42,6 +42,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod constitution;
 pub mod epoch;
 pub mod money;
 pub mod seal;

@@ -62,7 +62,7 @@ Each item lists the rule, why it matters to Credits, and the response. Status is
 - **Why it matters.** This is the most personal risk: it falls on the people who write and run the project, not on the network.
 - **Response.**
   - **Never hold keys or money.** Fees split 70% to workers, 15% to the on-chain Security Endurance Pool and 15% burned. None goes to the project, and that stays true. *(Built, Policy)*
-  - **Keep project infrastructure replaceable.** Seed validators, `xcr-gateway` and the explorer must all be things anyone can run. The apps must keep working when the project's own servers are gone. Before mainnet, check how many validators the project itself operates, and widen the set. *(Policy)*
+  - **Keep project infrastructure replaceable.** Seed nodes (`MAINNET_SEED_NODES`), `xcr-gateway` and the explorer must all be things anyone can run. The apps must keep working when the project's own servers are gone. Before Mainnet, check how much of the first committee runs on the project's own machines, and encourage independent operators to join. *(Policy)*
   - **Describe privacy as everyday privacy**, like cash or a closed bank statement. Never market it as a way around the law. *(Policy)*
 
 ### 2.4 Peer-to-peer fiat escrow
@@ -124,7 +124,7 @@ Each item lists the rule, why it matters to Credits, and the response. Status is
 ## 4. Questions for a lawyer before mainnet
 
 1. Does AMLR's ban on anonymity-enhancing coins catch a coin that is private by default but has transparent public pockets for exchanges?
-2. Does the project's operation of seed validators, the gateway and the explorer create any licensing obligation in the jurisdictions where its developers live?
+2. Does the project's operation of seed nodes, the gateway and the explorer create any licensing obligation in the jurisdictions where its developers live?
 3. Which entity, if any, should publish the apps, and in which jurisdiction?
 4. Is the Phase 2 basket mechanism an asset-referenced token under MiCA, given there is no issuer?
 5. Does any default in the apps (a suggested arbiter, a default node, a featured exchange) put the project "in the middle" of users' payments?

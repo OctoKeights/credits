@@ -95,7 +95,7 @@ No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the ex
 | File | Function | Helper or comparison |
 | :--- | :--- | :--- |
 | `xcr-ops/src/liquidity_pools.rs` | `liquidity_pools::pool_liquidity` | `verify_pool_sig` |
-| `best_price_swap.rs` | `handle_best_price_swap` | `verify_pool_sig` |
+| `xcr-ops/src/best_price_swap.rs` | `best_price_swap::swap` | `verify_pool_sig` |
 | `xcr-ops/src/prices.rs` | `prices::submit_report`, `prices::local_currency_payment` | `verify_price_sig` |
 | `xcr-ops/src/free_transfers.rs` | `free_transfers::transfer` | `verify_free_transfer_sig` |
 | `xcr-ops/src/held_payments.rs` | `held_payments::create`, `held_payments::claim_or_reclaim` | `verify_gift_or_burn_sig` |

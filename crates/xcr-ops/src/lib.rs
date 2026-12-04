@@ -50,6 +50,7 @@
 #![forbid(unsafe_code)]
 
 pub mod account_ops;
+pub mod best_price_swap;
 pub mod burns;
 pub mod cancel_copilot;
 pub mod cancellable_sends;
@@ -322,6 +323,7 @@ pub fn execute(
         NodeRpcRequest::LocalCurrencyPayment { .. } => {
             prices::local_currency_payment(chain, req, state, ctx)
         }
+        NodeRpcRequest::BestPriceSwap { .. } => best_price_swap::swap(chain, req, state, ctx),
         NodeRpcRequest::BurnWithReceipt { .. } => burns::burn_with_receipt(chain, req, state, ctx),
         NodeRpcRequest::RegisterCopilot { .. } => cancel_copilot::register(chain, req, state, ctx),
         NodeRpcRequest::CopilotCancelSend { .. } => cancel_copilot::cancel(chain, req, state, ctx),
@@ -413,6 +415,8 @@ pub fn execute(
 
 #[cfg(test)]
 mod account_ops_tests;
+#[cfg(test)]
+mod best_price_swap_tests;
 #[cfg(test)]
 mod burns_tests;
 #[cfg(test)]

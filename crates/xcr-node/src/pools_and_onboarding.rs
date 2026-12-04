@@ -40,13 +40,13 @@
 //!    **burn receipts** (`xcr_ops::burns`)
 //! 5. **Restricted keys** that can never withdraw (`PollOnly` / `TradeOnly`)
 
+#[cfg(test)]
 use std::collections::BTreeMap;
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 use xcr_types::ChainDomain;
 
 use xcr_consensus::ProtocolRules;
-use xcr_contracts::liquidity_pools::{best_price_swap_digest, pool_swap_out, verify_pool_sig};
 use xcr_contracts::order_book::LimitOrder;
 use xcr_contracts::restricted_keys::{
     KEY_ROLE_POLL_ONLY, KEY_ROLE_TRADE_ONLY, TradeKeyBand, TradeKeyUsage,
@@ -129,9 +129,11 @@ pub fn execute_pools_and_onboarding_rpc_at(
             xcr_ops::liquidity_pools::pool_liquidity(chain, req, ledger, &ops_ctx),
         ),
 
-        req @ NodeRpcRequest::BestPriceSwap { .. } => {
-            handle_best_price_swap(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
+        req @ NodeRpcRequest::BestPriceSwap { .. } => crate::contracts::write_outcome(
+            ledger,
+            unsettled_fee_bits,
+            xcr_ops::best_price_swap::swap(chain, req, ledger, &ops_ctx),
+        ),
 
         // ====================================================================
         // 2. Reference prices (trimmed median) and local-currency invoices
@@ -230,12 +232,8 @@ pub fn execute_pools_and_onboarding_rpc_at(
     }
 }
 
-mod best_price_swap;
-mod orderbook_quotes;
 mod restricted_keys;
 
-use best_price_swap::*;
-use orderbook_quotes::*;
 use restricted_keys::*;
 
 fn already_ok(ledger: &PersistentLedger, id: Hash32, amt: Amount, msg: &str) -> NodeRpcResponse {

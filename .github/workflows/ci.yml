@@ -47,7 +47,8 @@ jobs:
         run: cargo run --release -p xcr-node --example genesis_simulation
 
   # Runs scripts/redeploy-testnet-node.sh the way a validator does, against an xcr-node packaged
-  # exactly as a release packages it (scripts/package-node.sh), with a local devnet node.
+  # exactly as a release packages it (scripts/package-node.sh). The node it starts is a local
+  # devnet node on the loopback address (XCR_NODE_ARGS), never one that joins a public network.
   redeploy-script:
     name: Validator redeploy script (Linux)
     runs-on: ubuntu-22.04
@@ -69,22 +70,23 @@ jobs:
           cargo build -p xcr-node
           sh scripts/package-node.sh target/debug/xcr-node x86_64 ../release
 
-      - name: With no node running, it installs and prints the start command
+      - name: With no node running, it installs one and starts it with the given arguments
         run: |
-          sh scripts/redeploy-testnet-node.sh | tee out.txt
+          node_dir="$(cd .. && pwd)/node"
+          mkdir -p "$node_dir"
+          XCR_NODE_ARGS="peer --bind 127.0.0.1:9501 --data-dir $node_dir/data --threads 1 --no-gpu" \
+            sh scripts/redeploy-testnet-node.sh | tee out.txt
           grep -q "checksum verified" out.txt
-          grep -q "Start it with" out.txt
-          ls ../installed/*/xcr-node
-
-      - name: Start a local devnet node
-        run: |
-          mkdir -p ../node && cd ../node
-          nohup "$(ls ../installed/*/xcr-node)" peer --bind 127.0.0.1:9501 --data-dir ./data --threads 1 --no-gpu > node.log 2>&1 &
+          grep -q "Node is running" out.txt
+          pid="$(ss -Hulpn 'sport = :9501' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')"
+          [ -n "$pid" ]
+          [ "$(readlink "/proc/$pid/exe")" = "$(realpath ../installed/*/xcr-node)" ]
+          tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q -- "--bind 127.0.0.1:9501 --data-dir $node_dir/data"
           for i in $(seq 60); do
-            if ss -Hulpn 'sport = :9501' | grep -q pid= && [ -d data ]; then exit 0; fi
+            if [ -f "$node_dir/data/node_identity.bin" ]; then exit 0; fi
             sleep 1
           done
-          cat node.log
+          cat ~/xcr-node.log
           exit 1
 
       - name: The same build again leaves the node alone

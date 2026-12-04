@@ -19,7 +19,17 @@
 #   4. Restarts the node: `systemctl restart <unit>` if it has one, otherwise the same command
 #      line in the same directory, in the background, logging to ~/xcr-node.log.
 #
-# If no node is running it installs, then prints the command to start one.
+# If no node is running it installs one and starts it, from the home directory, with the
+# arguments in $XCR_NODE_ARGS (default: `peer --testnet --bind 0.0.0.0:$XCR_PORT --data-dir
+# ~/testnet-peer`).
+#
+# Run as root on a machine with systemd, it also writes /etc/systemd/system/xcr-node.service
+# (Restart=always), copies the node to /usr/local/bin/xcr-node, and starts or restarts the node
+# as that service from then on.
+#
+# What the download check proves: the archive matches the SHA-256 file published next to it in
+# the same GitHub release. That catches a damaged download. It is not a signature: whoever can
+# change the release can change both files.
 #
 # Settings (environment variables):
 #   XCR_INSTALL=release|source   prebuilt download (default) or build from $XCR_BRANCH
@@ -28,6 +38,8 @@
 #   XCR_RESET=1                  for a practice-network restart: after the backup, move the data
 #                                directory aside so the node starts the new run from epoch 0
 #                                (a node refuses a data directory from an earlier run)
+#   XCR_NODE_ARGS                the arguments a first start gives the node (see above); a node
+#                                that is already running keeps the arguments it runs with
 #   XCR_PORT, XCR_SRC, XCR_REPO, XCR_BRANCH, XCR_RELEASES_DIR
 set -eu
 
@@ -212,32 +224,58 @@ EOF
     return 1
 }
 
+# The data directory named in the arguments $1, made absolute against the directory $2.
+data_dir_of() {
+    dir="$(printf '%s\n' "$1" | sed -n 's/.*--data-dir[ =]\([^ ]*\).*/\1/p')"
+    [ -n "$dir" ] || return 0
+    case "$dir" in /*) ;; *) dir="$2/$dir" ;; esac
+    printf '%s\n' "$dir"
+}
+
+# With XCR_RESET=1: the data directory goes aside and a fresh one starts the new run. The
+# node's identity and miner.wallet carry over, so the validator keeps its name and the operator
+# their wallet file; the chain stays behind. The node must not be running.
+reset_data() {
+    [ "$RESET" = 1 ] || return 0
+    aside="$DATA-earlier-run-$(date +%Y%m%d-%H%M%S)"
+    say "Moving $DATA aside to $aside; the node starts the new run from epoch 0"
+    mv "$DATA" "$aside"
+    mkdir -p "$DATA"
+    for f in node_identity.bin miner.wallet; do
+        if [ -f "$aside/$f" ]; then
+            cp -p "$aside/$f" "$DATA/$f"
+        fi
+    done
+}
+
+# Waits up to 30 seconds for a node to listen on the port.
+wait_for_node() {
+    i=0; while [ -z "$(node_pid)" ] && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
+}
+
+# No node is running: start one, from the home directory.
 if [ -z "$PID" ]; then
-    DEFAULT_DATA="$HOME/testnet-peer"
-    DEFAULT_ARGS="peer --testnet --bind 0.0.0.0:$PORT --data-dir $DEFAULT_DATA"
-    mkdir -p "$DEFAULT_DATA"
-    if [ "$RESET" = 1 ] && [ -d "$DEFAULT_DATA" ]; then
-        DATA="$DEFAULT_DATA"
-        aside="$DATA-earlier-run-$(date +%Y%m%d-%H%M%S)"
-        mv "$DATA" "$aside"
-        mkdir -p "$DATA"
-        for f in node_identity.bin miner.wallet; do
-            [ -f "$aside/$f" ] && cp -p "$aside/$f" "$DATA/$f"
-        done
+    START_ARGS="${XCR_NODE_ARGS:-peer --testnet --bind 0.0.0.0:$PORT --data-dir $HOME/testnet-peer}"
+    DATA="$(data_dir_of "$START_ARGS" "$HOME")"
+    if [ -n "$DATA" ] && [ -d "$DATA" ]; then
+        reset_data
     fi
-    if install_systemd_unit "$NEW_BIN" "$DEFAULT_ARGS" "$HOME"; then
+    if install_systemd_unit "$NEW_BIN" "$START_ARGS" "$HOME"; then
         say "Created and starting systemd service $UNIT (Restart=always)"
         systemctl restart "$UNIT"
-        sleep 4
+        wait_for_node
         if [ -n "$(node_pid)" ]; then
             say "Node is running under systemd ($UNIT${NEW_VERSION:+, $NEW_VERSION})."
             exit 0
         fi
+        echo "error: node didn't start; check journalctl -u $UNIT" >&2
+        exit 1
     fi
-    say "Starting node in background (log: $HOME/xcr-node.log)"
-    # shellcheck disable=SC2086
-    nohup "$NEW_BIN" $DEFAULT_ARGS >> "$HOME/xcr-node.log" 2>&1 &
-    sleep 4
+    say "Starting node in $HOME: $NEW_BIN $START_ARGS (log: $HOME/xcr-node.log)"
+    cd "$HOME"
+    # shellcheck disable=SC2086 # the arguments are meant to split
+    nohup "$NEW_BIN" $START_ARGS >> "$HOME/xcr-node.log" 2>&1 &
+    wait_for_node
     if [ -n "$(node_pid)" ]; then
         say "Node is running${NEW_VERSION:+ ($NEW_VERSION)}."
         exit 0
@@ -277,9 +315,8 @@ if [ "$FORCE" != 1 ] && [ -n "$OLD_VERSION" ] && [ -n "$NEW_VERSION" ]; then
 fi
 
 # 3. Back up the data directory named on the command line.
-DATA="$(printf '%s\n' "$ARGS" | sed -n 's/.*--data-dir[ =]\([^ ]*\).*/\1/p')"
+DATA="$(data_dir_of "$ARGS" "$CWD")"
 if [ -n "$DATA" ]; then
-    case "$DATA" in /*) ;; *) DATA="$CWD/$DATA" ;; esac
     mkdir -p "$HOME/xcr-backups"
     BACKUP="$HOME/xcr-backups/$(basename "$DATA")-$(date +%Y%m%d-%H%M%S).tar.gz"
     say "Backing up $DATA to $BACKUP"
@@ -288,22 +325,6 @@ elif [ "$RESET" = 1 ]; then
     echo "error: XCR_RESET=1, but the node's command line names no --data-dir; nothing was changed" >&2
     exit 1
 fi
-
-# With XCR_RESET=1, once the node has stopped: the data directory goes aside and a fresh one
-# starts the new run. The node's identity and miner.wallet carry over, so the validator keeps its
-# name and the operator their wallet file; the chain stays behind.
-reset_data() {
-    [ "$RESET" = 1 ] || return 0
-    aside="$DATA-earlier-run-$(date +%Y%m%d-%H%M%S)"
-    say "Moving $DATA aside to $aside; the node starts the new run from epoch 0"
-    mv "$DATA" "$aside"
-    mkdir -p "$DATA"
-    for f in node_identity.bin miner.wallet; do
-        if [ -f "$aside/$f" ]; then
-            cp -p "$aside/$f" "$DATA/$f"
-        fi
-    done
-}
 
 # 4. Restart.
 if [ -n "$UNIT" ]; then

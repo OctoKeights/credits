@@ -191,6 +191,7 @@ Run it as the user that owns the node; run it as root only to have it install th
 | [Release and operations](docs/RELEASE_AND_OPERATIONS.md) | Seven-repository release DAG, update tiers, CI invariants, `admin.cookie` IPC, and rapid-response security runbook |
 | [Governance and release process](docs/GOVERNANCE.md) | Improvement proposals, pull request review, release branches and candidates, reproducible builds, signing, and the private security-fix route |
 | [Testing](docs/TESTING.md) | How the project proves the code does what the documents say: claims ledger, wiring, network, attack and long-horizon tests |
+| [Supply management](docs/SUPPLY_MANAGEMENT.md) | The supply line: why fee burns never take supply below a year of fees, its proofs and 1,000-year simulations, and the designs compared before it was chosen |
 | [Long-term sustainability](docs/LONG_TERM_SUSTAINABILITY.md) | The long-horizon risks a currency faces over 50 to 1,000 years, the safeguard for each, and whether it is active, library only or reserved |
 | [Formal specification](docs/FORMAL_SPECIFICATION.md) | Language-independent mathematical Yellowpaper and pinned golden test vectors for future client re-implementations |
 | [Offline payments](docs/OFFLINE.md) | In-person offline payments, pre-funded allowances, and mesh relay |

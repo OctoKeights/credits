@@ -27,7 +27,7 @@ The framework has five layers. Each change to the code or the documents must kee
 2. Each wiring test checks both sides: the case the rule must allow, and the case it must refuse. Examples:
    - a guardian action the rule must refuse is refused by the node;
    - a handle on an empty wallet dormant for five years is freed, and a handle on a funded wallet is kept;
-   - fees below the supply floor go to the Security Endurance Pool instead of being burned.
+   - once supply nears the supply line (a year of fees), the burn beyond issuance goes to the Security Endurance Pool instead ([SUPPLY_MANAGEMENT.md](SUPPLY_MANAGEMENT.md)).
 3. A safeguard is listed as active in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md) only when its wiring test passes.
 
 ## 3. Network tests: real nodes, end to end
@@ -57,7 +57,7 @@ The framework has five layers. Each change to the code or the documents must kee
 
 ## 5. Long-horizon simulations: 1,000 years and more
 
-1. A fast, deterministic simulator runs the economic and permanent rules over at least 1,000 years of epochs: issuance and the tail, the fee burn and the supply floor, the Security Endurance Pool, the forwarding thermostat with its self-adjusting target, floor and ceiling, handle expiry, and the Phase 2 thresholds and release handover.
+1. A fast, deterministic simulator runs the economic and permanent rules over at least 1,000 years of epochs: issuance and the tail, the fee burn and the supply line, the Security Endurance Pool, the forwarding thermostat with its self-adjusting target, floor and ceiling, handle expiry, and the Phase 2 thresholds and release handover.
 2. Each rule is run under growth, collapse, sudden shocks, sustained attack and extreme latency, and checked for overflow, drift and stuck states.
 3. Results, including charts, are kept with the release as evidence. A permanent rule is not activated until its simulations pass, because it cannot be corrected later.
 

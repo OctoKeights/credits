@@ -388,7 +388,7 @@ One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SU
 - doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **15** | Archival and seeds |"
 - test: crates/xcr-cli/tests/canonical_century_vectors.rs::canonical_century_reimplementation_vectors_are_bit_exact
 
-## CLAIM-SAFE-16: Below a supply floor, the fee burn goes to the Security Endurance Pool instead
+## CLAIM-SAFE-16: Fee burns never take supply below the supply line, one year of the fees the network pays
 
 - status: active
 - launch: required

@@ -125,7 +125,7 @@ Every fee is divided by `FeeSplit` and `SecurityEndurancePool`:
 
 - **70% to workers,** paid to that epoch's Share-DAG contributors.
 - **15% to the Security Endurance Pool,** an on-chain reserve that releases 1/525,600 of its balance each minute (a one-year time constant), smoothing rewards through quiet periods.
-- **15% burned,** removed from circulating supply. Together with the endurance share, this makes 30% of every fee an immediate cost, which discourages circular spam. While supply is below a floor (proposed: half of all XCR ever issued), the burn share goes to the Security Endurance Pool instead, so fees can never shrink supply towards zero ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §5).
+- **15% burned,** removed from circulating supply. Together with the endurance share, this makes 30% of every fee an immediate cost, which discourages circular spam. Once supply has come down to one year of the fees the network pays (the **supply line**), the part of the burn beyond each epoch's issuance goes to the Security Endurance Pool instead, tapering smoothly as supply nears the line. So fees can never shrink supply below what a year of use requires. The line comes from settled fees alone and has no value to tune ([SUPPLY_MANAGEMENT.md](SUPPLY_MANAGEMENT.md)).
 
 ### 5.2 Archiving and governance
 - **Dormant accounts.** Accounts inactive for at least two years (1,051,200 epochs) are never taxed or forfeited. They move out of validators' memory into a 32-byte `ArchiveRoot`, and revive in one round trip with an inclusion proof of under 256 bytes.
@@ -135,7 +135,7 @@ Every fee is divided by `FeeSplit` and `SecurityEndurancePool`:
 - **Phase 1 (bootstrap).**
   - Issuance starts at 100 XCR per epoch, and the part above a 5 XCR tail halves every year.
   - That gives about 52.56 M XCR in year 1, 80.15 M by the end of year 2, 109.9 M by year 5 and 126.1 M by year 10.
-  - After that the tail adds 2.628 M XCR a year, before fee burns. That is about 2.1% of supply in year 10, falling slowly as supply grows: roughly 1% around year 60 and 0.5% only after about 160 years.
+  - After that the tail adds 2.628 M XCR a year, before fee burns. That is about 2.1% of supply in year 10, falling slowly as supply grows: roughly 1% around year 60 and 0.5% only after about 160 years. Fee burns can offset this tail but never take supply below the supply line (§5.1).
 - **Phase 2 (basket stability).**
   - **When it starts:** once the network passes objective thresholds of at least 10,000 independent compute nodes, 500 autonomous systems and 43,200 epochs of deep liquidity.
   - **What it adds:** `EpochLifecycleEngine` enables over-collateralised `ReserveVault`s, minted at no less than 200% collateral and liquidated at 150%. These rules are implemented and tested in `xcr-consensus`; the node does not enable them today.

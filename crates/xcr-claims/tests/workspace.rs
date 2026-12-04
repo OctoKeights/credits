@@ -113,8 +113,9 @@ fn only_the_two_operating_system_crates_may_use_unsafe_code() {
     let mut allowed = Vec::new();
     let mut denied = Vec::new();
     for name in members() {
-        let toml =
-            fs::read_to_string(root().join("crates").join(&name).join("Cargo.toml")).unwrap();
+        let toml = fs::read_to_string(root().join("crates").join(&name).join("Cargo.toml"))
+            .unwrap()
+            .replace("\r\n", "\n");
         if toml.contains("unsafe_code = \"allow\"") {
             allowed.push(name);
         } else if toml.contains("unsafe_code = \"deny\"") {
@@ -131,10 +132,13 @@ fn only_the_two_operating_system_crates_may_use_unsafe_code() {
     assert_eq!(denied, ["xcr-secrets"]);
     // In `xcr-secrets` exactly two items allow it: the Windows module of `owner_only`, and
     // `wipe` (volatile writes that wipe secrets from memory).
-    let owner_only =
-        fs::read_to_string(root().join("crates/xcr-secrets/src/owner_only.rs")).unwrap();
+    let owner_only = fs::read_to_string(root().join("crates/xcr-secrets/src/owner_only.rs"))
+        .unwrap()
+        .replace("\r\n", "\n");
     assert!(owner_only.contains("#[cfg(windows)]\n#[allow(unsafe_code)]\nmod windows_acl;"));
-    let lib = fs::read_to_string(root().join("crates/xcr-secrets/src/lib.rs")).unwrap();
+    let lib = fs::read_to_string(root().join("crates/xcr-secrets/src/lib.rs"))
+        .unwrap()
+        .replace("\r\n", "\n");
     assert!(lib.contains("#[allow(unsafe_code)]\npub mod wipe;"));
     let mut dirs = vec![root().join("crates/xcr-secrets/src")];
     let mut allows = 0;

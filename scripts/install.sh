@@ -36,15 +36,39 @@
 # Credits (∀ / XCR) — Zero-Dependency Binary Installer (Linux x86-64; Windows uses install.ps1)
 # Usage: curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.sh | sh
 #
-# Installs xcr-node and xcr-cli from a GitHub release: the latest, or the one named in
-# XCR_VERSION (a release tag). The archive is checked against the SHA-256 file published in the
-# same release. That catches a damaged download. It is not a signature: whoever can change the
-# release can change both files.
+# Installs xcr-node and xcr-cli from a release of xcr-core: the newest release on a channel
+# (XCR_CHANNEL, default testnet), or the release named in XCR_VERSION (a tag).
+#
+# What it checks. Each release has a signed archive manifest (XCR_ARCHIVES_V1): every archive's
+# name and SHA-256, the tag and the channel, signed by the release authority (a classical and a
+# quantum-safe signature). The newest release of a channel is the manifest on the
+# `release-channels` branch, so this script never asks GitHub which release is "latest". The
+# manifest is checked by xcr-release-verify, a small program this script downloads and checks
+# against the SHA-256 pinned below, with the release keys pinned below. A manifest or archive
+# that fails is refused and nothing is installed.
+#
+# Until the release authority key is pinned there is no signature to check. The script then
+# says so and checks the archive only against the .sha256 file published next to it, which
+# catches a damaged download but not a forged release.
+#
+# Settings: XCR_VERSION (a tag), XCR_CHANNEL (testnet or mainnet), XCR_INSTALL_DIR.
+# For tests: XCR_RELEASE_URL, a directory URL (file:// works) holding the release files and its
+# credits-archives.manifest, and XCR_VERIFIER_URL, the verifier's URL. Neither can make an
+# unsigned archive pass: the verifier is checked against its pinned SHA-256 either way.
 set -eu
 
 REPO="xcr-org/xcr-core"
-TAG="${XCR_VERSION:-latest}"
+TAG="${XCR_VERSION:-}"
+CHANNEL="${XCR_CHANNEL:-testnet}"
 INSTALL_DIR="${XCR_INSTALL_DIR:-$HOME/.local/bin}"
+
+# The release authority (crates/xcr-release/src/release_authority.rs; a test keeps these equal).
+RELEASE_CLASSICAL_KEY="5209f3b372912a03d185bfa8c0523bd38dc09d5c7b62a73574ae380fa0f79902"
+RELEASE_AUTHORITY_KEY="040000000000000000000000000000000000000000000000000000000000000000"
+# xcr-release-verify for this machine: the release it is downloaded from and its SHA-256
+# (docs/RELEASE_AND_OPERATIONS.md, "Signed release archives").
+VERIFIER_TAG=""
+VERIFIER_SHA256=""
 
 OS="$(uname -s)"
 ARCH="$(uname -m)"
@@ -64,43 +88,131 @@ case "${OS}-${ARCH}" in
     ;;
 esac
 
-if [ "$TAG" = "latest" ]; then
-  BASE_URL="https://github.com/${REPO}/releases/latest/download"
-  LATEST_URL="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null || true)"
-  RESOLVED_TAG="${LATEST_URL##*/}"
-  if [ -z "$RESOLVED_TAG" ] || [ "$RESOLVED_TAG" = "releases" ]; then
-    RESOLVED_TAG="latest"
-  fi
-else
-  RESOLVED_TAG="$TAG"
-  BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+# A tag, channel or file name is letters, digits, '.', '_' and '-' only.
+plain() {
+  case "$1" in
+    "" | [.-]* | *[!A-Za-z0-9._-]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+plain "$CHANNEL" || { echo "error: XCR_CHANNEL '$CHANNEL' is not a channel name" >&2; exit 2; }
+if [ -n "$TAG" ] && ! plain "$TAG"; then
+  echo "error: XCR_VERSION '$TAG' is not a release tag" >&2
+  exit 2
 fi
 
-STAGE="credits-${RESOLVED_TAG}-${TARGET_LABEL}"
-ARCHIVE="${STAGE}.tar.gz"
+fetch() {
+  case "$1" in
+    file://*) cp "${1#file://}" "$2" ;;
+    *) curl --proto '=https' --tlsv1.2 -fsSL "$1" -o "$2" ;;
+  esac
+}
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | cut -d' ' -f1
+  else
+    echo "error: neither sha256sum nor shasum found to verify the download" >&2
+    exit 1
+  fi
+}
+
+release_base() { printf '%s\n' "${XCR_RELEASE_URL:-https://github.com/${REPO}/releases/download/$1}"; }
+
+# The signed archive manifest: the tag's, or the channel's newest.
+manifest_url() {
+  if [ -n "${XCR_RELEASE_URL:-}" ]; then
+    printf '%s\n' "$XCR_RELEASE_URL/credits-archives.manifest"
+  elif [ -n "$TAG" ]; then
+    printf '%s\n' "https://github.com/${REPO}/releases/download/${TAG}/credits-archives.manifest"
+  else
+    printf '%s\n' "https://raw.githubusercontent.com/${REPO}/release-channels/${CHANNEL}.manifest"
+  fi
+}
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-echo "==> Downloading ${ARCHIVE} and SHA-256 checksum from GitHub Releases..."
-curl --proto '=https' --tlsv1.2 -fsSL "${BASE_URL}/${ARCHIVE}" -o "${TMP_DIR}/${ARCHIVE}"
-curl --proto '=https' --tlsv1.2 -fsSL "${BASE_URL}/${ARCHIVE}.sha256" -o "${TMP_DIR}/${ARCHIVE}.sha256"
+case "${RELEASE_AUTHORITY_KEY#0[45]}" in
+  *[!0]*) PINNED=1 ;;
+  *) PINNED=0 ;;
+esac
 
-echo "==> Verifying cryptographic SHA-256 checksum..."
-(
-  cd "$TMP_DIR"
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum -c "${ARCHIVE}.sha256"
-  elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 -c "${ARCHIVE}.sha256"
-  else
-    echo "error: neither sha256sum nor shasum found to verify release archive" >&2
+if [ "$PINNED" = 1 ]; then
+  if [ -z "$VERIFIER_TAG" ] || [ -z "$VERIFIER_SHA256" ]; then
+    echo "error: this installer pins the release authority but not the xcr-release-verify program," >&2
+    echo "       so it can't check a release. Nothing was installed. Build from source, or use a newer" >&2
+    echo "       install.sh (https://github.com/${REPO}/blob/main/scripts/install.sh)." >&2
     exit 1
   fi
-)
+  VERIFIER="${TMP_DIR}/xcr-release-verify"
+  echo "==> Downloading the release verifier (xcr-release-verify, ${VERIFIER_TAG})..."
+  fetch "${XCR_VERIFIER_URL:-https://github.com/${REPO}/releases/download/${VERIFIER_TAG}/xcr-release-verify-${TARGET_LABEL}}" "$VERIFIER"
+  if [ "$(sha256_of "$VERIFIER")" != "$VERIFIER_SHA256" ]; then
+    echo "error: the downloaded xcr-release-verify doesn't match the SHA-256 pinned in this installer; nothing was installed" >&2
+    exit 1
+  fi
+  chmod 0700 "$VERIFIER"
+
+  echo "==> Downloading the signed archive manifest ($( [ -n "$TAG" ] && echo "release $TAG" || echo "channel $CHANNEL"))..."
+  fetch "$(manifest_url)" "${TMP_DIR}/manifest"
+  # Checked with the tag asked for, or else the channel asked for.
+  if [ -n "$TAG" ]; then set -- --tag "$TAG"; else set -- --channel "$CHANNEL"; fi
+  if ! LISTING="$("$VERIFIER" "${TMP_DIR}/manifest" --target "$TARGET_LABEL" "$@" \
+      --pubkey "$RELEASE_CLASSICAL_KEY" --authority "$RELEASE_AUTHORITY_KEY")"; then
+    echo "error: the release archive manifest was refused (see above); nothing was installed" >&2
+    exit 1
+  fi
+  RESOLVED_TAG="$(printf '%s\n' "$LISTING" | sed -n 's/^tag=//p')"
+  ARCHIVE="$(printf '%s\n' "$LISTING" | sed -n 's/^file=//p')"
+  plain "$RESOLVED_TAG" && plain "$ARCHIVE" || { echo "error: unexpected verifier output" >&2; exit 1; }
+
+  echo "==> Downloading ${ARCHIVE}..."
+  fetch "$(release_base "$RESOLVED_TAG")/${ARCHIVE}" "${TMP_DIR}/${ARCHIVE}"
+  echo "==> Checking it against the signed manifest..."
+  if ! "$VERIFIER" "${TMP_DIR}/manifest" --target "$TARGET_LABEL" "$@" --archive "${TMP_DIR}/${ARCHIVE}" \
+      --pubkey "$RELEASE_CLASSICAL_KEY" --authority "$RELEASE_AUTHORITY_KEY" >/dev/null; then
+    echo "error: ${ARCHIVE} doesn't match the signed release manifest; nothing was installed" >&2
+    exit 1
+  fi
+  echo "==> Verified: signed by the release authority."
+else
+  echo "WARNING: the Credits release authority key is not pinned yet, so this installer can't check" >&2
+  echo "WARNING: a release signature. The archive is checked only against the SHA-256 file published" >&2
+  echo "WARNING: next to it: that catches a damaged download, not a forged release." >&2
+  RESOLVED_TAG="$TAG"
+  if [ -z "$RESOLVED_TAG" ] && fetch "$(manifest_url)" "${TMP_DIR}/manifest" 2>/dev/null; then
+    RESOLVED_TAG="$(sed -n 's/^tag=//p' "${TMP_DIR}/manifest" | head -n1)"
+  fi
+  if [ -z "$RESOLVED_TAG" ]; then
+    # GitHub's "latest" skips pre-releases, which every testnet release is: ask for the newest
+    # release of any kind instead.
+    fetch "https://api.github.com/repos/${REPO}/releases?per_page=1" "${TMP_DIR}/releases.json" 2>/dev/null || true
+    RESOLVED_TAG="$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "${TMP_DIR}/releases.json" 2>/dev/null | head -n1)"
+  fi
+  plain "$RESOLVED_TAG" || { echo "error: couldn't find a release to install; set XCR_VERSION to a release tag" >&2; exit 1; }
+  ARCHIVE="credits-${RESOLVED_TAG}-${TARGET_LABEL}.tar.gz"
+  BASE_URL="$(release_base "$RESOLVED_TAG")"
+  echo "==> Downloading ${ARCHIVE} and its SHA-256 checksum (release ${RESOLVED_TAG})..."
+  fetch "${BASE_URL}/${ARCHIVE}" "${TMP_DIR}/${ARCHIVE}"
+  fetch "${BASE_URL}/${ARCHIVE}.sha256" "${TMP_DIR}/${ARCHIVE}.sha256"
+  EXPECTED="$(cut -d' ' -f1 "${TMP_DIR}/${ARCHIVE}.sha256")"
+  if [ "$(sha256_of "${TMP_DIR}/${ARCHIVE}")" != "$EXPECTED" ]; then
+    echo "error: ${ARCHIVE} doesn't match its published SHA-256 checksum; nothing was installed" >&2
+    exit 1
+  fi
+  echo "==> SHA-256 checksum matches (not a signature)."
+fi
+STAGE="${ARCHIVE%.tar.gz}"
 
 mkdir -p "$INSTALL_DIR"
 tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "$TMP_DIR"
+if [ ! -f "${TMP_DIR}/${STAGE}/xcr-node" ]; then
+  echo "error: ${ARCHIVE} has no ${STAGE}/xcr-node; nothing was installed" >&2
+  exit 1
+fi
 for bin in xcr-node xcr-cli; do
   if [ -f "${TMP_DIR}/${STAGE}/${bin}" ]; then
     install -m 0755 "${TMP_DIR}/${STAGE}/${bin}" "${INSTALL_DIR}/${bin}"

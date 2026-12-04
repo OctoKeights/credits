@@ -117,7 +117,7 @@ irm https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/install.ps1 
 
 Credits Desktop has its own installers, one for each release, in [`xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop#install); see also [Getting started](docs/GETTING_STARTED.md).
 
-What the `xcr-core` install commands trust: each runs the script as it is on the `main` branch right now, and the script installs the latest [release](https://github.com/xcr-org/xcr-core/releases). It checks the archive against the SHA-256 file published in that same release, which catches a damaged download. That is not a signature: the script, the archive and the checksum all come from this GitHub repository, so the install is exactly as trustworthy as the repository is. To install one specific release, take the script from that release's tag and name the tag (`<tag>` as listed on the releases page). You can read the script before you run it:
+What the `xcr-core` install commands trust: each runs the script as it is on the `main` branch right now. The script installs the newest release on a channel (`XCR_CHANNEL`, `testnet` until Mainnet launches), named by a signed archive manifest, and checks the manifest and the archive with `xcr-release-verify`, a small program whose SHA-256 the script pins, under the release keys the script pins. A forged or changed archive is refused even if whoever changed it also changed the checksum next to it. **Until the release authority key is pinned** (it is not yet) there is no signature to check: the script says so in a warning and checks the archive only against the SHA-256 file published in the same [release](https://github.com/xcr-org/xcr-core/releases), which catches a damaged download but not a forged one. To install one specific release, take the script from that release's tag and name the tag (`<tag>` as listed on the releases page). You can read the script before you run it:
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/xcr-org/xcr-core/<tag>/scripts/install.sh
@@ -163,7 +163,7 @@ To run or update a practice-network validator on a Linux server (x86-64 or ARM64
 curl -fsSL https://raw.githubusercontent.com/xcr-org/xcr-core/main/scripts/redeploy-testnet-node.sh | sh
 ```
 
-The script starts a validator if none is running and, run as root on a machine with systemd, installs it as the service `xcr-node`. It trusts the same things as the installers above; `XCR_RELEASE=<tag>` installs one named release, and `XCR_INSTALL=source` builds from source instead of downloading.
+The script starts a validator if none is running and, run as root on a machine with systemd, installs it as the service `xcr-node`. It checks a download the same way as the installers above; `XCR_RELEASE=<tag>` installs one named release, and `XCR_INSTALL=source` builds from source instead of downloading. Its backups of the data directory hold the node's identity and miner wallet, so only their owner can read them.
 
 ---
 

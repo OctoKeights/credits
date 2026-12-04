@@ -65,6 +65,7 @@ jobs:
           mkdir -p bin
           cp "target/${{ matrix.rust_target }}/release/xcr-node${{ matrix.ext }}" bin/
           cp "target/${{ matrix.rust_target }}/release/xcr-cli${{ matrix.ext }}" bin/
+          cp "target/${{ matrix.rust_target }}/release/xcr-release-verify${{ matrix.ext }}" bin/
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -130,6 +131,7 @@ jobs:
           files: |
             ${{ github.workspace }}\bin\xcr-node.exe
             ${{ github.workspace }}\bin\xcr-cli.exe
+            ${{ github.workspace }}\bin\xcr-release-verify.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
@@ -143,7 +145,7 @@ jobs:
         if: steps.config.outputs.sign == 'true'
         shell: pwsh
         run: |
-          foreach ($f in 'bin\xcr-node.exe', 'bin\xcr-cli.exe') {
+          foreach ($f in 'bin\xcr-node.exe', 'bin\xcr-cli.exe', 'bin\xcr-release-verify.exe') {
             $sig = Get-AuthenticodeSignature $f
             if ($sig.Status -ne 'Valid') { throw "$f is not validly signed: $($sig.Status) $($sig.StatusMessage)" }
             if (-not $sig.TimeStamperCertificate) { throw "$f has no timestamp" }
@@ -192,6 +194,8 @@ jobs:
             tar -czf "${STAGE}.tar.gz" "$STAGE"
             sha256sum "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256"
           done
+          # The verifier the install scripts download (scripts/install.ps1 pins its SHA-256).
+          cp bins/windows-x86_64/xcr-release-verify.exe xcr-release-verify-windows-x86_64.exe
 
       - name: Publish release archives to GitHub Release
         shell: bash
@@ -201,9 +205,16 @@ jobs:
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --title "Credits (XCR) ${GITHUB_REF_NAME}" --generate-notes || true
           fi
-          for f in credits-*.tar.gz credits-*.tar.gz.sha256; do
+          for f in credits-*.tar.gz credits-*.tar.gz.sha256 xcr-release-verify-windows-x86_64.exe; do
             gh release upload "$GITHUB_REF_NAME" "$f" --clobber
           done
+          # The archives are not signed yet. On the machine that holds the release keys, run
+          # scripts/publish-node-release.sh, which signs credits-archives.manifest, attaches it and
+          # publishes it on the release's channel (docs/RELEASE_AND_OPERATIONS.md).
+          {
+            echo "### Sign this release"
+            echo "On the release key machine: \`scripts/publish-node-release.sh $GITHUB_REF_NAME\`"
+          } >> "$GITHUB_STEP_SUMMARY"
           # xcr-desktop-windows-x86_64.exe and desktop-update.manifest are published only by
           # scripts/publish-desktop-release.ps1: the signed manifest covers that exact file, so
           # an unsigned CI build under the same name would break desktop updates.
@@ -255,6 +266,13 @@ jobs:
       - name: Package
         run: sh scripts/package-node.sh target/release/xcr-node "${{ matrix.arch }}" dist
 
+      # The verifier scripts/install.sh and scripts/redeploy-testnet-node.sh download, built on
+      # Ubuntu 22.04 like the node so it runs on the same machines.
+      - name: Build xcr-release-verify
+        run: |
+          cargo build --release -p xcr-release --bin xcr-release-verify
+          cp target/release/xcr-release-verify "dist/xcr-release-verify-linux-${{ matrix.arch }}"
+
       - name: Publish to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -262,4 +280,4 @@ jobs:
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --title "Credits (XCR) ${GITHUB_REF_NAME}" --generate-notes || true
           fi
-          gh release upload "$GITHUB_REF_NAME" dist/xcr-node-linux-*.tar.gz dist/xcr-node-linux-*.tar.gz.sha256 --clobber
+          gh release upload "$GITHUB_REF_NAME" dist/xcr-node-linux-*.tar.gz dist/xcr-node-linux-*.tar.gz.sha256 dist/xcr-release-verify-linux-* --clobber

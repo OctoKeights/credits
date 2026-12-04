@@ -305,8 +305,11 @@ in item 3.
    ([RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) §1).
 3. **Manual or scripted installs.** `scripts/install.sh` and `scripts/install.ps1` install
    `xcr-node` and `xcr-cli` from a GitHub release, and `scripts/redeploy-testnet-node.sh` updates
-   a running practice-network validator. Each checks the download against the SHA-256 file
-   published in the same release. That catches a damaged download; it is not a signature.
+   a running practice-network validator. Each checks the release's signed archive manifest
+   (`XCR_ARCHIVES_V1`) and the download with `xcr-release-verify` under the pinned release keys.
+   Until the key is pinned they warn and check only the SHA-256 file published in the same
+   release, which catches a damaged download but is not a signature
+   ([RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) §1).
 4. **Keep your data directory.** Upgrading never needs a fresh sync. On the practice network, a
    node that receives a signed release with a newer `PRACTICE_NETWORK_RUN` sets the old run's
    ledger aside and keeps `node_identity.bin` and `miner.wallet`.

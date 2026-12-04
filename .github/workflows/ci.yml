@@ -124,8 +124,11 @@ jobs:
   # Runs scripts/redeploy-testnet-node.sh the way a validator does, against an xcr-node packaged
   # exactly as a release packages it (scripts/package-node.sh). The node it starts is a local
   # devnet node on the loopback address (XCR_NODE_ARGS), never one that joins a public network.
+  # Also runs scripts/install.sh against a release made here (scripts/test-install-scripts.sh).
+  # Both are run as shipped (release key not pinned: checksum only, with a warning) and as a copy
+  # with a test release authority and verifier pinned (signed archive manifest required).
   redeploy-script:
-    name: Validator redeploy script (Linux)
+    name: Install and redeploy scripts (Linux)
     runs-on: ubuntu-22.04
     env:
       XCR_RELEASE_URL: file://${{ github.workspace }}/../release
@@ -144,8 +147,11 @@ jobs:
 
       - name: Build xcr-node and package it like a release
         run: |
-          cargo build -p xcr-node
+          cargo build -p xcr-node -p xcr-cli -p xcr-release
           sh scripts/package-node.sh target/debug/xcr-node x86_64 ../release
+
+      - name: install.sh installs a signed release and refuses a forged one
+        run: sh scripts/test-install-scripts.sh target/debug
 
       - name: With no node running, it installs one and starts it with the given arguments
         run: |
@@ -192,8 +198,44 @@ jobs:
           if grep -q "Restarting .*\.service" out.txt; then echo "it restarted a systemd service"; exit 1; fi
           grep -q "Node is running again" out.txt
           ls ~/xcr-backups/data-*.tar.gz
+          # The backup holds the node identity and miner wallet: owner-only.
+          [ "$(stat -c %a ~/xcr-backups)" = 700 ]
+          for b in ~/xcr-backups/data-*.tar.gz; do [ "$(stat -c %a "$b")" = 600 ]; done
           after="$(ss -Hulpn 'sport = :9501' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')"
           [ -n "$after" ] && [ "$after" != "$before" ]
+
+      - name: With the release authority pinned, a signed release installs and a changed one is refused
+        run: |
+          bin="$PWD/target/debug"
+          "$bin/xcr-cli" release-keygen --wallet ../release.wallet </dev/null > ../release-keys.txt
+          classical="$(sed -n 's/^Release Signing PubKey : //p' ../release-keys.txt)"
+          authority="$(sed -n 's/^Quantum-Safe Key       : //p' ../release-keys.txt)"
+          "$bin/xcr-cli" release-archives-sign --wallet ../release.wallet --tag v0.0.1-testnet \
+            --channel testnet --archive node-linux-x86_64 ../release/xcr-node-linux-x86_64.tar.gz \
+            --out ../release/credits-archives.manifest
+          sed -e "s/^RELEASE_CLASSICAL_KEY=.*/RELEASE_CLASSICAL_KEY=\"$classical\"/" \
+              -e "s/^RELEASE_AUTHORITY_KEY=.*/RELEASE_AUTHORITY_KEY=\"$authority\"/" \
+              -e 's/^VERIFIER_TAG=.*/VERIFIER_TAG="test"/' \
+              -e "s/^VERIFIER_SHA256_X86_64=.*/VERIFIER_SHA256_X86_64=\"$(sha256sum "$bin/xcr-release-verify" | cut -d' ' -f1)\"/" \
+              scripts/redeploy-testnet-node.sh > ../redeploy-pinned.sh
+          grep -q "^RELEASE_AUTHORITY_KEY=\"$authority\"" ../redeploy-pinned.sh
+          export XCR_VERIFIER_URL="file://$bin/xcr-release-verify"
+
+          # A changed archive with a matching .sha256 next to it is refused, and nothing changes.
+          cp -r ../release ../tampered-release
+          echo garbage >> ../tampered-release/xcr-node-linux-x86_64.tar.gz
+          (cd ../tampered-release && sha256sum xcr-node-linux-x86_64.tar.gz > xcr-node-linux-x86_64.tar.gz.sha256)
+          before="$(ss -Hulpn 'sport = :9501' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')"
+          if XCR_RELEASE_URL="file://$PWD/../tampered-release" XCR_FORCE=1 sh ../redeploy-pinned.sh 2> err.txt; then
+            echo "the pinned script accepted a changed archive"; exit 1
+          fi
+          grep -q "doesn't match the signed release manifest" err.txt
+          [ "$(ss -Hulpn 'sport = :9501' | sed -n 's/.*pid=\([0-9]*\).*/\1/p')" = "$before" ]
+
+          # The signed one installs.
+          XCR_FORCE=1 sh ../redeploy-pinned.sh | tee out.txt
+          grep -q "signature verified" out.txt
+          grep -q "Node is running again" out.txt
 
       - name: XCR_RESET=1 sets the chain aside and keeps the node's identity and miner wallet
         run: |

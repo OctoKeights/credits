@@ -42,12 +42,13 @@
 #   1. Finds the validator listening on $XCR_PORT (default 9501), whatever its binary is called
 #      (older installs run `/usr/local/bin/credit-node`), and remembers its arguments, working
 #      directory and, if it runs under systemd, its unit.
-#   2. Gets the new xcr-node. By default it downloads the prebuilt one from the latest GitHub
-#      release (a few MB; no source or Rust needed), checks its SHA-256, and keeps it in
+#   2. Gets the new xcr-node. By default it downloads the prebuilt one from the newest release
+#      on the channel (a few MB; no source or Rust needed), checks it (see below), and keeps it in
 #      ~/xcr-releases/<version>/. It won't replace a node that is newer than the release, and
 #      leaves a node alone that already runs that build. If there's no prebuilt node for this
 #      machine, or it won't run here, it builds from source in $XCR_SRC (default ~/credits).
-#   3. Backs up the node's data directory to ~/xcr-backups/ before touching anything.
+#   3. Backs up the node's data directory to ~/xcr-backups/ before touching anything. The
+#      backups hold the node's identity and miner wallet, so only their owner can read them.
 #   4. Restarts the node: `systemctl restart <unit>` if it has one, otherwise the same command
 #      line in the same directory, in the background, logging to ~/xcr-node.log.
 #
@@ -59,13 +60,23 @@
 # (Restart=always), copies the node to /usr/local/bin/xcr-node, and starts or restarts the node
 # as that service from then on.
 #
-# What the download check proves: the archive matches the SHA-256 file published next to it in
-# the same GitHub release. That catches a damaged download. It is not a signature: whoever can
-# change the release can change both files.
+# What the download check proves. Each release has a signed archive manifest (XCR_ARCHIVES_V1):
+# every archive's name and SHA-256, the tag and the channel, signed by the release authority (a
+# classical and a quantum-safe signature). The newest release of a channel is the manifest on
+# the `release-channels` branch, so this script never asks GitHub which release is "latest". The
+# manifest and the archive are checked by xcr-release-verify, a small program this script
+# downloads and checks against the SHA-256 pinned below, with the release keys pinned below. A
+# manifest or archive that fails is refused, and nothing is changed.
+#
+# Until the release authority key is pinned there is no signature to check. The script then says
+# so and checks the archive only against the .sha256 file published next to it, which catches a
+# damaged download but not a forged release.
 #
 # Settings (environment variables):
 #   XCR_INSTALL=release|source   prebuilt download (default) or build from $XCR_BRANCH
-#   XCR_RELEASE=latest|<tag>     which release to download, e.g. v0.4.2-testnet
+#   XCR_RELEASE=<tag>            the release to download, e.g. v0.4.2-testnet; by default (or
+#                                `latest`) the newest release on XCR_CHANNEL
+#   XCR_CHANNEL=testnet|mainnet  the channel whose newest release to install (default testnet)
 #   XCR_FORCE=1                  install and restart even if the node runs the same or newer build
 #   XCR_RESET=1                  for a practice-network restart: after the backup, move the data
 #                                directory aside so the node starts the new run from epoch 0
@@ -73,6 +84,9 @@
 #   XCR_NODE_ARGS                the arguments a first start gives the node (see above); a node
 #                                that is already running keeps the arguments it runs with
 #   XCR_PORT, XCR_SRC, XCR_REPO, XCR_BRANCH, XCR_RELEASES_DIR
+# For tests: XCR_RELEASE_URL, a directory URL (file:// works) holding the release files and its
+# credits-archives.manifest, and XCR_VERIFIER_URL, the verifier's URL. Neither can make an
+# unsigned archive pass: the verifier is checked against its pinned SHA-256 either way.
 set -eu
 
 GITHUB="xcr-org/xcr-core"
@@ -81,6 +95,8 @@ REPO="${XCR_REPO:-https://github.com/$GITHUB.git}"
 BRANCH="${XCR_BRANCH:-main}"
 INSTALL="${XCR_INSTALL:-release}"
 RELEASE="${XCR_RELEASE:-latest}"
+[ "$RELEASE" != latest ] || RELEASE=""
+CHANNEL="${XCR_CHANNEL:-testnet}"
 RELEASES_DIR="${XCR_RELEASES_DIR:-$HOME/xcr-releases}"
 FORCE="${XCR_FORCE:-0}"
 RESET="${XCR_RESET:-0}"
@@ -88,15 +104,48 @@ RESET="${XCR_RESET:-0}"
 if [ "$RESET" = 1 ]; then
     FORCE=1
 fi
-if [ "$RELEASE" = latest ]; then
-    BASE="https://github.com/$GITHUB/releases/latest/download"
-else
-    BASE="https://github.com/$GITHUB/releases/download/$RELEASE"
-fi
-# A directory URL holding the release files instead (file:// works); CI tests use it.
-BASE="${XCR_RELEASE_URL:-$BASE}"
+
+# The release authority (crates/xcr-release/src/release_authority.rs; a test keeps these equal).
+RELEASE_CLASSICAL_KEY="5209f3b372912a03d185bfa8c0523bd38dc09d5c7b62a73574ae380fa0f79902"
+RELEASE_AUTHORITY_KEY="040000000000000000000000000000000000000000000000000000000000000000"
+# xcr-release-verify for this machine: the release it is downloaded from and its SHA-256 for
+# each architecture (docs/RELEASE_AND_OPERATIONS.md, "Signed release archives").
+VERIFIER_TAG=""
+VERIFIER_SHA256_X86_64=""
+VERIFIER_SHA256_AARCH64=""
 
 say() { printf '==> %s\n' "$*"; }
+
+# A tag, channel or file name is letters, digits, '.', '_' and '-' only.
+plain() {
+    case "$1" in
+        "" | [.-]* | *[!A-Za-z0-9._-]*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+plain "$CHANNEL" || { echo "error: XCR_CHANNEL '$CHANNEL' is not a channel name" >&2; exit 2; }
+if [ -n "$RELEASE" ] && ! plain "$RELEASE"; then
+    echo "error: XCR_RELEASE '$RELEASE' is not a release tag" >&2
+    exit 2
+fi
+case "${RELEASE_AUTHORITY_KEY#0[45]}" in
+    *[!0]*) PINNED=1 ;;
+    *) PINNED=0 ;;
+esac
+
+# Where the files of release $1 are.
+release_base() { printf '%s\n' "${XCR_RELEASE_URL:-https://github.com/$GITHUB/releases/download/$1}"; }
+
+# The signed archive manifest: the tag's, or the channel's newest.
+manifest_url() {
+    if [ -n "${XCR_RELEASE_URL:-}" ]; then
+        printf '%s\n' "$XCR_RELEASE_URL/credits-archives.manifest"
+    elif [ -n "$RELEASE" ]; then
+        printf '%s\n' "https://github.com/$GITHUB/releases/download/$RELEASE/credits-archives.manifest"
+    else
+        printf '%s\n' "https://raw.githubusercontent.com/$GITHUB/release-channels/$CHANNEL.manifest"
+    fi
+}
 
 # Downloads $1 to $2.
 fetch() {
@@ -120,12 +169,15 @@ PORT="${XCR_PORT:-9501}"
 node_pid() { ss -Hulpn "sport = :$PORT" 2>/dev/null | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -n1; }
 PID="$(node_pid || true)"
 ARGS=""
+ARGV=""
 CWD="$HOME"
 UNIT=""
 OLD_BIN=""
 OLD_VERSION=""
 if [ -n "$PID" ]; then
     ARGS="$(tr '\0' ' ' < "/proc/$PID/cmdline" | cut -d' ' -f2- | sed 's/ *$//')"
+    # The same arguments one per line, as the node got them (an argument may hold a space).
+    ARGV="$(tr '\0' '\n' < "/proc/$PID/cmdline" | tail -n +2)"
     CWD="$(readlink "/proc/$PID/cwd")"
     OLD_BIN="$(readlink "/proc/$PID/exe" || true)"
     OLD_VERSION="$(version_of "/proc/$PID/exe")"
@@ -145,27 +197,106 @@ fi
 NEW_BIN=""
 NEW_VERSION=""
 
+# Checks the download of release archive $1 (target $2) in $3 and sets NAME and TAG to the
+# archive's file name and release. With the release authority pinned: against the signed archive
+# manifest, with the pinned verifier. Before that: against the .sha256 file next to it.
+download_release_archive() {
+    target="$1"
+    arch_label="$2"
+    dir="$3"
+    if [ "$PINNED" = 1 ]; then
+        case "$arch_label" in
+            x86_64) want="$VERIFIER_SHA256_X86_64" ;;
+            *) want="$VERIFIER_SHA256_AARCH64" ;;
+        esac
+        if [ -z "$VERIFIER_TAG" ] || [ -z "$want" ]; then
+            echo "error: this script pins the release authority but not the xcr-release-verify program for $arch_label," >&2
+            echo "       so it can't check a release; nothing was changed. Use XCR_INSTALL=source, or a newer script." >&2
+            exit 1
+        fi
+        verifier="$dir/xcr-release-verify"
+        if ! fetch "${XCR_VERIFIER_URL:-https://github.com/$GITHUB/releases/download/$VERIFIER_TAG/xcr-release-verify-linux-$arch_label}" "$verifier"; then
+            say "Couldn't download the release verifier."
+            return 1
+        fi
+        if [ "$(sha256sum "$verifier" | cut -d' ' -f1)" != "$want" ]; then
+            echo "error: the downloaded xcr-release-verify doesn't match the SHA-256 pinned in this script; nothing was changed" >&2
+            exit 1
+        fi
+        chmod 700 "$verifier"
+        if ! fetch "$(manifest_url)" "$dir/manifest"; then
+            say "Couldn't download the signed archive manifest."
+            return 1
+        fi
+        if [ -n "$RELEASE" ]; then set -- --tag "$RELEASE"; else set -- --channel "$CHANNEL"; fi
+        set -- "$@" --target "$target" --pubkey "$RELEASE_CLASSICAL_KEY" --authority "$RELEASE_AUTHORITY_KEY"
+        if ! listing="$("$verifier" "$dir/manifest" "$@")"; then
+            echo "error: the release archive manifest was refused (see above); nothing was changed" >&2
+            exit 1
+        fi
+        TAG="$(printf '%s\n' "$listing" | sed -n 's/^tag=//p')"
+        NAME="$(printf '%s\n' "$listing" | sed -n 's/^file=//p')"
+        plain "$TAG" && plain "$NAME" || { echo "error: unexpected verifier output" >&2; exit 1; }
+        say "Downloading $NAME (release $TAG)"
+        if ! fetch "$(release_base "$TAG")/$NAME" "$dir/$NAME"; then
+            say "Couldn't download $NAME."
+            return 1
+        fi
+        if ! "$verifier" "$dir/manifest" "$@" --archive "$dir/$NAME" >/dev/null; then
+            echo "error: $NAME doesn't match the signed release manifest; nothing was changed" >&2
+            exit 1
+        fi
+        CHECKED="signature verified"
+        return 0
+    fi
+    echo "WARNING: the Credits release authority key is not pinned yet, so this script can't check a" >&2
+    echo "WARNING: release signature. The download is checked only against the SHA-256 file published" >&2
+    echo "WARNING: next to it: that catches a damaged download, not a forged release." >&2
+    TAG="$RELEASE"
+    if [ -z "$TAG" ] && fetch "$(manifest_url)" "$dir/manifest" 2>/dev/null; then
+        TAG="$(sed -n 's/^tag=//p' "$dir/manifest" | head -n1)"
+    fi
+    if [ -z "$TAG" ] && [ -z "${XCR_RELEASE_URL:-}" ]; then
+        # GitHub's "latest" skips pre-releases, which every testnet release is: ask for the
+        # newest release of any kind instead.
+        fetch "https://api.github.com/repos/$GITHUB/releases?per_page=1" "$dir/releases.json" 2>/dev/null || true
+        TAG="$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$dir/releases.json" 2>/dev/null | head -n1)"
+    fi
+    # A test directory of release files needs no tag.
+    if [ -z "$TAG" ] && [ -n "${XCR_RELEASE_URL:-}" ]; then
+        TAG="local"
+    fi
+    if ! plain "$TAG"; then
+        say "Couldn't find a release to install (set XCR_RELEASE to a release tag)."
+        return 1
+    fi
+    NAME="xcr-node-linux-$arch_label.tar.gz"
+    say "Downloading $NAME (release $TAG)"
+    if ! fetch "$(release_base "$TAG")/$NAME" "$dir/$NAME" || ! fetch "$(release_base "$TAG")/$NAME.sha256" "$dir/$NAME.sha256"; then
+        say "Couldn't download $NAME."
+        return 1
+    fi
+    if [ "$(sha256sum "$dir/$NAME" | cut -d' ' -f1)" != "$(cut -d' ' -f1 "$dir/$NAME.sha256")" ]; then
+        echo "error: $NAME doesn't match its published SHA-256 checksum; nothing was changed" >&2
+        exit 1
+    fi
+    CHECKED="checksum verified, not signed"
+}
+
 install_release() {
     case "$(uname -m)" in
         x86_64 | amd64) arch=x86_64 ;;
         aarch64 | arm64) arch=aarch64 ;;
         *) say "There's no prebuilt xcr-node for $(uname -m)."; return 1 ;;
     esac
-    name="xcr-node-linux-$arch.tar.gz"
     mkdir -p "$RELEASES_DIR"
     tmp="$(mktemp -d "$RELEASES_DIR/.stage-XXXXXX")"
-    say "Downloading $name ($RELEASE release)"
-    if ! fetch "$BASE/$name" "$tmp/$name" || ! fetch "$BASE/$name.sha256" "$tmp/$name.sha256"; then
-        say "Couldn't download $name."
+    trap 'rm -rf "$tmp"' EXIT
+    if ! download_release_archive "node-linux-$arch" "$arch" "$tmp"; then
         rm -rf "$tmp"
         return 1
     fi
-    if ! (cd "$tmp" && sha256sum -c "$name.sha256" >/dev/null 2>&1); then
-        rm -rf "$tmp"
-        echo "error: $name doesn't match its published SHA-256 checksum; nothing was changed" >&2
-        exit 1
-    fi
-    tar -xzf "$tmp/$name" -C "$tmp" xcr-node
+    tar -xzf "$tmp/$NAME" -C "$tmp" xcr-node
     chmod +x "$tmp/xcr-node"
     ver="$(version_of "$tmp/xcr-node")"
     if [ -z "$ver" ]; then
@@ -176,9 +307,10 @@ install_release() {
     mkdir -p "$RELEASES_DIR/$ver"
     install -m 755 "$tmp/xcr-node" "$RELEASES_DIR/$ver/xcr-node"
     rm -rf "$tmp"
+    trap - EXIT
     NEW_BIN="$RELEASES_DIR/$ver/xcr-node"
     NEW_VERSION="$ver"
-    say "Got xcr-node $ver (checksum verified): $NEW_BIN"
+    say "Got xcr-node $ver ($CHECKED): $NEW_BIN"
 }
 
 build_from_source() {
@@ -256,12 +388,36 @@ EOF
     return 1
 }
 
-# The data directory named in the arguments $1, made absolute against the directory $2.
+# The data directory named by `--data-dir <dir>` or `--data-dir=<dir>` among the arguments on
+# stdin (one per line), made absolute against the directory $1. The arguments are walked one by
+# one, so a value is taken whole and only from that option; the last one wins, as in xcr-node.
 data_dir_of() {
-    dir="$(printf '%s\n' "$1" | sed -n 's/.*--data-dir[ =]\([^ ]*\).*/\1/p')"
+    dir=""
+    want=0
+    while IFS= read -r a; do
+        if [ "$want" = 1 ]; then
+            dir="$a"
+            want=0
+            continue
+        fi
+        case "$a" in
+            --data-dir) want=1 ;;
+            --data-dir=*) dir="${a#--data-dir=}" ;;
+        esac
+    done
     [ -n "$dir" ] || return 0
-    case "$dir" in /*) ;; *) dir="$2/$dir" ;; esac
+    case "$dir" in /*) ;; *) dir="$1/$dir" ;; esac
     printf '%s\n' "$dir"
+}
+
+# The arguments of the string $1 one per line, split the way the node is started with them
+# (on spaces, with no file name expansion).
+args_lines() {
+    (
+        set -f
+        # shellcheck disable=SC2086 # the arguments are meant to split
+        printf '%s\n' $1
+    )
 }
 
 # With XCR_RESET=1: the data directory goes aside and a fresh one starts the new run. The
@@ -272,7 +428,7 @@ reset_data() {
     aside="$DATA-earlier-run-$(date +%Y%m%d-%H%M%S)"
     say "Moving $DATA aside to $aside; the node starts the new run from epoch 0"
     mv "$DATA" "$aside"
-    mkdir -p "$DATA"
+    (umask 077 && mkdir -p "$DATA")
     for f in node_identity.bin miner.wallet; do
         if [ -f "$aside/$f" ]; then
             cp -p "$aside/$f" "$DATA/$f"
@@ -288,7 +444,7 @@ wait_for_node() {
 # No node is running: start one, from the home directory.
 if [ -z "$PID" ]; then
     START_ARGS="${XCR_NODE_ARGS:-peer --testnet --bind 0.0.0.0:$PORT --data-dir $HOME/testnet-peer}"
-    DATA="$(data_dir_of "$START_ARGS" "$HOME")"
+    DATA="$(args_lines "$START_ARGS" | data_dir_of "$HOME")"
     if [ -n "$DATA" ] && [ -d "$DATA" ]; then
         reset_data
     fi
@@ -347,12 +503,19 @@ if [ "$FORCE" != 1 ] && [ -n "$OLD_VERSION" ] && [ -n "$NEW_VERSION" ]; then
 fi
 
 # 3. Back up the data directory named on the command line.
-DATA="$(data_dir_of "$ARGS" "$CWD")"
+DATA="$(printf '%s\n' "$ARGV" | data_dir_of "$CWD")"
 if [ -n "$DATA" ]; then
-    mkdir -p "$HOME/xcr-backups"
     BACKUP="$HOME/xcr-backups/$(basename "$DATA")-$(date +%Y%m%d-%H%M%S).tar.gz"
     say "Backing up $DATA to $BACKUP"
-    tar czf "$BACKUP" -C "$(dirname "$DATA")" "$(basename "$DATA")"
+    # The backup holds the node's identity and miner wallet: only its owner may read it, and the
+    # folder of backups too (also one an earlier version of this script left readable).
+    (
+        umask 077
+        mkdir -p "$HOME/xcr-backups"
+        chmod 700 "$HOME/xcr-backups"
+        chmod 600 "$HOME"/xcr-backups/*.tar.gz 2>/dev/null || true
+        tar czf "$BACKUP" -C "$(dirname "$DATA")" "$(basename "$DATA")"
+    )
 elif [ "$RESET" = 1 ]; then
     echo "error: XCR_RESET=1, but the node's command line names no --data-dir; nothing was changed" >&2
     exit 1

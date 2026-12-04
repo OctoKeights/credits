@@ -104,10 +104,12 @@ xcr-core/
 ├── assets/brand/                   Shield mark, Double-Bar V symbol and PNG exports
 ├── docs/                           Specifications, security guide, upgrade policy and operations runbook
 ├── scripts/
-│   ├── install.sh, install.ps1     SHA-256 verified installers for xcr-node and xcr-cli
+│   ├── install.sh, install.ps1     Installers for xcr-node and xcr-cli (signed archive manifest)
 │   ├── mainnet-genesis-watcher.py  Optional Bitcoin genesis header-chain helper
 │   ├── package-node.sh             Packages standalone validator archives
-│   └── redeploy-testnet-node.sh    Installs or updates a practice-network Linux validator
+│   ├── publish-node-release.sh     Signs and publishes a release's archive manifest (key machine)
+│   ├── redeploy-testnet-node.sh    Installs or updates a practice-network Linux validator
+│   └── test-install-scripts.sh     CI check of install.sh against a release made locally
 ├── crates/
 │   │                               Rules: what every node must compute identically
 │   ├── xcr-types/                  Amounts, 70/15/15 fee split, Pocket, Vault and Legacy Split types

@@ -42,8 +42,14 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// A text file with `\n` line ends, whatever the checkout wrote: on Windows, git may convert
+/// line ends to `\r\n` (`core.autocrlf`), which must not change what the claims below see.
+fn read_text(path: impl AsRef<Path>) -> String {
+    fs::read_to_string(path).unwrap().replace("\r\n", "\n")
+}
+
 fn members() -> Vec<String> {
-    let manifest = fs::read_to_string(root().join("Cargo.toml")).unwrap();
+    let manifest = read_text(root().join("Cargo.toml"));
     let start = manifest.find("members = [").expect("workspace members");
     let end = start + manifest[start..].find(']').unwrap();
     manifest[start..end]
@@ -108,13 +114,12 @@ fn the_workspace_has_no_third_party_crates_and_the_documents_count_it_right() {
 /// only; and the README counts them right.
 #[test]
 fn only_the_two_operating_system_crates_may_use_unsafe_code() {
-    let manifest = fs::read_to_string(root().join("Cargo.toml")).unwrap();
+    let manifest = read_text(root().join("Cargo.toml"));
     assert!(manifest.contains("unsafe_code = \"forbid\""));
     let mut allowed = Vec::new();
     let mut denied = Vec::new();
     for name in members() {
-        let toml =
-            fs::read_to_string(root().join("crates").join(&name).join("Cargo.toml")).unwrap();
+        let toml = read_text(root().join("crates").join(&name).join("Cargo.toml"));
         if toml.contains("unsafe_code = \"allow\"") {
             allowed.push(name);
         } else if toml.contains("unsafe_code = \"deny\"") {
@@ -131,8 +136,7 @@ fn only_the_two_operating_system_crates_may_use_unsafe_code() {
     assert_eq!(denied, ["xcr-secrets"]);
     // In `xcr-secrets` exactly one item allows it: the Windows module of `owner_only`. The
     // volatile wipe every crate uses is `xcr-os-rng`'s.
-    let owner_only =
-        fs::read_to_string(root().join("crates/xcr-secrets/src/owner_only.rs")).unwrap();
+    let owner_only = read_text(root().join("crates/xcr-secrets/src/owner_only.rs"));
     assert!(owner_only.contains("#[cfg(windows)]\n#[allow(unsafe_code)]\nmod windows_acl;"));
     let mut dirs = vec![root().join("crates/xcr-secrets/src")];
     let mut allows = 0;

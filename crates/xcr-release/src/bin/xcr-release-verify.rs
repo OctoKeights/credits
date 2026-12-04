@@ -44,8 +44,13 @@
 //!                    [--archive <file>] [--mainnet] [--pubkey <64-hex> --authority <66-hex>]
 //! xcr-release-verify --desktop-update <manifest> --os <os> --arch <arch> [--tag desktop-X.Y.N]
 //!                    [--file <file>] [--mainnet] [--pubkey <64-hex> --authority <66-hex>]
+//! xcr-release-verify --build-sums <file>...
 //! xcr-release-verify --print-authority
 //! ```
+//!
+//! `--build-sums` prints each file's build hash, its SHA-256 before any Authenticode signature,
+//! in the form of `sha256sum`, to compare with the `SHA256SUMS` that independent builders sign
+//! (`docs/REPRODUCIBLE_BUILDS.md`).
 //!
 //! The release authority compiled into this program is the official one
 //! (`OFFICIAL_RELEASE_AUTHORITY_KEY_HEX`). An install script passes the keys it pins itself with
@@ -72,7 +77,7 @@ const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 /// Bigger than any desktop build (`MAX_UPDATE_DOWNLOAD_BYTES` in the desktop updater).
 const MAX_DESKTOP_FILE_BYTES: u64 = 512 * 1024 * 1024;
 
-const USAGE: &str = "usage: xcr-release-verify <manifest> --target <target> [--channel <channel>] [--tag <tag>] [--archive <file>] [--mainnet] [--pubkey <64-hex> --authority <66-hex>]\n       xcr-release-verify --desktop-update <manifest> --os <os> --arch <arch> [--tag desktop-X.Y.N] [--file <file>] [--mainnet] [--pubkey <64-hex> --authority <66-hex>]\n       xcr-release-verify --print-authority";
+const USAGE: &str = "usage: xcr-release-verify <manifest> --target <target> [--channel <channel>] [--tag <tag>] [--archive <file>] [--mainnet] [--pubkey <64-hex> --authority <66-hex>]\n       xcr-release-verify --desktop-update <manifest> --os <os> --arch <arch> [--tag desktop-X.Y.N] [--file <file>] [--mainnet] [--pubkey <64-hex> --authority <66-hex>]\n       xcr-release-verify --build-sums <file>...\n       xcr-release-verify --print-authority";
 
 /// Options that take a value.
 const VALUE_OPTIONS: [&str; 9] = [
@@ -309,8 +314,41 @@ fn run(args: &Args) -> Result<String, (u8, String)> {
     }
 }
 
+/// `--build-sums FILE...`: each file's build hash (`xcr_release::build_sha256`, the SHA-256
+/// before any Authenticode signature), one `sha256sum`-style line each, to compare with the
+/// `SHA256SUMS` that independent builders signed (`docs/REPRODUCIBLE_BUILDS.md`).
+fn run_build_sums(files: &[String]) -> Result<String, (u8, String)> {
+    if files.is_empty() {
+        return Err((2, "--build-sums needs at least one file".to_owned()));
+    }
+    let mut out = String::new();
+    for file in files {
+        let bytes =
+            read_capped(file, MAX_BUILD_SUMS_FILE_BYTES, "a release file").map_err(|e| (1, e))?;
+        let hash = xcr_release::build_sha256(&bytes).map_err(|e| (1, format!("{file}: {e}")))?;
+        out.push_str(&format!("{}  {file}\n", hex_encode(&hash)));
+    }
+    Ok(out)
+}
+
+/// Bigger than any binary or archive a release has.
+const MAX_BUILD_SUMS_FILE_BYTES: u64 = 1 << 30;
+
 fn main() -> ExitCode {
-    let args = match parse_args(std::env::args().skip(1)) {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.first().map(String::as_str) == Some("--build-sums") {
+        return match run_build_sums(&argv[1..]) {
+            Ok(out) => {
+                print!("{out}");
+                ExitCode::SUCCESS
+            }
+            Err((code, e)) => {
+                eprintln!("xcr-release-verify: {e}");
+                ExitCode::from(code)
+            }
+        };
+    }
+    let args = match parse_args(argv.into_iter()) {
         Ok(Some(args)) => args,
         Ok(None) => {
             let official = ReleaseAuthority::official();

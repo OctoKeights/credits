@@ -154,7 +154,10 @@ const fn reduce(x: u32) -> u16 {
 #[inline]
 const fn csub_q(r: u32) -> u32 {
     let d = r.wrapping_sub(Q);
-    let keep_r = 0u32.wrapping_sub(d >> 31); // all ones when r < q
+    // All ones when r < q. `black_box` hides that the mask is 0 or all ones: without it LLVM
+    // sees a select, and on x86 its cmov converter turned it into a data-dependent branch in
+    // `ntt`, `ntt_inverse` and `dot_ntt` (found by `xcr-bench-fuzz`'s `ct_timing` harness).
+    let keep_r = core::hint::black_box(0u32.wrapping_sub(d >> 31));
     (d & !keep_r) | (r & keep_r)
 }
 

@@ -760,7 +760,10 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
 - **Side channels:** Barrett reduction and masked subtraction instead of `%` and branches,
   multiply-shift compression instead of division (both compared with the FIPS 203 formulas for
   every input), a constant-time implicit-rejection select, and secret polynomials and keys
-  wiped on drop.
+  wiped on drop. The subtraction's mask goes through `black_box`: without it LLVM's x86 cmov
+  converter compiled it into data-dependent branches in the NTT, and decapsulation time
+  depended on the decrypted message (found December 2026 by the `ct_timing` statistical test,
+  which CI now runs; [TESTING.md](TESTING.md)).
 - **Hybrid handshake:** the initiator sends a fresh ML-KEM-768 encapsulation key in `Init`;
   the responder answers with a ciphertext in `Resp`. (With the validator signatures added
   later, the flights were 6,674 and 6,578 bytes; they were 129 bytes each before item 8.

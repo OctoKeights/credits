@@ -209,6 +209,14 @@ impl NodeState {
                 .accept(snapshot_id, page, total_pages, items, now_page)
             {
                 SyncProgress::Ignored => return Ok(Flow::Continue),
+                SyncProgress::OverLimit => {
+                    eprintln!(
+                        "[sync] not adopting the state {src} sent: it is larger than this node will hold before a certificate proves it"
+                    );
+                    self.failed_sync_peers.insert(src, Instant::now());
+                    self.wan_sync = InFlightWanSync::default();
+                    return Ok(Flow::Continue);
+                }
                 SyncProgress::Progress => {
                     for request in self.wan_sync.requests_due(now_page) {
                         let _ =

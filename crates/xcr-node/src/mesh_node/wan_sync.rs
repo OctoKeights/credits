@@ -138,6 +138,9 @@ pub(super) struct InFlightWanSync {
     pub(super) next_request: u32,
     /// Pages that arrived ahead of `next_apply`, waiting their turn.
     pub(super) received: BTreeMap<u32, Vec<SyncItem>>,
+    /// Bytes of sync items kept for this snapshot, whether applied or still waiting.
+    /// See [`MAX_UNCERTIFIED_SYNC_BYTES`].
+    pub(super) held_bytes: usize,
     /// Pages asked for and not yet received, with when they were last asked for.
     pub(super) requested: BTreeMap<u32, Instant>,
     pub(super) last_progress_at: Option<Instant>,
@@ -195,6 +198,13 @@ impl InFlightWanSync {
 
     /// Takes one page from the source peer. Pages may arrive in any order; they are applied
     /// in order, and the sync is complete once the last one is applied.
+    ///
+    /// A page more than [`SYNC_PAGE_WINDOW`] ahead of the next one to apply is ignored, so a
+    /// peer cannot fill memory with pages it was never going to be asked for yet. A snapshot
+    /// that names more than [`MAX_SYNC_PAGES`] pages, or whose items pass
+    /// [`MAX_UNCERTIFIED_SYNC_BYTES`] before the last page, is [`SyncProgress::OverLimit`]:
+    /// the certificate check runs only when the snapshot is complete, and until then this is
+    /// the peer's word.
     pub(super) fn accept(
         &mut self,
         snapshot_id: u64,
@@ -203,11 +213,41 @@ impl InFlightWanSync {
         items: Vec<SyncItem>,
         now: Instant,
     ) -> SyncProgress {
+        self.accept_bounded(
+            snapshot_id,
+            page,
+            total_pages,
+            items,
+            now,
+            MAX_SYNC_PAGES,
+            MAX_UNCERTIFIED_SYNC_BYTES,
+        )
+    }
+
+    /// [`Self::accept`] with the page-count and byte caps passed in, so tests can trip them
+    /// without building a snapshot of hundreds of megabytes.
+    pub(super) fn accept_bounded(
+        &mut self,
+        snapshot_id: u64,
+        page: u32,
+        total_pages: u32,
+        items: Vec<SyncItem>,
+        now: Instant,
+        max_pages: u32,
+        max_bytes: usize,
+    ) -> SyncProgress {
+        let page_bytes = items
+            .iter()
+            .fold(0usize, |n, item| n.saturating_add(item.framed_len()));
         if snapshot_id != self.snapshot_id {
             // The first page, or the peer no longer has our snapshot and sent page 0 of a
-            // new one. Either way, start again from it.
+            // new one. Either way, start again from it — unless the new snapshot is already
+            // past what this node will hold before a certificate.
             if snapshot_id == 0 || page != 0 {
                 return SyncProgress::Ignored;
+            }
+            if total_pages == 0 || total_pages > max_pages || page_bytes > max_bytes {
+                return SyncProgress::OverLimit;
             }
             self.restart_on_snapshot(snapshot_id, total_pages);
         } else if total_pages != self.total_pages
@@ -215,7 +255,12 @@ impl InFlightWanSync {
             || self.received.contains_key(&page)
         {
             return SyncProgress::Ignored;
+        } else if page.saturating_sub(self.next_apply) >= SYNC_PAGE_WINDOW as u32 {
+            return SyncProgress::Ignored;
+        } else if self.held_bytes.saturating_add(page_bytes) > max_bytes {
+            return SyncProgress::OverLimit;
         }
+        self.held_bytes = self.held_bytes.saturating_add(page_bytes);
         self.requested.remove(&page);
         self.received.insert(page, items);
         while let Some(items) = self.received.remove(&self.next_apply) {
@@ -372,14 +417,29 @@ pub(super) fn tally_deltas(
 /// What a catch-up page did to the sync in progress.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum SyncProgress {
-    /// Not part of this sync (wrong snapshot, a duplicate, or already applied).
+    /// Not part of this sync (wrong snapshot, a duplicate, already applied, or too far ahead).
     Ignored,
     Progress,
     Complete,
+    /// The peer's snapshot is larger than this node will hold before a certificate proves it.
+    /// The page that crossed the limit was not kept.
+    OverLimit,
 }
 
 /// Catch-up pages a joiner keeps in flight at once (each up to `MAX_SYNC_PAGE_BYTES`).
+/// A page further than this ahead of the next page to apply is not stored.
 pub(super) const SYNC_PAGE_WINDOW: usize = 8;
+/// Most pages one catch-up snapshot may name. The peer chooses the count, and the
+/// certificate check runs only after the last page; `u32::MAX` would keep the joiner
+/// applying pages until it runs out of memory. A full page holds about 1,500 of the
+/// smallest items, so this is on the order of a hundred million such records, and
+/// [`MAX_UNCERTIFIED_SYNC_BYTES`] stops a snapshot of full pages well before that.
+pub(super) const MAX_SYNC_PAGES: u32 = 65_536;
+/// Most bytes of sync items held before the snapshot's seals are checked. The joiner
+/// keeps the peer's state in memory until the last page, then certifies it. Past this,
+/// the snapshot is refused. The cap belongs to this node, not to consensus: a later
+/// release can raise it when honest ledgers grow past it.
+pub(super) const MAX_UNCERTIFIED_SYNC_BYTES: usize = 512 * 1024 * 1024;
 /// How long a joiner waits for a page before asking for it again.
 pub(super) const SYNC_PAGE_RETRY: Duration = Duration::from_millis(300);
 

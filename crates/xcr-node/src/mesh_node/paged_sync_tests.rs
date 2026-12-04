@@ -123,6 +123,58 @@ fn the_window_is_bounded_and_slow_pages_are_retried() {
     assert_eq!(retried, (3..=10).collect::<Vec<_>>());
 }
 
+/// A page further ahead than the request window is not stored, and naming `u32::MAX`
+/// pages is refused before any of them are kept. The certificate check runs only when
+/// the last page is in, so neither may accumulate.
+#[test]
+fn a_peer_cannot_grow_the_sync_ahead_of_the_window_or_without_a_page_cap() {
+    let mut s = joiner();
+    let now = Instant::now();
+    assert_eq!(
+        s.accept(9, 0, 100, vec![tx_item(0)], now),
+        SyncProgress::Progress
+    );
+    let far = 1 + SYNC_PAGE_WINDOW as u32;
+    assert_eq!(
+        s.accept(9, far, 100, vec![tx_item(far)], now),
+        SyncProgress::Ignored
+    );
+    assert!(s.received.is_empty(), "a page past the window was stored");
+    assert_eq!(s.finalized_txs.len(), 1);
+    assert_eq!(s.held_bytes, tx_item(0).framed_len());
+
+    let mut fresh = joiner();
+    assert_eq!(
+        fresh.accept(9, 0, u32::MAX, vec![tx_item(0)], now),
+        SyncProgress::OverLimit
+    );
+    assert!(fresh.finalized_txs.is_empty());
+    assert_eq!(fresh.snapshot_id, 0, "the oversized snapshot was started");
+    assert_eq!(fresh.held_bytes, 0);
+}
+
+/// Items past the byte cap are refused and the page that crossed it is not applied.
+#[test]
+fn sync_items_stop_at_the_uncertified_byte_cap() {
+    let mut s = joiner();
+    let now = Instant::now();
+    let one = tx_item(1).framed_len();
+    assert_eq!(
+        s.accept_bounded(4, 0, 3, vec![tx_item(1)], now, 10, one),
+        SyncProgress::Progress
+    );
+    assert_eq!(
+        s.accept_bounded(4, 1, 3, vec![tx_item(2)], now, 10, one),
+        SyncProgress::OverLimit
+    );
+    assert_eq!(
+        s.finalized_txs.len(),
+        1,
+        "the page over the cap was applied"
+    );
+    assert_eq!(s.held_bytes, one);
+}
+
 /// If the source peer's snapshot changes, everything gathered so far is dropped.
 #[test]
 fn a_new_snapshot_starts_the_sync_again() {

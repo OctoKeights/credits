@@ -418,8 +418,8 @@ mod tests {
             );
         }
         assert!(
-            !EVM_SWAP_CONTRACT_AUDITED,
-            "flip only with the audit report and addresses"
+            !swap_offer_open_on_mainnet("ETH"),
+            "set EVM_SWAP_CONTRACT_AUDITED only with the audit report and addresses"
         );
     }
 }

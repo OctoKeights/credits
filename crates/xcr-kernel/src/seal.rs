@@ -5,16 +5,18 @@
 
 use std::collections::BTreeMap;
 
-use xcr_consensus::RuleSchedule;
-use xcr_crypto::{PublicKey, domain_hash};
+use xcr_consensus::{QuorumCommittee, RuleSchedule};
+use xcr_crypto::{PublicKey, chain_domain_hash, domain_hash};
 use xcr_ponc::{
     ComputeShare, DEFAULT_TARGET_EPOCH_SHARES, DIFFICULTY_Q8_ONE_BIT, EMERGENCY_MIN_DIFFICULTY_Q8,
-    EpochShareDag, MAX_CPU_SHARES_PER_WORKER, WorkProof,
+    EpochSettlement, EpochShareDag, MAX_CPU_SHARES_PER_WORKER, WorkProof,
 };
-use xcr_types::{Address, Amount, EpochId, Hash32};
-use xcr_wire::p2p::{P2pMessage, SealReserves};
+use xcr_types::{Address, Amount, ChainDomain, EpochId, Hash32, SecurityEndurancePool};
+use xcr_wire::p2p::{P2pMessage, SealHeader, SealReserves};
 
-use crate::epoch::{derive_epoch_difficulty_q8, new_share_dag, share_reward_key_allowed};
+use crate::epoch::{
+    derive_epoch_difficulty_q8, derive_epoch_seed, new_share_dag, share_reward_key_allowed,
+};
 use crate::seal_shares::{AuthorShares, author_shares, dag_shares, omission_is_justified};
 
 /// A seal's shares, each with its author's key and the reward key its miner chose.
@@ -25,16 +27,10 @@ pub const SEAL_TIME_MAX_BEHIND_SECS: u64 = 30;
 /// A seal may be dated at most this far ahead of a node's clock.
 pub const SEAL_TIME_MAX_AHEAD_SECS: u64 = 10;
 
-/// What a seal's votes are cast on: the chain, the epoch and its seed, the time, the contract
-/// operations in the order they run, what is reserved for them, the fees, and every share exactly as it is gossiped (its
-/// work, weight and reward) with the keys named for it. Changing any of them gives a different
-/// seal.
-#[allow(clippy::too_many_arguments)]
-pub fn seal_id(
-    chain_id: &str,
-    epoch: EpochId,
-    epoch_seed: &Hash32,
-    time_unix: u64,
+/// The contents of a seal, as its id commits to them: the contract operations in the order they
+/// run, what is reserved for them, the fees it settles, and every share exactly as it is
+/// gossiped (its work, weight and reward) with the keys named for it.
+pub fn seal_body_digest(
     ops: &[Hash32],
     reserves: &SealReserves,
     settled_fees: Amount,
@@ -58,13 +54,8 @@ pub fn seal_id(
             .extend_from_slice(domain_hash("XCR.MESH.SEAL.SHARE.V3", &[&encoded]).as_bytes());
     }
     domain_hash(
-        "XCR.MESH.SEAL.V5",
+        "XCR.MESH.SEAL_BODY.V1",
         &[
-            &(chain_id.len() as u32).to_le_bytes(),
-            chain_id.as_bytes(),
-            &epoch.0.to_le_bytes(),
-            epoch_seed.as_bytes(),
-            &time_unix.to_le_bytes(),
             &(ops.len() as u32).to_le_bytes(),
             &op_ids,
             &reserved,
@@ -73,6 +64,121 @@ pub fn seal_id(
             &share_hashes,
         ],
     )
+}
+
+/// A seal's id: what its votes are cast on. It commits, bound to the network and its genesis,
+/// to everything in `header`: the epoch and its seed, the seal before it, the time, the
+/// contents, and what applying the seal leads to (the next epoch's seed and committee and the
+/// Security Endurance Pool). Changing any of them gives a different seal, so a certificate on
+/// this id proves the whole header.
+///
+/// The ledger's state root is not in it. Instant payments are final when the committee
+/// certifies them and are not ordered by seals, so two honest nodes can apply a seal on top of
+/// different sets of payments; no root can be agreed on before the vote. What a node held when
+/// an epoch opened is attested in the next seal's precommits instead
+/// (`xcr_consensus::SealCertificate::attests_state_root`).
+pub fn seal_header_id(chain: &ChainDomain, header: &SealHeader) -> Hash32 {
+    let mut bytes = Vec::with_capacity(SealHeader::ENCODED_LEN);
+    header.encode_into(&mut bytes);
+    chain_domain_hash("XCR.MESH.SEAL.V6", chain, &[&bytes])
+}
+
+/// The root of a committee: its epoch and every member's address, key and voting weight, in
+/// address order. A seal names the committee it elects by this root.
+pub fn committee_root(committee: &QuorumCommittee) -> Hash32 {
+    let members = committee.members();
+    let mut bytes = Vec::with_capacity(members.len() * 73);
+    for m in members {
+        bytes.extend_from_slice(m.address.as_bytes());
+        bytes.push(m.public_key.scheme as u8);
+        bytes.extend_from_slice(m.public_key.merkle_root.as_bytes());
+        bytes.extend_from_slice(&m.weight.to_le_bytes());
+    }
+    domain_hash(
+        "XCR.MESH.COMMITTEE.V1",
+        &[
+            &committee.epoch.0.to_le_bytes(),
+            &(members.len() as u32).to_le_bytes(),
+            &bytes,
+        ],
+    )
+}
+
+/// What applying a seal leads to, which every node computes alike from the seal: the epoch's
+/// payouts, the next epoch's committee and seed, and the Security Endurance Pool afterwards.
+pub struct SealOutcome {
+    pub settlement: EpochSettlement,
+    pub next_committee: QuorumCommittee,
+    pub next_epoch_seed: Hash32,
+    pub endurance_after: SecurityEndurancePool,
+}
+
+/// Computes what applying a seal for `sealing_epoch` leads to (see [`SealOutcome`]), from its
+/// verified shares, the fees it settles and the Security Endurance Pool before it. Validators
+/// compute it before they vote, since the seal's id commits to it; a node applying the seal
+/// computes the same.
+pub fn seal_outcome(
+    rules: &RuleSchedule,
+    sealing_epoch: EpochId,
+    epoch_seed: &Hash32,
+    settled_fees: Amount,
+    verified: &VerifiedSeal,
+    endurance_before: SecurityEndurancePool,
+) -> SealOutcome {
+    let mut endurance_after = endurance_before;
+    let drip = endurance_after.drip_for_epoch();
+    let settlement = verified.dag.settle_epoch_with_endurance(settled_fees, drip);
+    endurance_after.deposit(settlement.endurance_deposited);
+    let next_epoch = EpochId(sealing_epoch.0 + 1);
+    // Weighted lottery of at most the rules' committee size, seeded by the epoch seed every
+    // node shares.
+    let next_committee = QuorumCommittee::elect_by_weighted_lottery_capped(
+        next_epoch,
+        &settlement,
+        &verified.directory,
+        epoch_seed,
+        rules.rules_at(next_epoch).max_committee_members,
+    );
+    let mut commitment = Vec::with_capacity(40 + verified.dag.shares().len() * 32);
+    commitment.extend_from_slice(epoch_seed.as_bytes());
+    commitment.extend_from_slice(&settled_fees.bits().to_le_bytes());
+    let mut sorted_ids: Vec<Hash32> = verified.dag.shares().iter().map(|sh| sh.id).collect();
+    sorted_ids.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    for id in &sorted_ids {
+        commitment.extend_from_slice(id.as_bytes());
+    }
+    let seal_digest = domain_hash("XCR.MESH.SEAL_COMMIT.V1", &[&commitment]);
+    SealOutcome {
+        settlement,
+        next_epoch_seed: derive_epoch_seed(rules.network(), next_epoch, &seal_digest),
+        next_committee,
+        endurance_after,
+    }
+}
+
+/// The header of a seal for `epoch` with these contents and this outcome.
+#[allow(clippy::too_many_arguments)]
+pub fn seal_header(
+    epoch: EpochId,
+    epoch_seed: &Hash32,
+    prev_seal_id: &Hash32,
+    time_unix: u64,
+    ops: &[Hash32],
+    reserves: &SealReserves,
+    settled_fees: Amount,
+    shares: &[(ComputeShare, PublicKey, PublicKey)],
+    outcome: &SealOutcome,
+) -> SealHeader {
+    SealHeader {
+        epoch,
+        epoch_seed: *epoch_seed,
+        prev_seal_id: *prev_seal_id,
+        time_unix,
+        body_digest: seal_body_digest(ops, reserves, settled_fees, shares),
+        next_epoch_seed: outcome.next_epoch_seed,
+        next_committee_root: committee_root(&outcome.next_committee),
+        endurance_after: outcome.endurance_after.balance,
+    }
 }
 
 /// Why a seal's shares were refused.

@@ -71,6 +71,7 @@ fn seal_agreement_messages_round_trip_and_stay_within_one_packet() {
         round: 2,
         kind: xcr_consensus::SealVoteKind::Precommit,
         seal_id: Some(seal_id),
+        state_root: Hash32([7u8; 32]),
         validator: validator.address(),
         signature: signature.clone(),
     };
@@ -80,6 +81,7 @@ fn seal_agreement_messages_round_trip_and_stay_within_one_packet() {
         seal_id,
         precommits: vec![xcr_consensus::SealPrecommit {
             validator: validator.address(),
+            state_root: Hash32([7u8; 32]),
             signature: signature.clone(),
         }],
     };
@@ -97,6 +99,9 @@ fn seal_agreement_messages_round_trip_and_stay_within_one_packet() {
                 ],
                 stealth: vec![(Address::from_bytes([5u8; 32]), Amount::from_bits(900))],
             },
+            next_epoch_seed: Hash32([8u8; 32]),
+            next_committee_root: Hash32([9u8; 32]),
+            endurance_after: Amount::from_bits(77),
         },
         P2pMessage::RequestStealthFunding {
             one_time_addresses: vec![Address::from_bytes([6u8; 32])],
@@ -161,6 +166,9 @@ fn seal_agreement_messages_round_trip_and_stay_within_one_packet() {
                 .map(|i| (Address::from_bytes(order_key(i)), Amount::from_bits(1)))
                 .collect(),
         },
+        next_epoch_seed: Hash32([8u8; 32]),
+        next_committee_root: Hash32([9u8; 32]),
+        endurance_after: Amount::from_bits(u64::MAX),
     };
     assert!(biggest.encode().len() <= crate::MAX_FRAGMENTED_PACKET_BYTES);
     assert_eq!(P2pMessage::decode(&biggest.encode()), Some(biggest));
@@ -654,12 +662,22 @@ fn forged_length_headers_on_tiny_packets_never_overallocate_or_panic() {
         assert!(P2pMessage::decode(&pkt).is_none());
     }
 
-    // Forged `SyncItem::EpochProof` claiming 512 shares in 53 bytes:
+    // The retired, uncertified `SyncItem::EpochProof` (tag 15) is no longer read:
     let mut forged_proof = vec![15u8];
     forged_proof.extend_from_slice(&[0xaa; 32]);
     forged_proof.extend_from_slice(&1u128.to_le_bytes());
-    forged_proof.extend_from_slice(&(MAX_EPOCH_SEAL_SHARES as u32).to_le_bytes());
+    forged_proof.extend_from_slice(&0u32.to_le_bytes());
     assert!(SyncItem::decode_from(&forged_proof, &mut 0).is_none());
+
+    // Forged `SyncItem::SealBody` claiming 512 shares in 33 bytes:
+    let mut forged_body = vec![18u8];
+    forged_body.extend_from_slice(&3u64.to_le_bytes());
+    forged_body.extend_from_slice(&0u32.to_le_bytes());
+    forged_body.extend_from_slice(&0u32.to_le_bytes());
+    forged_body.extend_from_slice(&0u32.to_le_bytes());
+    forged_body.extend_from_slice(&0u64.to_le_bytes());
+    forged_body.extend_from_slice(&(MAX_EPOCH_SEAL_SHARES as u32).to_le_bytes());
+    assert!(SyncItem::decode_from(&forged_body, &mut 0).is_none());
 
     // Forged `GossipShare` claiming `u32::MAX` parent hashes:
     let mut forged_share = vec![5u8];

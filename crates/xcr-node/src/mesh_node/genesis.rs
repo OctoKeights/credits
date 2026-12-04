@@ -14,6 +14,7 @@ impl NodeState {
     pub(super) fn unlock_epoch0(&mut self, b: &VerifiableGenesisBeacon, unlock: GenesisUnlock) {
         self.active_epoch = EpochId(0);
         self.active_epoch_seed = b.derive_epoch0_seed();
+        self.epoch0_seed = self.active_epoch_seed;
         self.share_dag = new_share_dag(&self.rules, self.active_epoch, self.active_epoch_seed);
         self.share_meta.clear();
         self.has_mined_current_epoch = false;

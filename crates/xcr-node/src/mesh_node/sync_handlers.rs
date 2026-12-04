@@ -3,6 +3,8 @@
 //! Serving and receiving ledger sync chunks.
 
 use super::*;
+use xcr_kernel::seal::seal_body_digest;
+use xcr_kernel::seal_chain::{ChainRejected, check_certified_snapshot};
 
 impl NodeState {
     pub(super) fn on_sync_chunk_request(
@@ -13,58 +15,111 @@ impl NodeState {
         let P2pMessage::SyncChunkRequest { snapshot_id, page } = msg else {
             unreachable!("dispatched by message type")
         };
-        {
-            let served = self.sync_snapshots.serve(
-                snapshot_id,
-                Instant::now(),
-                || {
-                    let share_weight_sum: u64 = self
-                        .share_dag
-                        .shares()
-                        .iter()
-                        .fold(0u64, |acc, s| acc.wrapping_add(s.verified_weight));
-                    (
-                        self.active_epoch,
-                        self.ledger.state_merkle_root(),
-                        self.share_dag.shares().len(),
-                        share_weight_sum,
-                        self.committee.is_some(),
-                        self.unsettled_fee_bits,
-                        self.endurance_pool.balance.bits(),
-                        self.ledger.spent_nullifiers.len(),
-                        self.ledger.finalized_txs.len(),
-                        self.ledger.key_bundles.len(),
-                    )
-                },
-                || {
-                    SyncPages::new(build_sync_items(
-                        self.active_epoch,
-                        self.active_epoch_seed,
-                        &self.endurance_pool,
-                        self.unsettled_fee_bits,
-                        self.seal.last_seal_time_unix,
-                        &self.committee,
-                        &self.share_dag,
-                        &self.share_meta,
-                        &self.ledger,
-                        self.cumulative_ponc_work,
-                        &self.last_seal_shares,
-                    ))
-                },
-            );
-            let page = if served.restart { 0 } else { page };
-            let Some(items) = served.items.page(page) else {
-                return Ok(Flow::Continue);
-            };
-            let resp = P2pMessage::SyncChunkResponse {
-                snapshot_id: served.id,
-                page,
-                total_pages: served.items.page_count(),
-                items: items.to_vec(),
-            };
-            let _ = send_encrypted(&mut self.endpoint, &mut self.sessions, src, &resp);
+        if self.standby_locked {
+            return Ok(Flow::Continue);
         }
+        // Only a snapshot whose root the next seal's certificate attests is served: a joiner
+        // adopts nothing else. A node that has none yet says so with an empty answer, and the
+        // joiner asks again a little later.
+        let Some((at, root, items)) = self.attested_seal_snapshot() else {
+            let not_ready = P2pMessage::SyncChunkResponse {
+                snapshot_id: 0,
+                page: 0,
+                total_pages: 0,
+                items: Vec::new(),
+            };
+            let _ = send_encrypted(&mut self.endpoint, &mut self.sessions, src, &not_ready);
+            return Ok(Flow::Continue);
+        };
+        // The chain through the seal after the snapshot's, whose certificate attests it.
+        let chain_len = at.0 as usize + 2;
+        let served = self.sync_snapshots.serve(
+            snapshot_id,
+            Instant::now(),
+            || (at, root, chain_len),
+            || {
+                let links = &self.seal_chain.links[..chain_len];
+                let mut all = Vec::with_capacity(chain_len + items.len() + 32);
+                let mut named = BTreeSet::new();
+                for link in links {
+                    named.extend(link.next_committee.iter().map(|(address, _, _)| *address));
+                    all.push(seal_chain_store::link_item(link));
+                }
+                for address in named {
+                    if let Some(bundle) = self.seal_chain.bundles.get(&address) {
+                        all.push(SyncItem::ValidatorKeyBundle(bundle.clone()));
+                    }
+                }
+                all.extend(items.iter().cloned());
+                SyncPages::new(all)
+            },
+        );
+        let page = if served.restart { 0 } else { page };
+        let Some(items) = served.items.page(page) else {
+            return Ok(Flow::Continue);
+        };
+        let resp = P2pMessage::SyncChunkResponse {
+            snapshot_id: served.id,
+            page,
+            total_pages: served.items.page_count(),
+            items: items.to_vec(),
+        };
+        let _ = send_encrypted(&mut self.endpoint, &mut self.sessions, src, &resp);
         Ok(Flow::Continue)
+    }
+
+    /// The newest snapshot this node keeps whose root the certificate of the next seal attests:
+    /// the epoch of the seal it was taken after, its root and its items.
+    fn attested_seal_snapshot(&self) -> Option<(EpochId, Hash32, Arc<Vec<SyncItem>>)> {
+        self.seal_snapshots.iter().rev().find_map(|snapshot| {
+            let next = self.seal_chain.links.get(snapshot.epoch.0 as usize + 1)?;
+            let at = self.seal_chain.links.get(snapshot.epoch.0 as usize)?;
+            let SealProof::Certified(certificate) = &next.proof else {
+                return None;
+            };
+            certificate
+                .attests_state_root(&at.elected_committee(), &snapshot.root)
+                .then(|| (snapshot.epoch, snapshot.root, Arc::clone(&snapshot.items)))
+        })
+    }
+
+    /// Keeps the ledger as it stands right after the seal of `epoch` (just applied, with these
+    /// contents), to serve joiners once the next seal's certificate attests `root`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn pin_seal_snapshot(
+        &mut self,
+        epoch: EpochId,
+        root: Hash32,
+        time_unix: u64,
+        ops: &[Hash32],
+        reserves: &SealReserves,
+        settled_fees: Amount,
+        shares: &[(ComputeShare, PublicKey, PublicKey)],
+    ) {
+        let body = SyncItem::SealBody {
+            epoch,
+            ops: ops.to_vec(),
+            reserves: reserves.clone(),
+            settled_fees,
+            shares: shares.to_vec(),
+        };
+        let items = build_sync_items(
+            self.active_epoch,
+            self.active_epoch_seed,
+            &self.endurance_pool,
+            self.unsettled_fee_bits,
+            time_unix,
+            &self.ledger,
+            body,
+        );
+        self.seal_snapshots.push_back(SealSnapshot {
+            epoch,
+            root,
+            items: Arc::new(items),
+        });
+        while self.seal_snapshots.len() > SEAL_SNAPSHOTS_KEPT {
+            self.seal_snapshots.pop_front();
+        }
     }
 
     pub(super) fn on_sync_chunk_response(
@@ -85,6 +140,16 @@ impl NodeState {
             if self.standby_locked || self.wan_sync.peer != Some(src) {
                 return Ok(Flow::Continue);
             }
+            if snapshot_id == 0 && total_pages == 0 {
+                // The peer has no attested snapshot yet: ask again in a while.
+                self.wan_sync = InFlightWanSync::default();
+                let retry = self
+                    .cfg
+                    .epoch_interval
+                    .clamp(Duration::from_secs(1), Duration::from_secs(30));
+                self.back_off_sync_peer(src, retry);
+                return Ok(Flow::Continue);
+            }
             let now_page = Instant::now();
             match self
                 .wan_sync
@@ -100,240 +165,259 @@ impl NodeState {
                 }
                 SyncProgress::Complete => {}
             }
-            {
-                // Every page is in: validate and import the snapshot.
-                let finished = std::mem::take(&mut self.wan_sync);
-                if let Some(tag) = finished.unrecognized_critical_tag {
-                    eprintln!(
-                        "[upgrade] UPGRADE REQUIRED: {src} sent catch-up state (sync item tag {tag}) that this release can't read, so none of it was imported. Update this node (docs/UPGRADES.md)."
-                    );
+            // Every page is in: check the snapshot and adopt it only if certified seals prove it.
+            let finished = std::mem::take(&mut self.wan_sync);
+            match self.adopt_certified_snapshot(finished) {
+                Ok(()) | Err(SyncRefused::NotNewer) => {}
+                Err(SyncRefused::Invalid(reason)) => {
+                    eprintln!("[sync] not adopting the state {src} sent: {reason}");
                     self.failed_sync_peers.insert(src, Instant::now());
-                    return Ok(Flow::Continue);
                 }
-                let Some(contract_records) = parse_synced_contracts(&finished.contract_records)
-                else {
-                    eprintln!(
-                        "[upgrade] UPGRADE REQUIRED: {src} sent contract state this release can't read, so none of its catch-up state was imported. Update this node (docs/UPGRADES.md)."
-                    );
-                    self.failed_sync_peers.insert(src, Instant::now());
-                    return Ok(Flow::Continue);
-                };
-                // Verify every synced Pocket's public_key hashes to its address (and meets quantum-safe rules).
-                let target_rules = self.rules.rules_at(finished.active_epoch);
-                if finished.pockets.iter().any(|(addr, sp)| {
-                    sp.public_key.to_address() != *addr
-                        || (target_rules.hybrid_accounts_only
-                            && !sp.public_key.scheme.is_quantum_safe_account())
-                }) {
-                    self.failed_sync_peers.insert(src, Instant::now());
-                    return Ok(Flow::Continue);
-                }
-                let peer_is_ahead = finished.active_epoch > self.active_epoch
-                    || (finished.active_epoch == self.active_epoch
-                        && (self.ledger.circulating_supply.is_zero()
-                            || (self.committee.is_none()
-                                && !finished.committee_members.is_empty())));
-                let Some((expected_root, peer_work, seal_shares)) = finished.epoch_proof else {
-                    self.failed_sync_peers.insert(src, Instant::now());
-                    return Ok(Flow::Continue);
-                };
-                let root_plausible = expected_root != Hash32::ZERO
-                    || (finished.active_epoch == EpochId(0) && finished.pockets.is_empty());
-                let seal_quorum_ok = if finished.active_epoch > EpochId(0) {
-                    !seal_shares.is_empty()
-                        && seal_shares
-                            .iter()
-                            .all(|(sh, _, _)| sh.epoch.0 + 1 == finished.active_epoch.0)
-                        && seal_shares
-                            .iter()
-                            .map(|(s, _, _)| s.author)
-                            .collect::<BTreeSet<_>>()
-                            .len()
-                            >= self.cfg.min_quorum_peers
-                } else {
-                    true
-                };
-                let shares_valid = seal_shares.iter().all(|(sh, vpk, rpk)| {
-                    share_pow_and_author_plausible(&self.rules, sh, vpk, rpk)
-                });
-                let seal_work_sum: u128 = seal_shares
-                    .iter()
-                    .map(|(s, _, _)| u128::from(s.verified_weight.max(1)))
-                    .sum();
-                let max_plausible_work = u128::from(finished.active_epoch.0.max(1))
-                    .saturating_mul(seal_work_sum.max(1).saturating_mul(64));
-                let capped_peer_work = peer_work.min(max_plausible_work);
-                let work_ok = root_plausible
-                    && seal_quorum_ok
-                    && shares_valid
-                    && (capped_peer_work > self.cumulative_ponc_work
-                        || (capped_peer_work == self.cumulative_ponc_work && peer_is_ahead)
-                        || self.ledger.circulating_supply.is_zero());
-                if !work_ok && peer_is_ahead {
-                    self.failed_sync_peers.insert(src, Instant::now());
-                    return Ok(Flow::Continue);
-                }
-                if peer_is_ahead
-                    && work_ok
-                    && (finished.active_epoch > EpochId(0)
-                        || !finished.circulating_supply.is_zero())
-                {
-                    // Stage the peer's snapshot into a temporary WAL and verify its Merkle state
-                    // root BEFORE modifying `self.ledger` (`credit.wal`).
-                    let stage_wal = self.cfg.data_dir.join("credit.sync_stage.wal");
-                    let _ = fs::remove_file(&stage_wal);
-                    let stage_result = (|| -> io::Result<PersistentLedger> {
-                        let mut staged = PersistentLedger::open(&stage_wal)?;
-                        for (&addr, bundle) in &self.ledger.key_bundles {
-                            staged.key_bundles.insert(addr, bundle.clone());
-                        }
-                        staged.import_synced_state(
-                            finished.settled_epoch,
-                            finished.circulating_supply,
-                            finished.total_burned,
-                            finished.pockets,
-                            finished.stealth_utxos,
-                            finished.spent_nullifiers,
-                            finished.finalized_txs,
-                        )?;
-                        for (address, bundle) in finished.key_bundles {
-                            if staged.key_bundle_fits(&address, &bundle) {
-                                staged.append_nosync(WalRecord::PublishKeyBundle {
-                                    address,
-                                    bundle,
-                                })?;
-                            }
-                        }
-                        import_synced_contracts(&mut staged, contract_records)?;
-                        let deltas = tally_deltas(&staged.miner_balances, &finished.miner_balances);
-                        if !deltas.is_empty() {
-                            staged.append_nosync(WalRecord::RecordEpochSettlement {
-                                epoch: staged.latest_epoch,
-                                minted_emission: Amount::ZERO,
-                                worker_fees: Amount::ZERO,
-                                burned_fees: Amount::ZERO,
-                                payouts: deltas,
-                            })?;
-                        }
-                        staged.flush_wal()?;
-                        Ok(staged)
-                    })();
-                    let staged = match stage_result {
-                        Ok(s) => s,
-                        Err(e) => {
-                            eprintln!("[sync] quarantining {src}: invalid synced state ({e})");
-                            let _ = fs::remove_file(&stage_wal);
-                            self.failed_sync_peers.insert(src, Instant::now());
-                            return Ok(Flow::Continue);
-                        }
-                    };
-                    let staged_root = staged.state_merkle_root();
-                    drop(staged);
-                    if expected_root != Hash32::ZERO && staged_root != expected_root {
-                        eprintln!(
-                            "[sync] quarantining {src}: EpochProof state_root mismatch (expected {}, staged {})",
-                            expected_root, staged_root
-                        );
-                        let _ = fs::remove_file(&stage_wal);
-                        self.failed_sync_peers.insert(src, Instant::now());
-                        return Ok(Flow::Continue);
-                    }
-                    self.ledger.adopt_staged_wal(&stage_wal)?;
-                    // Repopulate stealth announcements for any finalized Legacy Splits so recipients
-                    // on catching-up nodes can scan and claim their stealth UTXOs too!
-                    for st in self.ledger.finalized_legacies() {
-                        if let Some(pol) = &st.policy {
-                            for alloc in &pol.allocations {
-                                if alloc.kem_ciphertext.len() == STEALTH_KEM_CT_BYTES
-                                    && self
-                                        .ledger
-                                        .stealth_utxos
-                                        .get(&alloc.destination)
-                                        .is_some_and(|a| !a.is_zero())
-                                {
-                                    self.stealth_announcements
-                                        .entry(alloc.destination)
-                                        .or_insert((
-                                            alloc.ephemeral_pub,
-                                            alloc.view_tag,
-                                            alloc.kem_ciphertext.clone(),
-                                        ));
-                                }
-                            }
-                        }
-                    }
-                    save_last_seal_shares(
-                        &self.cfg.data_dir,
-                        finished.settled_epoch,
-                        finished.seal_time_unix,
-                        &seal_shares,
-                    );
-                    self.seal.reset_after_sync(finished.seal_time_unix);
-                    self.prune_payment_guards();
-                    self.commit_tracker
-                        .note_epoch_opened(finished.active_epoch, finished.seal_time_unix);
-                    self.cumulative_ponc_work = capped_peer_work;
-                    self.last_seal_shares = seal_shares;
-                    // Committee members' validator bundles, attached once the committee is set.
-                    for bundle in &finished.validator_bundles {
-                        let addr = PublicKey {
-                            scheme: SignatureScheme::HybridSchnorr25519MlDsa65,
-                            merkle_root: bundle.commitment(),
-                        }
-                        .to_address();
-                        self.validator_bundles
-                            .entry(addr)
-                            .or_insert_with(|| bundle.clone());
-                    }
-                    self.active_epoch = finished.active_epoch;
-                    self.active_epoch_seed = finished.active_epoch_seed;
-                    self.endurance_pool.balance = finished.endurance_balance;
-                    self.unsettled_fee_bits = finished.unsettled_fee_bits;
-                    if !finished.committee_members.is_empty() {
-                        self.committee = Some(QuorumCommittee::new(
-                            self.active_epoch,
-                            finished.committee_members,
-                        ));
-                    }
-                    self.stealth_announcements.retain(|addr, _| {
-                        self.ledger
-                            .stealth_utxos
-                            .get(addr)
-                            .is_some_and(|a| !a.is_zero())
-                    });
-                    self.stealth_memos.retain(|addr, _| {
-                        self.ledger
-                            .stealth_utxos
-                            .get(addr)
-                            .is_some_and(|a| !a.is_zero())
-                    });
-                    self.share_dag = new_share_dag_with_history(
-                        &self.rules,
-                        self.active_epoch,
-                        self.active_epoch_seed,
-                        &self.last_seal_shares,
-                    );
-                    self.share_meta.clear();
-                    self.has_mined_current_epoch = false;
-                    self.epoch_started_at = Instant::now();
-                }
-                for (sh, val_pk, rew_pk) in finished.active_shares {
-                    if take_peer_share(
-                        &self.rules,
-                        self.active_epoch,
-                        &mut self.share_dag,
-                        &mut self.share_meta,
-                        &sh,
-                        val_pk,
-                        rew_pk,
-                    ) && sh.author == self.local_address
-                    {
-                        self.has_mined_current_epoch = true;
-                    }
-                }
-                self.awaiting_initial_sync = false;
             }
+            self.awaiting_initial_sync = false;
         }
         Ok(Flow::Continue)
     }
+
+    /// Keeps catch-up from `peer` from starting again for `wait`.
+    fn back_off_sync_peer(&mut self, peer: SocketAddr, wait: Duration) {
+        let quarantine = Duration::from_secs(120);
+        let since = Instant::now()
+            .checked_sub(quarantine.saturating_sub(wait))
+            .unwrap_or_else(Instant::now);
+        self.failed_sync_peers.insert(peer, since);
+    }
+
+    /// Checks a complete snapshot and adopts it if, and only if, certified seals prove it
+    /// (`xcr_kernel::seal_chain::check_certified_snapshot`): the chain of seals it comes with
+    /// must lead, certificate by certificate, from the last seal this node trusts (its own
+    /// latest, or Epoch 0) to the seal after the snapshot's; the snapshot's state must have the
+    /// root that seal's certificate attests; and the seal the snapshot was taken after must
+    /// have the contents its header names. The peer's word decides nothing: not the epoch, nor
+    /// its seed, nor its committee, nor how much work lies behind it.
+    fn adopt_certified_snapshot(&mut self, finished: InFlightWanSync) -> Result<(), SyncRefused> {
+        if let Some(tag) = finished.unrecognized_critical_tag {
+            eprintln!(
+                "[upgrade] UPGRADE REQUIRED: a peer sent catch-up state (sync item tag {tag}) that this release can't read, so none of it was imported. Update this node (docs/UPGRADES.md)."
+            );
+            return Err(SyncRefused::Invalid("state this release can't read"));
+        }
+        // Nothing newer than what this node holds: no need to look further.
+        let from = self.seal_chain.tip(&self.chain, self.epoch0_seed);
+        let newer = finished.active_epoch > self.active_epoch
+            || (self.committee.is_none() && finished.active_epoch >= self.active_epoch);
+        if !newer || finished.active_epoch <= from.next_epoch {
+            return Err(SyncRefused::NotNewer);
+        }
+        let Some(contract_records) = parse_synced_contracts(&finished.contract_records) else {
+            eprintln!(
+                "[upgrade] UPGRADE REQUIRED: a peer sent contract state this release can't read, so none of its catch-up state was imported. Update this node (docs/UPGRADES.md)."
+            );
+            return Err(SyncRefused::Invalid(
+                "contract state this release can't read",
+            ));
+        };
+        // Every synced Pocket's key must hash to its address (and meet quantum-safe rules).
+        let target_rules = self.rules.rules_at(finished.active_epoch);
+        if finished.pockets.iter().any(|(addr, sp)| {
+            sp.public_key.to_address() != *addr
+                || (target_rules.hybrid_accounts_only
+                    && !sp.public_key.scheme.is_quantum_safe_account())
+        }) {
+            return Err(SyncRefused::Invalid("a Pocket whose key is not its own"));
+        }
+        let Some((body_epoch, ops, reserves, settled_fees, body_shares)) =
+            finished.seal_body.clone()
+        else {
+            return Err(SyncRefused::Invalid("no seal contents"));
+        };
+
+        // Stage the peer's state into a temporary WAL and compute its root BEFORE touching
+        // `self.ledger` (`credit.wal`).
+        let stage_wal = self.cfg.data_dir.join("credit.sync_stage.wal");
+        let _ = fs::remove_file(&stage_wal);
+        let stage_result = (|| -> io::Result<PersistentLedger> {
+            let mut staged = PersistentLedger::open(&stage_wal)?;
+            for (&addr, bundle) in &self.ledger.key_bundles {
+                staged.key_bundles.insert(addr, bundle.clone());
+            }
+            staged.import_synced_state(
+                finished.settled_epoch,
+                finished.circulating_supply,
+                finished.total_burned,
+                finished.pockets,
+                finished.stealth_utxos,
+                finished.spent_nullifiers,
+                finished.finalized_txs,
+            )?;
+            for (address, bundle) in finished.key_bundles {
+                if staged.key_bundle_fits(&address, &bundle) {
+                    staged.append_nosync(WalRecord::PublishKeyBundle { address, bundle })?;
+                }
+            }
+            import_synced_contracts(&mut staged, contract_records)?;
+            let deltas = tally_deltas(&staged.miner_balances, &finished.miner_balances);
+            if !deltas.is_empty() {
+                staged.append_nosync(WalRecord::RecordEpochSettlement {
+                    epoch: staged.latest_epoch,
+                    minted_emission: Amount::ZERO,
+                    worker_fees: Amount::ZERO,
+                    burned_fees: Amount::ZERO,
+                    payouts: deltas,
+                })?;
+            }
+            staged.flush_wal()?;
+            Ok(staged)
+        })();
+        let staged_root = match stage_result {
+            Ok(staged) => staged.state_merkle_root(),
+            Err(e) => {
+                eprintln!("[sync] invalid synced state ({e})");
+                let _ = fs::remove_file(&stage_wal);
+                return Err(SyncRefused::Invalid("state that does not import"));
+            }
+        };
+        let checked = check_certified_snapshot(
+            &self.chain,
+            &self.rules,
+            self.cfg.min_quorum_peers,
+            &from,
+            &finished.links,
+            &finished.validator_bundles,
+            &staged_root,
+        )
+        .and_then(|(at, _)| {
+            let link = &finished.links[at.next_epoch.0 as usize - 1];
+            if body_epoch.0 + 1 != at.next_epoch.0
+                || seal_body_digest(&ops, &reserves, settled_fees, &body_shares)
+                    != link.header.body_digest
+            {
+                return Err(ChainRejected(
+                    "the seal the snapshot follows is not the one its header names",
+                ));
+            }
+            if at.next_epoch != finished.active_epoch {
+                return Err(ChainRejected(
+                    "the snapshot is not of the epoch its chain leads to",
+                ));
+            }
+            Ok(at)
+        });
+        let at = match checked {
+            Ok(at) => at,
+            Err(rejected) => {
+                let _ = fs::remove_file(&stage_wal);
+                return Err(SyncRefused::Invalid(rejected.0));
+            }
+        };
+
+        // Proven: record the chain first (a crash before the ledger is adopted drops the
+        // links past the ledger again), then adopt the state.
+        let mut links = finished.links;
+        links.truncate(at.next_epoch.0 as usize);
+        if let Err(e) = self.seal_chain.adopt(
+            &self.cfg.data_dir,
+            links,
+            staged_root,
+            &finished.validator_bundles,
+        ) {
+            eprintln!("[sync] could not record the chain of seals ({e})");
+            let _ = fs::remove_file(&stage_wal);
+            return Err(SyncRefused::NotNewer);
+        }
+        self.ledger
+            .adopt_staged_wal(&stage_wal)
+            .map_err(|_| SyncRefused::Invalid("the staged state could not be adopted"))?;
+        // Repopulate stealth announcements for any finalized Legacy Splits so recipients on
+        // catching-up nodes can scan and claim their stealth UTXOs too.
+        for st in self.ledger.finalized_legacies() {
+            if let Some(pol) = &st.policy {
+                for alloc in &pol.allocations {
+                    if alloc.kem_ciphertext.len() == STEALTH_KEM_CT_BYTES
+                        && self
+                            .ledger
+                            .stealth_utxos
+                            .get(&alloc.destination)
+                            .is_some_and(|a| !a.is_zero())
+                    {
+                        self.stealth_announcements
+                            .entry(alloc.destination)
+                            .or_insert((
+                                alloc.ephemeral_pub,
+                                alloc.view_tag,
+                                alloc.kem_ciphertext.clone(),
+                            ));
+                    }
+                }
+            }
+        }
+        save_last_seal_shares(&self.cfg.data_dir, body_epoch, at.time_unix, &body_shares);
+        self.seal.reset_after_sync(at.time_unix);
+        self.seal_snapshots.clear();
+        self.prune_payment_guards();
+        // Payments certified in the epoch the snapshot's seal closed are dated by the seal
+        // before it.
+        if let Some(before) = body_epoch
+            .0
+            .checked_sub(1)
+            .and_then(|e| self.seal_chain.links.get(e as usize))
+        {
+            self.commit_tracker
+                .note_epoch_opened(body_epoch, before.header.time_unix);
+        }
+        self.commit_tracker
+            .note_epoch_opened(at.next_epoch, at.time_unix);
+        self.last_seal_shares = body_shares;
+        for (address, bundle) in &finished.validator_bundles {
+            self.validator_bundles
+                .entry(*address)
+                .or_insert_with(|| bundle.clone());
+        }
+        self.active_epoch = at.next_epoch;
+        self.active_epoch_seed = at.next_epoch_seed;
+        self.endurance_pool.balance = at.endurance;
+        // Not covered by any seal: the fees paid since the last seal that the next one may
+        // settle. A wrong value only makes this node, as a validator, wait for or refuse a seal;
+        // the committee's quorum decides what is settled.
+        self.unsettled_fee_bits = finished.unsettled_fee_bits;
+        let mut committee = at.committee.clone();
+        if let Some(committee) = committee.as_mut() {
+            for member in committee.members_missing_key_bundles() {
+                if let Some(bundle) = self.validator_bundles.get(&member) {
+                    committee.attach_key_bundle(bundle);
+                }
+            }
+        }
+        self.committee = committee;
+        self.stealth_announcements.retain(|addr, _| {
+            self.ledger
+                .stealth_utxos
+                .get(addr)
+                .is_some_and(|a| !a.is_zero())
+        });
+        self.stealth_memos.retain(|addr, _| {
+            self.ledger
+                .stealth_utxos
+                .get(addr)
+                .is_some_and(|a| !a.is_zero())
+        });
+        self.share_dag = new_share_dag_with_history(
+            &self.rules,
+            self.active_epoch,
+            self.active_epoch_seed,
+            &self.last_seal_shares,
+        );
+        self.share_meta.clear();
+        self.has_mined_current_epoch = false;
+        self.epoch_started_at = Instant::now();
+        Ok(())
+    }
+}
+
+/// Why a complete snapshot was not adopted.
+enum SyncRefused {
+    /// It is not newer than the state this node holds.
+    NotNewer,
+    /// It is not proven by certified seals, or does not import.
+    Invalid(&'static str),
 }

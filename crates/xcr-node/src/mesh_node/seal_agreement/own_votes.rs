@@ -14,7 +14,6 @@ impl NodeState {
         valid_round: Option<u32>,
         reuse: Option<Hash32>,
     ) -> Vec<SealAction> {
-        let chain_id = self.cfg.network.chain_id();
         let epoch = self.active_epoch;
         // A new seal is built from the work this node holds; a seal the committee came close
         // to deciding in an earlier round is proposed again as it was.
@@ -37,25 +36,34 @@ impl NodeState {
                 let time_unix = current_unix_secs().max(self.seal.last_seal_time_unix);
                 let settled_fees = Amount::from_bits(self.unsettled_fee_bits.max(0) as u64);
                 let (ops, reserves) = self.choose_seal_ops();
-                Some((time_unix, ops, reserves, settled_fees, shares, verified))
+                let (header, next_committee) = header_of(
+                    &self.seal_place(),
+                    time_unix,
+                    &ops,
+                    &reserves,
+                    settled_fees,
+                    &shares,
+                    &verified,
+                );
+                Some((
+                    time_unix,
+                    ops,
+                    reserves,
+                    settled_fees,
+                    shares,
+                    verified,
+                    header,
+                    next_committee,
+                ))
             }
         };
         let id = match (&fresh, reuse) {
-            (Some((time_unix, ops, reserves, settled_fees, shares, _)), _) => seal_id(
-                chain_id,
-                epoch,
-                &self.active_epoch_seed,
-                *time_unix,
-                ops,
-                reserves,
-                *settled_fees,
-                shares,
-            ),
+            (Some((.., header, _)), _) => seal_header_id(&self.chain, header),
             (None, Some(id)) => id,
             (None, None) => return Vec::new(),
         };
         let signature = self.sign_seal_message(&seal_proposal_message(
-            chain_id,
+            &self.chain,
             epoch,
             round,
             valid_round,
@@ -86,7 +94,17 @@ impl NodeState {
         let Some(state) = self.seal.round.as_mut() else {
             return Vec::new();
         };
-        if let Some((time_unix, ops, reserves, settled_fees, shares, verified)) = fresh {
+        if let Some((
+            time_unix,
+            ops,
+            reserves,
+            settled_fees,
+            shares,
+            verified,
+            header,
+            next_committee,
+        )) = fresh
+        {
             let authors = author_shares(&shares, |author| verified.author_weight(author));
             state.bodies.entry(id).or_insert(SealBody {
                 proposal: proposal.clone(),
@@ -97,19 +115,18 @@ impl NodeState {
                 shares,
                 verified,
                 authors,
+                header,
+                next_committee,
             });
         }
         let Some(body) = state.bodies.get(&id) else {
             return Vec::new();
         };
-        let message = P2pMessage::SealProposal {
-            proposal: proposal.clone(),
-            time_unix: body.time_unix,
-            settled_fees: body.settled_fees,
-            shares: body.shares.clone(),
-            ops: body.ops.clone(),
-            reserves: body.reserves.clone(),
-        };
+        // The body keeps the proposal first seen for it; this round's is the one sent.
+        let mut message = body.message();
+        if let P2pMessage::SealProposal { proposal: sent, .. } = &mut message {
+            *sent = proposal.clone();
+        }
         state.relayed.insert((round, id));
         let actions = state.engine.on_proposal(proposal, true);
         broadcast_encrypted(&mut self.endpoint, &mut self.sessions, None, &message);
@@ -148,8 +165,9 @@ impl NodeState {
         kind: SealVoteKind,
         seal_id: Option<Hash32>,
     ) -> Vec<SealAction> {
-        let chain_id = self.cfg.network.chain_id();
         let epoch = self.active_epoch;
+        // This validator attests the state it held right after the seal that opened the epoch.
+        let state_root = self.seal_chain.last_root();
         let Some(state) = self.seal.round.as_ref() else {
             return Vec::new();
         };
@@ -161,17 +179,19 @@ impl NodeState {
             return Vec::new();
         }
         let signature = self.sign_seal_message(&seal_vote_message(
-            chain_id,
+            &self.chain,
             epoch,
             round,
             kind,
             seal_id.as_ref(),
+            &state_root,
         ));
         let vote = SealVote {
             epoch,
             round,
             kind,
             seal_id,
+            state_root,
             validator: self.local_address,
             signature,
         };
@@ -248,6 +268,7 @@ impl NodeState {
             certificate: certificate.clone(),
         };
         let proposal = body.message();
+        let link = body.link(certificate.clone());
         self.apply_seal(
             epoch,
             body.settled_fees,
@@ -256,6 +277,7 @@ impl NodeState {
             &body.reserves,
             &body.shares,
             &body.verified,
+            link,
         )?;
         self.seal.remember(DecidedSeal {
             epoch,

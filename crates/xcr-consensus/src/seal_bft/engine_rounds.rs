@@ -114,25 +114,26 @@ impl SealEngine {
             else {
                 continue;
             };
-            let mut signers: Vec<(u64, Address, &Vec<u8>)> = set
+            let mut signers: Vec<(u64, Address, Hash32, &Vec<u8>)> = set
                 .votes
                 .iter()
-                .filter(|(_, (id, _))| *id == Some(seal_id))
-                .filter_map(|(validator, (_, sig))| {
+                .filter(|(_, (id, _, _))| *id == Some(seal_id))
+                .filter_map(|(validator, (_, root, sig))| {
                     let member = self.committee.get_member(validator)?;
-                    Some((member.weight, *validator, sig))
+                    Some((member.weight, *validator, *root, sig))
                 })
                 .collect();
             signers.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
             let mut precommits = Vec::new();
             let mut weight = 0u64;
-            for (w, validator, sig) in signers {
+            for (w, validator, state_root, sig) in signers {
                 if weight >= threshold {
                     break;
                 }
                 weight = weight.saturating_add(w);
                 precommits.push(SealPrecommit {
                     validator,
+                    state_root,
                     signature: sig.clone(),
                 });
             }

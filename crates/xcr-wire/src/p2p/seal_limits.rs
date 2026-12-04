@@ -88,6 +88,66 @@ impl SealReserves {
     }
 }
 
+/// What a seal's id commits to: the epoch it closes, where it sits in the chain of seals, its
+/// contents, and what applying it leads to. Every field is either fixed before the vote or
+/// computed by each validator from the seal itself, so a certificate on the seal's id proves
+/// all of them (`xcr_kernel::seal::seal_header_id`, `docs/CONSENSUS_PONC.md` §4.2.3).
+///
+/// A node that catches up checks a chain of these, each certified by the committee the one
+/// before it elected, instead of trusting a peer's word for the epoch, its seed or its
+/// committee.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SealHeader {
+    /// The epoch the seal closes.
+    pub epoch: EpochId,
+    /// That epoch's seed.
+    pub epoch_seed: Hash32,
+    /// The id of the seal that closed the epoch before (zero for Epoch 0).
+    pub prev_seal_id: Hash32,
+    /// The time the seal carries.
+    pub time_unix: u64,
+    /// The seal's contents: its contract operations, their reserves, the fees it settles and
+    /// the shares it pays (`xcr_kernel::seal::seal_body_digest`).
+    pub body_digest: Hash32,
+    /// The seed of the next epoch, derived from the seal.
+    pub next_epoch_seed: Hash32,
+    /// The committee the seal elects for the next epoch (`xcr_kernel::seal::committee_root`).
+    pub next_committee_root: Hash32,
+    /// The Security Endurance Pool's balance once the seal is applied.
+    pub endurance_after: Amount,
+}
+
+impl SealHeader {
+    /// Bytes of an encoded header.
+    pub const ENCODED_LEN: usize = 8 + 32 + 32 + 8 + 32 + 32 + 32 + 8;
+
+    /// `epoch (8) ‖ epoch seed (32) ‖ previous seal id (32) ‖ time (8) ‖ body digest (32) ‖
+    /// next epoch seed (32) ‖ next committee root (32) ‖ endurance pool after (8)`.
+    pub fn encode_into(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.epoch.0.to_le_bytes());
+        out.extend_from_slice(self.epoch_seed.as_bytes());
+        out.extend_from_slice(self.prev_seal_id.as_bytes());
+        out.extend_from_slice(&self.time_unix.to_le_bytes());
+        out.extend_from_slice(self.body_digest.as_bytes());
+        out.extend_from_slice(self.next_epoch_seed.as_bytes());
+        out.extend_from_slice(self.next_committee_root.as_bytes());
+        out.extend_from_slice(&self.endurance_after.bits().to_le_bytes());
+    }
+
+    pub fn decode_from(bytes: &[u8], pos: &mut usize) -> Option<Self> {
+        Some(Self {
+            epoch: EpochId(take_u64(bytes, pos)?),
+            epoch_seed: Hash32::from_bytes(take32(bytes, pos)?),
+            prev_seal_id: Hash32::from_bytes(take32(bytes, pos)?),
+            time_unix: take_u64(bytes, pos)?,
+            body_digest: Hash32::from_bytes(take32(bytes, pos)?),
+            next_epoch_seed: Hash32::from_bytes(take32(bytes, pos)?),
+            next_committee_root: Hash32::from_bytes(take32(bytes, pos)?),
+            endurance_after: Amount::from_bits(take_u64(bytes, pos)?),
+        })
+    }
+}
+
 /// Most contract operation ids one [`P2pMessage::RequestContractOps`] may ask for.
 pub const MAX_REQUESTED_CONTRACT_OPS: usize = MAX_SEAL_OPS;
 

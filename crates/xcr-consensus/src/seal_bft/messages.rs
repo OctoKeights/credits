@@ -18,9 +18,9 @@ pub struct SealProposal {
 }
 
 impl SealProposal {
-    pub fn signing_message(&self, chain_id: &str) -> Hash32 {
+    pub fn signing_message(&self, chain: &ChainDomain) -> Hash32 {
         seal_proposal_message(
-            chain_id,
+            chain,
             self.epoch,
             self.round,
             self.valid_round,
@@ -29,12 +29,12 @@ impl SealProposal {
     }
 
     /// `true` if the proposer is a member of `committee` and signed this proposal.
-    pub fn verify_signature(&self, chain_id: &str, committee: &QuorumCommittee) -> bool {
+    pub fn verify_signature(&self, chain: &ChainDomain, committee: &QuorumCommittee) -> bool {
         committee.epoch == self.epoch
             && verify_member_signature(
                 committee,
                 &self.proposer,
-                &self.signing_message(chain_id),
+                &self.signing_message(chain),
                 &self.signature,
             )
             .is_some()
@@ -86,48 +86,53 @@ pub struct SealVote {
     pub round: u32,
     pub kind: SealVoteKind,
     pub seal_id: Option<Hash32>,
+    /// The state root the validator's ledger had right after it applied the previous seal
+    /// (zero if it holds none). See [`seal_vote_message`].
+    pub state_root: Hash32,
     pub validator: Address,
     pub signature: Vec<u8>,
 }
 
 impl SealVote {
-    pub fn signing_message(&self, chain_id: &str) -> Hash32 {
+    pub fn signing_message(&self, chain: &ChainDomain) -> Hash32 {
         seal_vote_message(
-            chain_id,
+            chain,
             self.epoch,
             self.round,
             self.kind,
             self.seal_id.as_ref(),
+            &self.state_root,
         )
     }
 
     /// The validator's weight if it is a member of `committee` and signed this vote.
-    pub fn verify(&self, chain_id: &str, committee: &QuorumCommittee) -> Option<u64> {
+    pub fn verify(&self, chain: &ChainDomain, committee: &QuorumCommittee) -> Option<u64> {
         if committee.epoch != self.epoch {
             return None;
         }
         verify_member_signature(
             committee,
             &self.validator,
-            &self.signing_message(chain_id),
+            &self.signing_message(chain),
             &self.signature,
         )
     }
 
-    /// `epoch (8) ‖ round (4) ‖ kind (1) ‖ has seal id (1) ‖ seal id (32) ‖ validator (32) ‖
-    /// signature length (2) ‖ signature`.
+    /// `epoch (8) ‖ round (4) ‖ kind (1) ‖ has seal id (1) ‖ seal id (32) ‖ state root (32) ‖
+    /// validator (32) ‖ signature length (2) ‖ signature`.
     pub fn encode_into(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.epoch.0.to_le_bytes());
         out.extend_from_slice(&self.round.to_le_bytes());
         out.push(self.kind as u8);
         encode_optional_id(self.seal_id.as_ref(), out);
+        out.extend_from_slice(self.state_root.as_bytes());
         out.extend_from_slice(self.validator.as_bytes());
         out.extend_from_slice(&(self.signature.len() as u16).to_le_bytes());
         out.extend_from_slice(&self.signature);
     }
 
     pub fn encoded_len(&self) -> usize {
-        8 + 4 + 1 + 1 + 32 + 32 + 2 + self.signature.len()
+        8 + 4 + 1 + 1 + 32 + 32 + 32 + 2 + self.signature.len()
     }
 
     pub fn decode_from(bytes: &[u8], pos: &mut usize) -> Option<Self> {
@@ -135,6 +140,7 @@ impl SealVote {
         let round = take_u32(bytes, pos)?;
         let kind = SealVoteKind::from_u8(take_array::<1>(bytes, pos)?[0])?;
         let seal_id = decode_optional_id(bytes, pos)?;
+        let state_root = Hash32::from_bytes(take_array::<32>(bytes, pos)?);
         let validator = Address::from_bytes(take_array::<32>(bytes, pos)?);
         let signature = take_signature(bytes, pos)?;
         Some(Self {
@@ -142,16 +148,19 @@ impl SealVote {
             round,
             kind,
             seal_id,
+            state_root,
             validator,
             signature,
         })
     }
 }
 
-/// One member's precommit signature inside a [`SealCertificate`].
+/// One member's precommit inside a [`SealCertificate`]: its signature, and the state root it
+/// signed with ([`SealVote::state_root`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SealPrecommit {
     pub validator: Address,
+    pub state_root: Hash32,
     pub signature: Vec<u8>,
 }
 
@@ -169,26 +178,27 @@ impl SealCertificate {
     /// `true` if every precommit comes from a distinct member of `committee` (which must be the
     /// committee of the certificate's epoch), every signature verifies, and the signers' weight
     /// reaches [`QuorumCommittee::quorum_threshold`].
-    pub fn verify(&self, chain_id: &str, committee: &QuorumCommittee) -> bool {
+    pub fn verify(&self, chain: &ChainDomain, committee: &QuorumCommittee) -> bool {
         if committee.epoch != self.epoch
             || self.precommits.is_empty()
             || self.precommits.len() > committee.members().len()
         {
             return false;
         }
-        let message = seal_vote_message(
-            chain_id,
-            self.epoch,
-            self.round,
-            SealVoteKind::Precommit,
-            Some(&self.seal_id),
-        );
         let mut seen = BTreeSet::new();
         let mut weight = 0u64;
         for precommit in &self.precommits {
             if !seen.insert(precommit.validator) {
                 return false;
             }
+            let message = seal_vote_message(
+                chain,
+                self.epoch,
+                self.round,
+                SealVoteKind::Precommit,
+                Some(&self.seal_id),
+                &precommit.state_root,
+            );
             match verify_member_signature(
                 committee,
                 &precommit.validator,
@@ -202,8 +212,26 @@ impl SealCertificate {
         weight >= committee.quorum_threshold()
     }
 
+    /// Whether precommits in this certificate holding more than a third of `committee`'s
+    /// weight name `state_root`. Members with less than a third of the weight may be faulty,
+    /// so then at least one honest member held exactly that state when the epoch opened. Only
+    /// meaningful for a certificate that [`Self::verify`] accepts against `committee`.
+    pub fn attests_state_root(&self, committee: &QuorumCommittee, state_root: &Hash32) -> bool {
+        if *state_root == Hash32::from_bytes([0u8; 32]) {
+            return false;
+        }
+        let weight: u128 = self
+            .precommits
+            .iter()
+            .filter(|p| p.state_root == *state_root)
+            .filter_map(|p| committee.get_member(&p.validator))
+            .map(|m| u128::from(m.weight))
+            .sum();
+        weight * 3 > u128::from(committee.total_weight())
+    }
+
     /// `epoch (8) ‖ round (4) ‖ seal id (32) ‖ count (2) ‖ precommits`, each `validator (32) ‖
-    /// signature length (2) ‖ signature`.
+    /// state root (32) ‖ signature length (2) ‖ signature`.
     pub fn encode_into(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.epoch.0.to_le_bytes());
         out.extend_from_slice(&self.round.to_le_bytes());
@@ -211,6 +239,7 @@ impl SealCertificate {
         out.extend_from_slice(&(self.precommits.len() as u16).to_le_bytes());
         for p in &self.precommits {
             out.extend_from_slice(p.validator.as_bytes());
+            out.extend_from_slice(p.state_root.as_bytes());
             out.extend_from_slice(&(p.signature.len() as u16).to_le_bytes());
             out.extend_from_slice(&p.signature);
         }
@@ -223,7 +252,7 @@ impl SealCertificate {
             + self
                 .precommits
                 .iter()
-                .map(|p| 32 + 2 + p.signature.len())
+                .map(|p| 32 + 32 + 2 + p.signature.len())
                 .sum::<usize>()
     }
 
@@ -238,9 +267,11 @@ impl SealCertificate {
         let mut precommits = Vec::with_capacity(count);
         for _ in 0..count {
             let validator = Address::from_bytes(take_array::<32>(bytes, pos)?);
+            let state_root = Hash32::from_bytes(take_array::<32>(bytes, pos)?);
             let signature = take_signature(bytes, pos)?;
             precommits.push(SealPrecommit {
                 validator,
+                state_root,
                 signature,
             });
         }
@@ -269,7 +300,7 @@ pub enum SealEquivocation {
 
 impl SealEquivocation {
     /// The faulty member, if both messages verify against `committee` and really conflict.
-    pub fn verify(&self, chain_id: &str, committee: &QuorumCommittee) -> Option<Address> {
+    pub fn verify(&self, chain: &ChainDomain, committee: &QuorumCommittee) -> Option<Address> {
         match self {
             Self::Proposal { first, second } => {
                 let conflicting = first.epoch == second.epoch
@@ -277,8 +308,8 @@ impl SealEquivocation {
                     && first.proposer == second.proposer
                     && (first.seal_id != second.seal_id || first.valid_round != second.valid_round);
                 (conflicting
-                    && first.verify_signature(chain_id, committee)
-                    && second.verify_signature(chain_id, committee))
+                    && first.verify_signature(chain, committee)
+                    && second.verify_signature(chain, committee))
                 .then_some(first.proposer)
             }
             Self::Vote { first, second } => {
@@ -288,8 +319,8 @@ impl SealEquivocation {
                     && first.validator == second.validator
                     && first.seal_id != second.seal_id;
                 (conflicting
-                    && first.verify(chain_id, committee).is_some()
-                    && second.verify(chain_id, committee).is_some())
+                    && first.verify(chain, committee).is_some()
+                    && second.verify(chain, committee).is_some())
                 .then_some(first.validator)
             }
         }

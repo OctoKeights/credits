@@ -7,7 +7,8 @@ use super::*;
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct VoteSet {
-    pub(super) votes: BTreeMap<Address, (Option<Hash32>, Vec<u8>)>,
+    /// Each validator's vote: the seal (or nil), the state root it signed with, its signature.
+    pub(super) votes: BTreeMap<Address, (Option<Hash32>, Hash32, Vec<u8>)>,
     pub(super) weight_for: BTreeMap<Option<Hash32>, u64>,
     pub(super) total: u64,
 }
@@ -17,10 +18,15 @@ impl VoteSet {
         &mut self,
         validator: Address,
         seal_id: Option<Hash32>,
+        state_root: Hash32,
         sig: Vec<u8>,
         weight: u64,
     ) {
-        if self.votes.insert(validator, (seal_id, sig)).is_none() {
+        if self
+            .votes
+            .insert(validator, (seal_id, state_root, sig))
+            .is_none()
+        {
             let entry = self.weight_for.entry(seal_id).or_insert(0);
             *entry = entry.saturating_add(weight);
             self.total = self.total.saturating_add(weight);
@@ -28,7 +34,7 @@ impl VoteSet {
     }
 
     pub(super) fn remove(&mut self, validator: &Address, weight: u64) {
-        if let Some((seal_id, _)) = self.votes.remove(validator) {
+        if let Some((seal_id, _, _)) = self.votes.remove(validator) {
             if let Some(entry) = self.weight_for.get_mut(&seal_id) {
                 *entry = entry.saturating_sub(weight);
                 if *entry == 0 {
@@ -53,7 +59,7 @@ pub(super) struct ProposalEntry {
 /// The agreement state machine for one epoch's seal. See the module documentation.
 #[derive(Clone, Debug)]
 pub struct SealEngine {
-    pub(super) chain_id: String,
+    pub(super) chain: ChainDomain,
     pub(super) committee: QuorumCommittee,
     pub(super) proposer_order: Vec<Address>,
     /// This node's validator address, if it is a member of the committee.
@@ -81,10 +87,11 @@ impl SealEngine {
     /// Creates the engine for the epoch `committee` serves. `proposer_seed` fixes the order in
     /// which members take the proposer's turn (every node must use the same seed, normally the
     /// previous seal's id). `me` is this node's validator address; a node that isn't a member
-    /// only follows the votes and learns the decision. Returns `None` for an empty committee,
-    /// which can never certify anything.
+    /// only follows the votes and learns the decision. Every message is bound to `chain`, the
+    /// network and its genesis. Returns `None` for an empty committee, which can never certify
+    /// anything.
     pub fn new(
-        chain_id: impl Into<String>,
+        chain: ChainDomain,
         committee: QuorumCommittee,
         proposer_seed: &Hash32,
         me: Option<Address>,
@@ -115,7 +122,7 @@ impl SealEngine {
         let proposer_order = keyed.into_iter().map(|(_, address)| address).collect();
         let me = me.filter(|address| committee.get_member(address).is_some());
         Some(Self {
-            chain_id: chain_id.into(),
+            chain,
             committee,
             proposer_order,
             me,
@@ -199,7 +206,7 @@ impl SealEngine {
         self.votes
             .get(&(vote.round, vote.kind))
             .and_then(|set| set.votes.get(&vote.validator))
-            .is_some_and(|(seal_id, _)| *seal_id == vote.seal_id)
+            .is_some_and(|(seal_id, _, _)| *seal_id == vote.seal_id)
     }
 
     /// The proposal held for `round`, if one from that round's proposer has arrived.
@@ -231,12 +238,13 @@ impl SealEngine {
             let Some(set) = self.votes.get(&(round, kind)) else {
                 continue;
             };
-            for (validator, (seal_id, signature)) in &set.votes {
+            for (validator, (seal_id, state_root, signature)) in &set.votes {
                 votes.push(SealVote {
                     epoch: self.committee.epoch,
                     round,
                     kind,
                     seal_id: *seal_id,
+                    state_root: *state_root,
                     validator: *validator,
                     signature: signature.clone(),
                 });
@@ -340,7 +348,7 @@ impl SealEngine {
             {
                 return actions;
             }
-            if proposal.verify_signature(&self.chain_id, &self.committee) {
+            if proposal.verify_signature(&self.chain, &self.committee) {
                 actions.push(SealAction::Equivocation(SealEquivocation::Proposal {
                     first: existing.proposal.clone(),
                     second: proposal,
@@ -348,7 +356,7 @@ impl SealEngine {
             }
             return actions;
         }
-        if !proposal.verify_signature(&self.chain_id, &self.committee) {
+        if !proposal.verify_signature(&self.chain, &self.committee) {
             return actions;
         }
         self.proposals
@@ -365,7 +373,7 @@ impl SealEngine {
             return actions;
         }
         let key = (vote.round, vote.kind);
-        if let Some((existing_id, existing_sig)) = self
+        if let Some((existing_id, existing_root, existing_sig)) = self
             .votes
             .get(&key)
             .and_then(|set| set.votes.get(&vote.validator))
@@ -373,12 +381,13 @@ impl SealEngine {
             if *existing_id == vote.seal_id {
                 return actions;
             }
-            if vote.verify(&self.chain_id, &self.committee).is_some() {
+            if vote.verify(&self.chain, &self.committee).is_some() {
                 let first = SealVote {
                     epoch: vote.epoch,
                     round: vote.round,
                     kind: vote.kind,
                     seal_id: *existing_id,
+                    state_root: *existing_root,
                     validator: vote.validator,
                     signature: existing_sig.clone(),
                 };
@@ -389,7 +398,7 @@ impl SealEngine {
             }
             return actions;
         }
-        let Some(weight) = vote.verify(&self.chain_id, &self.committee) else {
+        let Some(weight) = vote.verify(&self.chain, &self.committee) else {
             return actions;
         };
         if vote.round > self.round && !self.admit_future_round(&vote.validator, vote.round) {
@@ -400,6 +409,7 @@ impl SealEngine {
         self.votes.entry(key).or_default().insert(
             vote.validator,
             vote.seal_id,
+            vote.state_root,
             vote.signature,
             weight,
         );
@@ -434,7 +444,7 @@ impl SealEngine {
     /// Accepts a certificate produced elsewhere (a node that fell behind learns the decision
     /// this way). Returns [`SealAction::Decided`] if the certificate verifies.
     pub fn on_certificate(&mut self, certificate: SealCertificate) -> Vec<SealAction> {
-        if self.decided.is_some() || !certificate.verify(&self.chain_id, &self.committee) {
+        if self.decided.is_some() || !certificate.verify(&self.chain, &self.committee) {
             return Vec::new();
         }
         self.step = SealStep::Decided;

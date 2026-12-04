@@ -4,7 +4,27 @@
 
 use super::*;
 
-pub(super) type SyncedEpochProof = (Hash32, u128, Vec<(ComputeShare, PublicKey, PublicKey)>);
+/// The contents of the seal a snapshot was taken right after: its epoch, contract operations,
+/// reserves, settled fees and shares.
+pub(super) type SyncedSealBody = (
+    EpochId,
+    Vec<Hash32>,
+    SealReserves,
+    Amount,
+    Vec<(ComputeShare, PublicKey, PublicKey)>,
+);
+
+/// The ledger as it stood right after one seal this node applied, kept to serve joiners once
+/// the next seal's certificate attests its root.
+pub(super) struct SealSnapshot {
+    /// The epoch of the seal it was taken right after.
+    pub(super) epoch: EpochId,
+    pub(super) root: Hash32,
+    pub(super) items: Arc<Vec<SyncItem>>,
+}
+
+/// Snapshots kept: the one the latest certificate attests, and the one the next will.
+pub(super) const SEAL_SNAPSHOTS_KEPT: usize = 2;
 
 #[derive(Default)]
 pub(super) struct InFlightWanSync {
@@ -31,17 +51,18 @@ pub(super) struct InFlightWanSync {
     pub(super) unsettled_fee_bits: i64,
     /// The time of the seal that opened `active_epoch`.
     pub(super) seal_time_unix: u64,
-    pub(super) committee_members: Vec<QuorumMember>,
-    pub(super) active_shares: Vec<(ComputeShare, PublicKey, PublicKey)>,
     pub(super) pockets: BTreeMap<Address, StoredPocket>,
     pub(super) stealth_utxos: BTreeMap<Address, Amount>,
     pub(super) spent_nullifiers: BTreeSet<Hash32>,
     pub(super) finalized_txs: BTreeSet<Hash32>,
     pub(super) key_bundles: BTreeMap<Address, HybridKeyBundle>,
-    pub(super) validator_bundles: Vec<HybridKeyBundle>,
+    /// Validator key bundles the chain's certificates need, by address.
+    pub(super) validator_bundles: BTreeMap<Address, HybridKeyBundle>,
     pub(super) contract_records: Vec<Vec<u8>>,
     pub(super) miner_balances: BTreeMap<Address, Amount>,
-    pub(super) epoch_proof: Option<SyncedEpochProof>,
+    /// The chain of seals from Epoch 0 through the seal after the snapshot's.
+    pub(super) links: Vec<SealLink>,
+    pub(super) seal_body: Option<SyncedSealBody>,
     /// Tag of the first critical item the peer sent that this release doesn't know.
     pub(super) unrecognized_critical_tag: Option<u8>,
 }
@@ -163,26 +184,9 @@ impl InFlightWanSync {
                     self.unsettled_fee_bits = synced_fee_bits;
                     self.seal_time_unix = seal_time_unix;
                 }
-                SyncItem::CommitteeMember {
-                    address,
-                    public_key,
-                    weight,
-                } => {
-                    self.committee_members.push(QuorumMember {
-                        address,
-                        public_key,
-                        weight,
-                        wan_rtt_ms: 165,
-                    });
-                }
-                SyncItem::ActiveShare {
-                    share,
-                    author_pubkey,
-                    reward_pubkey,
-                } => {
-                    self.active_shares
-                        .push((share, author_pubkey, reward_pubkey));
-                }
+                // The committee comes from the chain of seals, and shares of the epoch from
+                // gossip: a peer's word for either is not taken.
+                SyncItem::CommitteeMember { .. } | SyncItem::ActiveShare { .. } => {}
                 SyncItem::Pocket {
                     address,
                     public_key,
@@ -204,20 +208,24 @@ impl InFlightWanSync {
                     self.key_bundles.insert(address, bundle);
                 }
                 SyncItem::ValidatorKeyBundle(bundle) => {
-                    if self.validator_bundles.len() < COMMITTEE_DECODE_BOUND {
-                        self.validator_bundles.push(bundle);
-                    }
+                    self.validator_bundles
+                        .insert(seal_chain_store::bundle_address(&bundle), bundle);
                 }
                 SyncItem::ContractRecord(rec) => self.contract_records.push(rec),
                 SyncItem::MinerBalance { address, amount } => {
                     self.miner_balances.insert(address, amount);
                 }
-                SyncItem::EpochProof {
-                    state_root,
-                    cumulative_work,
-                    seal_shares,
+                SyncItem::SealBody {
+                    epoch,
+                    ops,
+                    reserves,
+                    settled_fees,
+                    shares,
                 } => {
-                    self.epoch_proof = Some((state_root, cumulative_work, seal_shares));
+                    self.seal_body = Some((epoch, ops, reserves, settled_fees, shares));
+                }
+                link @ (SyncItem::GenesisSealLink { .. } | SyncItem::SealLink { .. }) => {
+                    self.links.extend(seal_chain_store::item_link(link));
                 }
                 // State this release can't read: importing without it would leave this node
                 // with wrong state, so the sync is refused once complete (`on_sync_chunk_response`).
@@ -383,6 +391,9 @@ impl<K: PartialEq, V> SyncSnapshotCache<K, V> {
     }
 }
 
+/// The state a catch-up snapshot carries, taken right after the seal of epoch
+/// `active_epoch - 1` (`body`) was applied: the epoch the seal opened, the ledger, and the seal's
+/// contents. The chain of seals that proves it is added when the snapshot is served.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_sync_items(
     active_epoch: EpochId,
@@ -390,12 +401,8 @@ pub(super) fn build_sync_items(
     endurance_pool: &SecurityEndurancePool,
     unsettled_fee_bits: i64,
     seal_time_unix: u64,
-    committee: &Option<QuorumCommittee>,
-    share_dag: &EpochShareDag,
-    share_meta: &BTreeMap<Address, (PublicKey, PublicKey)>,
     ledger: &PersistentLedger,
-    cumulative_ponc_work: u128,
-    last_seal_shares: &[(ComputeShare, PublicKey, PublicKey)],
+    body: SyncItem,
 ) -> Vec<SyncItem> {
     let mut items = Vec::with_capacity(2 + ledger.pockets.len() + ledger.stealth_utxos.len() + 8);
     items.push(SyncItem::Header {
@@ -408,27 +415,7 @@ pub(super) fn build_sync_items(
         unsettled_fee_bits,
         seal_time_unix,
     });
-    if let Some(comm) = committee {
-        for m in comm.members() {
-            items.push(SyncItem::CommitteeMember {
-                address: m.address,
-                public_key: m.public_key,
-                weight: m.weight,
-            });
-            if let Some(bundle) = comm.key_bundle(&m.address) {
-                items.push(SyncItem::ValidatorKeyBundle(bundle.clone()));
-            }
-        }
-    }
-    for sh in share_dag.shares() {
-        if let Some(&(val_pk, rew_pk)) = share_meta.get(&sh.author) {
-            items.push(SyncItem::ActiveShare {
-                share: sh.clone(),
-                author_pubkey: val_pk,
-                reward_pubkey: rew_pk,
-            });
-        }
-    }
+    items.push(body);
     for (&address, sp) in &ledger.pockets {
         items.push(SyncItem::Pocket {
             address,
@@ -466,15 +453,6 @@ pub(super) fn build_sync_items(
     for &tx_id in &ledger.finalized_txs {
         items.push(SyncItem::FinalizedTx(tx_id));
     }
-    items.push(SyncItem::EpochProof {
-        state_root: ledger.state_merkle_root(),
-        cumulative_work: cumulative_ponc_work,
-        seal_shares: last_seal_shares
-            .iter()
-            .take(MAX_EPOCH_SEAL_SHARES)
-            .cloned()
-            .collect(),
-    });
     items
 }
 

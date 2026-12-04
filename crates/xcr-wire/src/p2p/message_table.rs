@@ -78,6 +78,7 @@ wire_table! {
     40 => SealProposal {
         proposal: Proposal, time_unix: U64, settled_fees: Amt, shares: SealShares,
         ops: Unique32(0..=MAX_SEAL_OPS, Hash), reserves: Reserves,
+        next_epoch_seed: Hash, next_committee_root: Hash, endurance_after: Amt,
     },
     41 => SealVote { vote: Vote },
     42 => SealCommit { certificate: SealCert },

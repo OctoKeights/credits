@@ -64,10 +64,8 @@ fn seal(
     let mut started = Instant::now();
     let mut mined = false;
     let mut anns = BTreeMap::new();
-    let mut cum_work = 0u128;
     let mut last_shares = Vec::new();
     let result = apply_epoch_seal(
-        NetworkProfile::LocalDevnet,
         &m.rules,
         EpochId(0),
         Amount::ZERO,
@@ -83,7 +81,6 @@ fn seal(
         &mut anns,
         Some(dir),
         &mut committee,
-        &mut cum_work,
         &mut last_shares,
         &mut started,
         &mut mined,

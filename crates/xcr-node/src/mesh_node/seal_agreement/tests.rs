@@ -2,7 +2,9 @@
 
 use super::*;
 
-const CHAIN: &str = "xcr-test";
+const CHAIN: ChainDomain = ChainDomain::new("xcr-test", Hash32::ZERO);
+/// The seal before the ones these tests build.
+const PREV: Hash32 = Hash32([0x9a; 32]);
 
 struct Bench {
     rules: RuleSchedule,
@@ -60,16 +62,23 @@ fn body_of(b: &Bench, shares: SealShares, time_unix: u64, fees: u64) -> SealBody
     let verified = verify_seal_shares(&b.rules, EpochId(0), &b.seed, &[], &shares)
         .expect("the bench's shares verify");
     let settled_fees = Amount::from_bits(fees);
-    let id = seal_id(
-        CHAIN,
-        EpochId(0),
-        &b.seed,
+    let place = SealPlace {
+        rules: &b.rules,
+        epoch: EpochId(0),
+        epoch_seed: b.seed,
+        prev_seal_id: Hash32::ZERO,
+        endurance: SecurityEndurancePool::new(),
+    };
+    let (header, next_committee) = header_of(
+        &place,
         time_unix,
         &[],
         &SealReserves::default(),
         settled_fees,
         &shares,
+        &verified,
     );
+    let id = seal_header_id(&CHAIN, &header);
     SealBody {
         proposal: SealProposal {
             epoch: EpochId(0),
@@ -86,6 +95,48 @@ fn body_of(b: &Bench, shares: SealShares, time_unix: u64, fees: u64) -> SealBody
         authors: author_shares(&shares, |a| verified.author_weight(a)),
         shares,
         verified,
+        header,
+        next_committee,
+    }
+}
+
+/// The id of a seal with these parts, following [`PREV`] and with a fixed outcome.
+#[allow(clippy::too_many_arguments)]
+fn id_of(
+    chain: &ChainDomain,
+    epoch: EpochId,
+    seed: &Hash32,
+    time_unix: u64,
+    ops: &[Hash32],
+    reserves: &SealReserves,
+    fees: Amount,
+    shares: &[(ComputeShare, PublicKey, PublicKey)],
+) -> Hash32 {
+    seal_header_id(
+        chain,
+        &header_with(epoch, seed, time_unix, ops, reserves, fees, shares),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn header_with(
+    epoch: EpochId,
+    seed: &Hash32,
+    time_unix: u64,
+    ops: &[Hash32],
+    reserves: &SealReserves,
+    fees: Amount,
+    shares: &[(ComputeShare, PublicKey, PublicKey)],
+) -> SealHeader {
+    SealHeader {
+        epoch,
+        epoch_seed: *seed,
+        prev_seal_id: PREV,
+        time_unix,
+        body_digest: seal_body_digest(ops, reserves, fees, shares),
+        next_epoch_seed: Hash32([0x11; 32]),
+        next_committee_root: Hash32([0x22; 32]),
+        endurance_after: Amount::from_bits(33),
     }
 }
 
@@ -136,10 +187,10 @@ fn the_seal_id_changes_with_any_part_of_the_seal() {
         pockets: Vec::new(),
         stealth: vec![(Address::from_bytes([4; 32]), Amount::from_bits(2))],
     };
-    let id = seal_id(CHAIN, EpochId(0), &b.seed, NOW, &ops, &none, fees, &shares);
+    let id = id_of(&CHAIN, EpochId(0), &b.seed, NOW, &ops, &none, fees, &shares);
     assert_eq!(
         id,
-        seal_id(CHAIN, EpochId(0), &b.seed, NOW, &ops, &none, fees, &shares)
+        id_of(&CHAIN, EpochId(0), &b.seed, NOW, &ops, &none, fees, &shares)
     );
 
     let other_seed = Hash32::from_bytes([0x5f; 32]);
@@ -150,8 +201,8 @@ fn the_seal_id_changes_with_any_part_of_the_seal() {
     let mut reweighted = shares.clone();
     reweighted[0].0.verified_weight += 1;
     for different in [
-        seal_id(
-            CHAIN,
+        id_of(
+            &CHAIN,
             EpochId(0),
             &b.seed,
             NOW,
@@ -160,9 +211,18 @@ fn the_seal_id_changes_with_any_part_of_the_seal() {
             fees,
             &shares,
         ),
-        seal_id(CHAIN, EpochId(0), &b.seed, NOW, &ops, &later, fees, &shares),
-        seal_id(
-            CHAIN,
+        id_of(
+            &CHAIN,
+            EpochId(0),
+            &b.seed,
+            NOW,
+            &ops,
+            &later,
+            fees,
+            &shares,
+        ),
+        id_of(
+            &CHAIN,
             EpochId(0),
             &b.seed,
             NOW,
@@ -171,8 +231,8 @@ fn the_seal_id_changes_with_any_part_of_the_seal() {
             fees,
             &shares,
         ),
-        seal_id(
-            "xcr-other",
+        id_of(
+            &ChainDomain::new("xcr-other", Hash32::ZERO),
             EpochId(0),
             &b.seed,
             NOW,
@@ -181,9 +241,9 @@ fn the_seal_id_changes_with_any_part_of_the_seal() {
             fees,
             &shares,
         ),
-        seal_id(CHAIN, EpochId(1), &b.seed, NOW, &ops, &none, fees, &shares),
-        seal_id(
-            CHAIN,
+        id_of(&CHAIN, EpochId(1), &b.seed, NOW, &ops, &none, fees, &shares),
+        id_of(
+            &CHAIN,
             EpochId(0),
             &other_seed,
             NOW,
@@ -192,8 +252,8 @@ fn the_seal_id_changes_with_any_part_of_the_seal() {
             fees,
             &shares,
         ),
-        seal_id(
-            CHAIN,
+        id_of(
+            &CHAIN,
             EpochId(0),
             &b.seed,
             NOW + 1,
@@ -202,8 +262,8 @@ fn the_seal_id_changes_with_any_part_of_the_seal() {
             fees,
             &shares,
         ),
-        seal_id(
-            CHAIN,
+        id_of(
+            &CHAIN,
             EpochId(0),
             &b.seed,
             NOW,
@@ -212,8 +272,8 @@ fn the_seal_id_changes_with_any_part_of_the_seal() {
             Amount::from_bits(8),
             &shares,
         ),
-        seal_id(
-            CHAIN,
+        id_of(
+            &CHAIN,
             EpochId(0),
             &b.seed,
             NOW,
@@ -222,8 +282,8 @@ fn the_seal_id_changes_with_any_part_of_the_seal() {
             fees,
             &shares,
         ),
-        seal_id(
-            CHAIN,
+        id_of(
+            &CHAIN,
             EpochId(0),
             &b.seed,
             NOW,
@@ -232,9 +292,9 @@ fn the_seal_id_changes_with_any_part_of_the_seal() {
             fees,
             &shares,
         ),
-        seal_id(CHAIN, EpochId(0), &b.seed, NOW, &[], &none, fees, &shares),
-        seal_id(
-            CHAIN,
+        id_of(&CHAIN, EpochId(0), &b.seed, NOW, &[], &none, fees, &shares),
+        id_of(
+            &CHAIN,
             EpochId(0),
             &b.seed,
             NOW,
@@ -243,8 +303,8 @@ fn the_seal_id_changes_with_any_part_of_the_seal() {
             fees,
             &shares[..1],
         ),
-        seal_id(
-            CHAIN,
+        id_of(
+            &CHAIN,
             EpochId(0),
             &b.seed,
             NOW,
@@ -253,9 +313,9 @@ fn the_seal_id_changes_with_any_part_of_the_seal() {
             fees,
             &reordered,
         ),
-        seal_id(CHAIN, EpochId(0), &b.seed, NOW, &ops, &none, fees, &repaid),
-        seal_id(
-            CHAIN,
+        id_of(&CHAIN, EpochId(0), &b.seed, NOW, &ops, &none, fees, &repaid),
+        id_of(
+            &CHAIN,
             EpochId(0),
             &b.seed,
             NOW,
@@ -267,9 +327,25 @@ fn the_seal_id_changes_with_any_part_of_the_seal() {
     ] {
         assert_ne!(id, different);
     }
+    // The id also commits to the network's genesis, the seal before and what the seal leads to:
+    // the next epoch's seed and committee and the Endurance Pool.
+    let header = header_with(EpochId(0), &b.seed, NOW, &ops, &none, fees, &shares);
+    assert_eq!(seal_header_id(&CHAIN, &header), id);
+    let other_genesis = ChainDomain::new(CHAIN.chain_id, Hash32([1; 32]));
+    assert_ne!(seal_header_id(&other_genesis, &header), id);
+    for change in [
+        |h: &mut SealHeader| h.prev_seal_id = Hash32::ZERO,
+        |h: &mut SealHeader| h.next_epoch_seed = Hash32([0x12; 32]),
+        |h: &mut SealHeader| h.next_committee_root = Hash32([0x23; 32]),
+        |h: &mut SealHeader| h.endurance_after = Amount::from_bits(34),
+    ] {
+        let mut changed = header.clone();
+        change(&mut changed);
+        assert_ne!(seal_header_id(&CHAIN, &changed), id);
+    }
     assert_ne!(
-        seal_id(
-            CHAIN,
+        id_of(
+            &CHAIN,
             EpochId(0),
             &b.seed,
             NOW,
@@ -278,7 +354,16 @@ fn the_seal_id_changes_with_any_part_of_the_seal() {
             fees,
             &shares
         ),
-        seal_id(CHAIN, EpochId(0), &b.seed, NOW, &ops, &later, fees, &shares)
+        id_of(
+            &CHAIN,
+            EpochId(0),
+            &b.seed,
+            NOW,
+            &ops,
+            &later,
+            fees,
+            &shares
+        )
     );
 }
 

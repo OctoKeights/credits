@@ -38,13 +38,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use xcr_crypto::{Signature, SignatureScheme, domain_hash};
-use xcr_types::{Address, EpochId, Hash32};
+use xcr_crypto::{Signature, SignatureScheme, chain_domain_hash, domain_hash};
+use xcr_types::{Address, ChainDomain, EpochId, Hash32};
 
 use crate::QuorumCommittee;
 
-const PROPOSAL_TAG: &str = "XCR.CONSENSUS.SEAL_PROPOSAL.V1";
-const VOTE_TAG: &str = "XCR.CONSENSUS.SEAL_VOTE.V1";
+const PROPOSAL_TAG: &str = "XCR.CONSENSUS.SEAL_PROPOSAL.V2";
+const VOTE_TAG: &str = "XCR.CONSENSUS.SEAL_VOTE.V2";
 const PROPOSER_ORDER_TAG: &str = "XCR.CONSENSUS.SEAL_PROPOSER_ORDER.V1";
 
 /// Longest accepted signature on a seal message (a hybrid validator signature).
@@ -91,10 +91,10 @@ pub enum SealStep {
     Decided,
 }
 
-/// The message a proposer signs: bound to the chain, the epoch, the round, the round in which
-/// the seal earlier gathered a prevote quorum (if any) and the seal itself.
+/// The message a proposer signs: bound to the network and its genesis, the epoch, the round,
+/// the round in which the seal earlier gathered a prevote quorum (if any) and the seal itself.
 pub fn seal_proposal_message(
-    chain_id: &str,
+    chain: &ChainDomain,
     epoch: EpochId,
     round: u32,
     valid_round: Option<u32>,
@@ -104,11 +104,10 @@ pub fn seal_proposal_message(
         Some(vr) => (1u8, vr),
         None => (0u8, 0),
     };
-    domain_hash(
+    chain_domain_hash(
         PROPOSAL_TAG,
+        chain,
         &[
-            &(chain_id.len() as u32).to_le_bytes(),
-            chain_id.as_bytes(),
             &epoch.0.to_le_bytes(),
             &round.to_le_bytes(),
             &[flag],
@@ -118,29 +117,35 @@ pub fn seal_proposal_message(
     )
 }
 
-/// The message a validator signs for a prevote or precommit. `seal_id` is `None` for a nil vote.
+/// The message a validator signs for a prevote or precommit, bound to the network and its
+/// genesis. `seal_id` is `None` for a nil vote. `state_root` is the state root the validator's
+/// ledger had right after it applied the previous seal (zero if it holds none): a certificate's
+/// precommits therefore also say which ledger state their signers held when the epoch opened,
+/// which is what lets a node that catches up check a peer's snapshot (`docs/CONSENSUS_PONC.md`
+/// §4.2.3).
 pub fn seal_vote_message(
-    chain_id: &str,
+    chain: &ChainDomain,
     epoch: EpochId,
     round: u32,
     kind: SealVoteKind,
     seal_id: Option<&Hash32>,
+    state_root: &Hash32,
 ) -> Hash32 {
     let zero = Hash32::from_bytes([0u8; 32]);
     let (flag, id) = match seal_id {
         Some(id) => (1u8, id),
         None => (0u8, &zero),
     };
-    domain_hash(
+    chain_domain_hash(
         VOTE_TAG,
+        chain,
         &[
-            &(chain_id.len() as u32).to_le_bytes(),
-            chain_id.as_bytes(),
             &epoch.0.to_le_bytes(),
             &round.to_le_bytes(),
             &[kind as u8],
             &[flag],
             id.as_bytes(),
+            state_root.as_bytes(),
         ],
     )
 }

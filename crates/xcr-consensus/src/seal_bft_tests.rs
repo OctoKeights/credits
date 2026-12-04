@@ -11,7 +11,7 @@ use xcr_types::{Address, EpochId, Hash32};
 use super::*;
 use crate::{QuorumCommittee, QuorumMember};
 
-const CHAIN: &str = "xcr-seal-test";
+const CHAIN: ChainDomain = ChainDomain::new("xcr-seal-test", Hash32::ZERO);
 const EPOCH: EpochId = EpochId(7);
 
 fn keypair(i: usize) -> Keypair {
@@ -45,12 +45,13 @@ fn sign_vote(
     kind: SealVoteKind,
     seal_id: Option<Hash32>,
 ) -> SealVote {
-    let msg = seal_vote_message(CHAIN, EPOCH, round, kind, seal_id.as_ref());
+    let msg = seal_vote_message(&CHAIN, EPOCH, round, kind, seal_id.as_ref(), &Hash32::ZERO);
     SealVote {
         epoch: EPOCH,
         round,
         kind,
         seal_id,
+        state_root: Hash32::ZERO,
         validator: kp.address(),
         signature: kp.sign(msg.as_bytes()).to_bytes(),
     }
@@ -62,7 +63,7 @@ fn sign_proposal(
     valid_round: Option<u32>,
     seal_id: Hash32,
 ) -> SealProposal {
-    let msg = seal_proposal_message(CHAIN, EPOCH, round, valid_round, &seal_id);
+    let msg = seal_proposal_message(&CHAIN, EPOCH, round, valid_round, &seal_id);
     SealProposal {
         epoch: EPOCH,
         round,
@@ -244,12 +245,12 @@ impl Sim {
                     after_ms,
                 } => self.timers.push((self.now + after_ms, node, round, step)),
                 SealAction::Decided(certificate) => {
-                    assert!(certificate.verify(CHAIN, &self.committee));
+                    assert!(certificate.verify(&CHAIN, &self.committee));
                     self.decided[node] = Some(certificate.clone());
                     self.broadcast(node, Wire::Certificate(certificate));
                 }
                 SealAction::Equivocation(evidence) => {
-                    assert!(evidence.verify(CHAIN, &self.committee).is_some());
+                    assert!(evidence.verify(&CHAIN, &self.committee).is_some());
                     self.evidence.push(evidence);
                 }
             }
@@ -385,7 +386,7 @@ fn four_honest_validators_decide_in_the_first_round() {
     assert_eq!(sim.agreed_seal(), Some(seal(&format!("seal-{proposer}-0"))));
     for certificate in sim.decided.iter().flatten() {
         assert_eq!(certificate.round, 0);
-        assert!(certificate.verify(CHAIN, &sim.committee));
+        assert!(certificate.verify(&CHAIN, &sim.committee));
         // The smallest certificate that reaches the threshold: three of four equal members.
         assert_eq!(certificate.precommits.len(), 3);
     }
@@ -513,7 +514,7 @@ fn an_equivocating_proposer_cannot_split_the_committee() {
     assert!(!sim.evidence.is_empty());
     for evidence in &sim.evidence {
         assert_eq!(
-            evidence.verify(CHAIN, &sim.committee),
+            evidence.verify(&CHAIN, &sim.committee),
             Some(sim.addr(faulty))
         );
     }
@@ -533,7 +534,7 @@ fn an_equivocating_proposer_cannot_split_the_committee() {
         panic!("expected evidence, got {actions:?}");
     };
     assert_eq!(
-        evidence.verify(CHAIN, &sim.committee),
+        evidence.verify(&CHAIN, &sim.committee),
         Some(sim.addr(faulty))
     );
     // A decided engine ignores further traffic.
@@ -715,7 +716,7 @@ fn a_lock_yields_only_to_a_later_prevote_quorum() {
     d.others_vote(4, 4, SealVoteKind::Precommit, Some(w));
     let certificate = d.decided.clone().expect("decided");
     assert_eq!((certificate.round, certificate.seal_id), (4, w));
-    assert!(certificate.verify(CHAIN, d.engine.committee()));
+    assert!(certificate.verify(&CHAIN, d.engine.committee()));
 
     // Across the whole run it never signed two votes for one round and step.
     let mut seen = BTreeSet::new();
@@ -854,6 +855,7 @@ fn a_node_outside_the_committee_follows_the_votes_and_the_certificate() {
             round: certificate.round,
             kind: SealVoteKind::Precommit,
             seal_id: Some(certificate.seal_id),
+            state_root: precommit.state_root,
             validator: precommit.validator,
             signature: precommit.signature.clone(),
         };
@@ -877,7 +879,7 @@ fn a_certificate_must_carry_a_real_quorum() {
     sim.start_all();
     assert!(sim.run(10_000));
     let good = sim.decided[0].clone().expect("decided");
-    assert!(good.verify(CHAIN, &sim.committee));
+    assert!(good.verify(&CHAIN, &sim.committee));
 
     // Round trip.
     let mut bytes = Vec::new();
@@ -893,24 +895,27 @@ fn a_certificate_must_carry_a_real_quorum() {
     // Too little weight.
     let mut short = good.clone();
     short.precommits.pop();
-    assert!(!short.verify(CHAIN, &sim.committee));
+    assert!(!short.verify(&CHAIN, &sim.committee));
 
     // One member counted twice.
     let mut doubled = short.clone();
     doubled.precommits.push(doubled.precommits[0].clone());
-    assert!(!doubled.verify(CHAIN, &sim.committee));
+    assert!(!doubled.verify(&CHAIN, &sim.committee));
 
     // Another seal, round, chain or epoch.
     let mut other_seal = good.clone();
     other_seal.seal_id = seal("something else");
-    assert!(!other_seal.verify(CHAIN, &sim.committee));
+    assert!(!other_seal.verify(&CHAIN, &sim.committee));
     let mut other_round = good.clone();
     other_round.round += 1;
-    assert!(!other_round.verify(CHAIN, &sim.committee));
-    assert!(!good.verify("another-chain", &sim.committee));
+    assert!(!other_round.verify(&CHAIN, &sim.committee));
+    assert!(!good.verify(
+        &ChainDomain::new("another-chain", Hash32::ZERO),
+        &sim.committee
+    ));
     let mut other_epoch = good.clone();
     other_epoch.epoch = EpochId(EPOCH.0 + 1);
-    assert!(!other_epoch.verify(CHAIN, &sim.committee));
+    assert!(!other_epoch.verify(&CHAIN, &sim.committee));
 
     // Prevotes are not precommits.
     let prevotes = SealCertificate {
@@ -927,12 +932,13 @@ fn a_certificate_must_carry_a_real_quorum() {
                 );
                 SealPrecommit {
                     validator: vote.validator,
+                    state_root: vote.state_root,
                     signature: vote.signature,
                 }
             })
             .collect(),
     };
-    assert!(!prevotes.verify(CHAIN, &sim.committee));
+    assert!(!prevotes.verify(&CHAIN, &sim.committee));
 
     // Signers from outside the committee.
     let mut outsiders: Vec<Keypair> = (10..14).map(keypair).collect();
@@ -946,19 +952,20 @@ fn a_certificate_must_carry_a_real_quorum() {
                 let vote = sign_vote(kp, 0, SealVoteKind::Precommit, Some(good.seal_id));
                 SealPrecommit {
                     validator: vote.validator,
+                    state_root: vote.state_root,
                     signature: vote.signature,
                 }
             })
             .collect(),
     };
-    assert!(!forged.verify(CHAIN, &sim.committee));
+    assert!(!forged.verify(&CHAIN, &sim.committee));
 
     // An empty certificate, and an engine handed a bad one.
     let empty = SealCertificate {
         precommits: Vec::new(),
         ..good.clone()
     };
-    assert!(!empty.verify(CHAIN, &sim.committee));
+    assert!(!empty.verify(&CHAIN, &sim.committee));
     let mut follower = SealEngine::new(
         CHAIN,
         sim.committee.clone(),
@@ -1073,21 +1080,21 @@ fn a_double_vote_is_reported_and_counted_once() {
     let SealAction::Equivocation(evidence) = &actions[0] else {
         unreachable!()
     };
-    assert_eq!(evidence.verify(CHAIN, &sim.committee), Some(kp.address()));
+    assert_eq!(evidence.verify(&CHAIN, &sim.committee), Some(kp.address()));
 
     // Evidence must be two genuinely conflicting, genuinely signed votes.
     let same = SealEquivocation::Vote {
         first: first.clone(),
         second: first.clone(),
     };
-    assert_eq!(same.verify(CHAIN, &sim.committee), None);
+    assert_eq!(same.verify(&CHAIN, &sim.committee), None);
     let mut tampered = second;
     tampered.seal_id = Some(seal("c"));
     let fake = SealEquivocation::Vote {
         first,
         second: tampered,
     };
-    assert_eq!(fake.verify(CHAIN, &sim.committee), None);
+    assert_eq!(fake.verify(&CHAIN, &sim.committee), None);
 }
 
 /// A validator that restarts in the middle of a round must not sign a second, different vote.
@@ -1321,6 +1328,7 @@ fn hybrid_validator_precommits_need_their_key_bundle() {
             let vote = sign_vote(kp, 0, SealVoteKind::Precommit, Some(id));
             SealPrecommit {
                 validator: vote.validator,
+                state_root: vote.state_root,
                 signature: vote.signature,
             }
         })
@@ -1331,15 +1339,104 @@ fn hybrid_validator_precommits_need_their_key_bundle() {
         seal_id: id,
         precommits,
     };
-    assert!(!certificate.verify(CHAIN, &committee));
+    assert!(!certificate.verify(&CHAIN, &committee));
     for kp in &keys {
         assert!(committee.attach_key_bundle(kp.hybrid_key_bundle().expect("hybrid")));
     }
-    assert!(certificate.verify(CHAIN, &committee));
+    assert!(certificate.verify(&CHAIN, &committee));
     let mut bytes = Vec::new();
     certificate.encode_into(&mut bytes);
     assert_eq!(
         SealCertificate::decode_from(&bytes, &mut 0),
         Some(certificate)
     );
+}
+
+fn precommit_with_root(
+    kp: &mut Keypair,
+    chain: &ChainDomain,
+    seal_id: &Hash32,
+    root: Hash32,
+) -> SealPrecommit {
+    let msg = seal_vote_message(
+        chain,
+        EPOCH,
+        0,
+        SealVoteKind::Precommit,
+        Some(seal_id),
+        &root,
+    );
+    SealPrecommit {
+        validator: kp.address(),
+        state_root: root,
+        signature: kp.sign(msg.as_bytes()).to_bytes(),
+    }
+}
+
+/// A certificate signed for another network, or for another genesis of this one, proves
+/// nothing here, and changing the state root a precommit names breaks its signature.
+#[test]
+fn seal_certificates_are_bound_to_the_network_its_genesis_and_each_state_root() {
+    let mut keys: Vec<Keypair> = (0..4).map(keypair).collect();
+    let committee = committee_of(&keys, &[1, 1, 1, 1]);
+    let id = seal("domain");
+    let root = seal("root");
+    let other_genesis = ChainDomain::new(CHAIN.chain_id, seal("another run"));
+    let other_network = ChainDomain::new("xcr-other", Hash32::ZERO);
+    for (chain, valid) in [
+        (CHAIN, true),
+        (other_genesis, false),
+        (other_network, false),
+    ] {
+        let certificate = SealCertificate {
+            epoch: EPOCH,
+            round: 0,
+            seal_id: id,
+            precommits: keys
+                .iter_mut()
+                .map(|kp| precommit_with_root(kp, &chain, &id, root))
+                .collect(),
+        };
+        assert_eq!(certificate.verify(&CHAIN, &committee), valid);
+    }
+    let mut certificate = SealCertificate {
+        epoch: EPOCH,
+        round: 0,
+        seal_id: id,
+        precommits: keys
+            .iter_mut()
+            .map(|kp| precommit_with_root(kp, &CHAIN, &id, root))
+            .collect(),
+    };
+    assert!(certificate.verify(&CHAIN, &committee));
+    certificate.precommits[0].state_root = seal("a state its signer never held");
+    assert!(!certificate.verify(&CHAIN, &committee));
+}
+
+/// A state root is attested only by precommits holding more than a third of the committee's
+/// weight: fewer could all come from faulty members.
+#[test]
+fn a_state_root_is_attested_only_by_more_than_a_third_of_the_weight() {
+    let mut keys: Vec<Keypair> = (0..6).map(keypair).collect();
+    let committee = committee_of(&keys, &[1, 1, 1, 1, 1, 1]);
+    let id = seal("attest");
+    let (honest, other) = (seal("honest"), seal("other"));
+    let roots = [honest, honest, honest, other, other, Hash32::ZERO];
+    let precommits: Vec<SealPrecommit> = keys
+        .iter_mut()
+        .zip(roots)
+        .map(|(kp, root)| precommit_with_root(kp, &CHAIN, &id, root))
+        .collect();
+    let certificate = SealCertificate {
+        epoch: EPOCH,
+        round: 0,
+        seal_id: id,
+        precommits,
+    };
+    assert!(certificate.verify(&CHAIN, &committee));
+    // Three of six is a half: attested. Two of six is exactly a third: not attested.
+    assert!(certificate.attests_state_root(&committee, &honest));
+    assert!(!certificate.attests_state_root(&committee, &other));
+    assert!(!certificate.attests_state_root(&committee, &Hash32::ZERO));
+    assert!(!certificate.attests_state_root(&committee, &seal("never named")));
 }

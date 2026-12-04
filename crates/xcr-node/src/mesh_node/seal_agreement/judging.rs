@@ -6,7 +6,7 @@
 use super::*;
 
 pub(super) use xcr_kernel::seal::Verdict;
-use xcr_kernel::seal::{SealToJudge, ValidatorView};
+use xcr_kernel::seal::{SealToJudge, ValidatorView, seal_header, seal_outcome};
 
 /// A proposed seal whose shares have all been verified.
 pub(super) struct SealBody {
@@ -22,6 +22,10 @@ pub(super) struct SealBody {
     pub(super) shares: SealShares,
     pub(super) verified: VerifiedSeal,
     pub(super) authors: BTreeMap<Address, AuthorShares>,
+    /// What the seal's id commits to, its outcome as this node computed it included.
+    pub(super) header: SealHeader,
+    /// The committee the seal elects for the next epoch.
+    pub(super) next_committee: QuorumCommittee,
 }
 
 impl SealBody {
@@ -33,8 +37,63 @@ impl SealBody {
             shares: self.shares.clone(),
             ops: self.ops.clone(),
             reserves: self.reserves.clone(),
+            next_epoch_seed: self.header.next_epoch_seed,
+            next_committee_root: self.header.next_committee_root,
+            endurance_after: self.header.endurance_after,
         }
     }
+
+    /// The seal as the chain of applied seals records it, with its certificate.
+    pub(super) fn link(&self, certificate: SealCertificate) -> SealLink {
+        SealLink {
+            header: self.header.clone(),
+            proof: SealProof::Certified(certificate),
+            next_committee: SealLink::seats_of(&self.next_committee),
+        }
+    }
+}
+
+/// Where a seal sits: its epoch and seed, the seal before it, and the Security Endurance Pool
+/// before it.
+pub(in crate::mesh_node) struct SealPlace<'a> {
+    pub(in crate::mesh_node) rules: &'a RuleSchedule,
+    pub(in crate::mesh_node) epoch: EpochId,
+    pub(in crate::mesh_node) epoch_seed: Hash32,
+    pub(in crate::mesh_node) prev_seal_id: Hash32,
+    pub(in crate::mesh_node) endurance: SecurityEndurancePool,
+}
+
+/// The header of a seal with these verified contents at `place`, and the committee it elects:
+/// what this node itself computes the seal leads to.
+pub(in crate::mesh_node) fn header_of(
+    place: &SealPlace<'_>,
+    time_unix: u64,
+    ops: &[Hash32],
+    reserves: &SealReserves,
+    settled_fees: Amount,
+    shares: &[(ComputeShare, PublicKey, PublicKey)],
+    verified: &VerifiedSeal,
+) -> (SealHeader, QuorumCommittee) {
+    let outcome = seal_outcome(
+        place.rules,
+        place.epoch,
+        &place.epoch_seed,
+        settled_fees,
+        verified,
+        place.endurance,
+    );
+    let header = seal_header(
+        place.epoch,
+        &place.epoch_seed,
+        &place.prev_seal_id,
+        time_unix,
+        ops,
+        reserves,
+        settled_fees,
+        shares,
+        &outcome,
+    );
+    (header, outcome.next_committee)
 }
 
 /// A validator's verdict on a seal whose shares already verified (`xcr_kernel::seal::judge_seal`).

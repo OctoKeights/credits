@@ -7,7 +7,7 @@
 //!    friend + encrypted note, `20%` charity Pocket), strict "Never Inform While Alive" privacy
 //!    during both active life and grace, 1-tap live owner veto, automatic epoch-boundary execution,
 //!    multi-wave stealth claims, cheat-proof `LegacySweepAir` STARK pool sweep (`xcrlegacy1_`), and
-//!    late-joining peer catch-up sync with `EpochProof` verification.
+//!    late-joining peer catch-up sync through the chain of certified seals.
 
 use std::env;
 use std::fs;
@@ -613,7 +613,7 @@ fn zero_server_mesh_safety_vault_wots_cancel_and_multi_recipient_legacy_splits_w
     assert!(spouse_gain > friend_gain && friend_gain > charity_gain);
 
     // =========================================================================
-    // PART 4: Late-Joining Peer C Syncs From Scratch With `EpochProof` Verification
+    // PART 4: Late-Joining Peer C Syncs From Scratch Through The Chain Of Certified Seals
     // =========================================================================
     let peer_c = spawn_peer(test_name, &dir.join("peer_c"), "devnet", Some(peer_a.addr));
     wait_until("late-joining peer_c synced state_root", 20, || {

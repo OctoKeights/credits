@@ -192,8 +192,11 @@ pub enum P2pMessage {
     /// A committee member's nomination of the seal for the active epoch (`tag 40`), with the
     /// seal's contents: the time the epoch closes, the fees it settles, the shares it pays,
     /// the ids of the contract operations it runs, in the order they run, and what those
-    /// operations are given to spend ([`SealReserves`]).
-    /// `proposal.seal_id` commits to all five, and the committee votes on that id.
+    /// operations are given to spend ([`SealReserves`]), and what the proposer computed the
+    /// seal leads to: the next epoch's seed and committee and the Security Endurance Pool.
+    /// `proposal.seal_id` commits to all of them ([`SealHeader`]), and the committee votes on
+    /// that id. A validator checks the id before the costly work of checking the shares, and
+    /// computes the outcome again itself before it votes.
     SealProposal {
         proposal: SealProposal,
         time_unix: u64,
@@ -201,6 +204,9 @@ pub enum P2pMessage {
         shares: Vec<(ComputeShare, PublicKey, PublicKey)>,
         ops: Vec<Hash32>,
         reserves: SealReserves,
+        next_epoch_seed: Hash32,
+        next_committee_root: Hash32,
+        endurance_after: Amount,
     },
     /// One committee member's prevote or precommit on a seal (`tag 41`).
     SealVote {

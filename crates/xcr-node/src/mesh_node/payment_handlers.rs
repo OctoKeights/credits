@@ -19,15 +19,11 @@ impl NodeState {
                 return Ok(Flow::Continue);
             }
             if share.epoch > self.active_epoch {
-                // Real work for a later epoch: the network has sealed epochs this node hasn't.
-                if self.wan_sync.peer.is_none()
-                    && share_pow_and_author_plausible(
-                        &self.rules,
-                        &share,
-                        &author_pubkey,
-                        &reward_pubkey,
-                    )
-                {
+                // Work for a later epoch: the network may have sealed epochs this node hasn't.
+                // Its work can't be checked without that epoch's seed, and need not be: this
+                // only starts catching up, which takes nothing the peer can't prove with
+                // certified seals.
+                if self.wan_sync.peer.is_none() && author_pubkey.to_address() == share.author {
                     self.catch_up_with(src, share.epoch);
                 }
                 return Ok(Flow::Continue);
@@ -229,6 +225,7 @@ impl NodeState {
                 for h in &mut self.committee_history {
                     h.attach_key_bundle(&bundle);
                 }
+                self.seal_chain.learn_bundle(&bundle);
                 self.validator_bundles.insert(addr, bundle.clone());
                 broadcast_encrypted(
                     &mut self.endpoint,

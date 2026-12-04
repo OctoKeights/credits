@@ -41,11 +41,15 @@ use xcr_crypto::{
     verify_account_spend,
 };
 use xcr_gpu_sys::HeadlessLinuxGpu;
+use xcr_kernel::seal_chain::{SealLink, SealProof};
+#[cfg(test)]
+use xcr_net::MAX_EPOCH_SEAL_SHARES;
+use xcr_net::SealReserves;
+use xcr_net::p2p::SealHeader;
 use xcr_net::{
     ChannelTag, HolePunchPlan, InboundHandshakes, KademliaRoutingTable, LanRendezvousBeacon,
-    MAX_EPOCH_SEAL_SHARES, NatDetector, NodeRpcRequest, NodeRpcResponse, P2pHandshakePacket,
-    P2pMessage, PeerDescriptor, SyncItem, UdpQuicEndpoint, WireFrame, hello_chain_id_hash,
-    paginate_sync_items,
+    NatDetector, NodeRpcRequest, NodeRpcResponse, P2pHandshakePacket, P2pMessage, PeerDescriptor,
+    SyncItem, UdpQuicEndpoint, WireFrame, hello_chain_id_hash, paginate_sync_items,
 };
 #[cfg(test)]
 use xcr_ponc::MAX_CPU_SHARES_PER_WORKER;
@@ -88,6 +92,7 @@ mod ponc_miner;
 mod rate_limits;
 mod seal_agreement;
 mod seal_apply;
+mod seal_chain_store;
 mod startup;
 mod stealth_handlers;
 mod stealth_store;
@@ -125,18 +130,9 @@ fn lock_or_recover<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-type SyncSnapshotKey = (
-    EpochId,
-    Hash32,
-    usize,
-    u64,
-    bool,
-    i64,
-    u64,
-    usize,
-    usize,
-    usize,
-);
+/// What a served catch-up snapshot is: the seal it was taken right after, its state root and
+/// the length of the chain handed with it.
+type SyncSnapshotKey = (EpochId, Hash32, usize);
 
 /// Everything the mesh node's event loop works on, owned by the loop (`NodeState::step`).
 struct NodeState {
@@ -158,7 +154,6 @@ struct NodeState {
     commit_tracker: CommitTracker,
     committee: Option<QuorumCommittee>,
     committee_history: VecDeque<QuorumCommittee>,
-    cumulative_ponc_work: u128,
     dht: KademliaRoutingTable,
     endpoint: UdpQuicEndpoint,
     endurance_pool: SecurityEndurancePool,
@@ -220,6 +215,13 @@ struct NodeState {
     saved_epoch_state: Option<EpochStateSnapshot>,
     /// How this node and its epoch's committee agree on each seal (`seal_agreement.rs`).
     seal: seal_agreement::SealAgreement,
+    /// Every seal this node applied, with what proves it (`seal_chain.bin`).
+    seal_chain: seal_chain_store::SealChainStore,
+    /// Epoch 0's seed, where a chain of seals from a peer starts when this node holds none.
+    epoch0_seed: Hash32,
+    /// The ledger as it stood right after each of the last two seals this node applied, for
+    /// joiners: a snapshot is served once the next seal's certificate attests its root.
+    seal_snapshots: VecDeque<wan_sync::SealSnapshot>,
     sessions: BTreeMap<SocketAddr, EstablishedPeer>,
     share_dag: EpochShareDag,
     share_meta: BTreeMap<Address, (PublicKey, PublicKey)>,

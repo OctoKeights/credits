@@ -12,4 +12,5 @@
 
 pub mod epoch;
 pub mod seal;
+pub mod seal_chain;
 pub mod seal_shares;

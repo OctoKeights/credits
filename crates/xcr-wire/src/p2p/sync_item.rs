@@ -69,12 +69,29 @@ pub enum SyncItem {
         address: Address,
         amount: Amount,
     },
-    /// Cryptographic proof of state root and cumulative PoNC work attached to a catch-up snapshot
-    /// (`tag 15`), preventing unverified ledger overwrite.
-    EpochProof {
-        state_root: Hash32,
-        cumulative_work: u128,
-        seal_shares: Vec<(ComputeShare, PublicKey, PublicKey)>,
+    /// Epoch 0's seal, which no committee certifies: it is valid by the work of its shares
+    /// alone. With the committee it elects for Epoch 1 (address, key, weight).
+    GenesisSealLink {
+        header: SealHeader,
+        shares: Vec<(ComputeShare, PublicKey, PublicKey)>,
+        next_committee: Vec<(Address, PublicKey, u64)>,
+    },
+    /// A later seal: its header, the certificate of the committee that decided it, and the
+    /// committee it elects for the next epoch (address, key, weight). A chain of these from a
+    /// point the joiner already trusts is how it learns the epoch, its seed and its committee.
+    SealLink {
+        header: SealHeader,
+        certificate: SealCertificate,
+        next_committee: Vec<(Address, PublicKey, u64)>,
+    },
+    /// The contents of the seal the snapshot was taken right after, which the joiner checks
+    /// against that seal's header. The shares set the next epoch's difficulty.
+    SealBody {
+        epoch: EpochId,
+        ops: Vec<Hash32>,
+        reserves: SealReserves,
+        settled_fees: Amount,
+        shares: Vec<(ComputeShare, PublicKey, PublicKey)>,
     },
     /// An item from a newer release that this one doesn't recognise, kept as its raw bytes
     /// (tag first). A `critical` item holds state the importing node needs, so the node stops

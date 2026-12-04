@@ -106,6 +106,9 @@ impl NodeState {
             shares,
             ops,
             reserves,
+            next_epoch_seed,
+            next_committee_root,
+            endurance_after,
         } = msg
         else {
             unreachable!("dispatched by message type")
@@ -121,7 +124,8 @@ impl NodeState {
             return Ok(Flow::Continue);
         }
         self.ensure_seal_round();
-        let chain_id = self.cfg.network.chain_id();
+        let chain = self.chain;
+        let prev_seal_id = self.seal_chain.last_seal_id(&chain);
         let Some(state) = self.seal.round.as_mut() else {
             return Ok(Flow::Continue);
         };
@@ -144,23 +148,25 @@ impl NodeState {
         if !near && !decided_on_it {
             return Ok(Flow::Continue);
         }
-        // Cheap checks first: the proposer's turn and signature, then that the contents are the
-        // ones the proposal names. Only then is the work in the shares verified.
+        // Cheap checks first: the proposer's turn and signature, then that the contents and the
+        // outcome the proposer claims are the ones the proposal names. Only then is the work in
+        // the shares verified, and the outcome computed again here.
         if proposal.proposer != state.engine.proposer(proposal.round)
-            || !proposal.verify_signature(chain_id, state.engine.committee())
+            || !proposal.verify_signature(&chain, state.engine.committee())
         {
             return Ok(Flow::Continue);
         }
-        let id = seal_id(
-            chain_id,
-            proposal.epoch,
-            &self.active_epoch_seed,
+        let claimed = SealHeader {
+            epoch: proposal.epoch,
+            epoch_seed: self.active_epoch_seed,
+            prev_seal_id,
             time_unix,
-            &ops,
-            &reserves,
-            settled_fees,
-            &shares,
-        );
+            body_digest: seal_body_digest(&ops, &reserves, settled_fees, &shares),
+            next_epoch_seed,
+            next_committee_root,
+            endurance_after,
+        };
+        let id = seal_header_id(&chain, &claimed);
         if id != proposal.seal_id {
             return Ok(Flow::Continue);
         }
@@ -196,20 +202,45 @@ impl NodeState {
                 &shares,
             ) {
                 Ok(verified) => {
-                    let authors = author_shares(&shares, |author| verified.author_weight(author));
-                    state.bodies.insert(
-                        id,
-                        SealBody {
-                            proposal: proposal.clone(),
-                            time_unix,
-                            ops: ops.clone(),
-                            reserves: reserves.clone(),
-                            settled_fees,
-                            shares: shares.clone(),
-                            verified,
-                            authors,
-                        },
+                    let place = SealPlace {
+                        rules: &self.rules,
+                        epoch: proposal.epoch,
+                        epoch_seed: self.active_epoch_seed,
+                        prev_seal_id,
+                        endurance: self.endurance_pool,
+                    };
+                    let (header, next_committee) = header_of(
+                        &place,
+                        time_unix,
+                        &ops,
+                        &reserves,
+                        settled_fees,
+                        &shares,
+                        &verified,
                     );
+                    if header == claimed {
+                        let authors =
+                            author_shares(&shares, |author| verified.author_weight(author));
+                        state.bodies.insert(
+                            id,
+                            SealBody {
+                                proposal: proposal.clone(),
+                                time_unix,
+                                ops: ops.clone(),
+                                reserves: reserves.clone(),
+                                settled_fees,
+                                shares: shares.clone(),
+                                verified,
+                                authors,
+                                header,
+                                next_committee,
+                            },
+                        );
+                    } else {
+                        // The proposer named a next committee, seed or Endurance Pool that the
+                        // seal does not lead to.
+                        state.rejected.insert(id);
+                    }
                 }
                 Err(_) => {
                     state.rejected.insert(id);
@@ -228,6 +259,9 @@ impl NodeState {
                     shares,
                     ops,
                     reserves,
+                    next_epoch_seed,
+                    next_committee_root,
+                    endurance_after,
                 },
             );
         }

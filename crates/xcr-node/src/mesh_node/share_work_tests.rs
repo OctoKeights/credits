@@ -66,10 +66,6 @@ fn no_network_accepts_earn_only_work() {
             "{network:?} took earn-only work from a peer"
         );
         assert!(meta.is_empty() && dag.shares().is_empty(), "{network:?}");
-        assert!(
-            !share_pow_and_author_plausible(&rules, &earn, &phone_pk, &phone_pk),
-            "{network:?}"
-        );
 
         let sealed = vec![
             (node_share.clone(), node_pk, node_pk),

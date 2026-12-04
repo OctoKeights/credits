@@ -168,7 +168,6 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let mut committee: Option<QuorumCommittee> = None;
     let mut endurance_pool = SecurityEndurancePool::new();
     let mut unsettled_fee_bits: i64 = 0;
-    let cumulative_ponc_work: u128 = u128::from(ledger.latest_epoch.0);
     let boot_instant = Instant::now();
     let epoch_started_at = boot_instant;
     let mut has_mined_current_epoch = false;
@@ -243,6 +242,49 @@ pub fn run_mesh_peer_with_reward_pubkey(
         }
         if !saved.members.is_empty() {
             committee = Some(QuorumCommittee::new(active_epoch, saved.members));
+        }
+    }
+    // The chain of seals this node applied. The last one recorded is certified, so it, not the
+    // epoch state file, says what the epoch's seed and committee are and what the Endurance
+    // Pool holds. A node whose ledger is past Epoch 0 with no certified record of the seal that
+    // opened its epoch (a data folder from before seals were recorded, or a damaged one) has no
+    // committee it can trust and syncs the network's state, checking it from Epoch 0.
+    let seal_chain = seal_chain_store::SealChainStore::open(&cfg.data_dir, active_epoch);
+    let epoch0_seed = match seal_chain.links.first() {
+        Some(genesis) => genesis.header.epoch_seed,
+        None if active_epoch == EpochId(0) => active_epoch_seed,
+        None => derive_epoch_seed(cfg.network, EpochId(0), &Hash32::ZERO),
+    };
+    if active_epoch > EpochId(0) {
+        match seal_chain.links.last() {
+            Some(last) if last.header.epoch.0 + 1 == active_epoch.0 => {
+                active_epoch_seed = last.header.next_epoch_seed;
+                endurance_pool.balance = last.header.endurance_after;
+                let mut certified = last.elected_committee();
+                for member in certified.members_missing_key_bundles() {
+                    if let Some(bundle) = validator_bundles
+                        .get(&member)
+                        .or_else(|| seal_chain.bundles.get(&member))
+                    {
+                        certified.attach_key_bundle(bundle);
+                    }
+                }
+                committee = Some(certified);
+                share_dag = new_share_dag_with_history(
+                    &rules,
+                    active_epoch,
+                    active_epoch_seed,
+                    &last_seal_shares,
+                );
+            }
+            _ => {
+                eprintln!(
+                    "[seal] no certified record of the seal that opened epoch {}: syncing the \
+                     network's state",
+                    active_epoch.0
+                );
+                committee = None;
+            }
         }
     }
     let saved_epoch_state: Option<EpochStateSnapshot> = None;
@@ -346,7 +388,6 @@ pub fn run_mesh_peer_with_reward_pubkey(
         commit_tracker,
         committee,
         committee_history,
-        cumulative_ponc_work,
         dht,
         endpoint,
         endurance_pool,
@@ -392,6 +433,9 @@ pub fn run_mesh_peer_with_reward_pubkey(
         rules,
         saved_epoch_state,
         seal: seal_agreement::SealAgreement::new(last_seal_time_unix),
+        seal_chain,
+        epoch0_seed,
+        seal_snapshots: VecDeque::new(),
         sessions,
         share_dag,
         share_meta,

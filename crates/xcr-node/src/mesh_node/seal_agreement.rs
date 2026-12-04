@@ -34,12 +34,11 @@ use xcr_consensus::{
 };
 #[cfg(test)]
 use xcr_net::MAX_SEAL_SHARES_WIRE_BYTES;
-use xcr_net::SealReserves;
 
 #[cfg(test)]
 use xcr_kernel::seal::SEAL_TIME_MAX_BEHIND_SECS;
-pub(crate) use xcr_kernel::seal::seal_id;
 use xcr_kernel::seal::{SEAL_TIME_MAX_AHEAD_SECS, SealShares};
+pub(crate) use xcr_kernel::seal::{seal_body_digest, seal_header_id};
 
 /// Where a validator keeps what it has voted for in the epoch being sealed.
 const SEAL_VOTES_FILE: &str = "seal_votes.bin";
@@ -81,6 +80,7 @@ mod known_work;
 mod messages;
 mod own_votes;
 
+pub(in crate::mesh_node) use judging::{SealPlace, header_of};
 use judging::{Verdict, *};
 use known_work::*;
 
@@ -152,6 +152,20 @@ impl SealAgreement {
         self.decided.push_back(seal);
         while self.decided.len() > DECIDED_SEALS_KEPT {
             self.decided.pop_front();
+        }
+    }
+}
+
+impl NodeState {
+    /// Where a seal for the active epoch sits: its epoch and seed, the seal before it (the last
+    /// one this node applied) and the Security Endurance Pool before it.
+    pub(in crate::mesh_node) fn seal_place(&self) -> SealPlace<'_> {
+        SealPlace {
+            rules: &self.rules,
+            epoch: self.active_epoch,
+            epoch_seed: self.active_epoch_seed,
+            prev_seal_id: self.seal_chain.last_seal_id(&self.chain),
+            endurance: self.endurance_pool,
         }
     }
 }

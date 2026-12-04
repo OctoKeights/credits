@@ -60,16 +60,21 @@ impl NodeState {
         verified: &VerifiedSeal,
         message: P2pMessage,
     ) -> io::Result<()> {
-        let id = seal_id(
-            self.cfg.network.chain_id(),
-            EpochId(0),
-            &self.active_epoch_seed,
+        let (header, next_committee) = header_of(
+            &self.seal_place(),
             time_unix,
             &[],
             &SealReserves::default(),
             Amount::ZERO,
             shares,
+            verified,
         );
+        let id = seal_header_id(&self.chain, &header);
+        let link = SealLink {
+            header,
+            proof: SealProof::Genesis(shares.to_vec()),
+            next_committee: SealLink::seats_of(&next_committee),
+        };
         // Epoch 0 runs no contract operations: no committee exists yet to order them.
         self.apply_seal(
             EpochId(0),
@@ -79,6 +84,7 @@ impl NodeState {
             &SealReserves::default(),
             shares,
             verified,
+            link,
         )?;
         self.seal.remember(DecidedSeal {
             epoch: EpochId(0),

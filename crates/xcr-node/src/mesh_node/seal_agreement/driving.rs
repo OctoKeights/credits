@@ -126,7 +126,9 @@ impl NodeState {
 impl NodeState {
     /// Applies a seal and moves this node to the next epoch: runs the contract operations it
     /// lists, in order and at its time, pays out what has fallen due by then, then pays the
-    /// epoch's rewards. All of it is written to the WAL together.
+    /// epoch's rewards. All of it is written to the WAL together. `link` is the seal with what
+    /// proves it; it is recorded in the chain of applied seals first, so the record is never
+    /// behind the ledger.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_seal(
         &mut self,
@@ -137,11 +139,13 @@ impl NodeState {
         reserves: &SealReserves,
         shares: &[(ComputeShare, PublicKey, PublicKey)],
         verified: &VerifiedSeal,
+        link: SealLink,
     ) -> io::Result<()> {
+        let elects = link.header.next_committee_root;
+        self.seal_chain.append(link, &self.validator_bundles)?;
         self.ledger.begin_group();
         self.run_sealed_contract_ops(epoch, time_unix, ops, reserves)?;
         apply_verified_seal(
-            self.cfg.network,
             &self.rules,
             epoch,
             settled_fees,
@@ -158,7 +162,6 @@ impl NodeState {
             &mut self.stealth_announcements,
             Some(&self.cfg.data_dir),
             &mut self.committee,
-            &mut self.cumulative_ponc_work,
             &mut self.last_seal_shares,
             &mut self.epoch_started_at,
             &mut self.has_mined_current_epoch,
@@ -166,6 +169,19 @@ impl NodeState {
         self.ledger.commit_group()?;
         tidy_ledger_after_seal(&mut self.ledger, epoch, time_unix);
         self.on_post_epoch_sealed(epoch);
+        debug_assert!(
+            self.committee
+                .as_ref()
+                .is_some_and(|c| xcr_kernel::seal::committee_root(c) == elects),
+            "a seal elected another committee than its id commits to"
+        );
+        let _ = elects;
+        // The state this node holds right after the seal, before any payment of the new epoch:
+        // its precommits in the next seal attest this root, and joiners are served this state
+        // once that seal's certificate does.
+        let root = self.ledger.state_merkle_root();
+        self.seal_chain.note_root(&self.cfg.data_dir, root);
+        self.pin_seal_snapshot(epoch, root, time_unix, ops, reserves, settled_fees, shares);
         self.seal.round = None;
         self.seal.last_seal_time_unix = time_unix;
         // The seal opened an epoch and may have created or funded Pockets: certified payments
@@ -202,7 +218,7 @@ impl NodeState {
             .is_none_or(|round| round.engine.epoch() != self.active_epoch)
         {
             self.seal.round = SealEngine::new(
-                self.cfg.network.chain_id(),
+                self.chain,
                 committee.clone(),
                 &self.active_epoch_seed,
                 Some(self.local_address),
@@ -276,8 +292,7 @@ impl NodeState {
                 }
                 SealAction::Equivocation(evidence) => {
                     if let Some(state) = self.seal.round.as_ref()
-                        && let Some(member) =
-                            evidence.verify(self.cfg.network.chain_id(), state.engine.committee())
+                        && let Some(member) = evidence.verify(&self.chain, state.engine.committee())
                     {
                         eprintln!(
                             "[seal] committee member {member:?} signed two conflicting messages in epoch {}",

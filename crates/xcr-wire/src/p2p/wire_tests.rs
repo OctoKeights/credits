@@ -145,7 +145,7 @@ fn every_sync_item_round_trips_and_survives_corruption() {
         }
     }
     println!("{} items, {probed} corrupted inputs probed", all.len());
-    assert_eq!(sync_item_table::TAGS.len(), 12);
+    assert_eq!(sync_item_table::TAGS.len(), 14);
 }
 
 /// One line per sample: what it is, how long it is and the SHA-256 of its bytes.

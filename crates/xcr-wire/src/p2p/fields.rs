@@ -327,6 +327,35 @@ impl Codec<Vec<[u8; 80]>> for BtcHeaders {
     }
 }
 
+/// What a seal's id commits to ([`SealHeader`]), in its fixed layout.
+pub(super) struct Header;
+impl Codec<SealHeader> for Header {
+    fn put(&self, value: &SealHeader, out: &mut Vec<u8>) {
+        value.encode_into(out);
+    }
+    fn take(&self, bytes: &[u8], pos: &mut usize) -> Option<SealHeader> {
+        SealHeader::decode_from(bytes, pos)
+    }
+    fn len(&self, _value: &SealHeader) -> usize {
+        SealHeader::ENCODED_LEN
+    }
+    fn sample(&self, s: &mut Sampler) -> SealHeader {
+        SealHeader {
+            epoch: EpochId(s.next()),
+            epoch_seed: Hash.sample(s),
+            prev_seal_id: Hash.sample(s),
+            time_unix: s.next(),
+            body_digest: Hash.sample(s),
+            next_epoch_seed: Hash.sample(s),
+            next_committee_root: Hash.sample(s),
+            endurance_after: Amt.sample(s),
+        }
+    }
+}
+
+/// A committee seat: the member's address, its key and its voting weight.
+pub(super) const SEAT: (Addr, Pubkey, U64) = (Addr, Pubkey, U64);
+
 /// What a seal's operations are given to spend (`SealReserves`): two lists in address order.
 pub(super) struct Reserves;
 impl Codec<SealReserves> for Reserves {
@@ -521,6 +550,7 @@ consensus_codec!(
             xcr_consensus::SealVoteKind::Precommit
         },
         seal_id: Opt(Hash).sample(s),
+        state_root: Hash.sample(s),
         validator: Addr.sample(s),
         signature: sample_seal_signature(s),
     }
@@ -536,6 +566,7 @@ consensus_codec!(
         precommits: (0..s.count(1, xcr_consensus::MAX_COMMITTEE_MEMBERS))
             .map(|_| SealPrecommit {
                 validator: Addr.sample(s),
+                state_root: Hash.sample(s),
                 signature: sample_seal_signature(s),
             })
             .collect(),

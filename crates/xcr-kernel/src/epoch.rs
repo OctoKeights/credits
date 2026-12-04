@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use xcr_consensus::{NetworkProfile, ProtocolRules, RuleSchedule};
 use xcr_crypto::{PublicKey, domain_hash};
 use xcr_ponc::{
-    ComputeShare, DEFAULT_TARGET_EPOCH_SHARES, DIFFICULTY_Q8_ONE_BIT, EMERGENCY_MIN_DIFFICULTY_Q8,
-    EpochShareDag, MIN_ZK_ZERO_BITS, WorkProof, canonical_cpu_share_weight, digest_difficulty_q8,
+    ComputeShare, DEFAULT_TARGET_EPOCH_SHARES, DIFFICULTY_Q8_ONE_BIT, EpochShareDag, WorkProof,
+    digest_difficulty_q8,
 };
 use xcr_types::{Address, EpochId, Hash32};
 
@@ -141,49 +141,4 @@ pub fn new_share_dag_with_history(
 /// force at that epoch.
 pub fn new_share_dag(rules: &RuleSchedule, epoch: EpochId, seed: Hash32) -> EpochShareDag {
     new_share_dag_with_history(rules, epoch, seed, &[])
-}
-
-/// Whether a share heard from a peer is plausible before its whole work is checked: its author
-/// key, a canonical id, a reward key its miner chose, and work that meets the lowest difficulty
-/// it could be held to.
-pub fn share_pow_and_author_plausible(
-    rules: &RuleSchedule,
-    sh: &ComputeShare,
-    vpk: &PublicKey,
-    rpk: &PublicKey,
-) -> bool {
-    if vpk.to_address() != sh.author
-        || sh.verified_weight == 0
-        || !sh.has_canonical_id()
-        || !share_reward_key_allowed(rules.rules_at(sh.epoch), sh, vpk, rpk)
-    {
-        return false;
-    }
-    let r_sh = rules.rules_at(sh.epoch);
-    let min_z = if r_sh.dynamic_ponc_difficulty {
-        r_sh.min_cpu_zero_bits
-            .min(EMERGENCY_MIN_DIFFICULTY_Q8 / DIFFICULTY_Q8_ONE_BIT)
-    } else {
-        r_sh.min_cpu_zero_bits
-    };
-    match &sh.work {
-        WorkProof::CpuVm { digest, .. } => {
-            digest.leading_zeros() >= min_z
-                && sh.verified_weight <= canonical_cpu_share_weight(digest, min_z)
-        }
-        WorkProof::RecursiveZkState {
-            verified_tx_count,
-            proof_digest,
-            ..
-        } => {
-            proof_digest.leading_zeros() >= MIN_ZK_ZERO_BITS
-                && sh.verified_weight
-                    == xcr_ponc::canonical_zk_share_weight(
-                        proof_digest,
-                        *verified_tx_count,
-                        MIN_ZK_ZERO_BITS,
-                    )
-        }
-        WorkProof::EdgeRelay { .. } | WorkProof::EarnOnlyCpu { .. } => false,
-    }
 }

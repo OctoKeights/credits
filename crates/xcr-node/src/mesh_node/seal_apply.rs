@@ -5,6 +5,7 @@
 use super::*;
 
 pub(crate) use xcr_kernel::seal::VerifiedSeal;
+use xcr_kernel::seal::{SealOutcome, seal_outcome};
 
 /// Checks every share of a seal for `sealing_epoch` (`xcr_kernel::seal::verify_seal_shares`).
 /// Changes nothing.
@@ -30,7 +31,6 @@ pub(crate) fn verify_seal_shares(
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_epoch_seal(
-    network: NetworkProfile,
     rules: &RuleSchedule,
     sealing_epoch: EpochId,
     settled_fees: Amount,
@@ -46,7 +46,6 @@ pub(super) fn apply_epoch_seal(
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
     data_dir: Option<&Path>,
     committee: &mut Option<QuorumCommittee>,
-    cumulative_ponc_work: &mut u128,
     last_seal_shares: &mut Vec<(ComputeShare, PublicKey, PublicKey)>,
     epoch_started_at: &mut Instant,
     has_mined_current_epoch: &mut bool,
@@ -59,7 +58,6 @@ pub(super) fn apply_epoch_seal(
         sealed_shares,
     )?;
     apply_verified_seal(
-        network,
         rules,
         sealing_epoch,
         settled_fees,
@@ -76,7 +74,6 @@ pub(super) fn apply_epoch_seal(
         stealth_announcements,
         data_dir,
         committee,
-        cumulative_ponc_work,
         last_seal_shares,
         epoch_started_at,
         has_mined_current_epoch,
@@ -102,7 +99,6 @@ pub(crate) fn tidy_ledger_after_seal(
 /// that applies it does exactly the same thing whatever its own clock says.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_verified_seal(
-    network: NetworkProfile,
     rules: &RuleSchedule,
     sealing_epoch: EpochId,
     settled_fees: Amount,
@@ -119,20 +115,27 @@ pub(crate) fn apply_verified_seal(
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
     data_dir: Option<&Path>,
     committee: &mut Option<QuorumCommittee>,
-    cumulative_ponc_work: &mut u128,
     last_seal_shares: &mut Vec<(ComputeShare, PublicKey, PublicKey)>,
     epoch_started_at: &mut Instant,
     has_mined_current_epoch: &mut bool,
 ) -> io::Result<()> {
-    let VerifiedSeal {
-        dag: verified_dag,
-        directory,
-        reward_pks,
-    } = verified;
-
-    let drip = endurance_pool.drip_for_epoch();
-    let settlement = verified_dag.settle_epoch_with_endurance(settled_fees, drip);
-    endurance_pool.deposit(settlement.endurance_deposited);
+    // What the seal leads to, exactly as the validators computed it before voting: its id
+    // commits to the next committee, the next seed and the Endurance Pool.
+    let SealOutcome {
+        settlement,
+        next_committee,
+        next_epoch_seed,
+        endurance_after,
+    } = seal_outcome(
+        rules,
+        sealing_epoch,
+        active_epoch_seed,
+        settled_fees,
+        verified,
+        *endurance_pool,
+    );
+    *endurance_pool = endurance_after;
+    let reward_pks = &verified.reward_pks;
     *unsettled_fee_bits = unsettled_fee_bits.saturating_sub(settled_fees.bits() as i64);
 
     let mut batch_records = Vec::with_capacity(1 + settlement.payouts.len());
@@ -170,12 +173,6 @@ pub(crate) fn apply_verified_seal(
         }
     }
     ledger.append_batch(batch_records)?;
-    let epoch_work_sum: u128 = verified_dag
-        .shares()
-        .iter()
-        .map(|s| u128::from(s.verified_weight.max(1)))
-        .sum();
-    *cumulative_ponc_work = cumulative_ponc_work.saturating_add(epoch_work_sum.max(1));
     *last_seal_shares = sealed_shares.to_vec();
     if let Some(dir) = data_dir {
         save_last_seal_shares(dir, sealing_epoch, seal_time_unix, sealed_shares);
@@ -189,27 +186,9 @@ pub(crate) fn apply_verified_seal(
         next_epoch,
     )?;
 
-    // Weighted lottery of at most 21 members, seeded by the epoch seed every node shares.
-    let lottery_seed = *active_epoch_seed;
-    *committee = Some(QuorumCommittee::elect_by_weighted_lottery_capped(
-        next_epoch,
-        &settlement,
-        directory,
-        &lottery_seed,
-        rules.rules_at(next_epoch).max_committee_members,
-    ));
-    let mut seal_commitment_bytes = Vec::with_capacity(40 + sealed_shares.len() * 32);
-    seal_commitment_bytes.extend_from_slice(active_epoch_seed.as_bytes());
-    seal_commitment_bytes.extend_from_slice(&settled_fees.bits().to_le_bytes());
-    let mut sorted_ids: Vec<Hash32> = sealed_shares.iter().map(|(sh, _, _)| sh.id).collect();
-    sorted_ids.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
-    for id in &sorted_ids {
-        seal_commitment_bytes.extend_from_slice(id.as_bytes());
-    }
-    let seal_digest = domain_hash("XCR.MESH.SEAL_COMMIT.V1", &[&seal_commitment_bytes]);
-
+    *committee = Some(next_committee);
     *active_epoch = next_epoch;
-    *active_epoch_seed = derive_epoch_seed(network, next_epoch, &seal_digest);
+    *active_epoch_seed = next_epoch_seed;
     *share_dag =
         new_share_dag_with_history(rules, *active_epoch, *active_epoch_seed, last_seal_shares);
     share_meta.clear();

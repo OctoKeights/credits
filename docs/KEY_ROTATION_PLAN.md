@@ -111,10 +111,10 @@ No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the ex
 | :--- | :--- | :--- |
 | `xcr-ops/src/cancellable_sends.rs` | `cancellable_sends::create`, `cancellable_sends::cancel` | `verify_gift_or_burn_sig` |
 | `xcr-ops/src/cancel_copilot.rs` | `cancel_copilot::register` | `verify_gift_or_burn_sig` (owner key). The co-pilot's `cancel_copilot::cancel` is checked against the key stored on the send, which rotation does not affect (§3) |
-| `xcr-node/src/vault_and_legacy/vault.rs` | `handle_vault_deposit`, `handle_vault_queue_withdrawal` | `verify_owner_or_guardian_sig` (owner) |
-| `xcr-node/src/vault_and_legacy/vault.rs` | `handle_vault_emergency_cancel` | `verify_owner_or_guardian_sig` (owner or guardian root) |
-| `xcr-node/src/vault_and_legacy/legacy_policy.rs` | `handle_set_legacy_policy`, `handle_heartbeat_ping` | `verify_owner_or_guardian_sig` (owner) |
-| `xcr-node/src/vault_and_legacy/legacy_policy.rs` | `handle_cancel_legacy_claim` | `verify_owner_or_guardian_sig` (owner or guardian root) |
+| `xcr-ops/src/vault.rs` | `vault::deposit`, `vault::queue_withdrawal` | `verify_owner_or_guardian_sig` (owner) |
+| `xcr-ops/src/vault.rs` | `vault::emergency_cancel` | `verify_owner_or_guardian_sig` (owner or guardian root) |
+| `xcr-ops/src/legacy_policy.rs` | `legacy_policy::set_policy`, `legacy_policy::heartbeat` | `verify_owner_or_guardian_sig` (owner) |
+| `xcr-ops/src/legacy_policy.rs` | `legacy_policy::cancel_claim` | `verify_owner_or_guardian_sig` (owner or guardian root) |
 | `xcr-ops/src/guardian_and_family.rs` | `register_guardian_key` (through `guardian_and_family::execute`) | `verify_guardian_registration_sig` |
 | `xcr-ops/src/guardian_and_family.rs` | `adjust_limited_key` (through `guardian_and_family::execute`) | `verify_limited_key_adjust_sig` |
 | `xcr-node/src/offline_allowance.rs` | `open` | `verify_allowance_open`; the handler stores `owner_pubkey` on the allowance (§3) |

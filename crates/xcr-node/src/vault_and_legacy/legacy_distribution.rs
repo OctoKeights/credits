@@ -410,96 +410,6 @@ pub(super) fn handle_finalize_legacy_distribution(
     ))
 }
 
-/// The status of the asker's own plan. The query must be signed by the owner over
-/// `(network, epoch, owner)`, for an epoch within [`LEGACY_STATUS_QUERY_EPOCH_SLACK`] of this
-/// node's, so nobody but the owner learns whether a living account has a plan, or how far its
-/// countdown has run ("Never Inform While Alive").
-pub(super) fn handle_get_own_legacy_status(
-    chain: &ChainDomain,
-    q: &LegacyStatusQueryWire,
-    ledger: &PersistentLedger,
-    active_epoch: EpochId,
-) -> NodeRpcResponse {
-    if q.epoch.0.abs_diff(active_epoch.0) > LEGACY_STATUS_QUERY_EPOCH_SLACK {
-        return NodeRpcResponse::Error(format!(
-            "Legacy status query for epoch {}, this node is at epoch {}: sign it again",
-            q.epoch.0, active_epoch.0
-        ));
-    }
-    let digest = legacy_status_query_digest(chain, &q.owner, q.epoch);
-    if !verify_owner_or_guardian_sig(&q.owner, &q.owner_pubkey, false, None, &digest, &q.sig) {
-        return NodeRpcResponse::Error(
-            "Legacy status is answered only to its owner: invalid signature".to_owned(),
-        );
-    }
-    let owner_addr = q.owner;
-    let status = match ledger.legacy_states.get(&owner_addr) {
-        Some(st) => LegacyOwnerStatusWire {
-            owner: owner_addr,
-            has_policy: st.policy.is_some(),
-            recipient_count: st.policy.as_ref().map_or(0, |p| p.allocations.len() as u8),
-            inactivity_epochs: st.policy.as_ref().map_or(0, |p| p.inactivity_epochs),
-            grace_epochs: st.policy.as_ref().map_or(0, |p| p.grace_epochs),
-            last_active_epoch: st.last_active_epoch,
-            claim_started_epoch: st.claim_started_epoch,
-            finalized_epoch: st.finalized_epoch,
-            active_epoch: active_epoch.0,
-        },
-        None => LegacyOwnerStatusWire {
-            owner: owner_addr,
-            active_epoch: active_epoch.0,
-            ..LegacyOwnerStatusWire::default()
-        },
-    };
-    NodeRpcResponse::LegacyOwnerStatus(status)
-}
-
-/// A page of finalized plans from `start_index`. Strict "Never Inform While Alive" rule: only
-/// plans with `finalized_epoch.is_some()` are ever listed.
-pub(super) fn handle_get_finalized_legacies(
-    start_index: u32,
-    ledger: &PersistentLedger,
-) -> NodeRpcResponse {
-    let finalized = ledger.finalized_legacies();
-    let total_finalized = finalized.len().min(u32::MAX as usize) as u32;
-    let start = (start_index as usize).min(finalized.len());
-    let entries = finalized_legacy_page(finalized.into_iter().skip(start).filter_map(|st| {
-        let (Some(fin_ep), Some(pol)) = (st.finalized_epoch, &st.policy) else {
-            return None;
-        };
-        Some(FinalizedLegacyEntryWire {
-            deceased_owner: pol.owner,
-            finalized_epoch: fin_ep,
-            pool_owner_commitment: pol.pool_owner_commitment,
-            allocations: pol.allocations.clone(),
-        })
-    }));
-    NodeRpcResponse::FinalizedLegacyPage {
-        total_finalized,
-        start_index: start as u32,
-        entries,
-    }
-}
-
-/// One page of finalized legacies, taken from the front of `entries`: at most
-/// [`MAX_FINALIZED_LEGACY_PAGE`] of them and at most [`MAX_FINALIZED_LEGACY_PAGE_BYTES`], so
-/// the reply always fits one packet. A page always holds its first entry, so a reader that
-/// asks again from where the page ended always moves forward.
-pub(super) fn finalized_legacy_page(
-    entries: impl Iterator<Item = FinalizedLegacyEntryWire>,
-) -> Vec<FinalizedLegacyEntryWire> {
-    let mut page = Vec::new();
-    let mut used = 0usize;
-    for entry in entries.take(MAX_FINALIZED_LEGACY_PAGE) {
-        used += entry.wire_len();
-        if !page.is_empty() && used > MAX_FINALIZED_LEGACY_PAGE_BYTES {
-            break;
-        }
-        page.push(entry);
-    }
-    page
-}
-
 /// Whether `owner` holds XCR in its Pocket or Safety Vault.
 fn holds_xcr(ledger: &PersistentLedger, owner: &Address) -> bool {
     ledger
@@ -561,7 +471,13 @@ pub fn advance_legacy_policies_at_epoch(
         .map(|(&owner, _)| owner)
         .collect();
     for owner in due_claims {
-        let _ = handle_begin_legacy_claim(&owner, ledger, next_epoch)?;
+        if let xcr_ops::Outcome::Write(change) =
+            xcr_ops::legacy_policy::begin_claim(&owner, ledger, next_epoch)
+        {
+            for record in change.records {
+                ledger.append_nosync(record)?;
+            }
+        }
     }
 
     // Due finalizations, and finalized estates that have received XCR since: what reaches a

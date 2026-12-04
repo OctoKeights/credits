@@ -65,6 +65,7 @@ pub mod handles;
 pub mod held_payments;
 pub mod htlc;
 pub mod lanes_and_bundles;
+pub mod legacy_policy;
 pub mod limited_keys;
 pub mod liquidity_pools;
 pub mod metered_checks;
@@ -79,8 +80,9 @@ mod staged_ledger;
 pub mod summary;
 pub mod token_payments;
 pub mod tokens;
+pub mod vault;
 
-use xcr_consensus::{CancelWindowRules, HandleExpiryRules, ProtocolRules};
+use xcr_consensus::{CancelWindowRules, HandleExpiryRules, LegacyWindowRules, ProtocolRules};
 use xcr_state::{LedgerState, WalRecord};
 use xcr_types::{Amount, ChainDomain, FeeSplit, Hash32};
 use xcr_wire::rpc::{NodeRpcRequest, NodeRpcResponse};
@@ -105,6 +107,12 @@ pub struct Ctx {
     pub cancel_window: CancelWindowRules,
     /// Handle release and expiry ([`ProtocolRules::handle_expiry`]).
     pub handle_expiry: HandleExpiryRules,
+    /// The bounds on an inheritance plan's windows ([`ProtocolRules::legacy_window`]). A
+    /// network whose shortest inactivity window is 100 epochs or less (a local devnet) also
+    /// allows the shortest Safety Vault timelock.
+    pub legacy_window: LegacyWindowRules,
+    /// A guardian may sign with a stateless hybrid key ([`ProtocolRules::stateless_guardian_keys`]).
+    pub stateless_guardian_keys: bool,
 }
 
 impl Ctx {
@@ -119,6 +127,8 @@ impl Ctx {
             polls_enabled: rules.polls_enabled,
             cancel_window: rules.cancel_window,
             handle_expiry: rules.handle_expiry,
+            legacy_window: rules.legacy_window,
+            stateless_guardian_keys: rules.stateless_guardian_keys,
         }
     }
 }
@@ -454,6 +464,8 @@ mod htlc_tests;
 #[cfg(test)]
 mod lanes_and_bundles_tests;
 #[cfg(test)]
+mod legacy_policy_tests;
+#[cfg(test)]
 mod limited_keys_tests;
 #[cfg(test)]
 mod liquidity_pools_tests;
@@ -475,3 +487,5 @@ mod restricted_keys_tests;
 mod script_vaults_tests;
 #[cfg(test)]
 mod tokens_tests;
+#[cfg(test)]
+mod vault_tests;

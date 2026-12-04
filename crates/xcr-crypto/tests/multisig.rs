@@ -261,3 +261,40 @@ fn largest_policy_fits_the_size_bound() {
             .verify(MSG, &Signature::from_bytes(&bytes).unwrap())
     );
 }
+
+/// A share with a valid Schnorr half and a broken ML-DSA-65 half (or the reverse) does not
+/// count: every share goes through the same hybrid check as a single account.
+#[test]
+fn a_share_with_one_broken_half_is_refused() {
+    let mut kps = members(&[41, 42, 43]);
+    let p = policy_of(2, &kps);
+    let account = p.account_public_key();
+    let all = shares(&p, &mut kps, MSG);
+    let good = p.combine(&all, MSG).unwrap();
+    assert!(account.verify(MSG, &good));
+    let (policy, good_shares) = multisig_parts(&good);
+    for schnorr in [true, false] {
+        let mut broken = good_shares.clone();
+        let Signature::Hybrid {
+            sig64, ml_dsa_sig, ..
+        } = &mut broken[1].1
+        else {
+            panic!("shares are hybrid signatures");
+        };
+        if schnorr {
+            sig64[33] ^= 0x01;
+        } else {
+            ml_dsa_sig[7] ^= 0x01;
+        }
+        assert!(!p.verify_share(broken[1].0, &broken[1].1, MSG));
+        let sig = Signature::Multisig {
+            policy: policy.clone(),
+            shares: broken.clone(),
+        };
+        assert!(!account.verify(MSG, &sig), "schnorr broken: {schnorr}");
+        assert!(!account.verify(MSG, &Signature::from_bytes(&sig.to_bytes()).unwrap()));
+        assert!(verify_account_spend(&account, MSG, &sig, None).is_err());
+        // Nor can it make up the threshold when combining.
+        assert!(p.combine(&broken, MSG).is_none());
+    }
+}

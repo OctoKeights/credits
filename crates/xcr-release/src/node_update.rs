@@ -977,6 +977,45 @@ mod tests {
         assert_eq!(parsed.to_manifest_text(), text);
     }
 
+    /// Flips one bit in the Schnorr half (`schnorr = true`) or the ML-DSA-65 half of an encoded
+    /// single-signer hybrid signature (`[scheme][Schnorr 64][ML-DSA-65 3,309][flag][bundle]`).
+    fn break_half(sig: &mut [u8], schnorr: bool) {
+        sig[if schnorr { 1 + 33 } else { 1 + 64 + 7 }] ^= 1;
+    }
+
+    /// A node release needs the classical signature AND both halves of the hybrid one: a valid
+    /// classical signature with a broken ML-DSA-65 or Schnorr half is refused, and so is a
+    /// valid hybrid signature with a broken classical one.
+    #[test]
+    fn a_node_release_needs_the_classical_signature_and_both_hybrid_halves() {
+        let bin = vec![0xCC; 40_000];
+        let art = NodeBinaryArtifact::from_binary(PlatformTarget::LinuxX86_64, &bin, None).unwrap();
+        let (manifest, authority) = NodeReleaseManifest::sign(
+            &[0x6B; 32],
+            "0.4.201.abc",
+            201,
+            2,
+            3,
+            None,
+            60,
+            "both halves",
+            vec![art],
+        )
+        .unwrap();
+        assert!(manifest.verify_signatures(&authority));
+        for schnorr in [true, false] {
+            let mut m = manifest.clone();
+            break_half(&mut m.hybrid_sig, schnorr);
+            assert!(
+                !m.verify_signatures(&authority),
+                "hybrid schnorr broken: {schnorr}"
+            );
+        }
+        let mut m = manifest.clone();
+        m.schnorr_sig[33] ^= 1;
+        assert!(!m.verify_signatures(&authority), "classical broken");
+    }
+
     #[test]
     fn manifest_round_trips_verifies_pq_hybrid_sig_and_staggers_100k_canary_waves() {
         let seed = [0x5A; 32];

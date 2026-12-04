@@ -443,9 +443,21 @@ fn hybrid_stealth_needs_both_secrets_and_a_hybrid_claim() {
         &kdf,
         &forged
     ));
-    // A corrupted ML-DSA half alone is enough to reject.
+    // A corrupted ML-DSA half alone is enough to reject (byte 100 is inside the ML-DSA-65
+    // signature, which follows the scheme byte and the 64-byte Schnorr half)...
     let mut half = sig.clone();
     half[100] ^= 1;
+    assert!(!verify_stealth_claim(
+        &crate::TEST_CHAIN,
+        &out.one_time_address,
+        &pocket,
+        &meta.spend_pub,
+        &kdf,
+        &half
+    ));
+    // ...and so is a corrupted Schnorr half with the ML-DSA half intact.
+    let mut half = sig.clone();
+    half[1 + 33] ^= 1;
     assert!(!verify_stealth_claim(
         &crate::TEST_CHAIN,
         &out.one_time_address,

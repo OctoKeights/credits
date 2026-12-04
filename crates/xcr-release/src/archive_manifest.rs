@@ -451,6 +451,31 @@ mod tests {
         }
     }
 
+    /// Flips one bit in the Schnorr half (`schnorr = true`) or the ML-DSA-65 half of an encoded
+    /// single-signer hybrid signature (`[scheme][Schnorr 64][ML-DSA-65 3,309][flag][bundle]`).
+    fn break_half(sig: &mut [u8], schnorr: bool) {
+        sig[if schnorr { 1 + 33 } else { 1 + 64 + 7 }] ^= 1;
+    }
+
+    /// The archive manifest needs the classical signature AND both halves of the quantum-safe
+    /// hybrid signature.
+    #[test]
+    fn an_archive_manifest_needs_the_classical_signature_and_both_hybrid_halves() {
+        let (m, authority) = signed();
+        assert!(m.verify(&authority));
+        for schnorr in [true, false] {
+            let mut broken = m.clone();
+            break_half(broken.authority_sig.as_mut().unwrap(), schnorr);
+            assert!(
+                !broken.verify(&authority),
+                "hybrid schnorr broken: {schnorr}"
+            );
+        }
+        let mut broken = m.clone();
+        broken.classical_sig.as_mut().unwrap()[33] ^= 1;
+        assert!(!broken.verify(&authority), "classical broken");
+    }
+
     #[test]
     fn a_signed_manifest_round_trips_and_lets_each_archive_through() {
         let (m, authority) = signed();

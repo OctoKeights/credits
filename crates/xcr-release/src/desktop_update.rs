@@ -1028,6 +1028,34 @@ mod tests {
         assert!(!v1_app_accepts(&text, &attacker_pk));
     }
 
+    /// Flips one bit in the Schnorr half (`schnorr = true`) or the ML-DSA-65 half of an encoded
+    /// single-signer hybrid signature (`[scheme][Schnorr 64][ML-DSA-65 3,309][flag][bundle]`).
+    fn break_half(sig: &mut [u8], schnorr: bool) {
+        sig[if schnorr { 1 + 33 } else { 1 + 64 + 7 }] ^= 1;
+    }
+
+    /// A desktop update needs the classical signature AND both halves of the V3 hybrid one.
+    #[test]
+    fn a_desktop_update_needs_the_classical_signature_and_both_hybrid_halves() {
+        let (manifest, authority) = DesktopUpdateManifest::sign_for_binary(
+            &SEED,
+            "0.5.201.abcdef2",
+            201,
+            URL,
+            "both halves",
+            FAKE_EXE,
+        );
+        assert!(manifest.verify(&authority));
+        for schnorr in [true, false] {
+            let mut m = manifest.clone();
+            break_half(m.hybrid_sig_v3.as_mut().unwrap(), schnorr);
+            assert!(!m.verify(&authority), "hybrid schnorr broken: {schnorr}");
+        }
+        let mut m = manifest.clone();
+        m.schnorr_sig[33] ^= 1;
+        assert!(!m.verify(&authority), "classical broken");
+    }
+
     #[test]
     fn v3_signature_covers_every_field_and_both_halves_must_hold() {
         let protocol = ReleaseProtocol {

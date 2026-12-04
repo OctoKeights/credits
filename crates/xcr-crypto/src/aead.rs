@@ -1549,6 +1549,45 @@ mod tests {
         assert!(pending.finish(&bob, &flight3).is_ok());
     }
 
+    /// Even a flight 3 whose key confirmation is right (someone who holds this handshake's
+    /// secret) is refused unless BOTH halves of the hybrid identity signature verify: a valid
+    /// Schnorr half with a broken ML-DSA-65 half, or the reverse, gives `BadProof`.
+    #[test]
+    fn handshake_identity_needs_both_signature_halves() {
+        let alice = PeerIdentity::from_seed([0xa1; 32]);
+        let bob = PeerIdentity::from_seed([0xa2; 32]);
+        for schnorr in [true, false] {
+            let (mut state, pending, resp) = exchange(&alice, &bob, 0x41);
+            let mut flight3 = state.answer(&alice, &resp).unwrap();
+            if schnorr {
+                flight3.schnorr_signature[33] ^= 1;
+            } else {
+                flight3.ml_dsa_signature[7] ^= 1;
+            }
+            // Re-seal the key confirmation over the altered flight, as a holder of the
+            // handshake secret could.
+            let signed = auth_transcript(
+                Role::Initiator,
+                &pending.transcript,
+                &flight3.static_pub,
+                &flight3.key_bundle,
+            );
+            flight3.confirm =
+                initiator_confirm(&pending.secret, &signed_transcript(&signed, &flight3));
+            assert!(pending.confirms(&flight3));
+            assert_eq!(
+                pending.finish(&bob, &flight3).unwrap_err(),
+                HandshakeAuthError::BadProof,
+                "schnorr broken: {schnorr}"
+            );
+            assert!(verify_identity(&signed, &flight3).is_none());
+        }
+        // The untouched flight 3 still completes.
+        let (mut state, pending, resp) = exchange(&alice, &bob, 0x42);
+        let flight3 = state.answer(&alice, &resp).unwrap();
+        assert!(pending.finish(&bob, &flight3).is_ok());
+    }
+
     #[test]
     fn handshake_rejects_invalid_kem_keys_and_rfc7748_low_order_x25519_points() {
         let alice = PeerIdentity::from_seed([0x91; 32]);

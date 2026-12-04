@@ -365,3 +365,60 @@ fn verify_account_spend_applies_the_d4_rule() {
         Err(SpendSignatureError::Invalid)
     );
 }
+
+/// `sig` with only its Schnorr half (`schnorr = true`) or only its ML-DSA-65 half broken.
+fn with_one_half_broken(sig: &Signature, schnorr: bool) -> Signature {
+    let (mut sig64, ml_dsa_sig, key_bundle) = parts(sig);
+    let mut ml = ml_dsa_sig.to_vec();
+    if schnorr {
+        sig64[33] ^= 0x01;
+    } else {
+        ml[7] ^= 0x01;
+    }
+    Signature::Hybrid {
+        sig64,
+        ml_dsa_sig: ml.into_boxed_slice(),
+        key_bundle,
+    }
+}
+
+#[test]
+fn every_account_path_needs_both_halves() {
+    let mut kp = hybrid_kp(30);
+    let pk = kp.public_key();
+    let bundle = kp.hybrid_key_bundle().unwrap().clone();
+    let msg = b"AND, never OR";
+    let bare = kp.sign(msg);
+    let published = kp.sign_publishing_key_bundle(msg).unwrap();
+    assert!(pk.verify_with_key_bundle(msg, &bare, &bundle));
+    assert_eq!(
+        verify_account_spend(&pk, msg, &bare, Some(&bundle)),
+        Ok(None)
+    );
+    assert!(verify_account_spend(&pk, msg, &published, None).is_ok());
+
+    for schnorr in [true, false] {
+        // Valid classical half with a broken ML-DSA-65 half, and the reverse, through every
+        // way a node checks an account signature: embedded bundle, bundle from chain state,
+        // and the D4 spend rule with and without a stored bundle.
+        let bare_broken = with_one_half_broken(&bare, schnorr);
+        let published_broken = with_one_half_broken(&published, schnorr);
+        assert!(
+            !pk.verify(msg, &published_broken),
+            "schnorr broken: {schnorr}"
+        );
+        assert!(!pk.verify_with_key_bundle(msg, &bare_broken, &bundle));
+        assert!(!pk.verify_with_key_bundle(msg, &published_broken, &bundle));
+        assert_eq!(
+            verify_account_spend(&pk, msg, &bare_broken, Some(&bundle)),
+            Err(SpendSignatureError::Invalid)
+        );
+        assert_eq!(
+            verify_account_spend(&pk, msg, &published_broken, None),
+            Err(SpendSignatureError::Invalid)
+        );
+        // The broken signature also fails after an encode/decode round trip.
+        let decoded = Signature::from_bytes(&published_broken.to_bytes()).unwrap();
+        assert!(!pk.verify(msg, &decoded));
+    }
+}

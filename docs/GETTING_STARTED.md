@@ -217,6 +217,10 @@ For a large payment, or the first one to someone new, you can give yourself a sh
 
 Credits Mobile is a wallet. It does not mine, and no phone can: mining is only for nodes, in Credits Desktop and `xcr-node`. The network counts only work done by a node, on mainnet and the practice network alike, and no node hands out mining work to a wallet or takes work from one.
 
+**Use your own computer as your phone's node.** On the computer, open **Node → Use this computer from your phone**. It shows a code (`xcrhome1_…`, as a QR code and as text) with the network and the computer's addresses on your local network. On the phone, open **You → Settings → Your computer** and scan or paste it. While the computer answers on the same network, the phone asks it first and checks its answers against another node; away from home it uses other nodes. The phone talks to the computer unencrypted over the local network, so use this only on a network you trust. Neither device can control the other: you can't turn earning on or off from the phone.
+
+**Send your computer's rewards to your phone wallet.** The **Your computer** screen on the phone also shows the phone wallet's key. Paste it into **Send rewards to a phone** on the computer, check the short address it shows against your phone, and confirm. The computer earns into the phone wallet and can't spend what it earns there. **Keep rewards on this computer** switches back. The phone still does no mining: the computer does the work.
+
 ---
 
 ## 15. Duress PIN

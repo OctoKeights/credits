@@ -1688,7 +1688,10 @@ mod tests {
     #[test]
     fn payments_nobody_chose_pass_the_shield_and_raise_nothing() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let transfers = fs::read_to_string(src.join("transfers.rs")).unwrap();
+        // A Windows checkout has CRLF line ends; the text below is matched with LF.
+        let transfers = fs::read_to_string(src.join("transfers.rs"))
+            .unwrap()
+            .replace("\r\n", "\n");
         assert!(transfers.contains("let _quiet = (!guard).then(crate::silent_sos::quiet);"));
         assert!(transfers.contains("if guard {\n        crate::co_pilot::gate("));
         let mut unguarded = Vec::new();

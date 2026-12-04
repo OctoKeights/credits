@@ -35,6 +35,7 @@
 //! Seals for peers that missed them, and asking for the ones this node missed.
 
 use super::*;
+use xcr_kernel::seal_chain::{ChainTip, check_seal_link};
 
 impl NodeState {
     /// A peer asks for a seal it missed: the decision and what was decided, if this node still
@@ -74,6 +75,15 @@ impl NodeState {
             replies.push(P2pMessage::SealHandover {
                 certificate: certificate.clone(),
             });
+        } else if any
+            && epoch < self.active_epoch
+            && let Some(link) = self.seal_chain.proof_of(epoch)
+        {
+            // The seal is no longer kept whole: prove instead that it was decided, so the peer
+            // may sync the whole state.
+            replies.push(P2pMessage::SealLinkProof {
+                link: seal_chain_store::link_item(&link),
+            });
         } else if epoch == self.active_epoch
             && let Some(body) = self
                 .seal
@@ -92,15 +102,16 @@ impl NodeState {
         Ok(Flow::Continue)
     }
 
-    /// Asks `peer` for the seal of this node's active epoch, which the peer has moved past.
+    /// Asks `peer` for the seal of this node's active epoch, which the peer has moved past, at
+    /// most every [`CATCH_UP_REQUEST_EVERY`] per peer.
     pub(super) fn request_missed_seal(&mut self, peer: SocketAddr) {
         let now = Instant::now();
-        if self.seal.last_catch_up_request.is_some_and(|(epoch, at)| {
-            epoch == self.active_epoch && now.saturating_duration_since(at) < CATCH_UP_REQUEST_EVERY
-        }) {
+        let asked = &mut self.seal.catch_up_asked;
+        asked.retain(|_, at| now.saturating_duration_since(*at) < CATCH_UP_REQUEST_EVERY);
+        if asked.contains_key(&peer) || asked.len() >= CATCH_UP_ASKED_KEPT {
             return;
         }
-        self.seal.last_catch_up_request = Some((self.active_epoch, now));
+        asked.insert(peer, now);
         let _ = send_encrypted(
             &mut self.endpoint,
             &mut self.sessions,
@@ -112,12 +123,29 @@ impl NodeState {
         );
     }
 
-    /// `peer` holds real work for `their_epoch`, later than this node's. The node first asks
-    /// for the seals it missed, which it can check for itself. Only if it is too far behind for
-    /// that, or nobody answers, does it sync the whole state from the peer.
+    /// `peer` claims work for `their_epoch`, later than this node's. That claim proves nothing
+    /// (a share's work cannot be checked without its epoch's seed), so the node first asks the
+    /// peer for the seal it is missing, which it can check for itself.
+    ///
+    /// Once a peer has proven that the network sealed this node's epoch, with a certificate or
+    /// a link of its chain of seals that checks against this node's own
+    /// ([`Self::on_seal_link_proof`]), the node syncs the whole state when the gap is too wide
+    /// for the decided seals peers keep, or applying them has not worked for a while: from
+    /// `peer`, or from the prover if `peer` was set aside.
     pub(in crate::mesh_node) fn catch_up_with(&mut self, peer: SocketAddr, their_epoch: EpochId) {
         let since = *self.seal.behind_since.get_or_insert_with(Instant::now);
-        let gap = their_epoch.0.saturating_sub(self.active_epoch.0);
+        self.request_missed_seal(peer);
+        let proven = self
+            .seal
+            .proven_behind
+            .filter(|(epoch, _)| *epoch >= self.active_epoch);
+        let Some((proven, prover)) = proven else {
+            return;
+        };
+        let gap = their_epoch
+            .max(proven)
+            .0
+            .saturating_sub(self.active_epoch.0);
         let can_check_seals = match &self.committee {
             Some(committee) => committee.epoch == self.active_epoch,
             None => self.active_epoch == EpochId(0),
@@ -126,15 +154,23 @@ impl NodeState {
             && gap <= DECIDED_SEALS_KEPT as u64
             && since.elapsed() < CATCH_UP_PATIENCE
         {
-            self.request_missed_seal(peer);
             return;
         }
-        if self
-            .failed_sync_peers
-            .get(&peer)
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(120))
+        if !self.start_catch_up_sync(peer) {
+            self.start_catch_up_sync(prover);
+        }
+    }
+
+    /// Starts syncing the whole state from `peer`, unless a sync is under way or `peer` was
+    /// recently set aside. Returns whether it started.
+    fn start_catch_up_sync(&mut self, peer: SocketAddr) -> bool {
+        if self.wan_sync.peer.is_some()
+            || self
+                .failed_sync_peers
+                .get(&peer)
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(120))
         {
-            return;
+            return false;
         }
         self.wan_sync.begin(peer);
         let _ = send_encrypted(
@@ -146,5 +182,69 @@ impl NodeState {
                 page: 0,
             },
         );
+        true
+    }
+
+    /// Notes that `peer` sent a certificate for this node's active epoch that verifies against
+    /// its committee: proof that the network has sealed it.
+    pub(in crate::mesh_node) fn note_proven_behind(&mut self, epoch: EpochId, peer: SocketAddr) {
+        if epoch >= self.active_epoch
+            && self
+                .seal
+                .proven_behind
+                .is_none_or(|(known, _)| known < self.active_epoch || epoch > known)
+        {
+            self.seal.proven_behind = Some((epoch, peer));
+        }
+    }
+
+    /// A peer proves, with one link of its chain of seals, that a seal this node lacks was
+    /// decided (its answer to [`P2pMessage::RequestSeal`] for a seal it no longer keeps whole).
+    /// The link must check against this node's own chain: its last seal, or for a handover its
+    /// last checkpoint. Then the gap is too wide for decided seals, and the node syncs from that
+    /// peer.
+    pub(in crate::mesh_node) fn on_seal_link_proof(
+        &mut self,
+        src: SocketAddr,
+        msg: P2pMessage,
+    ) -> io::Result<Flow> {
+        let P2pMessage::SealLinkProof { link } = msg else {
+            unreachable!("dispatched by message type")
+        };
+        if self.standby_locked || self.wan_sync.peer.is_some() {
+            return Ok(Flow::Continue);
+        }
+        let Some(link) = seal_chain_store::item_link(link) else {
+            return Ok(Flow::Continue);
+        };
+        if link.header.epoch < self.active_epoch {
+            return Ok(Flow::Continue);
+        }
+        let tip = if link.header.epoch == EpochId(0) {
+            Some(ChainTip::genesis(self.epoch0_seed))
+        } else {
+            self.seal_chain.tip_before(&link)
+        };
+        let Some(tip) = tip else {
+            return Ok(Flow::Continue);
+        };
+        let mut bundles = self.seal_chain.bundles.clone();
+        for (address, bundle) in &self.validator_bundles {
+            bundles.entry(*address).or_insert_with(|| bundle.clone());
+        }
+        if check_seal_link(
+            &self.chain,
+            &self.rules,
+            self.cfg.min_quorum_peers,
+            &tip,
+            &link,
+            &bundles,
+        )
+        .is_ok()
+        {
+            self.note_proven_behind(link.header.epoch, src);
+            self.start_catch_up_sync(src);
+        }
+        Ok(Flow::Continue)
     }
 }

@@ -126,8 +126,9 @@ impl NodeState {
                     return self.on_seal_handover_vote(src, msg);
                 }
                 msg @ P2pMessage::SealHandover { .. } => return self.on_seal_handover(src, msg),
-                // Asked for by nodes catching up; used from the next release on.
-                P2pMessage::SealLinkProof { .. } => {}
+                msg @ P2pMessage::SealLinkProof { .. } => {
+                    return self.on_seal_link_proof(src, msg);
+                }
                 msg @ P2pMessage::QuorumVoteRequest { .. } => {
                     return self.on_quorum_vote_request(src, msg);
                 }

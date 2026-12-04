@@ -468,7 +468,12 @@ impl NodeState {
             } else if self.boot_instant.elapsed() >= Duration::from_millis(1_500)
                 && self.wan_sync.peer.is_none()
             {
+                // Every peer was tried, and none answered with a snapshot (at start-up, before
+                // Epoch 0 is sealed, none has one). Those peers are no worse for it: left set
+                // aside, none of them could bring this node back for two minutes if it then
+                // found itself behind them, or on another Epoch 0 seal than theirs.
                 self.awaiting_initial_sync = false;
+                self.failed_sync_peers.clear();
             }
         }
         if let Some(sync_peer) = self.wan_sync.peer {

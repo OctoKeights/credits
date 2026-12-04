@@ -88,7 +88,10 @@ const MAX_SEAL_BODIES: usize = 32;
 const MAX_AWAITING_FEES: usize = 16;
 /// How long a node that has fallen behind asks for the seals it missed before it syncs.
 const CATCH_UP_PATIENCE: Duration = Duration::from_secs(3);
+/// The shortest gap between two requests to one peer for the seal this node is missing.
 const CATCH_UP_REQUEST_EVERY: Duration = Duration::from_millis(500);
+/// Peers a node remembers asking for a missed seal.
+const CATCH_UP_ASKED_KEPT: usize = 64;
 /// The shortest gap between two answers to one peer's requests for a seal.
 const SEAL_REPLY_EVERY: Duration = Duration::from_millis(200);
 
@@ -157,7 +160,12 @@ pub(crate) struct SealAgreement {
     pub(crate) last_seal_time_unix: u64,
     decided: VecDeque<DecidedSeal>,
     behind_since: Option<Instant>,
-    last_catch_up_request: Option<(EpochId, Instant)>,
+    /// When each peer was last asked for the seal this node is missing.
+    catch_up_asked: BTreeMap<SocketAddr, Instant>,
+    /// Proof, checked against this node's own chain of seals, that the network has sealed an
+    /// epoch this node has not: the epoch and the peer that proved it. A node syncs the whole
+    /// state only with such proof (a share from a later epoch proves nothing).
+    proven_behind: Option<(EpochId, SocketAddr)>,
     last_reply: BTreeMap<SocketAddr, Instant>,
 }
 
@@ -169,7 +177,8 @@ impl SealAgreement {
             last_seal_time_unix,
             decided: VecDeque::new(),
             behind_since: None,
-            last_catch_up_request: None,
+            catch_up_asked: BTreeMap::new(),
+            proven_behind: None,
             last_reply: BTreeMap::new(),
         }
     }
@@ -179,7 +188,8 @@ impl SealAgreement {
         self.round = None;
         self.last_seal_time_unix = seal_time_unix;
         self.behind_since = None;
-        self.last_catch_up_request = None;
+        self.catch_up_asked.clear();
+        self.proven_behind = None;
     }
 
     fn remember(&mut self, seal: DecidedSeal) {

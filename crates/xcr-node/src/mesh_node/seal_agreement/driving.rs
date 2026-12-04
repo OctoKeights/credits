@@ -237,6 +237,7 @@ impl NodeState {
         // for may have been applied.
         self.prune_payment_guards();
         self.seal.behind_since = None;
+        self.seal.proven_behind = None;
         self.awaiting_initial_sync = false;
         Ok(())
     }

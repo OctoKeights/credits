@@ -52,9 +52,9 @@ impl NodeState {
             }
             if share.epoch > self.active_epoch {
                 // Work for a later epoch: the network may have sealed epochs this node hasn't.
-                // Its work can't be checked without that epoch's seed, and need not be: this
-                // only starts catching up, which takes nothing the peer can't prove with
-                // certified seals.
+                // Its work can't be checked without that epoch's seed, so it proves nothing:
+                // this only asks the peer for the missed seal. A whole-state sync starts only
+                // once a peer proves with certified seals that this node is behind.
                 if self.wan_sync.peer.is_none() && author_pubkey.to_address() == share.author {
                     self.catch_up_with(src, share.epoch);
                 }

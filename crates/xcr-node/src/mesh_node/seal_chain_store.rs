@@ -328,6 +328,17 @@ impl SealChainStore {
         tips
     }
 
+    /// The point a node checks a link proving the seal of `epoch` from (`proof_of`): right
+    /// after its last seal for a link of the next epoch, or right after the checkpoint seal a
+    /// handover link starts from.
+    pub(super) fn tip_before(&self, link: &SealLink) -> Option<ChainTip> {
+        let from = match link.proof {
+            SealProof::Handover(_) => link.header.epoch.0.checked_sub(self.interval())?,
+            _ => link.header.epoch.0.checked_sub(1)?,
+        };
+        Some(ChainTip::after(&self.chain, self.links.get(&from)?))
+    }
+
     /// The id of the last seal recorded (zero before Epoch 0 is sealed).
     pub(super) fn last_seal_id(&self, chain: &ChainDomain) -> Hash32 {
         self.last().map_or(Hash32::ZERO, |link| link.seal_id(chain))
@@ -375,6 +386,22 @@ impl SealChainStore {
             out.push(self.links.get(&epoch)?.clone());
         }
         Some(out)
+    }
+
+    /// One link that proves the seal of `epoch` has been decided, checkable by a node whose
+    /// last seal is the one before it: that seal itself, or, if it is no longer kept whole, the
+    /// handover to the next checkpoint seal, which a node checks from its own last checkpoint.
+    pub(super) fn proof_of(&self, epoch: EpochId) -> Option<SealLink> {
+        if let Some(link) = self.links.get(&epoch.0)
+            && !matches!(link.proof, SealProof::Handover(_))
+        {
+            return Some(link.clone());
+        }
+        let interval = self.interval();
+        let next = epoch.0.checked_sub(1)? / interval * interval + interval;
+        let mut link = self.links.get(&next)?.clone();
+        link.proof = SealProof::Handover(self.handovers.get(&next)?.clone());
+        Some(link)
     }
 
     /// Records the seal this node is about to apply, with the key bundles of the committee it

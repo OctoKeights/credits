@@ -370,6 +370,14 @@ impl NodeState {
             return Ok(Flow::Continue);
         }
         self.ensure_seal_round();
+        if self
+            .seal
+            .round
+            .as_ref()
+            .is_some_and(|round| certificate.verify(&self.chain, round.engine.committee()))
+        {
+            self.note_proven_behind(certificate.epoch, src);
+        }
         let Some(state) = self.seal.round.as_mut() else {
             return Ok(Flow::Continue);
         };

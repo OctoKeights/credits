@@ -168,3 +168,58 @@ fn a_node_keeps_checkpoints_and_recent_seals_once_handovers_cover_them() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A node asked for a seal it no longer keeps whole proves instead that it was decided, with
+/// one link a node missing that seal can check from its own chain: the seal itself while it is
+/// kept, else the handover to the next checkpoint, checked from the asker's last checkpoint.
+#[test]
+fn a_seal_no_longer_kept_is_proven_by_a_link_the_asker_checks_from_its_own_chain() {
+    let chain = NETWORK.chain_domain();
+    let dir = temp_dir("xcr_seal_chain_proof");
+    let (server_dir, asker_dir) = (dir.join("server"), dir.join("asker"));
+    fs::create_dir_all(&server_dir).unwrap();
+    fs::create_dir_all(&asker_dir).unwrap();
+    let mut server = SealChainStore::open(&server_dir, chain, NETWORK, EpochId(0));
+    let mut asker = SealChainStore::open(&asker_dir, chain, NETWORK, EpochId(0));
+    let mut all: Vec<SealLink> = Vec::new();
+    for epoch in 0..=30 {
+        let link = link_after(&chain, all.last(), epoch);
+        server.append(link.clone(), &BTreeMap::new()).unwrap();
+        if epoch <= 12 {
+            asker.append(link.clone(), &BTreeMap::new()).unwrap();
+        }
+        all.push(link);
+    }
+    for checkpoint in [8, 16, 24] {
+        let cert = handover(&chain, &all[checkpoint - 8], &all[checkpoint]);
+        assert!(server.add_handover(&chain, cert).unwrap());
+    }
+
+    // A recent seal is its own proof, checked from the seal before it.
+    let recent = server.proof_of(EpochId(27)).expect("kept whole");
+    assert_eq!(recent.header.epoch, EpochId(27));
+    assert!(matches!(recent.proof, SealProof::Certified(_)));
+    let tip = server.tip_before(&recent).expect("the seal before it");
+    assert_eq!(tip.seal_id, all[26].seal_id(&chain));
+
+    // Seal 13 is gone: the handover from checkpoint 8 to checkpoint 16 proves the network
+    // went past it, and the asker (last seal 12) checks it from its checkpoint 8.
+    let skip = server.proof_of(EpochId(13)).expect("a handover link");
+    assert_eq!(skip.header.epoch, EpochId(16));
+    let SealProof::Handover(cert) = &skip.proof else {
+        panic!("a handover proof")
+    };
+    let tip = asker.tip_before(&skip).expect("the asker's checkpoint");
+    assert_eq!(tip.seal_id, all[8].seal_id(&chain));
+    assert_eq!(cert.from_seal_id, tip.seal_id);
+    assert_eq!(tip.next_epoch, EpochId(9));
+
+    // A checkpoint whose seal is kept only with its handover is proven the same way.
+    let at_checkpoint = server.proof_of(EpochId(16)).expect("the checkpoint");
+    assert_eq!(at_checkpoint.header.epoch, EpochId(16));
+    assert!(matches!(at_checkpoint.proof, SealProof::Handover(_)));
+
+    // Nothing proves a seal the server never had.
+    assert!(server.proof_of(EpochId(31)).is_none());
+    let _ = fs::remove_dir_all(&dir);
+}

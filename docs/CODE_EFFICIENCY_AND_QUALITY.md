@@ -79,7 +79,7 @@ These are the figures at the time of the review. Under load, each mesh node used
 ### 3.1 The daemon could create money (fixed in `dddc0d1`)
 `RegisterPocket` in `xcr-node/src/daemon.rs` (since removed, §5.3) gave a new account whatever starting balance the wallet requested. `xcr-cli attack-audit` registered an account holding about 9.2 trillion XCR. The mesh node already capped the grant, but the daemon didn't.
 
-**Fix:** one shared rule, `capped_starting_grant`, now used by every registration path (`xcr-node/src/lib.rs`). Mainnet accounts start empty, and test networks are capped at 25 XCR. The attack audit passes all five checks.
+**Fix:** one shared rule, `capped_starting_grant`, now used by every registration path (`xcr-ops/src/account_ops.rs`). Mainnet accounts start empty, and test networks are capped at 25 XCR. The attack audit passes all five checks.
 
 **Still to consider:** the requested daily spending limit is accepted as sent. It can't create money, but a sensible upper bound would be tidier.
 

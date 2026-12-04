@@ -63,6 +63,7 @@ pub(super) fn run_contract_request(
         rules_now,
         network,
         reserved_stealth,
+        now_unix,
     )? {
         return Ok(outcome);
     }

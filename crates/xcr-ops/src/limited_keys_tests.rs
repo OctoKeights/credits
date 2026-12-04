@@ -146,7 +146,9 @@ fn a_spend_counts_its_fee_against_the_cap_unless_covered() {
             };
             assert_eq!(*fee_burned, split.burned);
             assert_eq!(note.unix, NOW);
-            let Reply::Receipt { message, .. } = &change.reply;
+            let Reply::Receipt { message, .. } = &change.reply else {
+                panic!("an accepted receipt");
+            };
             if covered {
                 assert_eq!(key.cumulative_spent, xcr(3));
                 assert_eq!(note.fee, Amount::ZERO);

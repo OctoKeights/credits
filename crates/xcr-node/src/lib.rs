@@ -144,23 +144,7 @@ pub(crate) fn conserving<T>(
     out
 }
 
-/// The most a new test-network account may start with, in whole XCR.
-pub const MAX_TESTNET_STARTING_GRANT_XCR: u64 = 25;
-
-/// The starting balance a node grants a newly registered account.
-///
-/// A registration asks for a starting balance, but that request comes from the
-/// wallet and must never be trusted: an uncapped grant lets anyone create money.
-/// Mainnet accounts always start empty and earn or receive every unit. Test
-/// networks allow a small faucet grant, capped at
-/// [`MAX_TESTNET_STARTING_GRANT_XCR`].
-pub fn capped_starting_grant(network: NetworkProfile, requested: Amount) -> Amount {
-    if network == NetworkProfile::Mainnet {
-        Amount::ZERO
-    } else {
-        requested.min(Amount::from_credits(MAX_TESTNET_STARTING_GRANT_XCR).unwrap_or(Amount::ZERO))
-    }
-}
+pub use xcr_ops::account_ops::{MAX_TESTNET_STARTING_GRANT_XCR, capped_starting_grant};
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, OnceLock};

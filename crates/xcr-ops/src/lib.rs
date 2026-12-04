@@ -49,6 +49,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod account_ops;
 pub mod cancel_copilot;
 pub mod cancellable_sends;
 pub mod checks;
@@ -165,6 +166,19 @@ pub enum Reply {
         amount: Amount,
         message: String,
     },
+    /// A [`NodeRpcResponse::PocketInfo`] for a Pocket the records create, as they leave it.
+    PocketInfo {
+        balance: Amount,
+        nonce: u64,
+        daily_limit: Amount,
+    },
+    /// An accepted [`NodeRpcResponse::StealthClaimReceipt`], whose state root is the one after
+    /// the records were written.
+    StealthClaim {
+        claimed_amount: Amount,
+        fee_burned: Amount,
+        new_pocket_balance: Amount,
+    },
 }
 
 impl Change {
@@ -202,6 +216,28 @@ impl Reply {
                 amount,
                 new_state_root,
                 message,
+            },
+            Self::PocketInfo {
+                balance,
+                nonce,
+                daily_limit,
+            } => NodeRpcResponse::PocketInfo {
+                found: true,
+                balance,
+                nonce,
+                daily_limit,
+            },
+            Self::StealthClaim {
+                claimed_amount,
+                fee_burned,
+                new_pocket_balance,
+            } => NodeRpcResponse::StealthClaimReceipt {
+                accepted: true,
+                claimed_amount,
+                fee_burned,
+                new_pocket_balance,
+                new_state_root,
+                message: "stealth output claimed into Pocket".to_owned(),
             },
         }
     }
@@ -350,6 +386,8 @@ pub fn execute(
     })
 }
 
+#[cfg(test)]
+mod account_ops_tests;
 #[cfg(test)]
 mod cancel_copilot_tests;
 #[cfg(test)]

@@ -183,6 +183,7 @@ impl Estate {
             &crate::test_genesis_rules(),
             NetworkProfile::LocalDevnet,
             Some(&mut reserved),
+            0,
         )
         .unwrap()
         .unwrap();

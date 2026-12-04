@@ -49,7 +49,6 @@ use xcr_net::{
     ChannelTag, NodeRpcRequest, NodeRpcResponse, P2pHandshakePacket, P2pMessage, SealReserves,
     SyncItem, UdpQuicEndpoint, hello_chain_id_hash, rpc_call,
 };
-use xcr_ponc::{ComputeShare, WorkProof};
 use xcr_testnet::{Config, NETWORK, Pocket, Testnet, wait_for};
 use xcr_types::{Amount, DEFAULT_POCKET_DAILY_LIMIT, EpochId, Hash32, PocketState};
 
@@ -190,53 +189,29 @@ impl Stranger {
     }
 }
 
-/// Proves CLAIM-ATK-01: a peer that serves a node catch-up state for an epoch far ahead, with a
-/// ledger that pays it a million XCR and no certified seal behind it, gets the node to ask for
-/// the state and then to refuse it: the node adopts nothing and stays on the network's chain,
-/// which it goes on following with its honest peers.
+/// Proves CLAIM-ATK-01: a stranger that is the first peer a starting node hears from, and so
+/// the peer it asks for the network's state, serves it a snapshot for an epoch far ahead with
+/// a ledger that pays the stranger a million XCR and no certified seal behind it. The node
+/// refuses the whole snapshot and adopts nothing. (A node catching up from honest peers, with
+/// their certified seals, is `a_crashed_node_rejoins_through_catch_up_sync` in `network.rs`.)
 #[test]
 fn catch_up_sync_refuses_a_ledger_without_a_seal_certificate() {
-    let net = Testnet::start(Config::new("forged-catch-up", 4));
-    let all = net.all();
-    net.wait_for_sealed_epochs(&all, 2, WAIT);
-    let honest = net.wait_for_agreement(&all, WAIT);
-    let victim = 3;
-
-    let mut thief = Stranger::new(net.addr(victim));
+    let net = Testnet::start(Config::new("forged-catch-up", 1));
+    // The node's only seed never answers, so the node waits for its first peer to sync from.
+    let silent_seed = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let victim = net.start_lone_node("victim", &[silent_seed.local_addr().unwrap()]);
+    let mut thief = Stranger::new(victim.addr);
     let mut cipher = thief.connect();
-    let thief_key = xcr_contracts::keys::pocket_keypair(&os_random_32());
-    let thief_pocket = thief_key.address();
-    let forged_epoch = EpochId(honest.epoch.0 + 10_000);
-
-    // Work for an epoch far ahead makes the node catch up from whoever sent it.
-    let share = ComputeShare {
-        id: Hash32(os_random_32()),
-        epoch: forged_epoch,
-        author: thief_key.address(),
-        parents: Vec::new(),
-        work: WorkProof::CpuVm {
-            nonce: 1,
-            digest: Hash32(os_random_32()),
-        },
-        verified_weight: 1,
-        signal_bits: 0,
-        reward: None,
-    };
-    thief.send(
-        &mut cipher,
-        &P2pMessage::GossipShare {
-            share,
-            author_pubkey: thief_key.public_key(),
-            reward_pubkey: thief_key.public_key(),
-        },
-    );
     let asked = thief.next_message(&mut cipher, WAIT, |m| {
         matches!(m, P2pMessage::SyncChunkRequest { .. })
     });
     assert!(
         asked.is_some(),
-        "the node never asked the stranger for its state"
+        "the starting node never asked the stranger for its state"
     );
+    let thief_key = xcr_contracts::keys::pocket_keypair(&os_random_32());
+    let thief_pocket = thief_key.address();
+    let forged_epoch = EpochId(10_000);
 
     // The forged snapshot: a later epoch, a ledger with the thief's million, the seal contents
     // it claims to follow, and no chain of certified seals.
@@ -276,22 +251,42 @@ fn catch_up_sync_refuses_a_ledger_without_a_seal_certificate() {
 
     // Refused, and said so in the node's log.
     let refusal = wait_for("the node refuses the forged state", WAIT, || {
-        net.log(victim)
+        victim
+            .log()
             .lines()
             .find(|l| l.starts_with("[sync] not adopting the state"))
             .map(str::to_owned)
     });
     eprintln!("{refusal}");
-    assert_eq!(net.balance(&thief_pocket, victim), None);
-    let status = net.status(victim).expect("the node still answers");
-    assert!(status.epoch < forged_epoch);
-    assert!(status.circulating_supply < xcr(1_000_000));
-
-    // The honest network carries on, the node with it.
-    net.wait_for_sealed_epochs(&all, 2, WAIT);
-    let after = net.wait_for_agreement(&all, WAIT);
-    assert!(after.epoch > honest.epoch);
-    assert_eq!(net.balance(&thief_pocket, victim), None);
+    let balance = rpc_call(
+        victim.addr,
+        &NodeRpcRequest::GetPocket {
+            address: thief_pocket,
+        },
+        Duration::from_secs(2),
+    );
+    assert!(
+        matches!(
+            balance,
+            Ok(NodeRpcResponse::PocketInfo { found: false, .. })
+        ),
+        "{balance:?}"
+    );
+    let Ok(NodeRpcResponse::Status {
+        epoch,
+        circulating_supply,
+        ..
+    }) = rpc_call(
+        victim.addr,
+        &NodeRpcRequest::GetStatus,
+        Duration::from_secs(2),
+    )
+    else {
+        panic!("the node no longer answers");
+    };
+    assert!(epoch < forged_epoch);
+    assert!(circulating_supply < xcr(1_000_000));
+    drop(net);
 }
 
 /// Proves CLAIM-ATK-02: handshakes that do not echo a cookie the node handed to the sender's

@@ -337,40 +337,52 @@ impl Testnet {
 
     /// Writes node `i`'s output to its log and starts it.
     fn spawn(&mut self, i: usize) {
-        let dir = self.data_dir(i);
-        fs::create_dir_all(&dir).expect("create the node's data folder");
-        let log = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.log_path(i))
-            .expect("open the node's log");
-        let log2 = log.try_clone().expect("share the node's log");
-        let node = &mut self.nodes[i];
+        let node = &self.nodes[i];
         self.relay
             .set_node_address(i, SocketAddr::from(([127, 0, 0, 1], node.port)));
-        let mut cmd = Command::new(&self.binary);
-        cmd.arg("peer")
-            .args(["--network", "devnet"])
-            .arg("--bind")
-            .arg(format!("127.0.0.1:{}", node.port))
-            .arg("--data-dir")
-            .arg(&dir)
-            .arg("--min-quorum-peers")
-            .arg(self.config.min_quorum_peers.to_string())
-            .arg("--epoch-ms")
-            .arg(self.config.epoch_ms.to_string())
-            .args(["--threads", "1", "--no-gpu", "--auto-update", "off"]);
-        for seed in &node.seeds {
-            cmd.arg("--seed").arg(seed.to_string());
-        }
-        cmd.env_remove("XCR_SEED_PEERS")
-            .env_remove("XCR_MINER_THREADS")
-            .env_remove("XCR_AUTO_UPDATE")
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(log))
-            .stderr(Stdio::from(log2));
-        node.child = Some(cmd.spawn().expect("start xcr-node"));
+        let child = start_node(
+            &self.binary,
+            &self.config,
+            node.port,
+            &self.data_dir(i),
+            &node.seeds,
+            &self.log_path(i),
+        );
+        let node = &mut self.nodes[i];
+        node.child = Some(child);
         node.starts += 1;
+    }
+
+    /// Starts one more node outside the network: it is not behind the relay, and knows only
+    /// `seeds`. For attack tests that need a node to talk to a stranger first.
+    pub fn start_lone_node(&self, name: &str, seeds: &[SocketAddr]) -> LoneNode {
+        let port = free_port();
+        let log = self.base.join("logs").join(format!("{name}.log"));
+        let child = start_node(
+            &self.binary,
+            &self.config,
+            port,
+            &self.base.join(name),
+            seeds,
+            &log,
+        );
+        let mut node = LoneNode {
+            child,
+            addr: SocketAddr::from(([127, 0, 0, 1], port)),
+            log,
+        };
+        let deadline = Instant::now() + START_TIMEOUT;
+        while !node.log().lines().any(|l| l.starts_with("READY bind=")) {
+            if let Ok(Some(status)) = node.child.try_wait() {
+                panic!(
+                    "{name} exited before it was ready ({status}):\n{}",
+                    node.log()
+                );
+            }
+            assert!(Instant::now() < deadline, "{name} did not start");
+            thread::sleep(Duration::from_millis(5));
+        }
+        node
     }
 
     /// Waits until node `i` has printed `READY` for its latest start.
@@ -627,6 +639,69 @@ impl Testnet {
             _ => None,
         }
     }
+}
+
+/// A node started with [`Testnet::start_lone_node`]. Dropping it stops it.
+pub struct LoneNode {
+    child: Child,
+    /// Its own address.
+    pub addr: SocketAddr,
+    log: PathBuf,
+}
+
+impl LoneNode {
+    /// Everything it has printed.
+    pub fn log(&self) -> String {
+        fs::read_to_string(&self.log).unwrap_or_default()
+    }
+}
+
+impl Drop for LoneNode {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Starts `xcr-node peer` on the development network with `config`'s settings, on `port`,
+/// with data folder `dir` and seeds `seeds`, appending what it prints to `log`.
+fn start_node(
+    binary: &Path,
+    config: &Config,
+    port: u16,
+    dir: &Path,
+    seeds: &[SocketAddr],
+    log: &Path,
+) -> Child {
+    fs::create_dir_all(dir).expect("create the node's data folder");
+    let out = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+        .expect("open the node's log");
+    let err = out.try_clone().expect("share the node's log");
+    let mut cmd = Command::new(binary);
+    cmd.arg("peer")
+        .args(["--network", "devnet"])
+        .arg("--bind")
+        .arg(format!("127.0.0.1:{port}"))
+        .arg("--data-dir")
+        .arg(dir)
+        .arg("--min-quorum-peers")
+        .arg(config.min_quorum_peers.to_string())
+        .arg("--epoch-ms")
+        .arg(config.epoch_ms.to_string())
+        .args(["--threads", "1", "--no-gpu", "--auto-update", "off"]);
+    for seed in seeds {
+        cmd.arg("--seed").arg(seed.to_string());
+    }
+    cmd.env_remove("XCR_SEED_PEERS")
+        .env_remove("XCR_MINER_THREADS")
+        .env_remove("XCR_AUTO_UPDATE")
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(out))
+        .stderr(Stdio::from(err));
+    cmd.spawn().expect("start xcr-node")
 }
 
 impl Drop for Testnet {

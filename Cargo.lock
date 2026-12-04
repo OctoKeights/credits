@@ -220,7 +220,6 @@ dependencies = [
  "xcr-contracts",
  "xcr-crypto",
  "xcr-net",
- "xcr-ponc",
  "xcr-types",
  "xcr-wallet",
 ]

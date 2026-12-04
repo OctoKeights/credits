@@ -14,8 +14,6 @@ xcr-contracts = { path = "../xcr-contracts" }
 xcr-net = { path = "../xcr-net" }
 xcr-wallet = { path = "../xcr-wallet" }
 
-[dev-dependencies]
-xcr-ponc = { path = "../xcr-ponc" }
 
 [lints]
 workspace = true

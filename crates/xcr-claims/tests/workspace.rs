@@ -129,13 +129,11 @@ fn only_the_two_operating_system_crates_may_use_unsafe_code() {
     allowed.sort();
     assert_eq!(allowed, ["xcr-gpu-sys", "xcr-os-rng"]);
     assert_eq!(denied, ["xcr-secrets"]);
-    // In `xcr-secrets` exactly two items allow it: the Windows module of `owner_only`, and
-    // `wipe` (volatile writes that wipe secrets from memory).
+    // In `xcr-secrets` exactly one item allows it: the Windows module of `owner_only`. The
+    // volatile wipe every crate uses is `xcr-os-rng`'s.
     let owner_only =
         fs::read_to_string(root().join("crates/xcr-secrets/src/owner_only.rs")).unwrap();
     assert!(owner_only.contains("#[cfg(windows)]\n#[allow(unsafe_code)]\nmod windows_acl;"));
-    let lib = fs::read_to_string(root().join("crates/xcr-secrets/src/lib.rs")).unwrap();
-    assert!(lib.contains("#[allow(unsafe_code)]\npub mod wipe;"));
     let mut dirs = vec![root().join("crates/xcr-secrets/src")];
     let mut allows = 0;
     while let Some(dir) = dirs.pop() {
@@ -155,8 +153,8 @@ fn only_the_two_operating_system_crates_may_use_unsafe_code() {
         }
     }
     assert_eq!(
-        allows, 2,
-        "xcr-secrets allows unsafe code on two modules only: owner_only::windows_acl and wipe"
+        allows, 1,
+        "xcr-secrets allows unsafe code on one module only, owner_only::windows_acl"
     );
     let allowed = [allowed, denied].concat();
     let n = members().len();

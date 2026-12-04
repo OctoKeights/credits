@@ -849,7 +849,7 @@ impl SessionCipher {
         while self.tx_epoch < target_epoch {
             let next_epoch = self.tx_epoch + 1;
             let next_key = ratchet_session_key(&self.session_id, &self.tx_key, next_epoch);
-            self.tx_key.fill(0);
+            crate::zeroize_slice(&mut self.tx_key[..]);
             self.tx_key = next_key;
             self.tx_epoch = next_epoch;
         }
@@ -929,7 +929,7 @@ impl SessionCipher {
                 if next_ep == pkt_epoch {
                     stepped_prev = Some((cur_ep, cur_k));
                 } else {
-                    cur_k.fill(0);
+                    crate::zeroize_slice(&mut cur_k[..]);
                 }
                 cur_k = next_k;
                 cur_ep = next_ep;
@@ -951,10 +951,10 @@ impl SessionCipher {
         // 3. Commit ratcheted key epoch (only after authentication):
         if pkt_epoch > self.rx_epoch {
             if let Some((_, ref mut old_prev)) = self.prev_rx_key {
-                old_prev.fill(0);
+                crate::zeroize_slice(&mut old_prev[..]);
             }
             self.prev_rx_key = stepped_prev;
-            self.rx_key.fill(0);
+            crate::zeroize_slice(&mut self.rx_key[..]);
             self.rx_key = candidate_key;
             self.rx_epoch = pkt_epoch;
         }
@@ -992,7 +992,7 @@ impl SessionCipher {
             && self.highest_rx_nonce >= (self.rx_epoch * REKEY_INTERVAL) + REPLAY_WINDOW_PACKETS
             && let Some((_, ref mut old_prev)) = self.prev_rx_key
         {
-            old_prev.fill(0);
+            crate::zeroize_slice(&mut old_prev[..]);
             self.prev_rx_key = None;
         }
 

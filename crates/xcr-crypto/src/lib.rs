@@ -78,7 +78,7 @@ pub use aead::{
 };
 pub use argon2::{Argon2Error, Argon2Params, Argon2Variant, argon2, argon2id};
 pub use blake2b::{Blake2b, blake2b_512, blake2b_into};
-pub use ct::{ct_eq_slice, zeroize_bytes};
+pub use ct::{ct_eq_slice, zeroize_bytes, zeroize_slice};
 pub use edwards::{
     EdwardsPoint, PrecomputedPointTable, Scalar, schnorr_sign, schnorr_sign_hedged, schnorr_verify,
 };

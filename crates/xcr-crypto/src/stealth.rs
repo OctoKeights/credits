@@ -398,8 +398,8 @@ impl StealthKeypair {
         let (scan_secret, mut kem_d, mut kem_z) = scan_key_material(seed);
         let scan_pub = x25519_basepoint(&scan_secret);
         let (scan_kem_ek, scan_kem_dk) = ML_KEM_768.keygen_internal(&kem_d, &kem_z);
-        kem_d.fill(0);
-        kem_z.fill(0);
+        crate::zeroize_slice(&mut kem_d[..]);
+        crate::zeroize_slice(&mut kem_z[..]);
         let prepared_kem_dk = ML_KEM_768
             .prepare_decapsulation_key(&scan_kem_dk)
             .expect("valid ML-KEM-768 decapsulation key");

@@ -11,6 +11,7 @@ description = "Local secrets of a Credits (XCR) node or wallet: the master seed,
 xcr-crypto = { path = "../xcr-crypto" }
 xcr-consensus = { path = "../xcr-consensus" }
 xcr-durable-fs = { path = "../xcr-durable-fs" }
+xcr-os-rng = { path = "../xcr-os-rng" }
 
 # The workspace forbids `unsafe` code. Here it is denied instead, so that exactly one module
 # can allow it: `owner_only::windows_acl`, the few Windows calls that give a secret file an

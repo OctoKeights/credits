@@ -46,13 +46,16 @@ pub fn ct_eq_slice(a: &[u8], b: &[u8]) -> bool {
     core::hint::black_box(diff) == 0
 }
 
-/// Zeroizes `buf` in place and inserts optimization + `SeqCst` compiler barriers so secret key
-/// material cannot be optimized away on drop.
+/// Wipes `buf` with volatile writes and a `SeqCst` compiler fence ([`xcr_os_rng::wipe_bytes`]),
+/// so secret key material is really overwritten on drop rather than left as a dead store the
+/// optimiser may delete.
 #[inline]
 pub fn zeroize_bytes(buf: &mut [u8]) {
-    for b in buf.iter_mut() {
-        *b = 0;
-    }
-    core::hint::black_box(buf);
-    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    xcr_os_rng::wipe_bytes(buf);
+}
+
+/// [`zeroize_bytes`] for a slice of words or coefficients ([`xcr_os_rng::wipe_slice`]).
+#[inline]
+pub fn zeroize_slice<T: Copy + Default>(buf: &mut [T]) {
+    xcr_os_rng::wipe_slice(buf);
 }

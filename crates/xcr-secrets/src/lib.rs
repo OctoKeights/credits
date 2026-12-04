@@ -52,7 +52,6 @@ pub mod network_seed;
 pub mod owner_only;
 pub mod passphrase;
 pub mod seed_version;
-#[allow(unsafe_code)]
 pub mod wipe;
 pub mod zeroizing_seed;
 

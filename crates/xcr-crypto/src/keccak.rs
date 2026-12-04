@@ -45,8 +45,6 @@
 //!
 //! Internal state is wiped on drop because these sponges also absorb secret key material.
 
-use core::hint::black_box;
-
 /// Keccak-f[1600] round constants `RC[i]` (FIPS 202 §3.2.5).
 const RC: [u64; 24] = [
     0x0000_0000_0000_0001,
@@ -203,8 +201,7 @@ impl Sponge {
 
 impl Drop for Sponge {
     fn drop(&mut self) {
-        self.state.fill(0);
-        black_box(&self.state);
+        crate::zeroize_slice(&mut self.state);
     }
 }
 

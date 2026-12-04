@@ -67,7 +67,6 @@
 //! - **`ZeroizingSeed`:** overwrites the 32-byte master secret in RAM on `Drop`.
 
 use core::fmt;
-use core::hint::black_box;
 
 use xcr_crypto::chacha20poly1305::{open_in_place, seal_in_place};
 use xcr_crypto::{Argon2Params, ct_eq_slice, domain_hash, os_random_fill};
@@ -330,14 +329,12 @@ pub fn open_keystore_slot(
     let mut seed = [0u8; 32];
     seed.copy_from_slice(&body[..32]);
     let role = body[32];
-    body.fill(0);
-    black_box(&mut body);
+    xcr_crypto::zeroize_bytes(&mut body);
     Ok(Some((ZeroizingSeed::new(seed), role)))
 }
 
 fn wipe32(k: &mut [u8; 32]) {
-    k.fill(0);
-    black_box(k);
+    xcr_crypto::zeroize_bytes(k);
 }
 
 /// Seals `seed` into a one-slot Argon2id `XCRENC05` file at [`KEYSTORE_KDF`].
@@ -408,7 +405,7 @@ pub fn derive_passphrase_kek(passphrase: &str, salt: &[u8; 16]) -> [u8; 32] {
         )
         .0;
     }
-    black_box(&mut pad).fill(0);
+    xcr_crypto::zeroize_slice(&mut pad);
     cur
 }
 
@@ -490,8 +487,8 @@ pub fn derive_passphrase_kek_v3(passphrase: &str, salt: &[u8; 16]) -> [u8; 32] {
         )
         .0;
     }
-    black_box(&mut pad).fill(0);
-    black_box(&mut fold_bytes).fill(0);
+    xcr_crypto::zeroize_slice(&mut pad);
+    xcr_crypto::zeroize_bytes(&mut fold_bytes);
     cur
 }
 
@@ -519,8 +516,7 @@ pub fn seal_legacy_xcrenc01(
         &[&kek, &ENCRYPTED_WALLET_MAGIC, &salt, &nonce_bytes, &ct],
     )
     .0;
-    kek.fill(0);
-    black_box(&kek);
+    xcr_crypto::zeroize_bytes(&mut kek);
 
     let mut out = [0u8; ENCRYPTED_WALLET_LEN];
     out[0..8].copy_from_slice(&ENCRYPTED_WALLET_MAGIC);
@@ -555,8 +551,7 @@ pub fn seal_legacy_xcrenc03(
         &[&kek, &HARDENED_WALLET_MAGIC, &salt, &nonce_bytes, &ct],
     )
     .0;
-    kek.fill(0);
-    black_box(&kek);
+    xcr_crypto::zeroize_bytes(&mut kek);
 
     let mut out = [0u8; ENCRYPTED_WALLET_LEN];
     out[0..8].copy_from_slice(&HARDENED_WALLET_MAGIC);
@@ -639,8 +634,7 @@ pub fn open_wallet_bytes(
         )
         .0;
         if !ct_eq_slice(tag, &expected_mac[..16]) {
-            kek.fill(0);
-            black_box(&kek);
+            xcr_crypto::zeroize_bytes(&mut kek);
             return Err(KeystoreError::InvalidPassword);
         }
         let ks = domain_hash("XCR.KEYSTORE.STREAM.V3", &[&kek, &salt, &nonce_bytes]).0;
@@ -648,8 +642,7 @@ pub fn open_wallet_bytes(
         for i in 0..32 {
             seed[i] = ct[i] ^ ks[i];
         }
-        kek.fill(0);
-        black_box(&kek);
+        xcr_crypto::zeroize_bytes(&mut kek);
         return Ok(ZeroizingSeed::new(seed));
     }
     if is_one_slot_wallet_bytes(raw) {
@@ -670,8 +663,7 @@ pub fn open_wallet_bytes(
         )
         .0;
         if !ct_eq_slice(tag, &expected_mac[..16]) {
-            kek.fill(0);
-            black_box(&kek);
+            xcr_crypto::zeroize_bytes(&mut kek);
             return Err(KeystoreError::InvalidPassword);
         }
         let ks = domain_hash("XCR.KEYSTORE.STREAM.V1", &[&kek, &salt, &nonce_bytes]).0;
@@ -679,8 +671,7 @@ pub fn open_wallet_bytes(
         for i in 0..32 {
             seed[i] = ct[i] ^ ks[i];
         }
-        kek.fill(0);
-        black_box(&kek);
+        xcr_crypto::zeroize_bytes(&mut kek);
         return Ok(ZeroizingSeed::new(seed));
     }
     Err(KeystoreError::MalformedHeader)

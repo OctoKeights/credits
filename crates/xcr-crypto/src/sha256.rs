@@ -130,8 +130,7 @@ impl Sha256 {
 
 impl Drop for Sha256 {
     fn drop(&mut self) {
-        self.state.fill(0);
-        core::hint::black_box(&mut self.state);
+        crate::zeroize_slice(&mut self.state[..]);
         zeroize_bytes(&mut self.buf);
         self.buf_len = 0;
         self.total_bytes = 0;

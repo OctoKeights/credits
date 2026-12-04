@@ -276,9 +276,8 @@ impl core::ops::DerefMut for PolyVec {
 impl Drop for PolyVec {
     fn drop(&mut self) {
         for p in self.0.iter_mut() {
-            p.fill(0);
+            crate::zeroize_slice(p);
         }
-        black_box(&self.0);
     }
 }
 
@@ -600,8 +599,7 @@ impl MlDsaParams {
                 }
             }
         }
-        block.fill(0);
-        black_box(&block);
+        crate::zeroize_bytes(&mut block);
         a
     }
 
@@ -631,8 +629,7 @@ impl MlDsaParams {
                 y[r][i] = canonical(self.gamma1 - v[i] as i32);
             }
         }
-        buf.fill(0);
-        black_box(&buf);
+        crate::zeroize_bytes(&mut buf);
         y
     }
 
@@ -772,8 +769,7 @@ impl MlDsaParams {
                 for i in 0..N {
                     p[i] = canonical(self.eta - v[i] as i32);
                 }
-                v.fill(0);
-                black_box(&v);
+                crate::zeroize_slice(&mut v);
                 offset += eta_chunk;
             }
             out

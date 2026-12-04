@@ -198,8 +198,7 @@ impl HybridSecret {
         let schnorr_pk = EdwardsPoint::mul_basepoint_ct(&schnorr_secret).to_bytes();
         let mut xi = domain_hash(ML_DSA_XI_TAG, &[master_seed]).0;
         let (ml_dsa_pk, ml_dsa_sk) = ML_DSA_65.keygen_internal(&xi);
-        xi.fill(0);
-        core::hint::black_box(&xi);
+        crate::zeroize_slice(&mut xi[..]);
         let bundle = HybridKeyBundle::from_parts(schnorr_pk, &ml_dsa_pk)
             .expect("freshly generated hybrid key bundle is well-formed");
         let commitment = bundle.commitment();

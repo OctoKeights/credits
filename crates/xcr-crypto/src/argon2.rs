@@ -397,11 +397,9 @@ pub fn argon2(
     h_prime(&[&bytes], out);
     crate::zeroize_bytes(&mut bytes);
     for b in inst.memory.iter_mut() {
-        b.fill(0);
+        crate::zeroize_slice(b);
     }
-    core::hint::black_box(&mut inst.memory);
-    c.fill(0);
-    core::hint::black_box(&mut c);
+    crate::zeroize_slice(&mut c);
     Ok(())
 }
 

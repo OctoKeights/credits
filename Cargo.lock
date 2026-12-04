@@ -172,6 +172,7 @@ dependencies = [
  "xcr-consensus",
  "xcr-crypto",
  "xcr-durable-fs",
+ "xcr-os-rng",
 ]
 
 [[package]]

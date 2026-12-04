@@ -235,13 +235,8 @@ struct SecretPolys(Vec<Poly>);
 impl Drop for SecretPolys {
     fn drop(&mut self) {
         for p in &mut self.0 {
-            for c in p.iter_mut() {
-                *c = 0;
-            }
-            core::hint::black_box(p);
+            crate::zeroize_slice(p);
         }
-        core::hint::black_box(&mut self.0);
-        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -465,8 +460,7 @@ fn sample_cbd(seed: &[u8; 32], nonce: u8, eta: usize) -> Poly {
         }
         *c = sub(a as u16, b as u16);
     }
-    prf.fill(0);
-    core::hint::black_box(&prf);
+    crate::zeroize_slice(&mut prf[..]);
     f
 }
 
@@ -531,8 +525,7 @@ impl MlKemParams {
             ntt(&mut e);
             e_hat.0.push(e);
         }
-        sigma.fill(0);
-        core::hint::black_box(&sigma);
+        crate::zeroize_slice(&mut sigma[..]);
 
         let mut ek = Vec::with_capacity(self.encapsulation_key_bytes);
         for i in 0..self.k {
@@ -617,13 +610,13 @@ impl MlKemParams {
         let mut su = dot_ntt(&s_hat.0, &u_hat.0);
         ntt_inverse(&mut su);
         let w = SecretPolys(vec![poly_sub(&v, &su)]);
-        su.fill(0);
+        crate::zeroize_slice(&mut su[..]);
         let bits: Poly = core::array::from_fn(|n| compress(w.0[0][n], 1));
         let mut m = Vec::with_capacity(32);
         byte_encode(&bits, 1, &mut m);
         let mut out = [0u8; 32];
         out.copy_from_slice(&m);
-        m.fill(0);
+        crate::zeroize_slice(&mut m[..]);
         out
     }
 
@@ -635,7 +628,7 @@ impl MlKemParams {
         dk.extend_from_slice(&ek);
         dk.extend_from_slice(&h(&ek));
         dk.extend_from_slice(z);
-        dk_pke.fill(0);
+        crate::zeroize_slice(&mut dk_pke[..]);
         (ek, MlKemDecapsulationKey(dk))
     }
 
@@ -644,8 +637,8 @@ impl MlKemParams {
         let mut d = os_random_32();
         let mut z = os_random_32();
         let out = self.keygen_internal(&d, &z);
-        d.fill(0);
-        z.fill(0);
+        crate::zeroize_slice(&mut d[..]);
+        crate::zeroize_slice(&mut z[..]);
         out
     }
 
@@ -742,7 +735,7 @@ impl MlKemParams {
         let mut su = dot_ntt(s_hat, &u_hat.0);
         ntt_inverse(&mut su);
         let w = SecretPolys(vec![poly_sub(&v, &su)]);
-        su.fill(0);
+        crate::zeroize_slice(&mut su[..]);
         let bits: Poly = core::array::from_fn(|n| compress(w.0[0][n], 1));
         let mut m = Vec::with_capacity(32);
         byte_encode(&bits, 1, &mut m);
@@ -832,7 +825,7 @@ impl MlKemParams {
         }
         let (key, mut r) = g(&[m, &h(ek)]);
         let c = self.pke_encrypt(ek, m, &r);
-        r.fill(0);
+        crate::zeroize_slice(&mut r[..]);
         Ok((key, c))
     }
 
@@ -840,7 +833,7 @@ impl MlKemParams {
     pub fn encapsulate(&self, ek: &[u8]) -> Result<([u8; 32], Vec<u8>), MlKemError> {
         let mut m = os_random_32();
         let out = self.encapsulate_internal(ek, &m);
-        m.fill(0);
+        crate::zeroize_slice(&mut m[..]);
         out
     }
 
@@ -874,10 +867,9 @@ impl MlKemParams {
         for i in 0..32 {
             out[i] = (k_prime[i] & equal) | (k_bar[i] & !equal);
         }
-        m_prime.fill(0);
-        k_prime.fill(0);
-        r_prime.fill(0);
-        core::hint::black_box((&m_prime, &k_prime, &r_prime));
+        crate::zeroize_slice(&mut m_prime[..]);
+        crate::zeroize_slice(&mut k_prime[..]);
+        crate::zeroize_slice(&mut r_prime[..]);
         Ok(out)
     }
 }

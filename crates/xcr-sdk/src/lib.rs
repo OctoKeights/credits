@@ -371,6 +371,7 @@ pub use xcr_crypto::{OneTimeLeafStore, OneTimeSignError, WOTS_MAX_SIGNATURES};
 /// Files and folders only the current OS user can open (owner-only on Unix and Windows), for
 /// any secret a program keeps in a file.
 pub use xcr_secrets::owner_only;
+pub use xcr_secrets::{wipe_bytes, wipe_vec};
 
 use std::sync::OnceLock;
 
@@ -423,8 +424,7 @@ impl CreditWallet {
         let pocket_signer = crate::wallet_keys::pocket_keypair(&master_seed);
         let pq_kp = Keypair::from_seed(SignatureScheme::WotsPlusMerkle, *pq_seed.as_bytes());
         let stealth = crate::wallet_keys::stealth_keypair(&master_seed);
-        master_seed.fill(0);
-        std::hint::black_box(&master_seed);
+        xcr_secrets::wipe_bytes(&mut master_seed);
 
         let pq_root = pq_kp.public_key().merkle_root;
         let pq_guardian_signer = OnceLock::new();
@@ -456,8 +456,7 @@ impl CreditWallet {
 
         let pocket_signer = crate::wallet_keys::pocket_keypair(&master_seed);
         let stealth = crate::wallet_keys::stealth_keypair(&master_seed);
-        master_seed.fill(0);
-        std::hint::black_box(&master_seed);
+        xcr_secrets::wipe_bytes(&mut master_seed);
 
         Self {
             pocket_signer,

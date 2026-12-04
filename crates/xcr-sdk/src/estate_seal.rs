@@ -205,8 +205,7 @@ impl Drop for EstateKit {
 }
 
 fn wipe(buf: &mut [u8]) {
-    buf.fill(0);
-    std::hint::black_box(buf);
+    xcr_secrets::wipe_bytes(buf);
 }
 
 impl EstateKit {

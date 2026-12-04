@@ -34,6 +34,7 @@
 
 //! Local secrets of a Credits node or wallet (`xcr-secrets`).
 //!
+//! - [`wipe`]: overwriting secrets in memory with volatile writes the compiler cannot remove.
 //! - [`zeroizing_seed`]: a 32-byte secret wiped from memory on drop.
 //! - [`passphrase`]: a wallet passphrase wiped from memory on drop.
 //! - [`seed_version`]: making a master seed, and telling a current one from a guessable old one.
@@ -48,6 +49,8 @@ pub mod network_seed;
 pub mod owner_only;
 pub mod passphrase;
 pub mod seed_version;
+#[allow(unsafe_code)]
+pub mod wipe;
 pub mod zeroizing_seed;
 
 pub use admin_cookie::{
@@ -62,4 +65,5 @@ pub use owner_only::{
 };
 pub use passphrase::ZeroizingPassphrase;
 pub use seed_version::{MOVE_TO_NEW_WALLET_MEMO, SEED_MARK, is_current_seed, new_master_seed};
+pub use wipe::{wipe_bytes, wipe_vec};
 pub use zeroizing_seed::ZeroizingSeed;

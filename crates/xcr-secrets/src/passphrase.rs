@@ -35,9 +35,9 @@
 //! A wallet passphrase that is wiped from memory when it is dropped.
 
 use core::fmt;
-use core::hint::black_box;
 
-/// A passphrase held only as long as it is needed. Its bytes are overwritten on `Drop`, it never
+/// A passphrase held only as long as it is needed. Its bytes, and any spare capacity of
+/// its buffer, are overwritten on `Drop` with volatile writes ([`crate::wipe`]), it never
 /// prints (`Debug` shows `<hidden>`), and it is handed to the code that needs it explicitly:
 /// nothing keeps a process-wide copy.
 #[derive(Clone, PartialEq, Eq)]
@@ -85,8 +85,7 @@ impl Drop for ZeroizingPassphrase {
     fn drop(&mut self) {
         // `into_bytes` keeps the same allocation, so this overwrites the passphrase in place.
         let mut bytes = core::mem::take(&mut self.0).into_bytes();
-        bytes.fill(0);
-        black_box(&mut bytes);
+        crate::wipe::wipe_vec(&mut bytes);
     }
 }
 

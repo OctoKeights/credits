@@ -174,7 +174,7 @@ Proven on a private network of real nodes (`crates/xcr-testnet`, [TESTING.md](TE
 - test: crates/xcr-secrets/src/admin_cookie.rs::a_new_cookie_is_owner_only_and_leaves_no_temporary_file
 - test: crates/xcr-secrets/src/admin_cookie.rs::a_cookie_others_can_read_or_behind_a_link_is_ignored
 - test: crates/xcr-secrets/src/admin_cookie.rs::on_windows_the_cookie_has_an_owner_only_list
-- note: Sam's decision (December 2026): on Windows through one small reviewed Windows API module (`owner_only::windows_acl`, the only `unsafe` code in `xcr-secrets`), not `icacls`. The Windows test runs on the CI's Windows job.
+- note: Sam's decision (December 2026): on Windows through one small reviewed Windows API module (`owner_only::windows_acl`; the only other `unsafe` code in `xcr-secrets` is the volatile write in `wipe`), not `icacls`. The Windows test runs on the CI's Windows job.
 
 ## CLAIM-NET-07: Twenty nodes on one machine keep sealing epoch after epoch
 

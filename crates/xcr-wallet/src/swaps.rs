@@ -144,8 +144,7 @@ impl std::fmt::Debug for StoredSwapSecret {
 
 impl Drop for StoredSwapSecret {
     fn drop(&mut self) {
-        self.preimage.fill(0);
-        std::hint::black_box(&self.preimage);
+        xcr_sdk::wipe_bytes(&mut self.preimage);
     }
 }
 

@@ -68,7 +68,6 @@
 //! the file and the app's folders changed.
 
 use core::fmt;
-use core::hint::black_box;
 
 use xcr_crypto::{ct_eq_slice, domain_hash, os_random_fill};
 
@@ -247,8 +246,7 @@ fn check_value(
 }
 
 fn wipe(kek: &mut [u8; 32]) {
-    kek.fill(0);
-    black_box(kek);
+    xcr_secrets::wipe_bytes(kek);
 }
 
 /// Seals `seed` as one 72-byte legacy slot (`XCRENC04` / `XCRENC02`). Tests only: nothing writes

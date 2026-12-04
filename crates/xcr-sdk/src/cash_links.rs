@@ -114,7 +114,6 @@
 //! the amount the node actually paid.
 
 use core::fmt;
-use core::hint::black_box;
 use xcr_types::ChainDomain;
 
 use xcr_codec::base64url::{b64url_decode, b64url_encode};
@@ -321,12 +320,10 @@ pub fn derive_cash_link_seed(
         b"XCR.CASH_LINK.ARGON2ID.V2",
         &mut state,
     );
-    password.fill(0);
-    black_box(&mut password);
+    xcr_secrets::wipe_vec(&mut password);
     run.map_err(|_| CashLinkError::BadKdfRounds(kdf_rounds))?;
     let seed = domain_hash("XCR.CASH_LINK.CLAIM_SEED.V2", &[&state]).0;
-    state.fill(0);
-    black_box(&state);
+    xcr_secrets::wipe_bytes(&mut state);
     Ok(ZeroizingSeed::new(seed))
 }
 
@@ -387,8 +384,7 @@ impl CashLink {
         let sum = checksum(&raw);
         raw.extend_from_slice(&sum);
         let text = b64url_encode(&raw);
-        raw.fill(0);
-        black_box(&raw);
+        xcr_secrets::wipe_vec(&mut raw);
         text
     }
 
@@ -447,8 +443,7 @@ impl CashLink {
         };
         let mut raw = b64url_decode(code).ok_or(CashLinkError::Malformed)?;
         let parsed = Self::from_code_bytes(&raw);
-        raw.fill(0);
-        black_box(&raw);
+        xcr_secrets::wipe_vec(&mut raw);
         parsed
     }
 

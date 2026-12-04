@@ -48,7 +48,6 @@
 //!     anywhere in the 44 groups without brute force, via exact Welch–Berlekamp decoding over `GF(256)`.
 
 use core::fmt;
-use core::hint::black_box;
 
 use xcr_crypto::domain_hash;
 
@@ -118,8 +117,7 @@ impl std::error::Error for CenturyBackupError {}
 
 #[inline]
 fn zeroize_slice(buf: &mut [u8]) {
-    buf.fill(0);
-    black_box(buf);
+    xcr_secrets::wipe_bytes(buf);
 }
 
 #[inline]

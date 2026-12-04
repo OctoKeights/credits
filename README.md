@@ -100,7 +100,7 @@ The workspace is kept in three layers. A crate may depend on the layers above it
 | `crates/xcr-sim` | Deterministic long-horizon simulations of the economic and permanent rules over 1,000 years and more (testing layer 5) |
 | `crates/xcr-testnet` | Network and attack tests: a private network of real `xcr-node` processes on one machine, behind a relay that adds latency and packet loss and splits the network (testing layers 3 and 4) |
 
-`xcr-os-rng` and `xcr-gpu-sys` contain the minimal `unsafe` code needed to read operating-system entropy and to load OpenCL on Linux. `xcr-secrets` denies `unsafe` code and allows it in one module, `owner_only::windows_acl`, the Windows calls that give secret files an owner-only access-control list. The workspace lint `unsafe_code = "forbid"` applies to the other 24 crates.
+`xcr-os-rng` and `xcr-gpu-sys` contain the minimal `unsafe` code needed to read operating-system entropy and to load OpenCL on Linux. `xcr-secrets` denies `unsafe` code and allows it in two small modules: `owner_only::windows_acl`, the Windows calls that give secret files an owner-only access-control list, and `wipe`, the volatile writes that wipe secrets from memory. The workspace lint `unsafe_code = "forbid"` applies to the other 24 crates.
 
 ---
 

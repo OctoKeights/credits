@@ -34,9 +34,8 @@
 
 //! A 32-byte secret that is wiped from memory when it is dropped.
 
-use core::hint::black_box;
-
-/// Wrapper around a 32-byte master seed that scrubs its bytes from RAM on `Drop`.
+/// Wrapper around a 32-byte master seed that scrubs its bytes from RAM on `Drop`, with volatile
+/// writes and a compiler fence ([`crate::wipe`]). It has no `Debug`, so it cannot be printed.
 #[derive(Clone)]
 pub struct ZeroizingSeed([u8; 32]);
 
@@ -54,7 +53,6 @@ impl ZeroizingSeed {
 
 impl Drop for ZeroizingSeed {
     fn drop(&mut self) {
-        self.0.fill(0);
-        black_box(&self.0);
+        crate::wipe::wipe_bytes(&mut self.0);
     }
 }

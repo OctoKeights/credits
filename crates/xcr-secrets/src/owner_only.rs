@@ -463,10 +463,10 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// `unsafe` is denied in this crate, and allowed only on the Windows module: nothing else
-    /// may use it, and that module is the only one that says so.
+    /// `unsafe` is denied in this crate, and allowed only on the Windows module and on `wipe`
+    /// (volatile writes): nothing else may use it, and only their declarations say so.
     #[test]
-    fn unsafe_code_stays_in_the_windows_module() {
+    fn unsafe_code_stays_in_the_windows_and_wipe_modules() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = vec![src.clone()];
         let mut seen = 0;
@@ -479,12 +479,18 @@ mod tests {
             let name = path.file_name().unwrap().to_str().unwrap();
             seen += 1;
             let allows = text.matches("allow(unsafe_code)").count();
-            if name == "owner_only.rs" {
-                assert_eq!(allows, 2, "the module declaration (and this test) only");
-            } else {
-                assert_eq!(allows, 0, "{name} allows unsafe code");
+            match name {
+                "owner_only.rs" => {
+                    assert_eq!(allows, 2, "the module declaration (and this test) only")
+                }
+                "lib.rs" => assert_eq!(allows, 1, "the `wipe` module declaration only"),
+                _ => assert_eq!(allows, 0, "{name} allows unsafe code"),
             }
-            if name != "windows_acl.rs" {
+            if name == "wipe.rs" {
+                // One volatile write, and one read in its test.
+                assert_eq!(text.matches(concat!("unsafe", " {")).count(), 2);
+                assert!(!text.contains(concat!("unsafe", " extern")));
+            } else if name != "windows_acl.rs" {
                 assert!(!text.contains(concat!("unsafe", " {")), "{name} has unsafe");
                 assert!(!text.contains(concat!("unsafe", " extern")), "{name}");
             }

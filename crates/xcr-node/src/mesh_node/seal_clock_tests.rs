@@ -126,14 +126,19 @@ fn apply_bob_payment(ledger: &mut PersistentLedger) {
 
 /// Alice's free transfer of `amount` to Bob in slot `slot`.
 fn free_transfer(amount: Amount, slot: u8) -> NodeRpcRequest {
+    free_transfer_on(DAY, amount, slot)
+}
+
+/// Alice's free transfer of `amount` to Bob in slot `slot` of `day`.
+fn free_transfer_on(day: u64, amount: Amount, slot: u8) -> NodeRpcRequest {
     let (sender, sender_pubkey, tx_id, sig65) =
-        sign_free_transfer(&crate::test_chain(), &ALICE, &addr(&BOB), DAY, slot, amount).unwrap();
+        sign_free_transfer(&crate::test_chain(), &ALICE, &addr(&BOB), day, slot, amount).unwrap();
     NodeRpcRequest::FreeDailyTransfer {
         tx_id,
         sender,
         sender_pubkey,
         recipient: addr(&BOB),
-        utc_day: DAY,
+        utc_day: day,
         slot_index: slot,
         amount,
         sig65,
@@ -273,5 +278,38 @@ fn a_contract_spend_over_the_daily_limit_is_refused_and_the_next_seal_day_resets
     assert!(mutated);
     let alice = &ledger.pockets[&addr(&ALICE)].state;
     assert_eq!((alice.daily_spent, alice.current_day), (xcr(8), next_day));
+    let _ = fs::remove_dir_all(dir);
+}
+
+/// Three free transfers a day means three per seal day: a transfer signed for the day before
+/// or after the seal's is refused by the ledger, whole, so a sender cannot spend the slots of
+/// three days on one.
+#[test]
+fn a_free_transfer_runs_only_in_a_seal_of_its_own_day() {
+    let (mut ledger, dir) = world("free_day");
+    ledger.begin_group();
+    ledger
+        .append_nosync(WalRecord::OpenSeal {
+            epoch: EpochId(5),
+            time_unix: SEAL_TIME,
+        })
+        .unwrap();
+    for day in [DAY - 1, DAY + 1] {
+        let records = ledger.record_count();
+        let refused = run_op(&mut ledger, &free_transfer_on(day, xcr(1), 0)).unwrap_err();
+        assert_eq!(
+            xcr_storage::free_transfer_off_seal_day(&refused),
+            Some(addr(&ALICE))
+        );
+        assert_eq!(ledger.record_count(), records, "nothing is written");
+    }
+    // The dry run a node makes before listing the operation sees the same refusal.
+    let checked = ledger.check_only(|l| run_op(l, &free_transfer_on(DAY + 1, xcr(1), 0)));
+    assert!(xcr_storage::free_transfer_off_seal_day(&checked.0.unwrap_err()).is_some());
+    for slot in 0..3 {
+        assert!(run_op(&mut ledger, &free_transfer(xcr(1), slot)).unwrap());
+    }
+    ledger.commit_group().unwrap();
+    assert_eq!(ledger.pockets[&addr(&ALICE)].state.balance, xcr(97));
     let _ = fs::remove_dir_all(dir);
 }

@@ -101,6 +101,27 @@ impl std::fmt::Display for DailyLimitExceeded {
 
 impl std::error::Error for DailyLimitExceeded {}
 
+/// The error an append returns when a free transfer names another day than the seal it runs
+/// in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FreeTransferOffSealDay {
+    pub sender: Address,
+    pub day: u64,
+    pub seal_day: u64,
+}
+
+impl std::fmt::Display for FreeTransferOffSealDay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "a free transfer for day {} cannot run in a seal of day {}: sign it again for that day",
+            self.day, self.seal_day
+        )
+    }
+}
+
+impl std::error::Error for FreeTransferOffSealDay {}
+
 /// What `record` takes from each Pocket it spends from: every Pocket whose balance it lowers,
 /// with how much, except a Pocket moving money into its owner's own vault.
 pub fn contract_debits(
@@ -170,6 +191,33 @@ impl LedgerState {
                     requested,
                 });
             }
+        }
+        Ok(())
+    }
+
+    /// Refuses a free transfer whose day is not the day of the seal it runs in. Each sender has
+    /// three free transfers a day, counted per signed day; a handler that took any day near
+    /// the seal's let a sender use the slots of yesterday, today and tomorrow on one day (nine
+    /// in all). Outside a seal nothing is checked: a record read back from the log or a state
+    /// imported by sync was checked when it was first written.
+    pub fn refuse_free_transfer_off_seal_day(
+        &self,
+        record: &WalRecord,
+    ) -> Result<(), FreeTransferOffSealDay> {
+        if let (
+            Some(clock),
+            WalRecord::UpsertPriceOrFreeTransfer {
+                free_slot: Some((sender, day, _)),
+                ..
+            },
+        ) = (self.seal_clock, record)
+            && *day != clock.day
+        {
+            return Err(FreeTransferOffSealDay {
+                sender: *sender,
+                day: *day,
+                seal_day: clock.day,
+            });
         }
         Ok(())
     }

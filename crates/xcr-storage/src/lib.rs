@@ -87,7 +87,7 @@ pub use xcr_state::milestone_pledges::{
 pub use xcr_state::offline_allowances::{
     StoredOfflineAllowance, StoredOfflineClaim, merge_partitioned_allowances,
 };
-pub use xcr_state::pocket_spending::{DailyLimitExceeded, SealClock};
+pub use xcr_state::pocket_spending::{DailyLimitExceeded, FreeTransferOffSealDay, SealClock};
 pub use xcr_state::radix_merkle::{
     RadixInclusionProof, RadixMerkleSet, RadixProofStep, smt_branch_hash, smt_leaf_hash,
 };

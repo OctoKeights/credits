@@ -98,7 +98,7 @@ pub use milestone_pledges::{
 pub use offline_allowances::{
     StoredOfflineAllowance, StoredOfflineClaim, merge_partitioned_allowances,
 };
-pub use pocket_spending::{DailyLimitExceeded, SealClock};
+pub use pocket_spending::{DailyLimitExceeded, FreeTransferOffSealDay, SealClock};
 pub use radix_merkle::{
     RadixInclusionProof, RadixMerkleSet, RadixProofStep, smt_branch_hash, smt_leaf_hash,
 };

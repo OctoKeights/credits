@@ -367,10 +367,15 @@ impl NodeState {
                 Ok(OpCheck::WouldRun { spenders })
             }
             // The ledger refused its first record: it would take more than a Pocket may
-            // still spend today.
-            Err(e) if xcr_storage::over_daily_limit(&e).is_some() => Ok(OpCheck::Answer(
-                NodeRpcResponse::Error(format!("this operation cannot run: {e}")),
-            )),
+            // still spend today, or it is a free transfer for another day than the seal's.
+            Err(e)
+                if xcr_storage::over_daily_limit(&e).is_some()
+                    || xcr_storage::free_transfer_off_seal_day(&e).is_some() =>
+            {
+                Ok(OpCheck::Answer(NodeRpcResponse::Error(format!(
+                    "this operation cannot run: {e}"
+                ))))
+            }
             Err(e) => Err(e),
             Ok((_, mutated, _)) if mutated || stopped => Ok(OpCheck::WouldRun { spenders }),
             Ok((resp, _, _)) => Ok(OpCheck::Answer(resp)),
@@ -706,13 +711,15 @@ impl NodeState {
             }
             Err(e)
                 if (xcr_storage::unknown_pocket(&e).is_some()
-                    || xcr_storage::over_daily_limit(&e).is_some())
+                    || xcr_storage::over_daily_limit(&e).is_some()
+                    || xcr_storage::free_transfer_off_seal_day(&e).is_some())
                     && self.ledger.record_count() == records_before =>
             {
                 // The ledger refused the operation's first record because it would pay an
-                // address that has no Pocket, or take more from a Pocket than its daily limit
-                // still allows on the seal's day. Nothing was written, so the refusal is the
-                // operation's result on every node, and nothing is lost.
+                // address that has no Pocket, take more from a Pocket than its daily limit
+                // still allows on the seal's day, or use a free transfer of another day.
+                // Nothing was written, so the refusal is the operation's result on every node,
+                // and nothing is lost.
                 self.unsettled_fee_bits = fee_bits;
                 self.swap_offers = swap_offers;
                 self.sealed_stealth = stealth;

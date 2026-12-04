@@ -46,7 +46,7 @@ use crate::wal_codec::{WalFrame, undecodable_wal_frame};
 use crate::wal_record::{WAL_MAGIC, WalRecord};
 use crate::{wal_damage, wal_scrub};
 use xcr_state::LedgerState;
-use xcr_state::pocket_spending::DailyLimitExceeded;
+use xcr_state::pocket_spending::{DailyLimitExceeded, FreeTransferOffSealDay};
 
 /// A record the ledger rules refused, as an input error.
 fn refused_input(refusal: impl std::error::Error + Send + Sync + 'static) -> io::Error {
@@ -66,6 +66,15 @@ pub fn over_daily_limit(error: &io::Error) -> Option<Address> {
         .get_ref()
         .and_then(|inner| inner.downcast_ref::<DailyLimitExceeded>())
         .map(|refused| refused.address)
+}
+
+/// The sender of a free transfer an append was refused for because it named another day than
+/// the seal's, if `error` is such a refusal.
+pub fn free_transfer_off_seal_day(error: &io::Error) -> Option<Address> {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<FreeTransferOffSealDay>())
+        .map(|refused| refused.sender)
 }
 
 impl std::ops::Deref for PersistentLedger {
@@ -481,6 +490,8 @@ impl PersistentLedger {
         self.guard_spending(&record)?;
         self.refuse_over_daily_limit(&record)
             .map_err(refused_input)?;
+        self.refuse_free_transfer_off_seal_day(&record)
+            .map_err(refused_input)?;
         self.stop_if_check_only()?;
         let (seq, grouped) = self.stage_frame(&record)?;
         if !grouped {
@@ -500,6 +511,8 @@ impl PersistentLedger {
         self.check_pq_pool_record(&record).map_err(refused_data)?;
         self.guard_spending(&record)?;
         self.refuse_over_daily_limit(&record)
+            .map_err(refused_input)?;
+        self.refuse_free_transfer_off_seal_day(&record)
             .map_err(refused_input)?;
         self.stop_if_check_only()?;
         let (seq, grouped) = self.stage_frame(&record)?;
@@ -542,6 +555,8 @@ impl PersistentLedger {
                 opened.insert(*address);
             }
             self.refuse_over_daily_limit(rec).map_err(refused_input)?;
+            self.refuse_free_transfer_off_seal_day(rec)
+                .map_err(refused_input)?;
         }
         self.stop_if_check_only()?;
         self.write_buf.clear();

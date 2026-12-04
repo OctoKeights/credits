@@ -25,7 +25,7 @@ Credits (`XCR`, symbol `∀`) aims to bring these qualities together in one prot
    - Payments go to one-time stealth addresses.
    - Amounts carry Pedersen commitments with 672-byte Bulletproof range proofs, and there are no protocol-level freeze keys.
    - An optional shielded pool hides sender, recipient and amount using hash-based zero-knowledge proofs (STARKs).
-   - When a counterparty needs assurance, the wallet can attach a **Proof of Innocence** (a membership proof against a published set of clean deposits) and an encrypted **ISO 20022** receipt, without revealing balances or history.
+   - When a counterparty needs assurance, the wallet can attach a **Proof of Innocence** (a zero-knowledge proof that the private notes a payment spends come from a published set of clean deposits, revealing neither which deposits nor their amounts) and an encrypted **ISO 20022** receipt, without revealing balances or history.
 4. **Quantum resistance from launch.** Accounts, validator votes, multisig, the network handshake and stealth addresses combine classical and post-quantum cryptography (ML-DSA-65, ML-KEM-768). See [QUANTUM_READINESS.md](QUANTUM_READINESS.md).
 5. **Long-term sustainability.**
    - Fees are split 70% to active workers, 15% to a one-year **Security Endurance Pool** and 15% burned.

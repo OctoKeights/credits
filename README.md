@@ -45,7 +45,7 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
    - The base layer has no freeze or blacklist keys.
    - Payments go to one-time stealth addresses, so the recipient can't be linked to their other payments. Ordinary payments show their amount; each one carries a Pedersen commitment and a 672-byte Bulletproof range proof.
    - An optional quantum-safe shielded pool hides sender, recipient and amount using hash-based zero-knowledge proofs (STARKs), with viewing keys for auditors.
-   - When a regulated merchant or institution needs assurance, the wallet can attach a Proof of Innocence, which shows that the funds come from a published set of clean deposits, plus an encrypted ISO 20022 receipt. Neither reveals the user's balance or history.
+   - When a regulated merchant or institution needs assurance, the wallet can attach a zero-knowledge Proof of Innocence to a payment from the private balance, which shows that the funds come from a published set of clean deposits without showing which ones, plus an encrypted ISO 20022 receipt. Neither reveals the user's balance or history.
 
 4. **Stability in two phases.** Phase 1 issues new XCR on a fixed, declining schedule with no reliance on price feeds. Phase 2, once the network is large and well distributed, adds user-opened Reserve Vaults (at least 200% collateralised) that track a basket of nine everyday price categories.
 

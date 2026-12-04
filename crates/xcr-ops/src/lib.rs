@@ -59,6 +59,7 @@ pub mod lanes_and_bundles;
 pub mod limited_keys;
 pub mod metered_checks;
 pub mod orders;
+pub mod paychan;
 pub mod script_vaults;
 mod staged_ledger;
 pub mod summary;
@@ -258,6 +259,13 @@ pub fn execute(
         }
         NodeRpcRequest::RegisterCopilot { .. } => cancel_copilot::register(chain, req, state, ctx),
         NodeRpcRequest::ExecuteLimitedKey { .. } => limited_keys::execute(chain, req, state, ctx),
+        NodeRpcRequest::OpenPayChannel { .. } => paychan::open(chain, req, state, ctx),
+        NodeRpcRequest::ClosePayChannel { .. } => paychan::close(chain, req, state, ctx),
+        NodeRpcRequest::ClosePayChannelSubBit { .. } => {
+            paychan::close_sub_bit(chain, req, state, ctx)
+        }
+        NodeRpcRequest::ReclaimPayChannel { .. } => paychan::reclaim(chain, req, state, ctx),
+        NodeRpcRequest::GetPayChannels => paychan::list(state),
         NodeRpcRequest::CashOrCancelCheck { .. } => checks::cash_or_cancel(chain, req, state, ctx),
         NodeRpcRequest::CashOrCancelMeteredCheck { .. } => {
             metered_checks::cash_or_cancel(chain, req, state, ctx)
@@ -322,6 +330,8 @@ mod limited_keys_tests;
 mod metered_checks_tests;
 #[cfg(test)]
 mod orders_tests;
+#[cfg(test)]
+mod paychan_tests;
 #[cfg(test)]
 mod script_vaults_tests;
 #[cfg(test)]

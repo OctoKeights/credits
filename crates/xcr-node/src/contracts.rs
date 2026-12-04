@@ -53,13 +53,11 @@ use xcr_contracts::group_pledges::{
     group_pledge_total,
 };
 use xcr_contracts::htlc_offers::AtomicSwapOffer;
-use xcr_contracts::paychan::{
-    ChannelCloseProof, PayChanVoucher, SubBitPayChanVoucher, paychan_open_signing_digest,
-    paychan_reclaim_opens_at, verify_paychan_reclaim,
-};
+#[cfg(test)]
+use xcr_contracts::paychan::{PayChanVoucher, SubBitPayChanVoucher};
 use xcr_crypto::Signature;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
-use xcr_storage::{PersistentLedger, StoredGroupPledge, StoredPayChannel, WalRecord};
+use xcr_storage::{PersistentLedger, StoredGroupPledge, WalRecord};
 use xcr_types::{Amount, Hash32};
 #[cfg(test)]
 use xcr_types::{MIN_BASE_FEE_BITS, PocketState};
@@ -162,44 +160,6 @@ fn execute_contract_rpc_unchecked(
         return write_outcome(ledger, unsettled_fee_bits, outcome);
     }
     match req {
-        req @ NodeRpcRequest::OpenPayChannel { .. } => {
-            handle_open_pay_channel(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
-        }
-
-        req @ NodeRpcRequest::ClosePayChannel { .. } => {
-            handle_close_pay_channel(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
-        }
-
-        req @ NodeRpcRequest::ClosePayChannelSubBit { .. } => {
-            handle_close_pay_channel_sub_bit(chain, req, ledger, &ctx)
-        }
-
-        req @ NodeRpcRequest::ReclaimPayChannel { .. } => {
-            handle_reclaim_pay_channel(chain, req, ledger, &ctx)
-        }
-
-        NodeRpcRequest::GetPayChannels => {
-            let channels = ledger
-                .pay_channels
-                .values()
-                .rev()
-                .take(32)
-                .map(|c| {
-                    (
-                        c.channel_id,
-                        c.payer,
-                        c.payer_pubkey,
-                        c.payee,
-                        c.deposit,
-                        c.expiry_unix,
-                        c.closed,
-                        c.settled_amount,
-                    )
-                })
-                .collect();
-            Ok((NodeRpcResponse::PayChannelList { channels }, false))
-        }
-
         req @ NodeRpcRequest::PostSwapOffer { .. } => {
             handle_post_swap_offer(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
@@ -311,13 +271,11 @@ fn execute_contract_rpc_unchecked(
 mod checks_and_swaps;
 mod group_pledges;
 mod milestone_pledges;
-mod paychan;
 
 use checks_and_swaps::*;
 use group_pledges::*;
 pub use milestone_pledges::settle_milestone_pledges;
 use milestone_pledges::*;
-use paychan::*;
 pub use xcr_ops::limited_keys::limited_key_states;
 
 /// Carries out what a sealed operation decided: writes its records to the log (which applies

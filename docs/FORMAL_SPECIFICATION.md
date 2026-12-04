@@ -236,7 +236,7 @@ $$\text{tick} = \text{chain\_domain\_hash}(\texttt{"XCR.PAYCHAN.TICK.V2"}, \text
 
 The domains differ and so do the lengths of the amount part (8 and 16 bytes), and `domain_hash` frames both (§2.1), so the two digests differ for every channel and every pair of amounts. A signature over a sub-bit total of 5,000,000 pico-XCR (5 bits) can therefore never be presented as a whole-bit voucher for 5,000,000 bits (5 XCR), nor the reverse. Both digests are pinned.
 
-**The rule for either kind** is `ChannelCloseProof::{WholeBit, SubBit}` with one function, `settle_amount_bits(channel_id, payer_pubkey, deposit, already_settled)`, which returns the channel's new settled total in bits. Both closes, `ClosePayChannel` (request tag 20, whole-bit) and `ClosePayChannelSubBit` (tag 201), run it and then pay out alike (`crates/xcr-node/src/contracts/paychan.rs`):
+**The rule for either kind** is `ChannelCloseProof::{WholeBit, SubBit}` with one function, `settle_amount_bits(channel_id, payer_pubkey, deposit, already_settled)`, which returns the channel's new settled total in bits. Both closes, `ClosePayChannel` (request tag 20, whole-bit) and `ClosePayChannelSubBit` (tag 201), run it and then pay out alike (`crates/xcr-ops/src/paychan.rs`):
 
 1. The voucher names this channel, or it is refused.
 2. $C = \text{deposit} + \text{already\_settled}$ is everything the channel ever held (refused if it does not fit 64 bits).

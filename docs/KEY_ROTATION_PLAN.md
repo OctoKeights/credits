@@ -59,8 +59,8 @@ Each of these is `pubkey.to_address() == actor && pubkey.verify(digest, sig)`. T
 | File | Function | What is compared |
 | :--- | :--- | :--- |
 | `xcr-ops/src/htlc.rs` | `htlc::lock` | `sender_pubkey.to_address() != *sender` |
-| `paychan.rs` | `handle_open_pay_channel` | `payer_pubkey.to_address() != *payer`; the key is then stored on the channel (§3) |
-| `paychan.rs` | `handle_close_pay_channel`, `handle_close_pay_channel_sub_bit` | voucher signature against the stored `ch.payer_pubkey` (no hash comparison; §3) |
+| `xcr-ops/src/paychan.rs` | `paychan::open` | `payer_pubkey.to_address() != *payer`; the key is then stored on the channel (§3) |
+| `xcr-ops/src/paychan.rs` | `paychan::close`, `paychan::close_sub_bit` | voucher signature against the stored `ch.payer_pubkey` (no hash comparison; §3) |
 | `xcr-ops/src/checks.rs` | `checks::cash_or_cancel` | `DigitalCheck::from_bytes` (drawer key hashes to drawer); cancel: `actor_pubkey.to_address() != chk.drawer`; cash: `actor_pubkey.to_address() != chk.payee` |
 | `checks_and_swaps.rs` | `handle_post_swap_offer` | `AtomicSwapOffer::from_bytes` (maker key hashes to maker) |
 | `xcr-ops/src/metered_checks.rs` | `metered_checks::cash_or_cancel` | `check_metered_cash`, `check_metered_cancel` (§2.1) |

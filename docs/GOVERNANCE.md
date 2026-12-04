@@ -284,9 +284,11 @@ four websites names the same channel in `/.well-known/security.txt` (RFC 9116), 
 
 ## 10. Switching on branch protection
 
-Nothing in this section is switched on today. These are the settings to apply to each of the
-six versioned repositories when the project starts taking outside pull requests (for `xcr-web`,
-use only `main`). Names are those used by GitHub in December 2026.
+**Branch protection is off before launch.** Nothing in this section is switched on today: one
+maintainer pushes straight to `main` in every repository, there is no code freeze, and CI
+reports problems after a push instead of blocking it. These settings are switched on when the
+project starts taking outside pull requests, for each of the six versioned repositories (for
+`xcr-web`, use only `main`). Names are those used by GitHub in December 2026.
 
 **Organisation (`github.com/xcr-org` → Settings).**
 1. Authentication security: require two-factor authentication for everyone.
@@ -313,9 +315,11 @@ Dependabot alerts.
   approvals when new commits are pushed", "Require review from Code Owners", "Require approval of
   the most recent reviewable push" and "Require conversation resolution before merging";
   Require status checks to pass, with "Require branches to be up to date", listing every check of
-  the repository's CI workflow (for example in `xcr-core`: `Build, Lint & Test (ubuntu-latest)`,
-  `Build, Lint & Test (windows-latest)`, `Build, Lint & Test (macos-15-intel)` and
-  `Validator redeploy script (Linux)`).
+  the repository's CI workflow that runs on pull requests (for example in `xcr-core`:
+  `Build, Lint & Test (ubuntu-latest)`, `Build, Lint & Test (windows-latest)`,
+  `Build, Lint & Test (macos-15-intel)`, `Install and redeploy scripts (Linux)`,
+  `Dependency audit (cargo-deny)` and `Commit authors`; `Network and attack tests (Linux)` runs
+  only after a push to `main`, so it can't be required).
 
 **Each repository → Settings → Rules → Rulesets → New tag ruleset.**
 - Name `protect-release-tags`, enforcement **Active**, bypass list: the `maintainers` team.

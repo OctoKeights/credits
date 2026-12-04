@@ -695,8 +695,14 @@ impl EpochShareDag {
                 worker_fee_pool: Amount::ZERO,
                 endurance_drip: Amount::ZERO,
                 // Nobody to pay: the workers' share of the fees waits in the pool too, so no
-                // fee is lost.
-                endurance_deposited: split.endurance_deposit.saturating_add(split.worker_reward),
+                // fee is lost, and so is the drip the caller already took out of the pool for
+                // the workers, which goes back in. Otherwise those bits would leave the pool
+                // and reach no one, and issued money would no longer equal circulating plus
+                // burned plus pooled.
+                endurance_deposited: split
+                    .endurance_deposit
+                    .saturating_add(split.worker_reward)
+                    .saturating_add(endurance_drip),
                 burned_fees: split.burned,
                 payouts: Vec::new(),
             };

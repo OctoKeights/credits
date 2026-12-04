@@ -38,7 +38,7 @@ use super::*;
 
 use xcr_crypto::domain_hash;
 use xcr_crypto::sha256;
-use xcr_types::{Address, Amount, EpochId, Hash32};
+use xcr_types::{Address, Amount, EpochId, Hash32, SecurityEndurancePool};
 
 #[test]
 fn solo_laptops_and_zk_server_earn_proportional_pool_free_rewards() {
@@ -109,7 +109,8 @@ fn solo_laptops_and_zk_server_earn_proportional_pool_free_rewards() {
 
 /// A seal settles the unburned parts of its epoch's fees (each fee's burn was taken when the
 /// ledger charged it): the payouts and the Endurance Pool receive exactly the emission, those
-/// fees and the drip, to the bit, and nothing more burns. With no work, the pool keeps them all.
+/// fees and the drip, to the bit, and nothing more burns. With no work, the pool keeps them all,
+/// the drip it released included.
 #[test]
 fn a_seal_pays_out_exactly_the_unburned_fees_it_settles() {
     let seed = domain_hash("TEST.SEED", &[b"unburned"]);
@@ -117,8 +118,10 @@ fn a_seal_pays_out_exactly_the_unburned_fees_it_settles() {
     let empty = EpochShareDag::new(EpochId(0), seed, 3, cfg);
     for unburned in [0u64, 1, 2, 85, 8_499, 8_500, 1_234_567] {
         let unburned = Amount::from_bits(unburned);
-        let idle = empty.settle_epoch_unburned(unburned, Amount::from_bits(77));
-        assert_eq!(idle.endurance_deposited, unburned);
+        let drip = Amount::from_bits(77);
+        let idle = empty.settle_epoch_unburned(unburned, drip);
+        // The pool released `drip` for the workers; with none to pay it goes back in.
+        assert_eq!(idle.endurance_deposited, unburned.saturating_add(drip));
         assert!(idle.burned_fees.is_zero() && idle.payouts.is_empty());
         assert!(idle.minted_emission.is_zero() && idle.endurance_drip.is_zero());
     }
@@ -152,6 +155,25 @@ fn a_seal_pays_out_exactly_the_unburned_fees_it_settles() {
             paid + s.endurance_deposited.bits(),
             s.minted_emission.bits() + unburned + drip.bits()
         );
+    }
+}
+
+/// An epoch nobody worked in moves no money out of the Endurance Pool: what the pool releases
+/// for the workers goes back in with the fees, so the pool loses nothing and nothing vanishes.
+#[test]
+fn an_idle_epoch_leaves_the_endurance_pool_whole() {
+    let seed = domain_hash("TEST.SEED", &[b"idle-pool"]);
+    let empty = EpochShareDag::new(EpochId(0), seed, 3, PoncVmConfig::devnet_profile());
+    let mut pool = SecurityEndurancePool::new();
+    pool.deposit(Amount::from_bits(10_000_000_000));
+    for fees in [0u64, 1, 8_500, 123_456] {
+        let before = pool.balance.bits();
+        let drip = pool.drip_for_epoch();
+        assert!(!drip.is_zero());
+        let settled = empty.settle_epoch_unburned(Amount::from_bits(fees), drip);
+        assert!(settled.payouts.is_empty() && settled.minted_emission.is_zero());
+        pool.deposit(settled.endurance_deposited);
+        assert_eq!(pool.balance.bits(), before + fees, "fees {fees}");
     }
 }
 

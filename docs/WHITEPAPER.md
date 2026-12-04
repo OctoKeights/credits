@@ -3,7 +3,7 @@
 # Credits (`XCR`): technical whitepaper
 
 **Author:** Sam Keightley
-**Version:** 0.5 (December 2026) · **Mainnet launch:** the date will be set when the network is ready
+**Version:** 0.5 (December 2026) · **Mainnet launch:** 1 January 2027, 00:00 UTC, or earlier if the network is ready
 
 ---
 
@@ -46,7 +46,7 @@ Credits (`XCR`, symbol `∀`) aims to bring these qualities together in one prot
 ## 2. Consensus: separating fair participation from fast finality
 
 ### 2.1 A verifiable fair launch
-Mainnet epoch 0 (`xcr-mainnet-2027`) begins at a genesis time fixed in the release. The launch date will be set when the network is ready. The genesis time currently in the code is 00:00 UTC on 1 January 2027 (`MAINNET_GENESIS_UNIX = 1,798,761,600`); it will be updated before launch.
+Mainnet epoch 0 (`xcr-mainnet-2027`) begins at the genesis time fixed in the release: 00:00 UTC on 1 January 2027 (`MAINNET_GENESIS_UNIX = 1,798,761,600`), the official launch. If the network is ready earlier, the launch release moves this constant and pins the Bitcoin checkpoint to match.
 
 - **Before launch,** mainnet nodes wait in a standby state (`xcr-node genesis-status` shows it), so no work can be done ahead of time.
 - **At launch,** every node takes the **first Bitcoin block dated at or after the genesis time**: the lowest such block on the chain of Bitcoin headers that follows a checkpoint pinned in the release, each header checked against Bitcoin's real difficulty, once six more blocks are built on it (about an hour later). The checkpoint is not yet pinned in the code; until it is, the genesis check fails closed and mainnet cannot start. No server or data source is trusted, and every node arrives at the same block ([CONSENSUS_PONC.md](CONSENSUS_PONC.md)). Its hash seeds the first epoch (`XCR.GENESIS.FAIR_LAUNCH_BEACON.V2`), with circulating supply at exactly zero.

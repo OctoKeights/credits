@@ -12,7 +12,7 @@ This document compares Credits (`XCR`) with the 50 largest DeFi and infrastructu
 
 - **Source.** DefiLlama's protocol list (`api.llama.fi/protocols`), sorted by TVL, read on 30 November 2026. Centralised exchanges and whole chains are excluded. **Ranks 1–9 were read exactly from the data. Ranks 10–50 came from an automated summary of a very large file and weren't checked row by row**, so a few may be slightly out of order or off in value. DefiLlama's own site gives the current figures.
 - **Context.** DefiLlama put total DeFi TVL across all chains at about **$67.4 billion** on 28 November 2026 (Ethereum $36.2 B, Base $4.6 B, Solana $4.6 B). Protocol totals below can't simply be added to that: bridges, staking and restaking are counted differently, and some value is counted in more than one protocol.
-- **"Size vs Credits."** Credits has no TVL. Mainnet has not launched (the date will be set when the network is ready), and nothing is locked yet. The useful comparison is instead **whether Credits has the same function**: built in, planned, or deliberately not offered.
+- **"Size vs Credits."** Credits has no TVL. Mainnet has not launched (it launches on 1 January 2027, or earlier if the network is ready), and nothing is locked yet. The useful comparison is instead **whether Credits has the same function**: built in, planned, or deliberately not offered.
 - **Credits' column** uses: **Built** (in the protocol today), **Design** (specified but not active), **Swap** (reachable by atomic swap, not hosted), **None** (no equivalent), **By design: no** (deliberately left out).
 
 ---

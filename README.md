@@ -14,7 +14,7 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
 | :--- | :--- |
 | **Ticker and symbol** | `XCR`, written `∀` ("for all") |
 | **Units** | 1 XCR = 100 Chips = 1,000,000 bits, using exact integer arithmetic |
-| **Mainnet launch** | The date will be set when the network is ready (chain ID `xcr-mainnet-2027`). Until then, the public practice network `xcr-testnet-beta-2027` runs. |
+| **Mainnet launch** | 1 January 2027 at 00:00 UTC, or earlier if the network is ready (chain ID `xcr-mainnet-2027`). Until then, the public practice network `xcr-testnet-beta-2027` runs. |
 | **Initial allocation** | None. Every XCR is earned by taking part in the network. |
 | **Settlement** | About 150–250 ms for ordinary payments. Contract operations, new accounts and claims confirm when the 60-second epoch is sealed. |
 | **Fees** | A fraction of a cent, after 3 free transfers a day. 70% goes to network workers, 15% to a long-term security pool and 15% is burned. |
@@ -129,7 +129,7 @@ Building from source, described below, needs no download other than the source i
 # Run the full test suite, including fuzzing and multi-process network tests
 cargo test --workspace
 
-# Show the mainnet genesis gate (the date in the code is 1 January 2027 and will be updated before launch)
+# Show the mainnet genesis gate (1 January 2027 at 00:00 UTC)
 cargo run -p xcr-node -- genesis-status
 
 # Run the end-to-end demonstration (xcr-node with no command prints its usage)

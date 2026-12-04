@@ -9,10 +9,10 @@ implemented and tested. No release defines a signalled deployment yet, and two t
 finished before one can: the release authority key must be pinned (§7), and the signalling tally
 must survive a restart (§9). §9 says exactly what works today.
 
-**Mainnet launch.** Mainnet launches when the network is ready, not on a fixed date. Where this
-document shows calendar dates, they are worked examples computed from the genesis time currently
-in the code (`2027-01-01T00:00:00Z`); the launch release sets that constant to the actual launch
-moment, and every date below moves with it.
+**Mainnet launch.** The official Mainnet launch is 1 January 2027 at 00:00 UTC
+(`2027-01-01T00:00:00Z`), or earlier if the network is ready. Where this document shows calendar
+dates, they are worked examples counted from that time. An earlier launch would move every date
+below with it.
 
 This document explains how the rules of Credits (`XCR`) change after launch, who decides, which
 rules can never change, and what node operators and upgrade authors need to do.
@@ -64,10 +64,10 @@ after the genesis time. Epoch *N* therefore starts no earlier than *N* minutes a
 | 30 days (one signalling window or one grace period) | 43,200 |
 | 1 year (365 days) | 525,600 |
 
-The examples in this document count epochs from the genesis time currently in the code
+The examples in this document count epochs from the genesis time
 (`MAINNET_GENESIS_UNIX`, `2027-01-01T00:00:00Z`) and assume that every epoch seals on time:
 
-| Epoch | Earliest start (UTC), with the genesis time in the code |
+| Epoch | Earliest start (UTC) |
 | ---: | :--- |
 | 0 | 1 January 2027, 00:00 |
 | 84,960 | 1 March 2027, 00:00 |
@@ -107,7 +107,7 @@ The examples in this document count epochs from the genesis time currently in th
 
 ### A worked example
 
-The dates assume the genesis time currently in the code and on-time seals (§2).
+The dates assume a launch at the genesis time and on-time seals (§2).
 
 | Stage | Epochs | Dates (UTC) |
 | :--- | :--- | :--- |

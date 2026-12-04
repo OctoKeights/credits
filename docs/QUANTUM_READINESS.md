@@ -2,7 +2,7 @@
 
 # Quantum readiness
 
-**Status:** items 1–16 are done in code. Desktop and node update manifests (`DesktopUpdateManifest` V3, `NodeReleaseManifest`) require a hybrid Schnorr + ML-DSA-65 signature alongside the pinned classical key; the hybrid release key is not yet pinned (item 15). The quantum-safe pool (item 14) and the `clean_origin` STARK proofs are live in the code, with no deposit cap, and pass cheating-prover tests; `xcr-stark` has not had an external audit. · **Last updated:** 4 December 2026 · **Mainnet launch:** the date will be set when the network is ready
+**Status:** items 1–16 are done in code. Desktop and node update manifests (`DesktopUpdateManifest` V3, `NodeReleaseManifest`) require a hybrid Schnorr + ML-DSA-65 signature alongside the pinned classical key; the hybrid release key is not yet pinned (item 15). The quantum-safe pool (item 14) and the `clean_origin` STARK proofs are live in the code, with no deposit cap, and pass cheating-prover tests; `xcr-stark` has not had an external audit. · **Last updated:** 4 December 2026 · **Mainnet launch:** 1 January 2027, 00:00 UTC, or earlier if the network is ready
 
 This document records how quantum computing affects Credits (`XCR`), what we found when we
 checked the claims against the code, and the decisions we made, including *why* each one was
@@ -245,7 +245,7 @@ Some initial concerns were overstated and others pointed at the wrong mechanism:
 | D2 | Hybrid signatures: Schnorr **and** ML-DSA-65, both required | 2026-11-29 |
 | D3 | ML-DSA-65 rather than Falcon-512 or SLH-DSA | 2026-11-29 |
 | D4 | Addresses stay a hash of the public key | 2026-11-29 |
-| D5 | Keep mainnet genesis at **2027-01-01** (since revised: the launch date will be set when the network is ready, see D5) | 2026-11-29 |
+| D5 | Keep mainnet genesis at **2027-01-01** (confirmed December 2026 as the official launch, see D5) | 2026-11-29 |
 | D6 | Batched validator voting, on condition it only adds benefits | 2026-11-29 |
 | D7 | Committees: a weighted lottery of at most 21 miners per epoch | 2026-11-29 |
 
@@ -294,9 +294,11 @@ to resend a 2 KB public key with every transaction.
 
 ### D5. Keep mainnet genesis at 2027-01-01
 
-**Revised (December 2026).** Mainnet launches when the network is ready; the date will be set
-then. The code keeps its genesis lock, `MAINNET_GENESIS_UNIX` (2027-01-01T00:00:00Z), before
-which Epoch 0 cannot start, and the chain ID `xcr-mainnet-2027`. The split below records what
+**Confirmed (December 2026).** 1 January 2027 at 00:00 UTC is the official Mainnet launch. The
+code holds it as the genesis lock, `MAINNET_GENESIS_UNIX` (2027-01-01T00:00:00Z), before which
+Epoch 0 cannot start, with the chain ID `xcr-mainnet-2027`. Mainnet may launch earlier if the
+network is ready; the launch release would then move the constant and pin the Bitcoin
+checkpoint to match. The split below records what
 the original decision required before genesis; all of it is done (§9).
 
 **Consequence: work is split by what genesis actually locks in.**

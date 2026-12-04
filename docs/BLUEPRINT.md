@@ -2,7 +2,7 @@
 
 # Credits (`XCR`): architecture blueprint
 
-**Version:** 0.5.5 (December 2026) · **Mainnet launch:** the date will be set when the network is ready
+**Version:** 0.5.5 (December 2026) · **Mainnet launch:** 1 January 2027, 00:00 UTC, or earlier if the network is ready
 
 This document gives a high-level view of Credits: the commitments behind its design, how it compares with other ways to pay, how its two layers of consensus fit together, and how the code is organised. For the full technical design, see the [whitepaper](WHITEPAPER.md). For the 50- to 1,000-year resilience analysis, see [Long-term sustainability](LONG_TERM_SUSTAINABILITY.md).
 
@@ -10,7 +10,7 @@ This document gives a high-level view of Credits: the commitments behind its des
 
 ## Design commitments
 
-1. **A fair launch.** No premine, venture allocation or founder reserve. Mainnet epoch 0 (`xcr-mainnet-2027`) begins with the first Bitcoin block dated at or after the genesis time, once six more blocks are built on it. The launch date will be set when the network is ready. The genesis time currently in the code is 00:00 UTC on 1 January 2027 (Unix time `1,798,761,600`) and will be updated before launch.
+1. **A fair launch.** No premine, venture allocation or founder reserve. Mainnet epoch 0 (`xcr-mainnet-2027`) begins with the first Bitcoin block dated at or after the genesis time, once six more blocks are built on it. The genesis time is 00:00 UTC on 1 January 2027 (Unix time `1,798,761,600`), the official launch.
 2. **Phased monetary policy.** Phase 1 issues new XCR on a fixed, declining schedule that needs no price feeds. Phase 2 adds over-collateralised Reserve Vaults that track a basket of everyday prices, once objective decentralisation thresholds are met.
 3. **Participation from ordinary computers.** Laptops take part from day one through a memory-hard CPU workload. GPUs and servers add proving capacity as transaction volume grows.
 4. **Quantum resistance from launch.** Accounts, votes, multisig, the network handshake and stealth addresses all use hybrid classical and post-quantum cryptography.

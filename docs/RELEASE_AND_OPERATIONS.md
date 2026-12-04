@@ -2,7 +2,7 @@
 
 # Multi-repository release, operations and security runbook
 
-**Applies to:** `core-0.5.5` (December 2026) · **Mainnet launch:** when the network is ready; no date is fixed
+**Applies to:** `core-0.5.5` (December 2026) · **Mainnet launch:** 1 January 2027, 00:00 UTC, or earlier if the network is ready
 
 This runbook describes how the seven `xcr-org` repositories fit together, which of them can be updated without network-wide coordination, the order in which a release is tagged, the invariants CI enforces, how security patches roll out between wider upgrades, and the steps that remain before Mainnet can launch.
 
@@ -143,7 +143,7 @@ xcr-cli unlock-genesis-headers --node 127.0.0.1:9500 --headers-file genesis_head
 
 ### The Mainnet genesis time
 
-Mainnet launches when the network is ready, not on a fixed date. The code carries a **genesis time** before which no Mainnet node mines or accepts anything: `MAINNET_GENESIS_UNIX = 1,798,761,600` (`MAINNET_GENESIS_ISO8601 = "2027-01-01T00:00:00Z"`, `crates/xcr-consensus/src/lifecycle.rs`). That is the value currently in the code, not a commitment. The launch release sets both constants to the actual launch moment. The chain ID stays `xcr-mainnet-2027`.
+The official Mainnet launch is 1 January 2027 at 00:00 UTC. The code carries this as the **genesis time**, before which no Mainnet node mines or accepts anything: `MAINNET_GENESIS_UNIX = 1,798,761,600` (`MAINNET_GENESIS_ISO8601 = "2027-01-01T00:00:00Z"`, `crates/xcr-consensus/src/lifecycle.rs`). Mainnet may launch earlier if the network is ready; the launch release would then move both constants, together with the Bitcoin checkpoint. The chain ID stays `xcr-mainnet-2027`.
 
 The genesis time and the Bitcoin checkpoint must be set **in the same release**. The checkpoint has to be dated 12 to 72 hours before the genesis time, and the test `mainnet_bitcoin_genesis_checkpoint_is_pinned` checks the two against each other. Below, *G* means the genesis time in the release an operator runs.
 

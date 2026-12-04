@@ -41,7 +41,7 @@ Each item lists the rule, why it matters to Credits, and the response. Status is
 ### 2.1 EU ban on "anonymity-enhancing" coins
 
 - **The rule.** The EU Anti-Money Laundering Regulation (AMLR) applies from **10 July 2027**. It bars regulated exchanges and custodians (crypto-asset service providers, CASPs) from handling anonymity-enhancing coins. Exchanges began delisting Monero and Zcash in Europe well before that date.
-- **Why it matters.** The Mainnet launch date will be set when the network is ready, and may fall before or after this rule applies. If Credits is classed as an anonymity-enhancing coin, EU users lose regulated ways to buy and sell it.
+- **Why it matters.** Mainnet launches on 1 January 2027 (or earlier if the network is ready), before this rule applies. If Credits is classed as an anonymity-enhancing coin, EU users lose regulated ways to buy and sell it.
 - **Response.**
   - Credits has **public pocket addresses** (`xcr1_…`) alongside private stealth addresses (`xcrstealth2_…`). Exchanges only ever need to deposit to, and withdraw from, public pockets. Other users can keep paying to stealth addresses or through the shielded pool. *(Built)*
   - Publish an **exchange integration guide** that sets out a public-pockets-only deposit and withdrawal flow, the ownership proof (2.2) and the travel-rule data (2.2). *(Planned)*
@@ -142,7 +142,7 @@ Four more questions about cross-chain swaps with Bitcoin, Ethereum and XRP are i
 | 16 Jul 2026 | FATF's targeted update brings DeFi into scope where a person has "control or sufficient influence" |
 | 15 Sep 2026 | The US CLARITY Act fails a Senate procedural vote (49–50) |
 | 30 Sep 2026 – 28 Feb 2027 | The UK FCA's authorisation window for crypto firms |
-| 1 Jan 2027 | Earliest moment Credits Mainnet can start (the genesis lock in the code). The launch date itself will be set when the network is ready |
+| 1 Jan 2027 | Official Credits Mainnet launch, 00:00 UTC (earlier if the network is ready) |
 | 18 Jan 2027 | GENIUS Act standards apply to US payment stablecoin issuers |
 | 2027 | First CARF exchanges of 2026 data between tax authorities |
 | **10 Jul 2027** | **EU AMLR applies, including the ban on anonymity-enhancing coins** |

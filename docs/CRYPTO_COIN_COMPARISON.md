@@ -14,7 +14,7 @@ For protocols (DeFi, bridges, staking) see [CRYPTO_PROTOCOL_COMPARISON.md](CRYPT
 
 - **Sources.** Ranks 1–20 come from CoinMarketCap's historical snapshot for 20 November 2026, which includes circulating supply. Ranks 21–50 come from cv.cm's top-100 ranking for 29 November 2026, which gives price and market cap but no supply. For those rows, supply is **derived as market cap ÷ price** and marked `≈`. The two dates differ by nine days, so some ranks near the boundary may have swapped.
 - **Market share** is each coin's market cap as a share of the whole crypto market, about **$2.06 trillion** on 28 November 2026. Bitcoin's share was about 58.5–58.7%.
-- **"Size vs Credits."** Credits has no market cap: Mainnet has not launched (the date will be set when the network is ready), nothing has been issued, and XCR is not traded anywhere. So size is compared on **supply** instead. The table shows each coin's circulating supply as a multiple of Credits' **first-year issuance, 52.56 million XCR**. A figure below 1× means fewer coins than Credits will have after its first year.
+- **"Size vs Credits."** Credits has no market cap: Mainnet has not launched (it launches on 1 January 2027, or earlier if the network is ready), nothing has been issued, and XCR is not traded anywhere. So size is compared on **supply** instead. The table shows each coin's circulating supply as a multiple of Credits' **first-year issuance, 52.56 million XCR**. A figure below 1× means fewer coins than Credits will have after its first year.
 - **Quantum status** refers to the signatures that protect ordinary accounts. See [QUANTUM_READINESS.md](QUANTUM_READINESS.md) for why that matters.
 
 ---
@@ -23,7 +23,7 @@ For protocols (DeFi, bridges, staking) see [CRYPTO_PROTOCOL_COMPARISON.md](CRYPT
 
 | Property | Credits (`XCR`) |
 | :--- | :--- |
-| **Launch** | Pre-launch. The Mainnet launch date will be set when the network is ready (chain ID `xcr-mainnet-2027`). Not yet trading, so no price or market cap. |
+| **Launch** | Pre-launch. Mainnet launches on 1 January 2027 at 00:00 UTC (chain ID `xcr-mainnet-2027`). Not yet trading, so no price or market cap. |
 | **Initial allocation** | Zero. No premine, venture allocation or token sale. Every XCR is earned. |
 | **Issuance** | 100 XCR per 60-second epoch in year 1. The bonus above a 5 XCR tail halves each year. |
 | **Supply over time** | 52.56 M after year 1 · 80.15 M after year 2 · 109.9 M after year 5 · 126.1 M after year 10. Then a permanent tail of 2.628 M a year (about 2.1% in year 10, falling slowly), less the 15% of fees that are burned. |

@@ -14,7 +14,7 @@ It builds on [FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md) (the regulatory 
 
 | | Bitcoin (`BTC`) | Ethereum (`ETH`) | XRP (`XRP`) | Credits (`XCR`) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Price (late Nov 2026)** | about $59,000 | about $1,650 | about $0.94 | Not trading (pre-launch; the launch date will be set when the network is ready) |
+| **Price (late Nov 2026)** | about $59,000 | about $1,650 | about $0.94 | Not trading (pre-launch; Mainnet launches on 1 January 2027, or earlier if the network is ready) |
 | **Market cap** | about $1.18 T (57% of crypto) | about $198 B (10%) | about $58 B (3%) | None yet |
 | **Circulating supply** | 20.1 M | 122.2 M | 63.5 B | 0 today; 52.56 M after year 1 |
 | **Maximum supply** | 21 M, fixed | No cap (issuance offset by fee burn) | 100 B, all created at launch | No cap: 126 M after 10 years, then 2.628 M a year, less burns |

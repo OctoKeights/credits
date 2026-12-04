@@ -2,7 +2,7 @@
 
 # Long-term self-sustainability (50 to 1,000 years)
 
-**Applies to:** `core-0.5.5` · **Last updated:** 4 December 2026 · **Mainnet launch:** when the network is ready; no date is fixed
+**Applies to:** `core-0.5.5` · **Last updated:** 4 December 2026 · **Mainnet launch:** 1 January 2027, 00:00 UTC, or earlier if the network is ready
 
 This document considers what happens to Credits (`XCR`) over 50 to 1,000 years after launch: after the founding developers are gone, today's networks and national currencies have changed or disappeared, computers are far faster, and holders have passed their wealth on to heirs.
 

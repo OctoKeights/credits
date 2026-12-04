@@ -2,11 +2,11 @@
 
 # Credits (`XCR`) formal mathematical specification
 
-**Version:** 1.0 (`core-0.5.5`, December 2026) · **Chain ID:** `xcr-mainnet-2027` · **Genesis time in the code:** `2027-01-01T00:00:00Z` (`MAINNET_GENESIS_UNIX = 1,798,761,600`)
+**Version:** 1.0 (`core-0.5.5`, December 2026) · **Chain ID:** `xcr-mainnet-2027` · **Genesis time:** `2027-01-01T00:00:00Z` (`MAINNET_GENESIS_UNIX = 1,798,761,600`)
 
 This specification defines the equations, byte layouts, finite fields, domain-separated hashes and pinned test vectors that a second implementation of a Credits (`XCR`) client needs in order to agree with this one. It does not depend on Rust or on any toolchain ([LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md), item 15). It is not yet complete: it covers the primitives in §1 to §7 and the contract rules in §8, and where it is silent the source code is the reference.
 
-Mainnet launches when the network is ready, not on a fixed date. The genesis time above is the value currently in the code; the launch release sets it to the actual launch moment ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §5).
+The genesis time above is the official Mainnet launch. If Mainnet launches earlier because the network is ready, the launch release moves it together with the Bitcoin checkpoint ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §5).
 
 ---
 

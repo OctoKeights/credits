@@ -2,7 +2,7 @@
 
 # Credits (`XCR`) security guide
 
-**Applies to:** `core-0.5.5` (December 2026) · **Mainnet launch:** when the network is ready; no date is fixed
+**Applies to:** `core-0.5.5` (December 2026) · **Mainnet launch:** 1 January 2027, 00:00 UTC, or earlier if the network is ready
 
 This guide describes how Credits protects users' funds and the network: memory safety and dependency isolation across the seven repositories, post-quantum cryptography and its hardening, the threats considered and the mitigations tested, the known limitations, how to verify the code yourself, and how to report a vulnerability.
 

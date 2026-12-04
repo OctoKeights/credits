@@ -110,7 +110,7 @@ fn kind(record: &WalRecord) -> &'static str {
     }
 }
 
-const KIND_COUNT: usize = 45;
+const KIND_COUNT: usize = 46;
 
 /// One line per sample: its name, size, tag, length and the SHA-256 of `tag ‖ payload`, and
 /// the bytes themselves when there are few.

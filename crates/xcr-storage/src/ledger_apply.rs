@@ -903,26 +903,28 @@ impl PersistentLedger {
                 pocket_updates,
                 fee_burned,
             } => {
-                if let Some((owner, pk, role)) = proxy_bind {
+                if let Some((owner, pk, role, bind_id)) = proxy_bind {
                     let del = pk.to_address();
                     // A bind without limits replaces whatever the key was: a trade-only key's
                     // band goes with it (`trade_keys`).
                     self.remove_trade_key_mem(&owner, &del, update_acc);
                     if role == 0 {
-                        if let Some((old_pk, old_r)) = self.role_proxies.remove(&(owner, del))
+                        if let Some((old_pk, old_r, old_bind)) =
+                            self.role_proxies.remove(&(owner, del))
                             && update_acc
                             && old_r > 0
                         {
-                            self.state_tree
-                                .remove(&restricted_key_leaf_hash(&owner, &del, &old_pk, old_r));
+                            self.state_tree.remove(&restricted_key_leaf_hash(
+                                &owner, &del, &old_pk, old_r, &old_bind,
+                            ));
                         }
                     } else {
-                        let old = self.role_proxies.insert((owner, del), (pk, role));
+                        let old = self.role_proxies.insert((owner, del), (pk, role, bind_id));
                         if update_acc {
-                            let old_h = old.filter(|&(_, r)| r > 0).map(|(old_pk, r)| {
-                                restricted_key_leaf_hash(&owner, &del, &old_pk, r)
+                            let old_h = old.filter(|&(_, r, _)| r > 0).map(|(old_pk, r, b)| {
+                                restricted_key_leaf_hash(&owner, &del, &old_pk, r, &b)
                             });
-                            let new_h = restricted_key_leaf_hash(&owner, &del, &pk, role);
+                            let new_h = restricted_key_leaf_hash(&owner, &del, &pk, role, &bind_id);
                             self.state_tree.replace(old_h.as_ref(), Some(new_h));
                         }
                     }

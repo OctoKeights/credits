@@ -552,11 +552,15 @@ pub fn sign_restricted_key_bind(
     )
 }
 
+/// Signs one use of a restricted key. `bind_id` is the id of the key's bind in force (from
+/// the node request `GetRestrictedKey`, or the owner): a use signed under an
+/// earlier bind is refused once the key is revoked or bound again.
 #[allow(clippy::too_many_arguments)]
 pub fn sign_restricted_key_use_with_fee(
     chain: &ChainDomain,
     proxy_seed: &[u8; 32],
     owner: &Address,
+    bind_id: &Hash32,
     role: u8,
     target_id: &Hash32,
     vote_choice_or_side: u8,
@@ -569,6 +573,7 @@ pub fn sign_restricted_key_use_with_fee(
     let tx_id = restricted_key_use_digest(
         chain,
         owner,
+        bind_id,
         role,
         target_id,
         vote_choice_or_side,
@@ -586,6 +591,7 @@ pub fn sign_restricted_key_use(
     chain: &ChainDomain,
     proxy_seed: &[u8; 32],
     owner: &Address,
+    bind_id: &Hash32,
     role: u8,
     target_id: &Hash32,
     vote_choice_or_side: u8,
@@ -602,6 +608,7 @@ pub fn sign_restricted_key_use(
         chain,
         proxy_seed,
         owner,
+        bind_id,
         role,
         target_id,
         vote_choice_or_side,

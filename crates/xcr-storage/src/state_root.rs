@@ -239,9 +239,9 @@ impl PersistentLedger {
                 tree.insert(drop_leaf_hash(rp));
             }
         }
-        for (&(owner, del), &(pk, role)) in &self.role_proxies {
+        for (&(owner, del), &(pk, role, bind_id)) in &self.role_proxies {
             if role > 0 {
-                tree.insert(restricted_key_leaf_hash(&owner, &del, &pk, role));
+                tree.insert(restricted_key_leaf_hash(&owner, &del, &pk, role, &bind_id));
             }
         }
         self.add_trade_key_leaves(&mut tree);

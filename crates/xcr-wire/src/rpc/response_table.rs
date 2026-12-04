@@ -47,6 +47,7 @@ use super::wire::{
     MAX_PQ_NULLIFIER_QUERY, PQ_POOL_NOTES_PER_PAGE,
 };
 use xcr_codec::wire_table;
+use xcr_contracts::restricted_keys::TradeKeyBand;
 use xcr_contracts::wire::{
     Addr, Amt, Bytes, Bytes16, Epoch, Flag, Flag01, Hash, Kem, List8, List16, List32, Opt, Pubkey,
     Raw, Str, U8, U16, U32, U64,
@@ -162,6 +163,11 @@ wire_table! {
     121 => CopilotStatus {
         now_unix: U64, change_delay_secs: U64, in_force: Opt(Pubkey), current: Opt(Pubkey),
         pending: Opt((Opt(Pubkey), U64)),
+    },
+    124 => RestrictedKeyInfo {
+        found: Flag, role: U8, proxy_pubkey: Opt(Pubkey), bind_id: Hash,
+        band_bytes: Bytes(TradeKeyBand::ENCODED_LEN), day: U64, units_today: U64,
+        fee_bits_today: U64,
     },
     122 => MilestonePledgeStatus {
         found: Flag, title: Str(48), creator: Addr, beneficiary: Addr, goal_amount: Amt,

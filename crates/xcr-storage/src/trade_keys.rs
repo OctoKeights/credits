@@ -66,6 +66,9 @@ pub struct StoredTradeKey {
     pub band: TradeKeyBand,
     /// What the key has used of its daily caps.
     pub usage: TradeKeyUsage,
+    /// The id of the bind that put this band in force: the key's bind generation, which every
+    /// order it signs commits to.
+    pub bind_id: Hash32,
 }
 
 struct_codec! {
@@ -83,7 +86,7 @@ struct_codec! {
 
 struct_codec! {
     pub(crate) TradeKey for StoredTradeKey {
-        owner: Addr, proxy_pubkey: Pubkey, band: Band, usage: Usage,
+        owner: Addr, proxy_pubkey: Pubkey, band: Band, usage: Usage, bind_id: Hash,
     }
 }
 
@@ -91,7 +94,7 @@ struct_codec! {
 /// disagree on either disagree on the root.
 pub(crate) fn leaf_hash(key: &StoredTradeKey) -> Hash32 {
     domain_hash(
-        "XCR.STATE.TRADE_KEY.V1",
+        "XCR.STATE.TRADE_KEY.V2",
         &[
             key.owner.as_bytes(),
             &[key.proxy_pubkey.scheme as u8],
@@ -100,6 +103,7 @@ pub(crate) fn leaf_hash(key: &StoredTradeKey) -> Hash32 {
             &key.usage.day.to_le_bytes(),
             &key.usage.units.to_le_bytes(),
             &key.usage.fee_bits.to_le_bytes(),
+            key.bind_id.as_bytes(),
         ],
     )
 }
@@ -115,17 +119,21 @@ impl PersistentLedger {
         let owner = key.owner;
         let pk = key.proxy_pubkey;
         let delegate = pk.to_address();
+        let bind_id = key.bind_id;
         let old_role = self
             .role_proxies
-            .insert((owner, delegate), (pk, KEY_ROLE_TRADE_ONLY));
+            .insert((owner, delegate), (pk, KEY_ROLE_TRADE_ONLY, bind_id));
         let new_leaf = update_acc.then(|| leaf_hash(&key));
         let old_key = self.trade_keys.insert((owner, delegate), key);
         if update_acc {
-            let old_role_leaf = old_role
-                .filter(|&(_, role)| role > 0)
-                .map(|(old_pk, role)| restricted_key_leaf_hash(&owner, &delegate, &old_pk, role));
+            let old_role_leaf =
+                old_role
+                    .filter(|&(_, role, _)| role > 0)
+                    .map(|(old_pk, role, b)| {
+                        restricted_key_leaf_hash(&owner, &delegate, &old_pk, role, &b)
+                    });
             let new_role_leaf =
-                restricted_key_leaf_hash(&owner, &delegate, &pk, KEY_ROLE_TRADE_ONLY);
+                restricted_key_leaf_hash(&owner, &delegate, &pk, KEY_ROLE_TRADE_ONLY, &bind_id);
             self.state_tree
                 .replace(old_role_leaf.as_ref(), Some(new_role_leaf));
             let old_leaf = old_key.as_ref().map(leaf_hash);
@@ -232,6 +240,7 @@ mod tests {
                 units: units_used,
                 fee_bits: 1_000 * units_used,
             },
+            bind_id: Hash32::from_bytes([1; 32]),
         }
     }
 
@@ -303,7 +312,12 @@ mod tests {
             ledger.append(record(1, key(owner, 3))).unwrap();
             let rebind = WalRecord::UpsertRestrictedKey {
                 tx_id: Hash32::from_bytes([9; 32]),
-                proxy_bind: Some((owner, keypair(2).public_key(), role)),
+                proxy_bind: Some((
+                    owner,
+                    keypair(2).public_key(),
+                    role,
+                    Hash32::from_bytes([9; 32]),
+                )),
                 poll: None,
                 order_updates: Vec::new(),
                 asset_updates: Vec::new(),

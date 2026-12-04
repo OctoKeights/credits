@@ -169,6 +169,7 @@ pub(super) fn is_contract_request(req: &NodeRpcRequest) -> bool {
             | NodeRpcRequest::BurnWithReceipt { .. }
             | NodeRpcRequest::BindOrUseRestrictedKey { .. }
             | NodeRpcRequest::BindTradeKey { .. }
+            | NodeRpcRequest::GetRestrictedKey { .. }
             | NodeRpcRequest::OpenOfflineAllowance { .. }
             | NodeRpcRequest::ClaimOfflinePayment { .. }
             | NodeRpcRequest::CloseOfflineAllowance { .. }
@@ -203,6 +204,7 @@ pub(super) fn is_contract_query(req: &NodeRpcRequest) -> bool {
             | NodeRpcRequest::GetTokenBalances { .. }
             | NodeRpcRequest::GetSupplyAndContractsSummary
             | NodeRpcRequest::GetMilestonePledge { .. }
+            | NodeRpcRequest::GetRestrictedKey { .. }
             | NodeRpcRequest::GetOrderBook { .. }
             | NodeRpcRequest::ResolveHandle { .. }
             | NodeRpcRequest::GetDeedsAndEndorsements { .. }

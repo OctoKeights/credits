@@ -204,6 +204,11 @@ pub fn execute_pools_and_onboarding_rpc_at(
             handle_bind_trade_key(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
+        NodeRpcRequest::GetRestrictedKey { owner, delegate } => Ok((
+            restricted_key_info(ledger, owner, delegate, ctx.now_unix),
+            false,
+        )),
+
         _ => Ok(crate::pq_pool::execute_pq_pool_rpc(
             chain,
             req,

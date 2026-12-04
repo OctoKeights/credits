@@ -583,11 +583,11 @@ impl PersistentLedger {
                 };
                 out.push(rec);
             }
-            for (&(owner, _), &(pk, role)) in &self.role_proxies {
+            for (&(owner, _), &(pk, role, bind_id)) in &self.role_proxies {
                 if role > 0 {
                     let rec = WalRecord::UpsertRestrictedKey {
                         tx_id: anchor_tx,
-                        proxy_bind: Some((owner, pk, role)),
+                        proxy_bind: Some((owner, pk, role, bind_id)),
                         poll: None,
                         order_updates: Vec::new(),
                         asset_updates: Vec::new(),

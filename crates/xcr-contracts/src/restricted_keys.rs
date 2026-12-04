@@ -109,10 +109,15 @@ pub fn restricted_key_signing_digest(chain: &ChainDomain, tx_id: &Hash32, fee: A
     )
 }
 
+/// The id of one use of a restricted key (a vote or an order). It commits to `bind_id`, the
+/// id of the bind in force when the key signed (a key's bind generation): once the owner
+/// revokes or binds the key again, every use signed under the earlier bind is refused, even
+/// one never sent and even one that would fit the new band.
 #[allow(clippy::too_many_arguments)]
 pub fn restricted_key_use_digest(
     chain: &ChainDomain,
     owner: &Address,
+    bind_id: &Hash32,
     role: u8,
     target_id: &Hash32,
     vote_choice_or_side: u8,
@@ -121,10 +126,11 @@ pub fn restricted_key_use_digest(
     salt: &[u8; 16],
 ) -> Hash32 {
     chain_domain_hash(
-        "XCR.RESTRICTED_KEY.USE.V2",
+        "XCR.RESTRICTED_KEY.USE.V3",
         chain,
         &[
             owner.as_bytes(),
+            bind_id.as_bytes(),
             &[role],
             target_id.as_bytes(),
             &[vote_choice_or_side],
@@ -1153,9 +1159,11 @@ mod tests {
         let owner = Address::from_bytes([1; 32]);
         let target = asset();
         let salt = [3u8; 16];
+        let bind_id = Hash32::from_bytes([9; 32]);
         let use_trade = restricted_key_use_digest(
             &crate::TEST_CHAIN,
             &owner,
+            &bind_id,
             KEY_ROLE_TRADE_ONLY,
             &target,
             1,
@@ -1166,6 +1174,7 @@ mod tests {
         let use_poll = restricted_key_use_digest(
             &crate::TEST_CHAIN,
             &owner,
+            &bind_id,
             KEY_ROLE_POLL_ONLY,
             &target,
             1,
@@ -1174,6 +1183,19 @@ mod tests {
             &salt,
         );
         assert_ne!(use_trade, use_poll);
+        // The same order signed under another bind of the key is another id.
+        let rebound = restricted_key_use_digest(
+            &crate::TEST_CHAIN,
+            &owner,
+            &Hash32::from_bytes([8; 32]),
+            KEY_ROLE_TRADE_ONLY,
+            &target,
+            1,
+            10,
+            1_100,
+            &salt,
+        );
+        assert_ne!(use_trade, rebound);
         let proxy = crate::keys::pocket_keypair(&[2; 32]).public_key();
         let bind2 = trade_key_bind_digest(&crate::TEST_CHAIN, &owner, &proxy, &band(), &salt);
         assert_ne!(bind2, use_trade);

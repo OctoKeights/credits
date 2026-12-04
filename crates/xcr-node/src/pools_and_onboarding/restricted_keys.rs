@@ -134,6 +134,7 @@ pub(super) fn handle_bind_trade_key(
             proxy_pubkey: *proxy_pubkey,
             band,
             usage: TradeKeyUsage::NONE,
+            bind_id: *tx_id,
         },
         order_updates: Vec::new(),
         asset_updates: Vec::new(),
@@ -212,8 +213,7 @@ pub(super) fn handle_bind_or_use_restricted_key(
             let expected = restricted_key_bind_digest(chain, owner, proxy_pubkey, *role, salt);
             let fee_bound =
                 xcr_contracts::restricted_keys::restricted_key_signing_digest(chain, tx_id, *fee);
-            let bind_sig_ok = verify_restricted_key_sig(actor_pubkey, &fee_bound, sig65)
-                || (*fee == min_fee && verify_restricted_key_sig(actor_pubkey, tx_id, sig65));
+            let bind_sig_ok = verify_restricted_key_sig(actor_pubkey, &fee_bound, sig65);
             if actor_pubkey.to_address() != *owner
                 || *role > KEY_ROLE_TRADE_ONLY
                 || expected != *tx_id
@@ -243,7 +243,7 @@ pub(super) fn handle_bind_or_use_restricted_key(
             };
             ledger.append_nosync(WalRecord::UpsertRestrictedKey {
                 tx_id: *tx_id,
-                proxy_bind: Some((*owner, *proxy_pubkey, *role)),
+                proxy_bind: Some((*owner, *proxy_pubkey, *role, *tx_id)),
                 poll: None,
                 order_updates: Vec::new(),
                 asset_updates: Vec::new(),
@@ -266,15 +266,20 @@ pub(super) fn handle_bind_or_use_restricted_key(
             ))
         } else {
             let delegate = actor_pubkey.to_address();
-            let Some(&(bound_pk, bound_role)) = ledger.role_proxies.get(&(*owner, delegate)) else {
+            let Some(&(bound_pk, bound_role, bind_id)) =
+                ledger.role_proxies.get(&(*owner, delegate))
+            else {
                 return Ok((
                     reject(ledger, *tx_id, "no active RestrictedKey bound for delegate"),
                     false,
                 ));
             };
+            // The use commits to the bind in force: one signed under an earlier bind of this
+            // key (before a revoke or a rebind) is another id and is refused.
             let expected = restricted_key_use_digest(
                 chain,
                 owner,
+                &bind_id,
                 *role,
                 target_id,
                 *vote_choice_or_side,
@@ -284,10 +289,7 @@ pub(super) fn handle_bind_or_use_restricted_key(
             );
             let fee_bound =
                 xcr_contracts::restricted_keys::restricted_key_signing_digest(chain, tx_id, *fee);
-            let legacy_fee_ok = (*role == KEY_ROLE_POLL_ONLY && fee.is_zero())
-                || (*role == KEY_ROLE_TRADE_ONLY && *fee == min_fee);
-            let use_sig_ok = verify_restricted_key_sig(actor_pubkey, &fee_bound, sig65)
-                || (legacy_fee_ok && verify_restricted_key_sig(actor_pubkey, tx_id, sig65));
+            let use_sig_ok = verify_restricted_key_sig(actor_pubkey, &fee_bound, sig65);
             if bound_pk != *actor_pubkey
                 || bound_role != *role
                 || expected != *tx_id
@@ -456,5 +458,47 @@ pub(super) fn handle_bind_or_use_restricted_key(
                 ))
             }
         }
+    }
+}
+
+/// The reply to [`NodeRpcRequest::GetRestrictedKey`]: the key in force for `owner` and
+/// `delegate`, its band if it is a trade-only key with one, and what it has used of its
+/// daily caps on the day of `now_unix` (nothing, if its last order was on an earlier day).
+pub(super) fn restricted_key_info(
+    ledger: &PersistentLedger,
+    owner: &Address,
+    delegate: &Address,
+    now_unix: u64,
+) -> NodeRpcResponse {
+    let today = now_unix / xcr_contracts::restricted_keys::TRADE_KEY_DAY_SECS;
+    let Some(&(pk, role, bind_id)) = ledger
+        .role_proxies
+        .get(&(*owner, *delegate))
+        .filter(|(_, role, _)| *role > 0)
+    else {
+        return NodeRpcResponse::RestrictedKeyInfo {
+            found: false,
+            role: 0,
+            proxy_pubkey: None,
+            bind_id: Hash32::from_bytes([0; 32]),
+            band_bytes: Vec::new(),
+            day: today,
+            units_today: 0,
+            fee_bits_today: 0,
+        };
+    };
+    let trade = ledger.trade_key(owner, delegate);
+    let (units_today, fee_bits_today) = trade
+        .filter(|k| k.usage.day == today)
+        .map_or((0, 0), |k| (k.usage.units, k.usage.fee_bits));
+    NodeRpcResponse::RestrictedKeyInfo {
+        found: true,
+        role,
+        proxy_pubkey: Some(pk),
+        bind_id,
+        band_bytes: trade.map_or_else(Vec::new, |k| k.band.encode().to_vec()),
+        day: today,
+        units_today,
+        fee_bits_today,
     }
 }

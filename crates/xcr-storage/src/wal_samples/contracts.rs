@@ -277,7 +277,7 @@ pub(super) fn held_gift_or_burn(m: &mut Maker) -> WalRecord {
 pub(super) fn restricted_key(m: &mut Maker) -> WalRecord {
     WalRecord::UpsertRestrictedKey {
         tx_id: m.hash(),
-        proxy_bind: m.opt(|m| (m.addr(), m.pubkey(), m.u8())),
+        proxy_bind: m.opt(|m| (m.addr(), m.pubkey(), m.u8(), m.hash())),
         poll: m.opt(Maker::poll),
         order_updates: m.orders(m.many()),
         asset_updates: m.assets(m.many()),
@@ -306,6 +306,7 @@ pub(super) fn trade_key(m: &mut Maker) -> WalRecord {
                 units: m.u64(),
                 fee_bits: m.u64(),
             },
+            bind_id: m.hash(),
         },
         order_updates: m.orders(m.many()),
         asset_updates: m.assets(m.many()),

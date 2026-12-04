@@ -343,10 +343,12 @@ pub fn cli_restricted_key_trade(
     })?);
     let side = u8::from(is_sell);
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
+    let bind_id = bind_in_force(&proxy_seed, &owner, KEY_ROLE_TRADE_ONLY, node_addr)?;
     let (actor_pubkey, tx_id, sig65) = sign_restricted_key_use_with_fee(
         &crate::cli_chain(),
         &proxy_seed,
         &owner,
+        &bind_id,
         KEY_ROLE_TRADE_ONLY,
         &asset_id,
         side,
@@ -440,10 +442,12 @@ pub fn cli_restricted_key_poll_vote(
         "yes" | "1" => 1u8,
         _ => 2u8,
     };
+    let bind_id = bind_in_force(&proxy_seed, &owner, KEY_ROLE_POLL_ONLY, node_addr)?;
     let (actor_pubkey, tx_id, sig65) = sign_restricted_key_use(
         &crate::cli_chain(),
         &proxy_seed,
         &owner,
+        &bind_id,
         KEY_ROLE_POLL_ONLY,
         &prop_id,
         choice,
@@ -470,4 +474,88 @@ pub fn cli_restricted_key_poll_vote(
         },
         DEFAULT_RPC_TIMEOUT,
     )
+}
+
+/// A restricted key as the network has it in force (`GetRestrictedKey`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestrictedKeyInfo {
+    /// 1 poll-only, 2 trade-only.
+    pub role: u8,
+    pub proxy_pubkey: Option<xcr_crypto::PublicKey>,
+    /// The id of the bind in force, the key's bind generation: every vote or order the key
+    /// signs commits to it, so one signed before a revoke or a rebind is refused.
+    pub bind_id: Hash32,
+    /// The limits of a trade-only key bound with them.
+    pub band: Option<xcr_sdk::TradeKeyBand>,
+    /// The day (seal time / 86,400) the usage below is for.
+    pub day: u64,
+    pub units_today: u64,
+    pub fee_bits_today: u64,
+}
+
+/// The restricted key `delegate` bound to `owner`, or `None` if none is in force.
+pub fn restricted_key_info(
+    owner: &Address,
+    delegate: &Address,
+    node_addr: SocketAddr,
+) -> io::Result<Option<RestrictedKeyInfo>> {
+    match rpc_call(
+        node_addr,
+        &NodeRpcRequest::GetRestrictedKey {
+            owner: *owner,
+            delegate: *delegate,
+        },
+        DEFAULT_RPC_TIMEOUT,
+    )? {
+        NodeRpcResponse::RestrictedKeyInfo { found: false, .. } => Ok(None),
+        NodeRpcResponse::RestrictedKeyInfo {
+            role,
+            proxy_pubkey,
+            bind_id,
+            band_bytes,
+            day,
+            units_today,
+            fee_bits_today,
+            ..
+        } => Ok(Some(RestrictedKeyInfo {
+            role,
+            proxy_pubkey,
+            bind_id,
+            band: xcr_sdk::TradeKeyBand::decode(&band_bytes),
+            day,
+            units_today,
+            fee_bits_today,
+        })),
+        other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
+    }
+}
+
+/// The restricted key this wallet (`proxy_wallet_path`) holds for `owner_str`, as the node
+/// has it in force, or `None` if the owner has not bound it or has revoked it.
+pub fn cli_restricted_key_show(
+    proxy_wallet_path: &WalletFile,
+    owner_str: &str,
+    node_addr: SocketAddr,
+) -> io::Result<Option<RestrictedKeyInfo>> {
+    let proxy_seed = load_wallet_seed(proxy_wallet_path)?;
+    let owner = cli_resolve_pocket_address(owner_str, node_addr)?;
+    let delegate = xcr_sdk::pocket_keypair(&proxy_seed).address();
+    restricted_key_info(&owner, &delegate, node_addr)
+}
+
+/// The bind id a key of this wallet must sign under to act for `owner` in `role`.
+fn bind_in_force(
+    proxy_seed: &[u8; 32],
+    owner: &Address,
+    role: u8,
+    node_addr: SocketAddr,
+) -> io::Result<Hash32> {
+    let delegate = xcr_sdk::pocket_keypair(proxy_seed).address();
+    match restricted_key_info(owner, &delegate, node_addr)? {
+        Some(info) if info.role == role => Ok(info.bind_id),
+        _ => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "this wallet's key is not bound to that owner in that role",
+        )),
+    }
 }

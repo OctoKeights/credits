@@ -220,6 +220,12 @@ where $U$ is `max_units_per_day` and $F$ is `max_fee_bits_per_day`, and never mo
 
 **In the node.** `BindTradeKey` (request tag 196) binds a trade-only key with its band (`crates/xcr-node/src/pools_and_onboarding/restricted_keys.rs`). The node refuses a first-form bind for the trade-only role, and a trade-only key with no band on record can place no order. Otherwise the limits could be sidestepped with the owner's signature on an older, unlimited bind for the same key that was never sent.
 
+**Every use commits to the bind in force.** A bind stores, with the key, the bind's own id (`bind_id`, its bind generation); it is part of the key's state leaf (`XCR.STATE.RESTRICTED_KEY.V2`, and `XCR.STATE.TRADE_KEY.V2` for the band). A poll vote or an order signed by the key is
+
+$$\text{id}_{\text{use}} = \text{chain\_domain\_hash}(\texttt{"XCR.RESTRICTED\_KEY.USE.V3"}, \text{chain}, [\text{owner}, \text{bind\_id}, \text{role}, \text{target}, \text{choice or side}, \text{LE}_{64}(\text{units}), \text{LE}_{64}(\text{price}), \text{salt}_{16}])$$
+
+signed with the fee as for a bind. Every bind has a different id, so a use signed under one bind, held back, and sent after the owner has revoked the key and bound it again (even with the same limits) is another id and is refused. There is no other signature form: a use (or a bind) signed over the id alone, without the fee, is refused. A key's holder learns the bind in force with `GetRestrictedKey` (request tag 74, answered by `RestrictedKeyInfo`, response tag 124): the role, the key, `bind_id`, the band, the day and what the key has used of its daily caps that day (zero if its last order was on an earlier day). `xcr-cli restricted-key-show --owner <owner>` prints it.
+
 ### 8.3 Closing a payment channel with a sub-bit voucher (`xcr_contracts::paychan`)
 
 A payer streams value over a channel by signing a growing running total. There are two kinds of voucher, each with its own digest:

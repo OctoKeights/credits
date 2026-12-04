@@ -133,7 +133,7 @@ const DOMAINS: &[(&str, &str)] = &[
     ("XCR.RESTRICTED_KEY.BIND.V3", "restricted_keys.rs"),
     ("XCR.RESTRICTED_KEY.BIND.V4", "restricted_keys.rs"),
     ("XCR.RESTRICTED_KEY.FEE_SIGN.V3", "restricted_keys.rs"),
-    ("XCR.RESTRICTED_KEY.USE.V2", "restricted_keys.rs"),
+    ("XCR.RESTRICTED_KEY.USE.V3", "restricted_keys.rs"),
     ("XCR.TOKEN.ISSUE_ID.V2", "tokens.rs"),
     ("XCR.TOKEN.SEND.V2", "tokens.rs"),
 ];

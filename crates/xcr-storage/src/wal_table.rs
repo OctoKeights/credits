@@ -139,7 +139,7 @@ payload_table! {
         asset_updates: ASSETS, total_burned_delta: Amt, pocket_updates: POCKETS,
     },
     TAG_UPSERT_RESTRICTED_KEY => UpsertRestrictedKey {
-        tx_id: Hash, proxy_bind: Opt((Addr, Pubkey, U8)), poll: Opt(Poll),
+        tx_id: Hash, proxy_bind: Opt((Addr, Pubkey, U8, Hash)), poll: Opt(Poll),
         order_updates: ORDERS, asset_updates: ASSETS, fee_burned: Amt, pocket_updates: POCKETS,
     },
     TAG_PUBLISH_KEY_BUNDLE => PublishKeyBundle { address: Addr, bundle: Bundle },

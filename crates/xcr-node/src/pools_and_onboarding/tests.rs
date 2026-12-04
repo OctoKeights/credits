@@ -456,6 +456,7 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
         &crate::test_chain(),
         &proxy_hot_seed,
         &akp.address(),
+        &bind_tx,
         KEY_ROLE_POLL_ONLY,
         &prop_id,
         1,
@@ -1061,11 +1062,36 @@ impl TradeKeyWorld {
         salt: u8,
         now_unix: u64,
     ) -> (bool, bool, String) {
+        // Signed under the bind in force, as a wallet would after `GetRestrictedKey`.
+        let bind_id = self
+            .ledger
+            .role_proxies
+            .get(&(self.owner, self.delegate))
+            .map_or(Hash32::ZERO, |&(_, _, id)| id);
+        self.order_under(
+            asset, is_sell, units, price_bits, fee, salt, now_unix, bind_id,
+        )
+    }
+
+    /// An order signed under the bind `bind_id`.
+    #[allow(clippy::too_many_arguments)]
+    fn order_under(
+        &mut self,
+        asset: Hash32,
+        is_sell: bool,
+        units: u64,
+        price_bits: u64,
+        fee: Amount,
+        salt: u8,
+        now_unix: u64,
+        bind_id: Hash32,
+    ) -> (bool, bool, String) {
         let side = u8::from(is_sell);
         let (actor_pubkey, tx_id, sig65) = xcr_sdk::sign_restricted_key_use_with_fee(
             &crate::test_chain(),
             &TK_KEY_SEED,
             &self.owner,
+            &bind_id,
             KEY_ROLE_TRADE_ONLY,
             &asset,
             side,
@@ -1452,6 +1478,7 @@ fn a_revoke_clears_the_band_and_a_key_without_a_band_cannot_trade() {
                 w.owner,
                 xcr_contracts::keys::pocket_keypair(&TK_KEY_SEED).public_key(),
                 KEY_ROLE_TRADE_ONLY,
+                Hash32::from_bytes([0xAB; 32]),
             )),
             poll: None,
             order_updates: Vec::new(),
@@ -1535,4 +1562,102 @@ fn a_free_transfer_must_leave_the_minimum_in_the_pocket() {
         ledger.pockets[&skp.address()].state.balance,
         Amount::from_credits(1).unwrap()
     );
+}
+
+/// An order commits to the bind it was signed under. One signed while the first bind was in
+/// force, and held back, is refused once the owner has revoked the key and bound it again
+/// with the same limits; the same order signed under the new bind goes through (E16).
+#[test]
+fn an_order_signed_before_a_revoke_and_rebind_is_refused() {
+    let mut w = trade_key_world("rebind");
+    let band = tk_band(w.gold);
+    let (accepted, _, message) = w.bind(&band, 1);
+    assert!(accepted, "{message}");
+    let first_bind = w.ledger.role_proxies[&(w.owner, w.delegate)].2;
+
+    let (accepted, _, message) = w.bind_v1(0, 2);
+    assert!(accepted, "{message}");
+    let (accepted, _, message) = w.bind(&band, 3);
+    assert!(accepted, "{message}");
+    let second_bind = w.ledger.role_proxies[&(w.owner, w.delegate)].2;
+    assert_ne!(first_bind, second_bind);
+
+    let (accepted, mutated, message) =
+        w.order_under(w.gold, true, 1, 1_000, tk_fee(), 40, TK_NOW, first_bind);
+    assert!(!accepted && !mutated, "{message}");
+    let (accepted, mutated, message) =
+        w.order_under(w.gold, true, 1, 1_000, tk_fee(), 40, TK_NOW, second_bind);
+    assert!(accepted && mutated, "{message}");
+    let _ = fs::remove_dir_all(&w.dir);
+}
+
+/// `GetRestrictedKey` answers with the key in force: its role, band, bind and what it has
+/// used today; and with `found: false` once it is revoked.
+#[test]
+fn get_restricted_key_reports_the_bind_band_and_todays_usage() {
+    let mut w = trade_key_world("info");
+    let band = tk_band(w.gold);
+    let ask = |w: &mut TradeKeyWorld, now: u64| {
+        execute_pools_and_onboarding_rpc_at(
+            &crate::test_chain(),
+            &NodeRpcRequest::GetRestrictedKey {
+                owner: w.owner,
+                delegate: w.delegate,
+            },
+            &mut w.ledger,
+            &mut w.fees,
+            &crate::test_genesis_rules(),
+            now,
+        )
+        .unwrap()
+    };
+    let (resp, mutated) = ask(&mut w, TK_NOW);
+    assert!(!mutated);
+    assert!(matches!(
+        resp,
+        NodeRpcResponse::RestrictedKeyInfo { found: false, .. }
+    ));
+
+    let (accepted, _, message) = w.bind(&band, 1);
+    assert!(accepted, "{message}");
+    let (accepted, _, message) = w.order(w.gold, true, 2, 1_000, tk_fee(), 50, TK_NOW);
+    assert!(accepted, "{message}");
+    let bind = w.ledger.role_proxies[&(w.owner, w.delegate)].2;
+    let (resp, mutated) = ask(&mut w, TK_NOW);
+    assert!(!mutated);
+    let NodeRpcResponse::RestrictedKeyInfo {
+        found,
+        role,
+        proxy_pubkey,
+        bind_id,
+        band_bytes,
+        units_today,
+        fee_bits_today,
+        ..
+    } = resp
+    else {
+        panic!("expected RestrictedKeyInfo, got {resp:?}");
+    };
+    assert!(found);
+    assert_eq!(role, KEY_ROLE_TRADE_ONLY);
+    assert_eq!(
+        proxy_pubkey,
+        Some(xcr_contracts::keys::pocket_keypair(&TK_KEY_SEED).public_key())
+    );
+    assert_eq!(bind_id, bind);
+    assert_eq!(band_bytes, band.encode().to_vec());
+    assert_eq!((units_today, fee_bits_today), (2, tk_fee().bits()));
+
+    // The next day nothing is used yet.
+    let next_day = TK_NOW + xcr_contracts::restricted_keys::TRADE_KEY_DAY_SECS;
+    let (resp, _) = ask(&mut w, next_day);
+    assert!(matches!(
+        resp,
+        NodeRpcResponse::RestrictedKeyInfo {
+            units_today: 0,
+            fee_bits_today: 0,
+            ..
+        }
+    ));
+    let _ = fs::remove_dir_all(&w.dir);
 }

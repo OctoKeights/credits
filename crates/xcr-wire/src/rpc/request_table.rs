@@ -251,6 +251,7 @@ wire_table! {
     70 => GetStealthOutputsAfter { after: Addr },
     71 => ReclaimDrop { drop_id: Hash, creator: Addr, creator_pubkey: Pubkey, sig65: Sig },
     72 => ReclaimPayChannel { channel_id: Hash, sig65: Sig },
+    74 => GetRestrictedKey { owner: Addr, delegate: Addr },
     90 => LookupDeedOrEndorsement { id: Hash },
     91 => GetDepositFilter { owner: Addr },
     92 => GetHtlcById { escrow_id: Hash },

@@ -680,6 +680,7 @@ fn vectors_for(chain: ChainDomain) -> Vec<(&'static str, Hash32)> {
             xcr_sdk::presigned_and_restricted_keys::restricted_key_use_digest(
                 &chain,
                 &addr(1),
+                &h32(9),
                 2,
                 &h32(3),
                 4,

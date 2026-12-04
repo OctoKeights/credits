@@ -772,6 +772,13 @@ pub enum NodeRpcRequest {
         cumulative_pico_xcr_le: [u8; 16],
         voucher_sig: Vec<u8>,
     },
+    /// The restricted key `delegate` bound to `owner` (`tag 74`), answered with
+    /// [`NodeRpcResponse::RestrictedKeyInfo`]: its role, its band, what it used today and the
+    /// id of its bind, which every use of the key signs.
+    GetRestrictedKey {
+        owner: Address,
+        delegate: Address,
+    },
     /// The payer takes back what a channel still holds, signed over
     /// `paychan_reclaim_digest` (`tag 72`), only `PAYCHAN_RECLAIM_GRACE_SECS` after its expiry.
     ReclaimPayChannel {
@@ -1180,6 +1187,22 @@ pub enum NodeRpcResponse {
         in_force: Option<PublicKey>,
         current: Option<PublicKey>,
         pending: Option<(Option<PublicKey>, u64)>,
+    },
+    /// A restricted key (`tag 124`). `found` is false, and the rest empty, when no key is in
+    /// force for that owner and delegate. `role` is 1 poll-only or 2 trade-only. `bind_id` is
+    /// the id of the bind in force (the key's bind generation): every vote or order the key
+    /// signs commits to it. A trade-only key bound with limits has `band_bytes` (an encoded
+    /// `TradeKeyBand`, empty otherwise) and its use on day `day` (seal time / 86,400):
+    /// `units_today` units and `fee_bits_today` bits of fees in orders placed that day.
+    RestrictedKeyInfo {
+        found: bool,
+        role: u8,
+        proxy_pubkey: Option<PublicKey>,
+        bind_id: Hash32,
+        band_bytes: Vec<u8>,
+        day: u64,
+        units_today: u64,
+        fee_bits_today: u64,
     },
     /// A milestone pledge (`tag 122`). `found` is false, and the rest empty, when the node
     /// holds no such pledge. `status` is 0 open, 1 funded, 2 refunded below its goal,

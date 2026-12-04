@@ -238,7 +238,9 @@ pub struct PersistentLedger {
     /// Archive roots that still have pockets to revive, with how many.
     pub(crate) archive_roots: BTreeMap<Hash32, u32>,
     pub(crate) archived_total_bits: u128,
-    pub role_proxies: BTreeMap<(Address, Address), (PublicKey, u8)>,
+    /// Restricted keys in force, by `(owner, delegate)`: the key, its role and the id of the
+    /// bind that put it in force (its bind generation, which every use signs).
+    pub role_proxies: BTreeMap<(Address, Address), (PublicKey, u8, Hash32)>,
     /// The limits and daily usage of each trade-only restricted key, by `(owner, delegate)`
     /// (`trade_keys`).
     pub trade_keys: BTreeMap<(Address, Address), crate::trade_keys::StoredTradeKey>,

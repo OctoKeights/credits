@@ -37,7 +37,8 @@
 use xcr_cli::{
     TRADE_KEY_BAND_HELP, cli_bind_restricted_key, cli_bind_trade_key, cli_issue_limited_key,
     cli_presigned_broadcast, cli_presigned_prepare, cli_presigned_prepare_not_before,
-    cli_restricted_key_poll_vote, cli_restricted_key_trade, parse_restricted_key_role,
+    cli_restricted_key_poll_vote, cli_restricted_key_show, cli_restricted_key_trade,
+    parse_restricted_key_role,
 };
 use xcr_crypto::domain_hash;
 use xcr_net::NodeRpcResponse;
@@ -302,5 +303,47 @@ pub(crate) fn cmd_restricted_key_trade(opts: &CliOpts) {
         }
         Ok(other) => println!("Unexpected reply: {other:?}"),
         Err(e) => fail(&format!("restricted-key-trade failed: {e}")),
+    }
+}
+
+/// `xcr-cli restricted-key-show --owner <owner>`: the restricted key this wallet holds for
+/// the owner, as the network has it in force: its role, its limits, what it has used today and
+/// the bind its orders and votes must be signed under.
+pub(crate) fn cmd_restricted_key_show(opts: &CliOpts) {
+    let CliOpts {
+        node_addr,
+        wallet_path,
+        owner_arg,
+        ..
+    } = opts.clone();
+    match cli_restricted_key_show(&wallet_path, &owner_arg, node_addr) {
+        Ok(None) => println!("RestrictedKey  : none in force for this wallet"),
+        Ok(Some(info)) => {
+            let role = match info.role {
+                KEY_ROLE_TRADE_ONLY => "trade-only",
+                _ => "poll-only",
+            };
+            println!("RestrictedKey  : {role}");
+            println!("Bind ID        : {}", info.bind_id);
+            if let Some(band) = info.band {
+                println!("Asset          : {}", band.asset_id);
+                println!("Min Sell Bits  : {}", band.min_sell_price_bits);
+                println!("Max Buy Bits   : {}", band.max_buy_price_bits);
+                match band.max_units_per_order {
+                    Some(n) => println!("Units / Order  : {n}"),
+                    None => println!("Units / Order  : no limit"),
+                }
+                println!(
+                    "Units Today    : {} of {}",
+                    info.units_today, band.max_units_per_day
+                );
+                println!(
+                    "Fee Bits Today : {} of {} ({} per order)",
+                    info.fee_bits_today, band.max_fee_bits_per_day, band.max_fee_bits_per_order
+                );
+            }
+            println!("Day            : {}", info.day);
+        }
+        Err(e) => fail(&format!("restricted-key-show failed: {e}")),
     }
 }

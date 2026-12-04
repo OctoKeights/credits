@@ -277,7 +277,9 @@ pub enum WalRecord {
     },
     UpsertRestrictedKey {
         tx_id: Hash32,
-        proxy_bind: Option<(Address, PublicKey, u8)>,
+        /// `(owner, key, role, bind id)`: the bind id is the id of the bind that puts the key
+        /// in force, the bind generation each use of the key signs.
+        proxy_bind: Option<(Address, PublicKey, u8, Hash32)>,
         poll: Option<StoredPoll>,
         order_updates: Vec<StoredOrder>,
         asset_updates: Vec<(Address, Hash32, u64)>,

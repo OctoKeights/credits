@@ -1267,6 +1267,7 @@ fn main() {
         "restricted-key-bind" => cmd_restricted_key_bind(&opts),
         "restricted-key-poll-vote" => cmd_restricted_key_poll_vote(&opts),
         "restricted-key-trade" => cmd_restricted_key_trade(&opts),
+        "restricted-key-show" => cmd_restricted_key_show(&opts),
         "vault-deposit" => cmd_vault_deposit(&opts),
         "vault-withdraw" => cmd_vault_withdraw(&opts),
         "vault-cancel" => cmd_vault_cancel(&opts),

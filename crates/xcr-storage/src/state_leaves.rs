@@ -348,15 +348,17 @@ pub(crate) fn restricted_key_leaf_hash(
     delegate: &Address,
     pk: &PublicKey,
     role: u8,
+    bind_id: &Hash32,
 ) -> Hash32 {
     domain_hash(
-        "XCR.STATE.RESTRICTED_KEY.V1",
+        "XCR.STATE.RESTRICTED_KEY.V2",
         &[
             owner.as_bytes(),
             delegate.as_bytes(),
             &[pk.scheme as u8],
             pk.merkle_root.as_bytes(),
             &[role],
+            bind_id.as_bytes(),
         ],
     )
 }

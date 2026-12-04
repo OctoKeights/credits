@@ -42,6 +42,71 @@ pub struct ReleaseDetails<'a> {
     pub notes: &'a str,
     /// Goes into the manifest's signed protocol lines.
     pub protocol: xcr_sdk::ReleaseProtocol,
+    /// The macOS and Linux builds of the same release, signed into the same manifest as the
+    /// Windows binary so that every platform's app can update itself.
+    pub artifacts: &'a [ReleaseArtifact<'a>],
+}
+
+/// One more platform's build in a desktop release manifest, beside the Windows binary.
+#[derive(Clone, Copy, Debug)]
+pub struct ReleaseArtifact<'a> {
+    /// `macos-aarch64`, `macos-x86_64` or `linux-x86_64`.
+    pub target: &'a str,
+    /// Where the app downloads it (`https://` only).
+    pub download_url: &'a str,
+    /// The file as published: the zipped `.app` bundle for macOS, the executable for Linux.
+    pub file_path: &'a Path,
+}
+
+/// The platforms a desktop manifest carries besides `windows-x86_64`.
+pub const DESKTOP_EXTRA_TARGETS: [&str; 3] = ["macos-aarch64", "macos-x86_64", "linux-x86_64"];
+
+/// Reads each artifact and writes its download address and SHA-256 into `manifest`. Returns
+/// `(os, arch, bytes)` for each, so the caller can check the signed manifest against them.
+fn attach_release_artifacts(
+    manifest: &mut xcr_sdk::DesktopUpdateManifest,
+    artifacts: &[ReleaseArtifact<'_>],
+) -> io::Result<Vec<(String, String, Vec<u8>)>> {
+    let mut attached = Vec::with_capacity(artifacts.len());
+    for a in artifacts {
+        let Some((os, arch)) = a
+            .target
+            .split_once('-')
+            .filter(|_| DESKTOP_EXTRA_TARGETS.contains(&a.target))
+        else {
+            return Err(invalid_input(format!(
+                "--artifact target `{}` must be one of {}",
+                a.target,
+                DESKTOP_EXTRA_TARGETS.join(", ")
+            )));
+        };
+        if !a.download_url.starts_with("https://") {
+            return Err(invalid_input(
+                "--artifact download address must be https://",
+            ));
+        }
+        if attached.iter().any(|(o, r, _)| o == os && r == arch) {
+            return Err(invalid_input(format!(
+                "--artifact {} given twice",
+                a.target
+            )));
+        }
+        let bytes = fs::read(a.file_path)?;
+        if bytes.len() < 4096 {
+            return Err(invalid_input(format!(
+                "{} is unexpectedly small (< 4 KiB)",
+                a.file_path.display()
+            )));
+        }
+        let entry = Some((a.download_url.to_owned(), xcr_crypto::sha256(&bytes)));
+        match a.target {
+            "macos-aarch64" => manifest.macos_aarch64 = entry,
+            "macos-x86_64" => manifest.macos_x86_64 = entry,
+            _ => manifest.linux_x86_64 = entry,
+        }
+        attached.push((os.to_owned(), arch.to_owned(), bytes));
+    }
+    Ok(attached)
 }
 
 /// Signs a `DesktopUpdateManifest` (`XCR_UPDATE_V1`) describing `release` for `binary_path`
@@ -65,6 +130,7 @@ pub fn cli_release_sign_manifest(
         download_url,
         notes,
         protocol,
+        artifacts,
     } = *release;
     let seed = load_master_seed(wallet_path)?;
     let bin_bytes = fs::read(binary_path)?;
@@ -78,7 +144,7 @@ pub fn cli_release_sign_manifest(
         if xcr_sdk::policy_from_uri(policy_uri).is_none() {
             return Err(invalid_input("invalid xcrmsig1_ policy"));
         }
-        let (manifest, pub_bytes) = xcr_sdk::DesktopUpdateManifest::sign_classical_for_binary(
+        let (mut manifest, pub_bytes) = xcr_sdk::DesktopUpdateManifest::sign_classical_for_binary(
             &seed,
             version,
             build_number,
@@ -87,9 +153,13 @@ pub fn cli_release_sign_manifest(
             &bin_bytes,
             protocol,
         );
+        if !attach_release_artifacts(&mut manifest, artifacts)?.is_empty() {
+            // The policy's members then sign the digest that covers every platform.
+            manifest.resign_classical(&seed);
+        }
         return Ok((Hash32(pub_bytes).to_hex(), manifest.to_manifest_text()));
     }
-    let (manifest, authority) = xcr_sdk::DesktopUpdateManifest::sign_for_binary_with_protocol(
+    let (mut manifest, authority) = xcr_sdk::DesktopUpdateManifest::sign_for_binary_with_protocol(
         &seed,
         version,
         build_number,
@@ -98,7 +168,15 @@ pub fn cli_release_sign_manifest(
         &bin_bytes,
         protocol,
     );
-    if !manifest.verify_downloaded_binary(&authority, &bin_bytes) {
+    let attached = attach_release_artifacts(&mut manifest, artifacts)?;
+    if !attached.is_empty() {
+        manifest.resign_multi_os(&seed);
+    }
+    if !manifest.verify_downloaded_binary(&authority, &bin_bytes)
+        || !attached.iter().all(|(os, arch, bytes)| {
+            manifest.verify_downloaded_binary_for_os_arch(os, arch, &authority, bytes)
+        })
+    {
         return Err(io::Error::other(
             "internal error: manifest signature self-check failed",
         ));

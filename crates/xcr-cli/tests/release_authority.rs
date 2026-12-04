@@ -12,7 +12,7 @@ use xcr_cli::release_cli::{
     cli_release_authority, cli_release_combine, cli_release_cosign, cli_release_policy,
 };
 use xcr_cli::{
-    ReleaseDetails, cli_node_release_verify_manifest, cli_release_keygen,
+    ReleaseArtifact, ReleaseDetails, cli_node_release_verify_manifest, cli_release_keygen,
     cli_release_sign_manifest, cli_release_verify_manifest,
 };
 
@@ -60,6 +60,7 @@ fn a_single_signer_release_verifies_only_with_both_keys_named() {
                 protocol_version: 2,
                 required_by_epoch: Some(77),
             },
+            artifacts: &[],
         },
         None,
     )
@@ -112,6 +113,115 @@ fn a_single_signer_release_verifies_only_with_both_keys_named() {
 }
 
 #[test]
+fn one_manifest_signs_every_platform_and_each_build_verifies_only_as_itself() {
+    let dir = test_dir("multi-os");
+    let wallet = release_wallet(&dir, "release.wallet");
+    let authority = cli_release_authority(&wallet).unwrap();
+    let classical = authority.classical_pubkey_hex();
+    let quantum_safe = authority.authority_key_hex();
+
+    let windows = dir.join("xcr-desktop.exe");
+    fs::write(&windows, vec![0x5Au8; 8_192]).unwrap();
+    let mac_arm = dir.join("Credits-macos-aarch64.app.zip");
+    fs::write(&mac_arm, vec![0x11u8; 8_192]).unwrap();
+    let mac_intel = dir.join("Credits-macos-x86_64.app.zip");
+    fs::write(&mac_intel, vec![0x22u8; 8_192]).unwrap();
+    let linux = dir.join("xcr-desktop-linux-x86_64");
+    fs::write(&linux, vec![0x33u8; 8_192]).unwrap();
+    let base = "https://github.com/xcr-org/xcr-desktop/releases/download/desktop-0.6.600/";
+    let (arm_url, intel_url, linux_url) = (
+        format!("{base}Credits-macos-aarch64.app.zip"),
+        format!("{base}Credits-macos-x86_64.app.zip"),
+        format!("{base}xcr-desktop-linux-x86_64"),
+    );
+    let artifacts = [
+        ReleaseArtifact {
+            target: "macos-aarch64",
+            download_url: &arm_url,
+            file_path: &mac_arm,
+        },
+        ReleaseArtifact {
+            target: "macos-x86_64",
+            download_url: &intel_url,
+            file_path: &mac_intel,
+        },
+        ReleaseArtifact {
+            target: "linux-x86_64",
+            download_url: &linux_url,
+            file_path: &linux,
+        },
+    ];
+    let details = |artifacts| ReleaseDetails {
+        version: "0.6.600.abc1234",
+        build_number: 600,
+        download_url: URL,
+        notes: "notes",
+        protocol: xcr_sdk::ReleaseProtocol::default(),
+        artifacts,
+    };
+    let (_, text) =
+        cli_release_sign_manifest(&wallet, &windows, &details(&artifacts), None).unwrap();
+    for line in [
+        format!("macos_aarch64_url={arm_url}"),
+        format!("macos_x86_64_url={intel_url}"),
+        format!("linux_x86_64_url={linux_url}"),
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line} missing:\n{text}");
+    }
+    let manifest = dir.join("desktop-update.manifest");
+    fs::write(&manifest, &text).unwrap();
+
+    let verify = |file: &Path, target: &str| {
+        cli_release_verify_manifest(
+            &manifest,
+            Some(file),
+            Some(&classical),
+            Some(&quantum_safe),
+            Some(target),
+        )
+    };
+    for (file, target) in [
+        (&windows, "windows-x86_64"),
+        (&mac_arm, "macos-aarch64"),
+        (&mac_intel, "macos-x86_64"),
+        (&linux, "linux-x86_64"),
+    ] {
+        let ok = verify(file, target).unwrap();
+        assert!(ok.contains(target), "{ok}");
+    }
+    // A build is never accepted as another platform's.
+    assert!(verify(&mac_arm, "macos-x86_64").is_err());
+    assert!(verify(&linux, "windows-x86_64").is_err());
+
+    // Changing any platform's line breaks the signature.
+    let tampered = dir.join("tampered.manifest");
+    fs::write(
+        &tampered,
+        text.replace(&linux_url, &format!("{base}other-linux-build")),
+    )
+    .unwrap();
+    assert!(
+        cli_release_verify_manifest(&tampered, None, Some(&classical), Some(&quantum_safe), None)
+            .is_err()
+    );
+
+    // Unknown or repeated targets and plain-HTTP addresses are refused before signing.
+    let bad_target = [ReleaseArtifact {
+        target: "linux-aarch64",
+        ..artifacts[2]
+    }];
+    assert!(cli_release_sign_manifest(&wallet, &windows, &details(&bad_target), None).is_err());
+    let twice = [artifacts[0], artifacts[0]];
+    assert!(cli_release_sign_manifest(&wallet, &windows, &details(&twice), None).is_err());
+    let http = [ReleaseArtifact {
+        download_url: "http://example.invalid/x",
+        ..artifacts[2]
+    }];
+    assert!(cli_release_sign_manifest(&wallet, &windows, &details(&http), None).is_err());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_two_of_three_release_needs_two_members_for_desktop_and_node() {
     let dir = test_dir("threshold");
     let classical_wallet = release_wallet(&dir, "classical.wallet");
@@ -144,6 +254,7 @@ fn a_two_of_three_release_needs_two_members_for_desktop_and_node() {
             download_url: URL,
             notes: "notes",
             protocol: xcr_sdk::ReleaseProtocol::default(),
+            artifacts: &[],
         },
         Some(&policy),
     )

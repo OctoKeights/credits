@@ -138,6 +138,8 @@ struct CliOpts {
     executor_key_uri: String,
     manifest_path: Option<PathBuf>,
     target_arg: String,
+    /// `release-sign --artifact <target> <url> <file>`, once per extra platform.
+    release_artifacts: Vec<(String, String, PathBuf)>,
     protocol_version_arg: u16,
     required_by_epoch_arg: Option<u64>,
     admin_cookie_path: Option<PathBuf>,
@@ -313,6 +315,7 @@ fn main() {
     let mut executor_key_uri = String::new();
     let mut manifest_path: Option<PathBuf> = None;
     let mut target_arg = String::new();
+    let mut release_artifacts: Vec<(String, String, PathBuf)> = Vec::new();
     let mut protocol_version_arg: u16 = 0;
     let mut required_by_epoch_arg: Option<u64> = None;
     let mut admin_cookie_path: Option<PathBuf> = None;
@@ -802,6 +805,14 @@ fn main() {
                 target_arg = args[i + 1].clone();
                 i += 2;
             }
+            "--artifact" if i + 3 < args.len() => {
+                release_artifacts.push((
+                    args[i + 1].clone(),
+                    args[i + 2].clone(),
+                    PathBuf::from(&args[i + 3]),
+                ));
+                i += 4;
+            }
             "--protocol-version" if i + 1 < args.len() => {
                 protocol_version_arg = args[i + 1].parse().unwrap_or(0);
                 i += 2;
@@ -929,6 +940,7 @@ fn main() {
         executor_key_uri: executor_key_uri.clone(),
         manifest_path: manifest_path.clone(),
         target_arg: target_arg.clone(),
+        release_artifacts: release_artifacts.clone(),
         protocol_version_arg,
         required_by_epoch_arg,
         admin_cookie_path: admin_cookie_path.clone(),

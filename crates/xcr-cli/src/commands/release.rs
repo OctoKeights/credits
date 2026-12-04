@@ -5,7 +5,7 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use xcr_cli::{ReleaseDetails, cli_release_sign_manifest};
+use xcr_cli::{ReleaseArtifact, ReleaseDetails, cli_release_sign_manifest};
 
 use crate::{CliOpts, fail};
 
@@ -21,8 +21,17 @@ pub(crate) fn cmd_release_sign(opts: &CliOpts) {
         multisig_policy_uri,
         protocol_version_arg,
         required_by_epoch_arg,
+        release_artifacts,
         ..
     } = opts.clone();
+    let artifacts: Vec<ReleaseArtifact<'_>> = release_artifacts
+        .iter()
+        .map(|(target, url, path)| ReleaseArtifact {
+            target,
+            download_url: url,
+            file_path: path,
+        })
+        .collect();
     {
         let ver = if param_key == "min_relay_fee_bits" {
             xcr_types::FULL_VERSION
@@ -46,6 +55,7 @@ pub(crate) fn cmd_release_sign(opts: &CliOpts) {
                     protocol_version: protocol_version_arg.max(1),
                     required_by_epoch: required_by_epoch_arg,
                 },
+                artifacts: &artifacts,
             },
             Some(&multisig_policy_uri),
         ) {

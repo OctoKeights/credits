@@ -7,8 +7,8 @@
 //! - Everyday person-to-person payments cost nothing.
 //! - Bots and automated traders pay normal fees once their 3 free transfers are used.
 
-use xcr_crypto::{PublicKey, Signature, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, Signature, chain_domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 /// Number of free transfers per UTC day for funded Pockets.
 pub const FREE_TRANSFERS_PER_DAY: u8 = 3;
@@ -17,14 +17,16 @@ pub const FREE_TRANSFERS_PER_DAY: u8 = 3;
 pub const FREE_TRANSFER_MIN_BALANCE_BITS: u64 = 1_000_000;
 
 pub fn free_transfer_digest(
+    chain: &ChainDomain,
     sender: &Address,
     recipient: &Address,
     utc_day: u64,
     slot_index: u8,
     amount: Amount,
 ) -> Hash32 {
-    domain_hash(
-        "XCR.FREE_TRANSFER.V1",
+    chain_domain_hash(
+        "XCR.FREE_TRANSFER.V2",
+        chain,
         &[
             sender.as_bytes(),
             recipient.as_bytes(),
@@ -36,6 +38,7 @@ pub fn free_transfer_digest(
 }
 
 pub fn sign_free_transfer(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     recipient: &Address,
     utc_day: u64,
@@ -47,7 +50,7 @@ pub fn sign_free_transfer(
     }
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let sender = kp.address();
-    let tx_id = free_transfer_digest(&sender, recipient, utc_day, slot_index, amount);
+    let tx_id = free_transfer_digest(chain, &sender, recipient, utc_day, slot_index, amount);
     let sig65 = crate::keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((sender, kp.public_key(), tx_id, sig65))
 }
@@ -71,6 +74,7 @@ mod tests {
         let rcpt = Address::from_bytes([0x55; 32]);
         assert!(
             sign_free_transfer(
+                &crate::TEST_CHAIN,
                 &[0x12; 32],
                 &rcpt,
                 20_000,
@@ -80,6 +84,7 @@ mod tests {
             .is_err()
         );
         let (snd, pk, tx_id, sig) = sign_free_transfer(
+            &crate::TEST_CHAIN,
             &[0x12; 32],
             &rcpt,
             20_000,

@@ -15,6 +15,7 @@
 //!    show as a one-click payment button.
 
 use xcr_crypto::PublicKey;
+use xcr_types::ChainDomain;
 use xcr_types::{Address, Amount, Hash32};
 
 use crate::hex::{hex_decode_array, hex_encode_into};
@@ -46,8 +47,9 @@ pub struct PresignedTransfer {
 impl PresignedTransfer {
     pub const PREFIX: &'static str = "xcrpresigned1_";
 
-    pub fn signing_digest(&self) -> Hash32 {
+    pub fn signing_digest(&self, chain: &ChainDomain) -> Hash32 {
         parallel_lane_pay_digest(
+            chain,
             &self.sender,
             &self.recipient,
             self.lane_id,
@@ -90,6 +92,7 @@ impl PresignedTransfer {
     /// Signs offline on an air-gapped device with zero network access, returning `(pubkey_hex66, sig_hex130)`.
     pub fn sign_offline(
         &self,
+        chain: &ChainDomain,
         master_seed: &[u8; 32],
     ) -> Result<(PublicKey, Vec<u8>), &'static str> {
         let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
@@ -97,7 +100,7 @@ impl PresignedTransfer {
             return Err("offline wallet seed does not match PresignedTransfer sender");
         }
         let sig65 =
-            crate::wallet_keys::sign_self_contained(&mut kp, self.signing_digest().as_bytes());
+            crate::wallet_keys::sign_self_contained(&mut kp, self.signing_digest(chain).as_bytes());
         Ok((kp.public_key(), sig65))
     }
 
@@ -127,7 +130,7 @@ impl SignedPresignedTransfer {
     /// Reads `xcrpresigned1_<transfer>:<pubkey66>:<signature>` (whitespace instead of the first
     /// colon is accepted too, for a transfer and the CLI's `<pubkey66>:<signature>` pasted
     /// together). `None` if it's malformed or the signature doesn't match the sender.
-    pub fn parse(code: &str) -> Option<Self> {
+    pub fn parse(chain: &ChainDomain, code: &str) -> Option<Self> {
         let t = code.trim();
         let (uri, rest) = t
             .split_once(':')
@@ -147,7 +150,7 @@ impl SignedPresignedTransfer {
         let ok = crate::lanes_and_bundles::verify_bundle_or_lane_sig(
             &pubkey,
             &transfer.sender,
-            &transfer.signing_digest(),
+            &transfer.signing_digest(chain),
             &sig,
         );
         ok.then_some(Self {
@@ -181,8 +184,9 @@ impl PresignedTransferV2 {
     /// Bytes of the encoded transfer.
     pub const RAW_LEN: usize = 100;
 
-    pub fn signing_digest(&self) -> Hash32 {
+    pub fn signing_digest(&self, chain: &ChainDomain) -> Hash32 {
         parallel_lane_pay_v2_digest(
+            chain,
             &self.sender,
             &self.recipient,
             self.lane_id,
@@ -231,9 +235,11 @@ impl PresignedTransferV2 {
     /// outside `1..=10000`, a zero amount and the last sequence number.
     pub fn sign_offline(
         &self,
+        chain: &ChainDomain,
         master_seed: &[u8; 32],
     ) -> Result<(PublicKey, Vec<u8>), &'static str> {
         let (sender, pubkey, _, sig) = sign_parallel_lane_pay_v2(
+            chain,
             master_seed,
             &self.recipient,
             self.lane_id,
@@ -271,7 +277,7 @@ pub struct SignedPresignedTransferV2 {
 impl SignedPresignedTransferV2 {
     /// Reads `xcrpresigned2_<transfer>:<pubkey66>:<signature>`. `None` if it's malformed, is a
     /// `xcrpresigned1_` code, or the signature doesn't match the sender and every field.
-    pub fn parse(code: &str) -> Option<Self> {
+    pub fn parse(chain: &ChainDomain, code: &str) -> Option<Self> {
         let (uri, rest) = code.trim().split_once(':')?;
         let transfer = PresignedTransferV2::from_uri(uri)?;
         let (pk_hex, sig_hex) = rest.trim().split_once(':')?;
@@ -287,7 +293,7 @@ impl SignedPresignedTransferV2 {
         let ok = crate::lanes_and_bundles::verify_bundle_or_lane_sig(
             &pubkey,
             &transfer.sender,
-            &transfer.signing_digest(),
+            &transfer.signing_digest(chain),
             &sig,
         );
         ok.then_some(Self {
@@ -371,6 +377,7 @@ impl SubscriptionSchedule {
 /// The lane must carry nothing else: any other payment on it takes a sequence number the
 /// schedule needs and leaves the rest of the schedule unusable.
 pub fn presign_subscription_schedule(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     terms: &SubscriptionTerms,
 ) -> Result<SubscriptionSchedule, &'static str> {
@@ -422,7 +429,7 @@ pub fn presign_subscription_schedule(
             fee: terms.fee,
             not_before_unix: terms.first_not_before_unix + terms.interval_secs * i,
         };
-        let (pubkey, sig) = transfer.sign_offline(master_seed)?;
+        let (pubkey, sig) = transfer.sign_offline(chain, master_seed)?;
         payments.push(SignedPresignedTransferV2 {
             transfer,
             pubkey,
@@ -438,13 +445,14 @@ pub fn presign_subscription_schedule(
 /// numbers are consecutive and no payment is valid earlier than the one before it. Returns the
 /// sender.
 pub fn verify_subscription_schedule(
+    chain: &ChainDomain,
     codes: &[&str],
     recipient: &Address,
 ) -> Result<Address, &'static str> {
     let mut parsed = Vec::with_capacity(codes.len());
     for code in codes {
         parsed.push(
-            SignedPresignedTransferV2::parse(code)
+            SignedPresignedTransferV2::parse(chain, code)
                 .ok_or("a payment's code is malformed or its signature is wrong")?,
         );
     }
@@ -477,6 +485,7 @@ pub fn verify_subscription_schedule(
 }
 
 pub fn sign_restricted_key_bind_with_fee(
+    chain: &ChainDomain,
     owner_seed: &[u8; 32],
     proxy_pubkey: &PublicKey,
     role: u8,
@@ -488,19 +497,21 @@ pub fn sign_restricted_key_bind_with_fee(
     }
     let mut kp = crate::wallet_keys::pocket_keypair(owner_seed);
     let owner = kp.address();
-    let tx_id = restricted_key_bind_digest(&owner, proxy_pubkey, role, &salt);
-    let sign_msg = restricted_key_signing_digest(&tx_id, fee);
+    let tx_id = restricted_key_bind_digest(chain, &owner, proxy_pubkey, role, &salt);
+    let sign_msg = restricted_key_signing_digest(chain, &tx_id, fee);
     let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, sign_msg.as_bytes());
     Ok((owner, kp.public_key(), tx_id, sig65))
 }
 
 pub fn sign_restricted_key_bind(
+    chain: &ChainDomain,
     owner_seed: &[u8; 32],
     proxy_pubkey: &PublicKey,
     role: u8,
     salt: [u8; 16],
 ) -> Result<(Address, PublicKey, Hash32, Vec<u8>), &'static str> {
     sign_restricted_key_bind_with_fee(
+        chain,
         owner_seed,
         proxy_pubkey,
         role,
@@ -511,6 +522,7 @@ pub fn sign_restricted_key_bind(
 
 #[allow(clippy::too_many_arguments)]
 pub fn sign_restricted_key_use_with_fee(
+    chain: &ChainDomain,
     proxy_seed: &[u8; 32],
     owner: &Address,
     role: u8,
@@ -523,6 +535,7 @@ pub fn sign_restricted_key_use_with_fee(
 ) -> (PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::wallet_keys::pocket_keypair(proxy_seed);
     let tx_id = restricted_key_use_digest(
+        chain,
         owner,
         role,
         target_id,
@@ -531,13 +544,14 @@ pub fn sign_restricted_key_use_with_fee(
         price_bits,
         &salt,
     );
-    let sign_msg = restricted_key_signing_digest(&tx_id, fee);
+    let sign_msg = restricted_key_signing_digest(chain, &tx_id, fee);
     let sig65 = crate::wallet_keys::sign_self_contained(&mut kp, sign_msg.as_bytes());
     (kp.public_key(), tx_id, sig65)
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn sign_restricted_key_use(
+    chain: &ChainDomain,
     proxy_seed: &[u8; 32],
     owner: &Address,
     role: u8,
@@ -553,6 +567,7 @@ pub fn sign_restricted_key_use(
         Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS)
     };
     sign_restricted_key_use_with_fee(
+        chain,
         proxy_seed,
         owner,
         role,
@@ -588,10 +603,12 @@ mod tests {
         };
         let parsed = PresignedTransfer::from_uri(&req.to_uri()).unwrap();
         assert_eq!(parsed, req);
-        let (pk, sig) = parsed.sign_offline(&[0x19; 32]).unwrap();
+        let (pk, sig) = parsed
+            .sign_offline(&crate::TEST_CHAIN, &[0x19; 32])
+            .unwrap();
         assert!(verify_restricted_key_sig(
             &pk,
-            &parsed.signing_digest(),
+            &parsed.signing_digest(&crate::TEST_CHAIN),
             &sig
         ));
 
@@ -610,21 +627,28 @@ mod tests {
             amount: Amount::from_credits(7).unwrap(),
             fee: Amount::from_bits(500),
         };
-        let (pk, sig) = req.sign_offline(&seed).unwrap();
+        let (pk, sig) = req.sign_offline(&crate::TEST_CHAIN, &seed).unwrap();
         let code = req.signed_code(&pk, &sig);
-        let back = SignedPresignedTransfer::parse(&code).unwrap();
+        let back = SignedPresignedTransfer::parse(&crate::TEST_CHAIN, &code).unwrap();
         assert_eq!(back.transfer, req);
         // The CLI prints `<pubkey66>:<signature>` on its own; pasted after the transfer it works.
         let (_, cli_part) = code.split_once(':').unwrap();
         let pasted = format!("{}\n{cli_part}", req.to_uri());
-        assert_eq!(SignedPresignedTransfer::parse(&pasted), Some(back));
+        assert_eq!(
+            SignedPresignedTransfer::parse(&crate::TEST_CHAIN, &pasted),
+            Some(back)
+        );
         // A changed amount no longer matches the signature.
         let other = PresignedTransfer {
             amount: Amount::from_credits(70).unwrap(),
             ..req
         };
         assert!(
-            SignedPresignedTransfer::parse(&format!("{}:{cli_part}", other.to_uri())).is_none()
+            SignedPresignedTransfer::parse(
+                &crate::TEST_CHAIN,
+                &format!("{}:{cli_part}", other.to_uri())
+            )
+            .is_none()
         );
     }
 
@@ -673,27 +697,36 @@ mod tests {
             fee: t.fee,
         };
         assert!(PresignedTransferV2::from_uri(&v1.to_uri()).is_none());
-        assert_ne!(v1.signing_digest(), t.signing_digest());
+        assert_ne!(
+            v1.signing_digest(&crate::TEST_CHAIN),
+            t.signing_digest(&crate::TEST_CHAIN)
+        );
         // Truncated, extended and non-hex codes are refused.
         assert!(PresignedTransferV2::from_uri(&uri[..uri.len() - 2]).is_none());
         assert!(PresignedTransferV2::from_uri(&format!("{uri}00")).is_none());
         assert!(PresignedTransferV2::from_uri(&uri.replace('0', "g")).is_none());
 
-        let (pk, sig) = t.sign_offline(&seed).unwrap();
+        let (pk, sig) = t.sign_offline(&crate::TEST_CHAIN, &seed).unwrap();
         let code = t.signed_code(&pk, &sig);
-        let back = SignedPresignedTransferV2::parse(&code).unwrap();
+        let back = SignedPresignedTransferV2::parse(&crate::TEST_CHAIN, &code).unwrap();
         assert_eq!(back.transfer, t);
         assert_eq!(back.code(), code);
         // The V1 parser refuses a V2 code.
-        assert!(SignedPresignedTransfer::parse(&code).is_none());
+        assert!(SignedPresignedTransfer::parse(&crate::TEST_CHAIN, &code).is_none());
         let (_, tail) = code.split_once(':').unwrap();
         // A V2 signature pasted behind the same transfer written as V1 does not verify.
-        assert!(SignedPresignedTransfer::parse(&format!("{}:{tail}", v1.to_uri())).is_none());
+        assert!(
+            SignedPresignedTransfer::parse(&crate::TEST_CHAIN, &format!("{}:{tail}", v1.to_uri()))
+                .is_none()
+        );
         // A V1 signature pasted behind the V2 transfer does not verify either.
-        let (pk1, sig1) = v1.sign_offline(&seed).unwrap();
+        let (pk1, sig1) = v1.sign_offline(&crate::TEST_CHAIN, &seed).unwrap();
         let code1 = v1.signed_code(&pk1, &sig1);
         let (_, tail1) = code1.split_once(':').unwrap();
-        assert!(SignedPresignedTransferV2::parse(&format!("{uri}:{tail1}")).is_none());
+        assert!(
+            SignedPresignedTransferV2::parse(&crate::TEST_CHAIN, &format!("{uri}:{tail1}"))
+                .is_none()
+        );
         // Changing any field breaks the signature: earlier time, no time, more money, other
         // recipient, other sequence number.
         for other in [
@@ -719,11 +752,15 @@ mod tests {
             },
         ] {
             assert!(
-                SignedPresignedTransferV2::parse(&format!("{}:{tail}", other.to_uri())).is_none()
+                SignedPresignedTransferV2::parse(
+                    &crate::TEST_CHAIN,
+                    &format!("{}:{tail}", other.to_uri())
+                )
+                .is_none()
             );
         }
         // A wrong seed cannot sign for this sender.
-        assert!(t.sign_offline(&[0x1a; 32]).is_err());
+        assert!(t.sign_offline(&crate::TEST_CHAIN, &[0x1a; 32]).is_err());
         // The time is checked against the seal's time.
         assert!(t.check_not_before(1_899_999_999).is_err());
         assert!(t.check_not_before(1_900_000_000).is_ok());
@@ -733,7 +770,7 @@ mod tests {
     fn subscription_schedule_is_consecutive_and_increasing() {
         let seed = [0x21; 32];
         let (sender, tm) = terms(&seed, 4);
-        let s = presign_subscription_schedule(&seed, &tm).unwrap();
+        let s = presign_subscription_schedule(&crate::TEST_CHAIN, &seed, &tm).unwrap();
         assert_eq!(s.payments.len(), 4);
         for (i, p) in s.payments.iter().enumerate() {
             let i = i as u64;
@@ -746,7 +783,7 @@ mod tests {
             assert!(crate::lanes_and_bundles::verify_bundle_or_lane_sig(
                 &p.pubkey,
                 &sender,
-                &p.transfer.signing_digest(),
+                &p.transfer.signing_digest(&crate::TEST_CHAIN),
                 &p.sig
             ));
         }
@@ -758,35 +795,50 @@ mod tests {
         let codes = s.codes();
         let refs: Vec<&str> = codes.iter().map(String::as_str).collect();
         assert_eq!(
-            verify_subscription_schedule(&refs, &tm.recipient),
+            verify_subscription_schedule(&crate::TEST_CHAIN, &refs, &tm.recipient),
             Ok(sender)
         );
         // Meant for someone else.
-        assert!(verify_subscription_schedule(&refs, &Address::from_bytes([1; 32])).is_err());
+        assert!(
+            verify_subscription_schedule(&crate::TEST_CHAIN, &refs, &Address::from_bytes([1; 32]))
+                .is_err()
+        );
         // A payment left out, or two swapped, is noticed.
-        assert!(verify_subscription_schedule(&[refs[0], refs[2]], &tm.recipient).is_err());
-        assert!(verify_subscription_schedule(&[refs[1], refs[0]], &tm.recipient).is_err());
-        assert!(verify_subscription_schedule(&[], &tm.recipient).is_err());
+        assert!(
+            verify_subscription_schedule(&crate::TEST_CHAIN, &[refs[0], refs[2]], &tm.recipient)
+                .is_err()
+        );
+        assert!(
+            verify_subscription_schedule(&crate::TEST_CHAIN, &[refs[1], refs[0]], &tm.recipient)
+                .is_err()
+        );
+        assert!(verify_subscription_schedule(&crate::TEST_CHAIN, &[], &tm.recipient).is_err());
         // A payment from another schedule (other amount) is noticed.
         let mut other = tm;
         other.amount = Amount::from_credits(10).unwrap();
         other.first_lane_seq = 1;
-        let o = presign_subscription_schedule(&seed, &other)
+        let o = presign_subscription_schedule(&crate::TEST_CHAIN, &seed, &other)
             .unwrap()
             .codes();
-        assert!(verify_subscription_schedule(&[refs[0], &o[0]], &tm.recipient).is_err());
+        assert!(
+            verify_subscription_schedule(&crate::TEST_CHAIN, &[refs[0], &o[0]], &tm.recipient)
+                .is_err()
+        );
         // A payment signed by someone else is noticed.
         let mut theirs = tm;
         theirs.first_lane_seq = 1;
-        let x = presign_subscription_schedule(&[0x22; 32], &theirs)
+        let x = presign_subscription_schedule(&crate::TEST_CHAIN, &[0x22; 32], &theirs)
             .unwrap()
             .codes();
-        assert!(verify_subscription_schedule(&[refs[0], &x[0]], &tm.recipient).is_err());
+        assert!(
+            verify_subscription_schedule(&crate::TEST_CHAIN, &[refs[0], &x[0]], &tm.recipient)
+                .is_err()
+        );
         // A schedule that starts on a used lane carries on from the lane's number.
         let mut later = tm;
         later.first_lane_seq = 17;
         later.count = 2;
-        let l = presign_subscription_schedule(&seed, &later).unwrap();
+        let l = presign_subscription_schedule(&crate::TEST_CHAIN, &seed, &later).unwrap();
         assert_eq!(l.payments[1].transfer.lane_seq, 18);
         assert_eq!(l.cancel_seq(), Some(19));
     }
@@ -798,7 +850,7 @@ mod tests {
         let bad = |f: &dyn Fn(&mut SubscriptionTerms)| {
             let mut t = good;
             f(&mut t);
-            presign_subscription_schedule(&seed, &t).is_err()
+            presign_subscription_schedule(&crate::TEST_CHAIN, &seed, &t).is_err()
         };
         assert!(bad(&|t| t.count = 0));
         assert!(bad(&|t| t.count = MAX_SCHEDULE_PAYMENTS + 1));

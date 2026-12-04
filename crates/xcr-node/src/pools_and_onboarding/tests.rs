@@ -69,7 +69,16 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
     // --------------------------------------------------------------------
     // Feature 1: liquidity pool (`x * y = k`) and best-price swap
     // --------------------------------------------------------------------
-    let asset = TokenIssue::sign_new(&alice_seed, "UNI27", 2_000, 0, fee, [10u8; 16]).unwrap();
+    let asset = TokenIssue::sign_new(
+        &crate::test_chain(),
+        &alice_seed,
+        "UNI27",
+        2_000,
+        0,
+        fee,
+        [10u8; 16],
+    )
+    .unwrap();
     crate::contracts::execute_contract_rpc(
         &NodeRpcRequest::IssueToken {
             asset_id: asset.asset_id,
@@ -90,6 +99,7 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
     endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
     let (lp_p, lp_pk, lp_tx, lp_sig) = sign_pool_liquidity(
+        &crate::test_chain(),
         &alice_seed,
         false,
         &asset.asset_id,
@@ -120,6 +130,7 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
     endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
     let (sw_t, sw_pk, sw_tx, sw_sig) = sign_best_price_swap(
+        &crate::test_chain(),
         &bob_seed,
         &asset.asset_id,
         true,
@@ -158,7 +169,7 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
         (&rep3_seed, 999_000_000u64), // Byzantine outlier trimmed!
     ] {
         let (rep, rpk, rtx, rsig) =
-            sign_price_report(seed, "USD/XCR", price, 1_800_000_000).unwrap();
+            sign_price_report(&crate::test_chain(), seed, "USD/XCR", price, 1_800_000_000).unwrap();
         let (_, om) = execute_pools_and_onboarding_rpc(
             &NodeRpcRequest::SubmitPriceReport {
                 tx_id: rtx,
@@ -177,6 +188,7 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
     }
     // Pay $5.00 USD (500 cents) @ $2.50/XCR = 2.000000 XCR:
     let (fp, fpk, ftx, fsig) = sign_local_currency_payment(
+        &crate::test_chain(),
         &bob_seed,
         &akp.address(),
         "USD/XCR",
@@ -215,6 +227,7 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
         .as_secs()
         / 86_400;
     let (bw_s, bw_pk, bw_tx, bw_sig) = sign_free_transfer(
+        &crate::test_chain(),
         &alice_seed,
         &bkp.address(),
         cur_day,
@@ -244,6 +257,7 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
     // --------------------------------------------------------------------
     assert!(!ledger.pockets.contains_key(&ckp.address()));
     let (cl_s, cl_pk, cl_id, cl_sig) = sign_held_payment_create(
+        &crate::test_chain(),
         &alice_seed,
         &ckp.address(),
         Amount::from_credits(5).unwrap(),
@@ -270,7 +284,8 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
     .unwrap();
     endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
-    let (sw_c, sw_cpk, _, sw_csig) = sign_held_payment_claim(&carol_unregistered_seed, &cl_id);
+    let (sw_c, sw_cpk, _, sw_csig) =
+        sign_held_payment_claim(&crate::test_chain(), &carol_unregistered_seed, &cl_id);
     let (_, csm) = execute_pools_and_onboarding_rpc(
         &NodeRpcRequest::ClaimOrReclaimHeldPayment {
             claim_id: cl_id,
@@ -289,6 +304,7 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
     );
 
     let (rp_c, rp_pk, rp_id, rp_sh, rp_uri, rp_sig) = sign_drop_create(
+        &crate::test_chain(),
         &alice_seed,
         Amount::from_credits(2).unwrap(),
         1,
@@ -328,8 +344,15 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
     )
     .unwrap();
 
-    let (bn_a, bn_pk, bn_id, bn_sig) =
-        sign_burn_receipt(&alice_seed, None, 3_000_000, "Deflation Burn", [15u8; 16]).unwrap();
+    let (bn_a, bn_pk, bn_id, bn_sig) = sign_burn_receipt(
+        &crate::test_chain(),
+        &alice_seed,
+        None,
+        3_000_000,
+        "Deflation Burn",
+        [15u8; 16],
+    )
+    .unwrap();
     execute_pools_and_onboarding_rpc(
         &NodeRpcRequest::BurnWithReceipt {
             burn_id: bn_id,
@@ -352,6 +375,7 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
     // Feature 5: restricted key that can never withdraw (`PollOnly`)
     // --------------------------------------------------------------------
     let (pr_a, pr_pk, prop_id, pr_sig) = sign_poll_create(
+        &crate::test_chain(),
         &alice_seed,
         "Relay Fee 600 Bits",
         "min_relay_fee_bits",
@@ -382,6 +406,7 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
     endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
     let (ow, ow_pk, bind_tx, bind_sig) = sign_restricted_key_bind(
+        &crate::test_chain(),
         &alice_seed,
         &pkp.public_key(),
         KEY_ROLE_POLL_ONLY,
@@ -411,6 +436,7 @@ fn all_five_features_preserve_exact_supply_prune_cleanly_and_survive_wal_checkpo
     endurance_bits += fs_one.endurance_deposit.bits() as u128;
 
     let (ex_pk, ex_tx, ex_sig) = sign_restricted_key_use(
+        &crate::test_chain(),
         &proxy_hot_seed,
         &akp.address(),
         KEY_ROLE_POLL_ONLY,
@@ -506,10 +532,18 @@ fn an_expired_held_payment_is_refunded_at_the_seal_and_only_once() {
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let mut fees = 0i64;
     let mut hold = |ledger: &mut PersistentLedger, amount: Amount, expiry: u64, salt: u8| {
-        let (sender, pk, id, sig) =
-            sign_held_payment_create(&alice_seed, &ckp.address(), amount, expiry, fee, [salt; 16])
-                .unwrap();
+        let (sender, pk, id, sig) = sign_held_payment_create(
+            &crate::test_chain(),
+            &alice_seed,
+            &ckp.address(),
+            amount,
+            expiry,
+            fee,
+            [salt; 16],
+        )
+        .unwrap();
         let (_, ok) = execute_pools_and_onboarding_rpc_at(
+            &crate::test_chain(),
             &NodeRpcRequest::CreateHeldPayment {
                 claim_id: id,
                 sender,
@@ -538,14 +572,14 @@ fn an_expired_held_payment_is_refunded_at_the_seal_and_only_once() {
 
     // Before the expiry nothing is due.
     assert_eq!(
-        refund_expired_held_payments(&mut ledger, T0 + 99).unwrap(),
+        refund_expired_held_payments(&crate::test_chain(), &mut ledger, T0 + 99).unwrap(),
         0
     );
     assert_eq!(ledger.pockets[&akp.address()].state.balance, after_holds);
 
     // At the expiry exactly the one that expired comes back, and no money is made or lost.
     assert_eq!(
-        refund_expired_held_payments(&mut ledger, T0 + 100).unwrap(),
+        refund_expired_held_payments(&crate::test_chain(), &mut ledger, T0 + 100).unwrap(),
         1
     );
     let refunded = after_holds.checked_add(xcr(5)).unwrap();
@@ -558,14 +592,15 @@ fn an_expired_held_payment_is_refunded_at_the_seal_and_only_once() {
     // A second seal, and one far in the future, do not refund it again; the payment that
     // never expires is never due.
     assert_eq!(
-        refund_expired_held_payments(&mut ledger, T0 + 101).unwrap(),
+        refund_expired_held_payments(&crate::test_chain(), &mut ledger, T0 + 101).unwrap(),
         0
     );
     assert_eq!(ledger.pockets[&akp.address()].state.balance, refunded);
 
     // The sender's own take-back afterwards is answered as done and pays nothing more.
-    let (a, apk, _, asig) = sign_held_payment_claim(&alice_seed, &soon);
+    let (a, apk, _, asig) = sign_held_payment_claim(&crate::test_chain(), &alice_seed, &soon);
     let (_, changed) = execute_pools_and_onboarding_rpc_at(
+        &crate::test_chain(),
         &NodeRpcRequest::ClaimOrReclaimHeldPayment {
             claim_id: soon,
             actor: a,
@@ -582,8 +617,9 @@ fn an_expired_held_payment_is_refunded_at_the_seal_and_only_once() {
     assert_eq!(ledger.pockets[&akp.address()].state.balance, refunded);
 
     // The recipient can no longer claim the refunded payment, and gets no Pocket from it.
-    let (c, cpk, _, csig) = sign_held_payment_claim(&carol_seed, &soon);
+    let (c, cpk, _, csig) = sign_held_payment_claim(&crate::test_chain(), &carol_seed, &soon);
     let (_, changed) = execute_pools_and_onboarding_rpc_at(
+        &crate::test_chain(),
         &NodeRpcRequest::ClaimOrReclaimHeldPayment {
             claim_id: soon,
             actor: c,
@@ -600,8 +636,9 @@ fn an_expired_held_payment_is_refunded_at_the_seal_and_only_once() {
     assert!(!ledger.pockets.contains_key(&ckp.address()));
 
     // The other payment can still be claimed before its own expiry.
-    let (c, cpk, _, csig) = sign_held_payment_claim(&carol_seed, &later);
+    let (c, cpk, _, csig) = sign_held_payment_claim(&crate::test_chain(), &carol_seed, &later);
     let (_, changed) = execute_pools_and_onboarding_rpc_at(
+        &crate::test_chain(),
         &NodeRpcRequest::ClaimOrReclaimHeldPayment {
             claim_id: later,
             actor: c,
@@ -617,7 +654,7 @@ fn an_expired_held_payment_is_refunded_at_the_seal_and_only_once() {
     assert!(changed);
     assert_eq!(ledger.pockets[&ckp.address()].state.balance, xcr(7));
     assert_eq!(
-        refund_expired_held_payments(&mut ledger, T0 + 20_000).unwrap(),
+        refund_expired_held_payments(&crate::test_chain(), &mut ledger, T0 + 20_000).unwrap(),
         0
     );
     assert_eq!(ledger.total_live_accounted_bits(), accounted);
@@ -658,7 +695,16 @@ fn tk_fee() -> Amount {
 }
 
 fn tk_issue(ledger: &mut PersistentLedger, seed: &[u8; 32], ticker: &str, salt: u8) -> Hash32 {
-    let t = TokenIssue::sign_new(seed, ticker, 1_000, 0, tk_fee(), [salt; 16]).unwrap();
+    let t = TokenIssue::sign_new(
+        &crate::test_chain(),
+        seed,
+        ticker,
+        1_000,
+        0,
+        tk_fee(),
+        [salt; 16],
+    )
+    .unwrap();
     let asset_id = t.asset_id;
     let (_, mutated) = crate::contracts::execute_contract_rpc(
         &NodeRpcRequest::IssueToken {
@@ -740,6 +786,7 @@ fn tk_band(asset_id: Hash32) -> TradeKeyBand {
 impl TradeKeyWorld {
     fn run(&mut self, req: &NodeRpcRequest, now_unix: u64) -> (bool, bool, String) {
         let (resp, mutated) = execute_pools_and_onboarding_rpc_at(
+            &crate::test_chain(),
             req,
             &mut self.ledger,
             &mut self.fees,
@@ -759,8 +806,14 @@ impl TradeKeyWorld {
     /// The first form of bind: a role and no limits.
     fn bind_v1(&mut self, role: u8, salt: u8) -> (bool, bool, String) {
         let proxy_pubkey = xcr_contracts::keys::pocket_keypair(&TK_KEY_SEED).public_key();
-        let (owner, actor_pubkey, tx_id, sig65) =
-            sign_restricted_key_bind(&TK_OWNER_SEED, &proxy_pubkey, role, [salt; 16]).unwrap();
+        let (owner, actor_pubkey, tx_id, sig65) = sign_restricted_key_bind(
+            &crate::test_chain(),
+            &TK_OWNER_SEED,
+            &proxy_pubkey,
+            role,
+            [salt; 16],
+        )
+        .unwrap();
         self.run(
             &NodeRpcRequest::BindOrUseRestrictedKey {
                 is_execute: false,
@@ -785,6 +838,7 @@ impl TradeKeyWorld {
         let proxy_pubkey = xcr_contracts::keys::pocket_keypair(&TK_KEY_SEED).public_key();
         let (owner, owner_pubkey, tx_id, sig65) =
             xcr_contracts::restricted_keys::sign_trade_key_bind(
+                &crate::test_chain(),
                 &TK_OWNER_SEED,
                 &proxy_pubkey,
                 band,
@@ -823,6 +877,7 @@ impl TradeKeyWorld {
     ) -> (bool, bool, String) {
         let side = u8::from(is_sell);
         let (actor_pubkey, tx_id, sig65) = xcr_sdk::sign_restricted_key_use_with_fee(
+            &crate::test_chain(),
             &TK_KEY_SEED,
             &self.owner,
             KEY_ROLE_TRADE_ONLY,
@@ -935,6 +990,7 @@ fn a_banded_bind_is_stored_and_a_forged_or_unsafe_one_is_refused() {
     } = &mut not_owner
     {
         let (_, thief_pk, _, _) = xcr_contracts::restricted_keys::sign_trade_key_bind(
+            &crate::test_chain(),
             &TK_THIEF_SEED,
             proxy_pubkey,
             &band,
@@ -943,7 +999,11 @@ fn a_banded_bind_is_stored_and_a_forged_or_unsafe_one_is_refused() {
         )
         .unwrap();
         let mut thief = xcr_contracts::keys::pocket_keypair(&TK_THIEF_SEED);
-        let msg = xcr_contracts::restricted_keys::restricted_key_signing_digest(tx_id, tk_fee());
+        let msg = xcr_contracts::restricted_keys::restricted_key_signing_digest(
+            &crate::test_chain(),
+            tx_id,
+            tk_fee(),
+        );
         *owner_pubkey = thief_pk;
         *sig65 = xcr_contracts::keys::sign_self_contained(&mut thief, msg.as_bytes());
     }
@@ -967,13 +1027,18 @@ fn a_banded_bind_is_stored_and_a_forged_or_unsafe_one_is_refused() {
         // Signed properly by the owner, so only the band can be the reason.
         *band_bytes = unsafe_band.encode().to_vec();
         *tx_id = xcr_contracts::restricted_keys::trade_key_bind_digest(
+            &crate::test_chain(),
             owner,
             proxy_pubkey,
             &unsafe_band,
             salt,
         );
         let mut kp = xcr_contracts::keys::pocket_keypair(&TK_OWNER_SEED);
-        let msg = xcr_contracts::restricted_keys::restricted_key_signing_digest(tx_id, tk_fee());
+        let msg = xcr_contracts::restricted_keys::restricted_key_signing_digest(
+            &crate::test_chain(),
+            tx_id,
+            tk_fee(),
+        );
         *sig65 = xcr_contracts::keys::sign_self_contained(&mut kp, msg.as_bytes());
     }
     let (accepted, mutated, message) = w.run(&unsafe_req, TK_NOW);

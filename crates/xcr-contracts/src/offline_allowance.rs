@@ -19,8 +19,8 @@
 //! someone else: those are the risks of accepting money offline, and the reason allowances are
 //! small and capped by the network.
 
-use xcr_crypto::{PublicKey, Signature, SignatureScheme, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, Signature, SignatureScheme, chain_domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 use xcr_codec::base64url::{b64url_decode, b64url_encode};
 
@@ -77,9 +77,10 @@ impl OfflineAllowanceTerms {
     pub const ENCODED_LEN: usize = 32 + 33 + 8 + 8 + 8 + 16;
 
     /// The allowance's id: a commitment to every term.
-    pub fn id(&self) -> Hash32 {
-        domain_hash(
-            "XCR.OFFLINE.ALLOWANCE.V1",
+    pub fn id(&self, chain: &ChainDomain) -> Hash32 {
+        chain_domain_hash(
+            "XCR.OFFLINE.ALLOWANCE.V2",
+            chain,
             &[
                 self.owner.as_bytes(),
                 &[self.owner_pubkey.scheme as u8],
@@ -133,6 +134,7 @@ impl OfflineAllowanceTerms {
 
 /// Builds and signs the terms of a new allowance from this wallet. The owner signs the id.
 pub fn sign_allowance_open(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     amount: Amount,
     pay_until_unix: u64,
@@ -148,13 +150,17 @@ pub fn sign_allowance_open(
         fee,
         salt,
     };
-    let sig = crate::keys::sign_self_contained(&mut kp, terms.id().as_bytes());
+    let sig = crate::keys::sign_self_contained(&mut kp, terms.id(chain).as_bytes());
     (terms, sig)
 }
 
 /// Whether `sig` is the owner's signature on these terms.
-pub fn verify_allowance_open(terms: &OfflineAllowanceTerms, sig: &[u8]) -> bool {
-    verify_owner_sig(terms, &terms.id(), sig)
+pub fn verify_allowance_open(
+    chain: &ChainDomain,
+    terms: &OfflineAllowanceTerms,
+    sig: &[u8],
+) -> bool {
+    verify_owner_sig(terms, &terms.id(chain), sig)
 }
 
 fn verify_owner_sig(terms: &OfflineAllowanceTerms, digest: &Hash32, sig: &[u8]) -> bool {
@@ -182,14 +188,15 @@ pub struct OfflinePayment {
 }
 
 impl OfflinePayment {
-    pub fn allowance_id(&self) -> Hash32 {
-        self.terms.id()
+    pub fn allowance_id(&self, chain: &ChainDomain) -> Hash32 {
+        self.terms.id(chain)
     }
 
     /// The payment's id, which the owner signs. It commits to the allowance's terms too.
-    pub fn payment_id(&self) -> Hash32 {
+    pub fn payment_id(&self, chain: &ChainDomain) -> Hash32 {
         offline_payment_digest(
-            &self.allowance_id(),
+            chain,
+            &self.allowance_id(chain),
             self.counter,
             self.slice_start,
             self.amount,
@@ -211,14 +218,14 @@ impl OfflinePayment {
     }
 
     /// Whether the owner signed this payment.
-    pub fn verify_signature(&self) -> bool {
-        verify_owner_sig(&self.terms, &self.payment_id(), &self.sig)
+    pub fn verify_signature(&self, chain: &ChainDomain) -> bool {
+        verify_owner_sig(&self.terms, &self.payment_id(chain), &self.sig)
     }
 
     /// Two different payments from one allowance conflict when they share a counter or their
     /// slices overlap: the payer signed the same money twice.
-    pub fn conflicts_with(&self, other: &Self) -> bool {
-        if self.payment_id() == other.payment_id() {
+    pub fn conflicts_with(&self, chain: &ChainDomain, other: &Self) -> bool {
+        if self.payment_id(chain) == other.payment_id(chain) {
             return false;
         }
         slices_conflict(
@@ -282,6 +289,7 @@ impl OfflinePayment {
 
 /// What the owner signs for one offline payment.
 pub fn offline_payment_digest(
+    chain: &ChainDomain,
     allowance_id: &Hash32,
     counter: u32,
     slice_start: Amount,
@@ -289,8 +297,9 @@ pub fn offline_payment_digest(
     recipient: &Address,
     made_unix: u64,
 ) -> Hash32 {
-    domain_hash(
-        "XCR.OFFLINE.PAYMENT.V1",
+    chain_domain_hash(
+        "XCR.OFFLINE.PAYMENT.V2",
+        chain,
         &[
             allowance_id.as_bytes(),
             &counter.to_le_bytes(),
@@ -315,7 +324,9 @@ pub fn slices_conflict(a: (u32, Amount, Amount), b: (u32, Amount, Amount)) -> bo
 /// Signs the next payment from an allowance this wallet owns. The caller supplies the counter and
 /// slice start from its own record of the allowance and must save the new position **before**
 /// showing the payment, so a crash can never make the wallet sign the same slice twice.
+#[allow(clippy::too_many_arguments)]
 pub fn sign_offline_payment(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     terms: &OfflineAllowanceTerms,
     counter: u32,
@@ -340,7 +351,7 @@ pub fn sign_offline_payment(
     if !p.is_within_allowance() {
         return Err("not enough left in this allowance");
     }
-    p.sig = crate::keys::sign_self_contained(&mut kp, p.payment_id().as_bytes());
+    p.sig = crate::keys::sign_self_contained(&mut kp, p.payment_id(chain).as_bytes());
     Ok(p)
 }
 
@@ -407,6 +418,7 @@ impl OfflineRefusal {
 /// already gave the same slice to someone else. The network pays every payment in full as long
 /// as the payer funded the allowance and signed no more than it holds in total.
 pub fn check_offline_payment(
+    chain: &ChainDomain,
     p: &OfflinePayment,
     me: &Address,
     now_unix: u64,
@@ -414,7 +426,7 @@ pub fn check_offline_payment(
     my_limit: Option<Amount>,
     already_held: &[OfflinePayment],
 ) -> Result<(), OfflineRefusal> {
-    if !p.verify_signature() {
+    if !p.verify_signature(chain) {
         return Err(OfflineRefusal::BadSignature);
     }
     if p.recipient != *me {
@@ -438,13 +450,13 @@ pub fn check_offline_payment(
     {
         return Err(OfflineRefusal::PayWindowClosed);
     }
-    let id = p.payment_id();
-    let aid = p.allowance_id();
-    for h in already_held.iter().filter(|h| h.allowance_id() == aid) {
-        if h.payment_id() == id {
+    let id = p.payment_id(chain);
+    let aid = p.allowance_id(chain);
+    for h in already_held.iter().filter(|h| h.allowance_id(chain) == aid) {
+        if h.payment_id(chain) == id {
             return Err(OfflineRefusal::AlreadyReceived);
         }
-        if p.conflicts_with(h) {
+        if p.conflicts_with(chain, h) {
             return Err(OfflineRefusal::ConflictsWithEarlier);
         }
     }
@@ -462,13 +474,19 @@ mod tests {
     }
 
     fn allowance(seed: &[u8; 32]) -> OfflineAllowanceTerms {
-        let (terms, sig) =
-            sign_allowance_open(seed, credits(20), 2_000_000, Amount::from_bits(10), [7; 16]);
-        assert!(verify_allowance_open(&terms, &sig));
+        let (terms, sig) = sign_allowance_open(
+            &crate::TEST_CHAIN,
+            seed,
+            credits(20),
+            2_000_000,
+            Amount::from_bits(10),
+            [7; 16],
+        );
+        assert!(verify_allowance_open(&crate::TEST_CHAIN, &terms, &sig));
         let mut other = terms;
         other.amount = credits(21);
         assert!(
-            !verify_allowance_open(&other, &sig),
+            !verify_allowance_open(&crate::TEST_CHAIN, &other, &sig),
             "the id commits to the amount"
         );
         terms
@@ -480,6 +498,7 @@ mod tests {
         let shop = crate::keys::pocket_keypair(&[0x22; 32]).address();
         let terms = allowance(&payer);
         let p = sign_offline_payment(
+            &crate::TEST_CHAIN,
             &payer,
             &terms,
             1,
@@ -494,9 +513,9 @@ mod tests {
         assert!(text.len() < 7_500, "{}", text.len());
         let back = OfflinePayment::from_text(&text).unwrap();
         assert_eq!(back, p);
-        assert!(back.verify_signature());
+        assert!(back.verify_signature(&crate::TEST_CHAIN));
         assert_eq!(
-            check_offline_payment(&back, &shop, 1_999_100, CAP, None, &[]),
+            check_offline_payment(&crate::TEST_CHAIN, &back, &shop, 1_999_100, CAP, None, &[]),
             Ok(())
         );
 
@@ -504,13 +523,22 @@ mod tests {
         let mut tampered = back.clone();
         tampered.amount = credits(6);
         assert_eq!(
-            check_offline_payment(&tampered, &shop, 1_999_100, CAP, None, &[]),
+            check_offline_payment(
+                &crate::TEST_CHAIN,
+                &tampered,
+                &shop,
+                1_999_100,
+                CAP,
+                None,
+                &[]
+            ),
             Err(OfflineRefusal::BadSignature)
         );
         let mut redirected = back.clone();
         redirected.recipient = Address::from_bytes([9; 32]);
         assert_eq!(
             check_offline_payment(
+                &crate::TEST_CHAIN,
                 &redirected,
                 &redirected.recipient,
                 1_999_100,
@@ -523,7 +551,15 @@ mod tests {
         let mut bigger = back.clone();
         bigger.terms.amount = credits(90);
         assert_eq!(
-            check_offline_payment(&bigger, &shop, 1_999_100, CAP, None, &[]),
+            check_offline_payment(
+                &crate::TEST_CHAIN,
+                &bigger,
+                &shop,
+                1_999_100,
+                CAP,
+                None,
+                &[]
+            ),
             Err(OfflineRefusal::BadSignature)
         );
     }
@@ -535,6 +571,7 @@ mod tests {
         let terms = allowance(&payer);
         let pay = |counter, start, amt| {
             sign_offline_payment(
+                &crate::TEST_CHAIN,
                 &payer,
                 &terms,
                 counter,
@@ -548,19 +585,36 @@ mod tests {
         let first = pay(1, 0, 5);
         let now = 1_999_100;
         assert_eq!(
-            check_offline_payment(&first, &Address::from_bytes([3; 32]), now, CAP, None, &[]),
+            check_offline_payment(
+                &crate::TEST_CHAIN,
+                &first,
+                &Address::from_bytes([3; 32]),
+                now,
+                CAP,
+                None,
+                &[]
+            ),
             Err(OfflineRefusal::NotForYou)
         );
         assert_eq!(
-            check_offline_payment(&first, &me, now, credits(10), None, &[]),
+            check_offline_payment(&crate::TEST_CHAIN, &first, &me, now, credits(10), None, &[]),
             Err(OfflineRefusal::AllowanceTooLarge { cap: credits(10) })
         );
         assert_eq!(
-            check_offline_payment(&first, &me, now, CAP, Some(credits(4)), &[]),
+            check_offline_payment(
+                &crate::TEST_CHAIN,
+                &first,
+                &me,
+                now,
+                CAP,
+                Some(credits(4)),
+                &[]
+            ),
             Err(OfflineRefusal::AboveYourLimit { limit: credits(4) })
         );
         assert_eq!(
             check_offline_payment(
+                &crate::TEST_CHAIN,
                 &first,
                 &me,
                 2_000_000 + OFFLINE_CLOCK_SLACK_SECS + 1,
@@ -572,27 +626,85 @@ mod tests {
         );
         let held = vec![first.clone()];
         assert_eq!(
-            check_offline_payment(&first, &me, now, CAP, None, &held),
+            check_offline_payment(&crate::TEST_CHAIN, &first, &me, now, CAP, None, &held),
             Err(OfflineRefusal::AlreadyReceived)
         );
         // The next slice is fine; reusing the first slice or its counter is not.
         assert_eq!(
-            check_offline_payment(&pay(2, 5, 3), &me, now, CAP, None, &held),
+            check_offline_payment(
+                &crate::TEST_CHAIN,
+                &pay(2, 5, 3),
+                &me,
+                now,
+                CAP,
+                None,
+                &held
+            ),
             Ok(())
         );
         assert_eq!(
-            check_offline_payment(&pay(2, 4, 3), &me, now, CAP, None, &held),
+            check_offline_payment(
+                &crate::TEST_CHAIN,
+                &pay(2, 4, 3),
+                &me,
+                now,
+                CAP,
+                None,
+                &held
+            ),
             Err(OfflineRefusal::ConflictsWithEarlier)
         );
         assert_eq!(
-            check_offline_payment(&pay(1, 10, 3), &me, now, CAP, None, &held),
+            check_offline_payment(
+                &crate::TEST_CHAIN,
+                &pay(1, 10, 3),
+                &me,
+                now,
+                CAP,
+                None,
+                &held
+            ),
             Err(OfflineRefusal::ConflictsWithEarlier)
         );
         // The wallet itself refuses to sign past the end of the allowance.
-        assert!(sign_offline_payment(&payer, &terms, 3, credits(18), credits(3), &me, 0).is_err());
-        assert!(sign_offline_payment(&payer, &terms, 0, credits(0), credits(1), &me, 0).is_err());
         assert!(
-            sign_offline_payment(&[0x99; 32], &terms, 1, credits(0), credits(1), &me, 0).is_err()
+            sign_offline_payment(
+                &crate::TEST_CHAIN,
+                &payer,
+                &terms,
+                3,
+                credits(18),
+                credits(3),
+                &me,
+                0
+            )
+            .is_err()
+        );
+        assert!(
+            sign_offline_payment(
+                &crate::TEST_CHAIN,
+                &payer,
+                &terms,
+                0,
+                credits(0),
+                credits(1),
+                &me,
+                0
+            )
+            .is_err()
+        );
+        assert!(
+            sign_offline_payment(
+                &crate::TEST_CHAIN,
+                &[0x99; 32],
+                &terms,
+                1,
+                credits(0),
+                credits(1),
+                &me,
+                0
+            )
+            .is_err()
         );
     }
 

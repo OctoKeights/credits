@@ -330,7 +330,7 @@ mod tests {
         // Another device restored from the same words makes a different key.
         assert_ne!(DeviceGuardianKey::create(&seed, &owner, 1).root, key.root);
 
-        let reg = sign_guardian_registration(&seed, 1, key.root, t0);
+        let reg = sign_guardian_registration(&crate::TEST_CHAIN, &seed, 1, key.root, t0);
         assert_eq!(reg.owner, owner);
         assert!(verify_guardian_registration_sig(
             &reg.owner,

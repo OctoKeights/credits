@@ -57,11 +57,18 @@ pub(super) fn set_aside(s: &mut Session<'_>, amount: Amount, days: u64) -> Resul
         .map_err(|e| e.to_string())?;
     let fee = Amount::from_bits(s.rules.min_base_fee_bits);
     let salt = xcr_sdk::random_salt16("XCR.OFFLINE.SALT.V1");
-    let (terms, sig) = sign_allowance_open(&s.seed, amount, s.ctx.now_unix + secs, fee, salt);
+    let (terms, sig) = sign_allowance_open(
+        &crate::cli_chain(),
+        &s.seed,
+        amount,
+        s.ctx.now_unix + secs,
+        fee,
+        salt,
+    );
     let res = rpc_call(
         s.ctx.node,
         &NodeRpcRequest::OpenOfflineAllowance {
-            allowance_id: terms.id(),
+            allowance_id: terms.id(&crate::cli_chain()),
             owner: terms.owner,
             owner_pubkey: terms.owner_pubkey,
             amount,
@@ -111,7 +118,7 @@ pub(super) fn make_payment(
         .allowances
         .iter()
         .filter(|t| {
-            let (_, start) = s.book.position(&t.id());
+            let (_, start) = s.book.position(&t.id(&crate::cli_chain()));
             now + OFFLINE_CLOCK_SLACK_SECS < t.pay_until_unix
                 && t.amount
                     .checked_sub(start)
@@ -128,7 +135,7 @@ pub(super) fn make_payment(
             .filter(|t| now + OFFLINE_CLOCK_SLACK_SECS < t.pay_until_unix)
             .map(|t| {
                 t.amount
-                    .checked_sub(s.book.position(&t.id()).1)
+                    .checked_sub(s.book.position(&t.id(&crate::cli_chain())).1)
                     .unwrap_or(Amount::ZERO)
             })
             .max()
@@ -139,9 +146,10 @@ pub(super) fn make_payment(
             most.format_symbolic()
         ));
     };
-    let id = terms.id();
+    let id = terms.id(&crate::cli_chain());
     let (counter, slice_start) = s.book.position(&id);
     let p = sign_offline_payment(
+        &crate::cli_chain(),
         &s.seed,
         &terms,
         counter,
@@ -165,7 +173,7 @@ pub(super) fn make_payment(
         return Err(e);
     }
     view.outgoing = Some(ShowCode::new(
-        p.payment_id(),
+        p.payment_id(&crate::cli_chain()),
         recipient,
         amount,
         p.to_text(),
@@ -181,6 +189,7 @@ pub(super) fn read_incoming(s: &Session<'_>, text: &str) -> Result<IncomingRevie
     })?;
     let held: Vec<OfflinePayment> = s.book.received.iter().map(|r| r.payment.clone()).collect();
     let verdict = check_offline_payment(
+        &crate::cli_chain(),
         &p,
         &s.me,
         s.ctx.now_unix,

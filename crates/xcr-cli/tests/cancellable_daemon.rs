@@ -177,7 +177,8 @@ fn race(
     std::thread::sleep(Duration::from_secs(GRACE + 1));
     stop.store(true, Ordering::Relaxed);
     threads.into_iter().for_each(|t| t.join().unwrap());
-    let cancelled = xcr_sdk::cancellable_sends::cancellable_send_cancel_id(&id, &sender);
+    let cancelled =
+        xcr_sdk::cancellable_sends::cancellable_send_cancel_id(&xcr_cli::cli_chain(), &id, &sender);
     let settled = xcr_sdk::cancellable_sends::cancellable_send_settle_id(&id);
     let on = |h: &Hash32| xcr_cli::community::is_on_chain(h, node).unwrap();
     assert!(

@@ -3,8 +3,10 @@
 //! Payments that convert on the way, and transfers that pay their fee in a token.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_converting_payment(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -41,6 +43,7 @@ pub(super) fn handle_converting_payment(
             ));
         }
         let expected = converting_payment_digest(
+            chain,
             payer,
             recipient,
             in_asset_id,
@@ -147,6 +150,7 @@ pub(super) fn handle_converting_payment(
 }
 
 pub(super) fn handle_token_fee_transfer(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -180,8 +184,15 @@ pub(super) fn handle_token_fee_transfer(
                 false,
             ));
         }
-        let expected =
-            token_fee_transfer_digest(asset_id, sender, recipient, *units, *fee_token_units, salt);
+        let expected = token_fee_transfer_digest(
+            chain,
+            asset_id,
+            sender,
+            recipient,
+            *units,
+            *fee_token_units,
+            salt,
+        );
         let Some(total_asset_debit) = units.checked_add(*fee_token_units) else {
             return Ok((reject(ledger, *xfer_id, "asset units overflow"), false));
         };

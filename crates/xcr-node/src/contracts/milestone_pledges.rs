@@ -35,6 +35,7 @@ use xcr_storage::{
     StoredMilestonePledge,
 };
 use xcr_types::Address;
+use xcr_types::ChainDomain;
 
 fn receipt(
     ledger: &PersistentLedger,
@@ -53,6 +54,7 @@ fn receipt(
 }
 
 pub(super) fn handle_create_milestone_pledge(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     ctx: &HandlerCtx,
@@ -105,6 +107,7 @@ pub(super) fn handle_create_milestone_pledge(
         })
         .collect();
     let expected = milestone_pledge_create_digest(
+        chain,
         creator,
         beneficiary,
         title,
@@ -177,6 +180,7 @@ pub(super) fn handle_create_milestone_pledge(
 
 /// A [`NodeRpcRequest::JoinGroupPledge`] whose pledge is a milestone pledge.
 pub(super) fn handle_join_milestone_pledge(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -213,7 +217,7 @@ pub(super) fn handle_join_milestone_pledge(
             false,
         ));
     };
-    let expected = group_pledge_join_digest(group_pledge_id, backer, *amount, *fee, salt);
+    let expected = group_pledge_join_digest(chain, group_pledge_id, backer, *amount, *fee, salt);
     let sig_ok =
         Signature::from_bytes(sig65).is_some_and(|s| backer_pubkey.verify(expected.as_bytes(), &s));
     if backer_pubkey.to_address() != *backer
@@ -294,6 +298,7 @@ pub(super) fn handle_join_milestone_pledge(
 }
 
 pub(super) fn handle_veto_group_pledge(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -334,7 +339,7 @@ pub(super) fn handle_veto_group_pledge(
         };
         return Ok((reject(ledger, id, reason), false));
     };
-    let expected = veto_action_digest(group_pledge_id, backer, *withdraw, *fee, salt);
+    let expected = veto_action_digest(chain, group_pledge_id, backer, *withdraw, *fee, salt);
     let sig_ok =
         Signature::from_bytes(sig65).is_some_and(|s| backer_pubkey.verify(expected.as_bytes(), &s));
     if backer_pubkey.to_address() != *backer || expected != id || !sig_ok {

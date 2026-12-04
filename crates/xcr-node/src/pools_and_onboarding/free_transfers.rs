@@ -3,8 +3,10 @@
 //! The free daily transfer.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_free_transfer(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
@@ -31,7 +33,8 @@ pub(super) fn handle_free_transfer(
                 false,
             ));
         }
-        let expected = free_transfer_digest(sender, recipient, *utc_day, *slot_index, *amount);
+        let expected =
+            free_transfer_digest(chain, sender, recipient, *utc_day, *slot_index, *amount);
         if expected != *tx_id
             || !verify_free_transfer_sig(sender_pubkey, sender, tx_id, sig65)
             || *slot_index >= FREE_TRANSFERS_PER_DAY

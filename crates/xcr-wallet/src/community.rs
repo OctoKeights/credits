@@ -165,9 +165,16 @@ pub fn group_pledge_create_with_seed(
         return Err(invalid("The goal must be more than zero."));
     }
     let beneficiary = cli_resolve_pocket_address(beneficiary, node_addr)?;
-    let (creator, creator_pubkey, group_pledge_id, sig65) =
-        sign_group_pledge_create(seed, &beneficiary, title, goal, deadline_unix, salt)
-            .map_err(invalid)?;
+    let (creator, creator_pubkey, group_pledge_id, sig65) = sign_group_pledge_create(
+        &crate::cli_chain(),
+        seed,
+        &beneficiary,
+        title,
+        goal,
+        deadline_unix,
+        salt,
+    )
+    .map_err(invalid)?;
     let resp = rpc_call(
         node_addr,
         &NodeRpcRequest::CreateGroupPledge {
@@ -199,8 +206,14 @@ pub fn group_pledge_join_with_seed(
     }
     crate::co_pilot::gate(seed, &crate::co_pilot::ShieldTo::nobody(), amount)?;
     let fee = fee();
-    let (backer, backer_pubkey, pledge_id, sig65) =
-        sign_group_pledge_join(seed, group_pledge_id, amount, fee, salt);
+    let (backer, backer_pubkey, pledge_id, sig65) = sign_group_pledge_join(
+        &crate::cli_chain(),
+        seed,
+        group_pledge_id,
+        amount,
+        fee,
+        salt,
+    );
     rpc_call(
         node_addr,
         &NodeRpcRequest::JoinGroupPledge {
@@ -337,8 +350,16 @@ pub fn poll_create_with_seed(
     salt: [u8; 16],
     node_addr: SocketAddr,
 ) -> io::Result<(Hash32, NodeRpcResponse)> {
-    let (actor, actor_pubkey, tx_id, sig65) =
-        sign_poll_create(seed, title, topic, value, deadline_unix, salt).map_err(invalid)?;
+    let (actor, actor_pubkey, tx_id, sig65) = sign_poll_create(
+        &crate::cli_chain(),
+        seed,
+        title,
+        topic,
+        value,
+        deadline_unix,
+        salt,
+    )
+    .map_err(invalid)?;
     let resp = rpc_call(
         node_addr,
         &NodeRpcRequest::PollAction {
@@ -369,7 +390,7 @@ pub fn poll_vote_with_seed(
 ) -> io::Result<NodeRpcResponse> {
     let choice = choice as u8;
     let (actor, actor_pubkey, tx_id, sig65) =
-        sign_poll_vote(seed, poll_id, choice).map_err(invalid)?;
+        sign_poll_vote(&crate::cli_chain(), seed, poll_id, choice).map_err(invalid)?;
     rpc_call(
         node_addr,
         &NodeRpcRequest::PollAction {
@@ -398,7 +419,8 @@ pub fn poll_delegate_with_seed(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let delegate = cli_resolve_pocket_address(delegate, node_addr)?;
-    let (actor, actor_pubkey, tx_id, sig65) = sign_poll_delegate(seed, &delegate, salt);
+    let (actor, actor_pubkey, tx_id, sig65) =
+        sign_poll_delegate(&crate::cli_chain(), seed, &delegate, salt);
     rpc_call(
         node_addr,
         &NodeRpcRequest::PollAction {
@@ -465,8 +487,15 @@ pub fn burn_with_seed(
         return Err(invalid("The amount must be more than zero."));
     }
     let fee = fee();
-    let (burner, burner_pubkey, burn_id, sig65) =
-        sign_burn_receipt(seed, asset_id.as_ref(), amount, memo, salt).map_err(invalid)?;
+    let (burner, burner_pubkey, burn_id, sig65) = sign_burn_receipt(
+        &crate::cli_chain(),
+        seed,
+        asset_id.as_ref(),
+        amount,
+        memo,
+        salt,
+    )
+    .map_err(invalid)?;
     let receipt = BurnReceipt {
         burner,
         asset_id,
@@ -624,9 +653,16 @@ pub fn held_payment_create_with_seed(
     node_addr: SocketAddr,
 ) -> io::Result<(HeldPaymentRecord, NodeRpcResponse)> {
     crate::co_pilot::gate(seed, &crate::co_pilot::ShieldTo::address(recipient), amount)?;
-    let (_, sender_pubkey, claim_id, sig65) =
-        sign_held_payment_create(seed, &recipient, amount, expiry_unix, fee(), salt)
-            .map_err(invalid)?;
+    let (_, sender_pubkey, claim_id, sig65) = sign_held_payment_create(
+        &crate::cli_chain(),
+        seed,
+        &recipient,
+        amount,
+        expiry_unix,
+        fee(),
+        salt,
+    )
+    .map_err(invalid)?;
     let resp = rpc_call(
         node_addr,
         &NodeRpcRequest::CreateHeldPayment {
@@ -660,8 +696,8 @@ pub fn held_payment_status(
     sender: &Address,
     node_addr: SocketAddr,
 ) -> HeldStatus {
-    let claimed = held_payment_claim_digest(&rec.claim_id, &rec.recipient);
-    let reclaimed = held_payment_claim_digest(&rec.claim_id, sender);
+    let claimed = held_payment_claim_digest(&crate::cli_chain(), &rec.claim_id, &rec.recipient);
+    let reclaimed = held_payment_claim_digest(&crate::cli_chain(), &rec.claim_id, sender);
     match (
         is_on_chain(&claimed, node_addr),
         is_on_chain(&reclaimed, node_addr),

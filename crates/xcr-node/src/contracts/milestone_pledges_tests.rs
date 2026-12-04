@@ -138,6 +138,7 @@ impl World {
     /// Runs `req` at seal time `now`: `(accepted, message, changed the ledger)`.
     fn run(&mut self, req: &NodeRpcRequest, now: u64) -> (bool, String, bool) {
         let (resp, mutated) = execute_contract_rpc_at(
+            &crate::test_chain(),
             req,
             &mut self.l,
             &mut BTreeMap::new(),
@@ -264,6 +265,7 @@ fn create_req(
     salt: u8,
 ) -> (NodeRpcRequest, Hash32) {
     let (creator, creator_pubkey, id, sig65) = sign_milestone_pledge_create(
+        &crate::test_chain(),
         &CREATOR,
         &addr(&BEN),
         "Bridge repair",
@@ -294,8 +296,14 @@ fn create_req(
 }
 
 fn join_req(seed: &[u8; 32], id: &Hash32, amount: Amount, salt: u8) -> NodeRpcRequest {
-    let (backer, backer_pubkey, pledge_id, sig65) =
-        sign_group_pledge_join(seed, id, amount, bits(FEE), [salt; 16]);
+    let (backer, backer_pubkey, pledge_id, sig65) = sign_group_pledge_join(
+        &crate::test_chain(),
+        seed,
+        id,
+        amount,
+        bits(FEE),
+        [salt; 16],
+    );
     NodeRpcRequest::JoinGroupPledge {
         pledge_id,
         group_pledge_id: *id,
@@ -309,8 +317,14 @@ fn join_req(seed: &[u8; 32], id: &Hash32, amount: Amount, salt: u8) -> NodeRpcRe
 }
 
 fn veto_req(seed: &[u8; 32], id: &Hash32, withdraw: bool, salt: u8) -> NodeRpcRequest {
-    let (backer, backer_pubkey, veto_id, sig65) =
-        sign_group_pledge_veto(seed, id, withdraw, bits(FEE), [salt; 16]);
+    let (backer, backer_pubkey, veto_id, sig65) = sign_group_pledge_veto(
+        &crate::test_chain(),
+        seed,
+        id,
+        withdraw,
+        bits(FEE),
+        [salt; 16],
+    );
     NodeRpcRequest::VetoGroupPledge {
         veto_id,
         group_pledge_id: *id,
@@ -591,8 +605,14 @@ fn vetoes_that_must_be_refused() {
     let nowhere = Hash32::from_bytes([9; 32]);
     w.refused(&veto_req(&ALICE, &nowhere, false, 1), T0 + 20, "not found");
     // A fee below the minimum.
-    let (backer, backer_pubkey, veto_id, sig65) =
-        sign_group_pledge_veto(&ALICE, &id, false, bits(FEE - 1), [1; 16]);
+    let (backer, backer_pubkey, veto_id, sig65) = sign_group_pledge_veto(
+        &crate::test_chain(),
+        &ALICE,
+        &id,
+        false,
+        bits(FEE - 1),
+        [1; 16],
+    );
     let cheap = NodeRpcRequest::VetoGroupPledge {
         veto_id,
         group_pledge_id: id,
@@ -636,9 +656,16 @@ fn vetoes_that_must_be_refused() {
     assert_eq!(w.pledge(&id).vetoes, vec![addr(&ALICE)]);
 
     // A plain pledge has no veto, and a milestone pledge has no manual finalize.
-    let (creator, creator_pubkey, plain_id, sig65) =
-        sign_group_pledge_create(&CREATOR, &addr(&BEN), "Plain", xcr(5), DEADLINE, [3; 16])
-            .unwrap();
+    let (creator, creator_pubkey, plain_id, sig65) = sign_group_pledge_create(
+        &crate::test_chain(),
+        &CREATOR,
+        &addr(&BEN),
+        "Plain",
+        xcr(5),
+        DEADLINE,
+        [3; 16],
+    )
+    .unwrap();
     w.ok(
         &NodeRpcRequest::CreateGroupPledge {
             group_pledge_id: plain_id,
@@ -954,6 +981,7 @@ fn the_status_query_shows_the_schedule_the_vetoes_and_what_a_veto_would_refund()
     w.ok(&veto_req(&ALICE, &id, false, 1), T0 + 20);
     let ask = |w: &mut World, backer: Option<Address>| {
         execute_contract_rpc_at(
+            &crate::test_chain(),
             &NodeRpcRequest::GetMilestonePledge {
                 group_pledge_id: id,
                 backer,
@@ -1016,6 +1044,7 @@ fn the_status_query_shows_the_schedule_the_vetoes_and_what_a_veto_would_refund()
 
     // A pledge the node does not hold.
     let (resp, _) = execute_contract_rpc_at(
+        &crate::test_chain(),
         &NodeRpcRequest::GetMilestonePledge {
             group_pledge_id: Hash32::from_bytes([9; 32]),
             backer: None,
@@ -1038,9 +1067,16 @@ fn the_status_query_shows_the_schedule_the_vetoes_and_what_a_veto_would_refund()
 fn a_plain_pledge_works_as_before_beside_a_milestone_pledge() {
     let mut w = World::new("plain");
     let milestone = w.create(xcr(40), 1);
-    let (creator, creator_pubkey, plain, sig65) =
-        sign_group_pledge_create(&CREATOR, &addr(&BEN), "Plain", xcr(40), DEADLINE, [1; 16])
-            .unwrap();
+    let (creator, creator_pubkey, plain, sig65) = sign_group_pledge_create(
+        &crate::test_chain(),
+        &CREATOR,
+        &addr(&BEN),
+        "Plain",
+        xcr(40),
+        DEADLINE,
+        [1; 16],
+    )
+    .unwrap();
     assert_ne!(plain, milestone);
     w.ok(
         &NodeRpcRequest::CreateGroupPledge {
@@ -1087,9 +1123,16 @@ fn a_plain_pledge_works_as_before_beside_a_milestone_pledge() {
 #[test]
 fn a_plain_pledge_takes_no_backers_from_its_deadline_on() {
     let mut w = World::new("plain_late");
-    let (creator, creator_pubkey, plain, sig65) =
-        sign_group_pledge_create(&CREATOR, &addr(&BEN), "Late", xcr(40), DEADLINE, [2; 16])
-            .unwrap();
+    let (creator, creator_pubkey, plain, sig65) = sign_group_pledge_create(
+        &crate::test_chain(),
+        &CREATOR,
+        &addr(&BEN),
+        "Late",
+        xcr(40),
+        DEADLINE,
+        [2; 16],
+    )
+    .unwrap();
     w.ok(
         &NodeRpcRequest::CreateGroupPledge {
             group_pledge_id: plain,

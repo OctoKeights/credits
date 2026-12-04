@@ -94,7 +94,7 @@ pub fn vault_deposit_with_seed(
         timelock_ms
     };
     let salt = os_random_16();
-    let tx_id = vault_deposit_digest(&owner, amount, tl, fee, &salt);
+    let tx_id = vault_deposit_digest(&crate::cli_chain(), &owner, amount, tl, fee, &salt);
     let sig = sign_vault_or_legacy_owner(&mut kp, &tx_id);
     rpc_call(
         node,
@@ -150,7 +150,14 @@ pub fn vault_queue_withdrawal_with_seed(
     let mut kp = xcr_sdk::pocket_keypair(seed);
     let owner = kp.address();
     let salt = os_random_16();
-    let tx_id = vault_queue_withdrawal_digest(&owner, &destination, amount, fee, &salt);
+    let tx_id = vault_queue_withdrawal_digest(
+        &crate::cli_chain(),
+        &owner,
+        &destination,
+        amount,
+        fee,
+        &salt,
+    );
     let sig = sign_vault_or_legacy_owner(&mut kp, &tx_id);
     rpc_call(
         node,
@@ -196,7 +203,13 @@ pub fn vault_emergency_cancel_with_seed(
     let owner = kp.address();
     let salt = os_random_16();
     let is_guardian_wots = guardian_ctx.is_some();
-    let tx_id = vault_emergency_cancel_digest(&owner, withdrawal_id, is_guardian_wots, &salt);
+    let tx_id = vault_emergency_cancel_digest(
+        &crate::cli_chain(),
+        &owner,
+        withdrawal_id,
+        is_guardian_wots,
+        &salt,
+    );
     let (actor_pubkey, sig) = if let Some(ctx) = guardian_ctx {
         let (g_pk, g_sig) =
             authorize_vault_recovery_with_pubkey(ctx, tx_id.as_bytes()).map_err(bad_input)?;
@@ -431,7 +444,14 @@ pub fn set_legacy_policy_with_seed(
     let owner = kp.address();
     let clear = policy.is_none();
     let salt = os_random_16();
-    let tx_id = legacy_set_policy_digest(&owner, clear, policy.as_ref(), fee, &salt);
+    let tx_id = legacy_set_policy_digest(
+        &crate::cli_chain(),
+        &owner,
+        clear,
+        policy.as_ref(),
+        fee,
+        &salt,
+    );
     let sig = sign_vault_or_legacy_owner(&mut kp, &tx_id);
     rpc_call(
         node,
@@ -479,7 +499,7 @@ pub fn heartbeat_ping_with_seed(seed: &[u8; 32], node: SocketAddr) -> io::Result
     let st = fetch_legacy_owner_status(&owner, node)?;
     let epoch = EpochId(st.active_epoch);
     let salt = os_random_16();
-    let tx_id = heartbeat_ping_digest(&owner, epoch, &salt);
+    let tx_id = heartbeat_ping_digest(&crate::cli_chain(), &owner, epoch, &salt);
     let sig = sign_vault_or_legacy_owner(&mut kp, &tx_id);
     rpc_call(
         node,
@@ -517,7 +537,8 @@ pub fn cancel_legacy_claim_with_seed(
     let epoch = EpochId(st.active_epoch);
     let salt = os_random_16();
     let is_guardian_wots = guardian_ctx.is_some();
-    let tx_id = legacy_cancel_claim_digest(&owner, is_guardian_wots, epoch, &salt);
+    let tx_id =
+        legacy_cancel_claim_digest(&crate::cli_chain(), &owner, is_guardian_wots, epoch, &salt);
     let (actor_pubkey, sig) = if let Some(ctx) = guardian_ctx {
         let (g_pk, g_sig) =
             authorize_vault_recovery_with_pubkey(ctx, tx_id.as_bytes()).map_err(bad_input)?;
@@ -627,7 +648,8 @@ pub fn scan_and_optionally_claim_finalized_legacies_with_seed(
                 let mut claimed_amount = Amount::ZERO;
                 let mut claimed = false;
                 if claim_now {
-                    let claim_sig = stealth_kp.sign_claim(&one_time_address, &pocket_addr);
+                    let claim_sig =
+                        stealth_kp.sign_claim(&crate::cli_chain(), &one_time_address, &pocket_addr);
                     if let Ok(NodeRpcResponse::StealthClaimReceipt {
                         accepted: true,
                         claimed_amount: amt,

@@ -18,8 +18,8 @@
 //! The network's record keeps the latest key and the one in force before it, which is all a
 //! verifier needs: [`GuardianRecord::key_in_force`].
 
-use xcr_crypto::{PublicKey, Signature, SignatureScheme, domain_hash};
-use xcr_types::{Address, Hash32};
+use xcr_crypto::{PublicKey, Signature, SignatureScheme, chain_domain_hash};
+use xcr_types::{Address, ChainDomain, Hash32};
 
 /// How long a replacement guardian key waits before it takes over: one day.
 pub const GUARDIAN_ROTATION_DELAY_SECS: u64 = 86_400;
@@ -168,13 +168,15 @@ impl GuardianRecord {
 
 /// What the account key signs to register a guardian key. Also the registration's id.
 pub fn guardian_register_digest(
+    chain: &ChainDomain,
     owner: &Address,
     generation: u32,
     new_root: &Hash32,
     active_from_unix: u64,
 ) -> Hash32 {
-    domain_hash(
-        "XCR.GUARDIAN.REGISTER.V1",
+    chain_domain_hash(
+        "XCR.GUARDIAN.REGISTER.V2",
+        chain,
         &[
             owner.as_bytes(),
             &generation.to_le_bytes(),
@@ -198,6 +200,7 @@ pub struct SignedGuardianRegistration {
 
 /// Signs a registration of `new_root` with the account key derived from `master_seed`.
 pub fn sign_guardian_registration(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     generation: u32,
     new_root: Hash32,
@@ -205,7 +208,7 @@ pub fn sign_guardian_registration(
 ) -> SignedGuardianRegistration {
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let owner = kp.address();
-    let tx_id = guardian_register_digest(&owner, generation, &new_root, active_from_unix);
+    let tx_id = guardian_register_digest(chain, &owner, generation, &new_root, active_from_unix);
     let sig = crate::keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     SignedGuardianRegistration {
         tx_id,

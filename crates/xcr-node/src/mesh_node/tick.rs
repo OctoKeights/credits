@@ -352,7 +352,11 @@ impl NodeState {
             )?;
         }
         if !self.ledger.held_payments.is_empty() {
-            crate::pools_and_onboarding::refund_expired_held_payments(&mut self.ledger, time_unix)?;
+            crate::pools_and_onboarding::refund_expired_held_payments(
+                &self.chain,
+                &mut self.ledger,
+                time_unix,
+            )?;
         }
         if !self.ledger.vaults.is_empty() {
             crate::vault_and_legacy::settle_matured_vault_withdrawals(

@@ -16,9 +16,11 @@
 //!    verified by dual signatures from both the outgoing key (or pre-committed `ForsStateless`
 //!    escape root) and the incoming key (preventing accidental rotation to an unowned address).
 
-use xcr_types::{Address, EpochId, Hash32};
+use xcr_types::{Address, ChainDomain, EpochId, Hash32};
 
-use crate::{PublicKey, Shake256, Signature, ct_eq_slice, domain_hash, zeroize_bytes};
+use crate::{
+    PublicKey, Shake256, Signature, chain_domain_hash, ct_eq_slice, domain_hash, zeroize_bytes,
+};
 
 /// Number of independent binary preimage trees in `ForsStateless` (`32`).
 pub const FORS_TREES: usize = 32;
@@ -36,7 +38,7 @@ const FORS_LEAF_HASH_DOMAIN: &str = "XCR.FORS.LEAF.V1";
 const FORS_NODE_HASH_DOMAIN: &str = "XCR.FORS.NODE.V1";
 const FORS_ROOT_HASH_DOMAIN: &str = "XCR.FORS.ROOT.V1";
 const FORS_MSG_INDEX_DOMAIN: &[u8] = b"XCR.FORS.MSG_INDEX.V1";
-const KEY_ROTATION_DOMAIN: &str = "XCR.ACCOUNT.KEY_ROTATION.V1";
+const KEY_ROTATION_DOMAIN: &str = "XCR.ACCOUNT.KEY_ROTATION.V2";
 
 #[inline]
 fn fors_secret_leaf(sk_seed: &[u8; 32], pub_seed: &[u8; 32], tree: u8, leaf_idx: u8) -> [u8; 32] {
@@ -263,15 +265,18 @@ pub struct KeyRotationCert {
 }
 
 impl KeyRotationCert {
+    /// What both keys sign: this rotation on the network `chain`.
     pub fn signing_digest(
+        chain: &ChainDomain,
         account: &Address,
         generation: u32,
         previous_pubkey: &PublicKey,
         new_pubkey: &PublicKey,
         effective_epoch: EpochId,
     ) -> Hash32 {
-        domain_hash(
+        chain_domain_hash(
             KEY_ROTATION_DOMAIN,
+            chain,
             &[
                 account.as_bytes(),
                 &generation.to_le_bytes(),
@@ -289,6 +294,7 @@ impl KeyRotationCert {
     /// `current_pubkey` or `registered_escape_root`.
     pub fn verify(
         &self,
+        chain: &ChainDomain,
         expected_generation: u32,
         current_pubkey: &PublicKey,
         registered_escape_root: Option<&Hash32>,
@@ -301,6 +307,7 @@ impl KeyRotationCert {
             return false;
         }
         let digest = Self::signing_digest(
+            chain,
             &self.account,
             self.generation,
             &self.previous_pubkey,
@@ -349,6 +356,7 @@ mod tests {
         let permanent_addr = old_kp.address();
 
         let digest1 = KeyRotationCert::signing_digest(
+            &crate::TEST_CHAIN,
             &permanent_addr,
             1,
             &old_kp.public_key(),
@@ -370,12 +378,13 @@ mod tests {
                 .sign_publishing_key_bundle(digest1.as_bytes())
                 .unwrap(),
         };
-        assert!(cert_routine.verify(1, &old_kp.public_key(), None));
+        assert!(cert_routine.verify(&crate::TEST_CHAIN, 1, &old_kp.public_key(), None));
 
         // Post-lattice escape rotation (`generation = 2`) using `ForsStateless` root alone:
         let mut third_kp =
             Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x33; 32]);
         let digest2 = KeyRotationCert::signing_digest(
+            &crate::TEST_CHAIN,
             &permanent_addr,
             2,
             &new_kp.public_key(),
@@ -396,8 +405,13 @@ mod tests {
                 .sign_publishing_key_bundle(digest2.as_bytes())
                 .unwrap(),
         };
-        assert!(cert_escape.verify(2, &new_kp.public_key(), Some(&pk.root)));
+        assert!(cert_escape.verify(&crate::TEST_CHAIN, 2, &new_kp.public_key(), Some(&pk.root)));
         // Wrong escape root must fail:
-        assert!(!cert_escape.verify(2, &new_kp.public_key(), Some(&Hash32::from_bytes([9; 32]))));
+        assert!(!cert_escape.verify(
+            &crate::TEST_CHAIN,
+            2,
+            &new_kp.public_key(),
+            Some(&Hash32::from_bytes([9; 32]))
+        ));
     }
 }

@@ -14,6 +14,7 @@ fn issued_key_list_keeps_labels_and_never_the_secret() {
     let dir = tmp_dir("book");
     let seed = [0x31; 32];
     let grant = LimitedKeyGrant::issue(
+        &crate::cli_chain(),
         &seed,
         Amount::from_credits(5).unwrap(),
         None,

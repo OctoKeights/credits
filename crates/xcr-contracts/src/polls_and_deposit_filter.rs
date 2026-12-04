@@ -11,8 +11,8 @@
 //!    `min_deposit` and a sender allowlist on *their own* `Spending Pocket`, to refuse unwanted
 //!    `1-bit` dust.
 
-use xcr_crypto::{PublicKey, Signature, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, Signature, chain_domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 /// Constitutional parameter check enforcing Credit's forever-immutable monetary & sovereignty rules.
 pub fn check_poll_parameter(param_key: &str, param_value: u64) -> Result<(), &'static str> {
@@ -47,6 +47,7 @@ pub fn check_poll_parameter(param_key: &str, param_value: u64) -> Result<(), &'s
 }
 
 pub fn poll_create_digest(
+    chain: &ChainDomain,
     proposer: &Address,
     title: &str,
     param_key: &str,
@@ -54,8 +55,9 @@ pub fn poll_create_digest(
     deadline_unix: u64,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.POLL.CREATE.V1",
+    chain_domain_hash(
+        "XCR.POLL.CREATE.V2",
+        chain,
         &[
             proposer.as_bytes(),
             title.as_bytes(),
@@ -68,6 +70,7 @@ pub fn poll_create_digest(
 }
 
 pub fn sign_poll_create(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     title: &str,
     param_key: &str,
@@ -83,43 +86,53 @@ pub fn sign_poll_create(
     check_poll_parameter(k, param_value)?;
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let proposer = kp.address();
-    let prop_id = poll_create_digest(&proposer, t, k, param_value, deadline_unix, &salt);
+    let prop_id = poll_create_digest(chain, &proposer, t, k, param_value, deadline_unix, &salt);
     let sig65 = crate::keys::sign_self_contained(&mut kp, prop_id.as_bytes());
     Ok((proposer, kp.public_key(), prop_id, sig65))
 }
 
 pub fn poll_delegate_digest(
+    chain: &ChainDomain,
     delegator: &Address,
     delegate: &Address,
     seq_salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.POLL.DELEGATE.V1",
+    chain_domain_hash(
+        "XCR.POLL.DELEGATE.V2",
+        chain,
         &[delegator.as_bytes(), delegate.as_bytes(), seq_salt],
     )
 }
 
 pub fn sign_poll_delegate(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     delegate: &Address,
     seq_salt: [u8; 16],
 ) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let delegator = kp.address();
-    let tx_id = poll_delegate_digest(&delegator, delegate, &seq_salt);
+    let tx_id = poll_delegate_digest(chain, &delegator, delegate, &seq_salt);
     let sig65 = crate::keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     (delegator, kp.public_key(), tx_id, sig65)
 }
 
 /// `choice`: `1 = Yes`, `0 = No`, `2 = Abstain`.
-pub fn poll_vote_digest(poll_id: &Hash32, voter: &Address, choice: u8) -> Hash32 {
-    domain_hash(
-        "XCR.POLL.VOTE.V1",
+pub fn poll_vote_digest(
+    chain: &ChainDomain,
+    poll_id: &Hash32,
+    voter: &Address,
+    choice: u8,
+) -> Hash32 {
+    chain_domain_hash(
+        "XCR.POLL.VOTE.V2",
+        chain,
         &[poll_id.as_bytes(), voter.as_bytes(), &[choice]],
     )
 }
 
 pub fn sign_poll_vote(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     poll_id: &Hash32,
     choice: u8,
@@ -129,12 +142,13 @@ pub fn sign_poll_vote(
     }
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let voter = kp.address();
-    let vote_id = poll_vote_digest(poll_id, &voter, choice);
+    let vote_id = poll_vote_digest(chain, poll_id, &voter, choice);
     let sig65 = crate::keys::sign_self_contained(&mut kp, vote_id.as_bytes());
     Ok((voter, kp.public_key(), vote_id, sig65))
 }
 
 pub fn deposit_filter_digest(
+    chain: &ChainDomain,
     owner: &Address,
     min_deposit: Amount,
     strict_allowlist_only: bool,
@@ -145,8 +159,9 @@ pub fn deposit_filter_digest(
     for a in allowlist {
         list_bytes.extend_from_slice(a.as_bytes());
     }
-    domain_hash(
-        "XCR.POCKET.DEPOSIT_FILTER.V1",
+    chain_domain_hash(
+        "XCR.POCKET.DEPOSIT_FILTER.V2",
+        chain,
         &[
             owner.as_bytes(),
             &min_deposit.bits().to_le_bytes(),
@@ -158,6 +173,7 @@ pub fn deposit_filter_digest(
 }
 
 pub fn sign_deposit_filter(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     min_deposit: Amount,
     strict_allowlist_only: bool,
@@ -169,7 +185,14 @@ pub fn sign_deposit_filter(
     }
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let owner = kp.address();
-    let tx_id = deposit_filter_digest(&owner, min_deposit, strict_allowlist_only, allowlist, &salt);
+    let tx_id = deposit_filter_digest(
+        chain,
+        &owner,
+        min_deposit,
+        strict_allowlist_only,
+        allowlist,
+        &salt,
+    );
     let sig65 = crate::keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((owner, kp.public_key(), tx_id, sig65))
 }
@@ -195,6 +218,7 @@ mod tests {
         assert!(check_poll_parameter("min_relay_fee_bits", 500).is_ok());
 
         let (prop, pk, pid, sig) = sign_poll_create(
+            &crate::TEST_CHAIN,
             &[0x21; 32],
             "Lower Relay Fee Floor to 400 bits",
             "min_relay_fee_bits",
@@ -206,6 +230,7 @@ mod tests {
         assert!(verify_gov_or_shield_sig(&pk, &prop, &pid, &sig));
 
         let (own, opk, sid, ssig) = sign_deposit_filter(
+            &crate::TEST_CHAIN,
             &[0x55; 32],
             Amount::from_chips(5).unwrap(),
             false,

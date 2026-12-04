@@ -54,8 +54,13 @@ pub fn build_reserves(
         let addr = xcr_sdk::pocket_keypair(seed).address();
         funded.push((*seed, pocket_balance(&addr, node)?));
     }
-    let report = ReservesReport::build(&set, &funded, xcr_crypto::os_random_32())
-        .map_err(|e| e.to_string())?;
+    let report = ReservesReport::build(
+        &crate::cli_chain(),
+        &set,
+        &funded,
+        xcr_crypto::os_random_32(),
+    )
+    .map_err(|e| e.to_string())?;
     let assets_total = report.asset_total().unwrap_or(Amount::ZERO);
     Ok(BuiltReserves {
         entries: set
@@ -139,7 +144,9 @@ pub fn check_reserves(
         your_balance: None,
         message,
     };
-    let summary = match verify_reserves(&report, &mut |a| pocket_balance(a, node)) {
+    let summary = match verify_reserves(&crate::cli_chain(), &report, &mut |a| {
+        pocket_balance(a, node)
+    }) {
         Ok(s) => s,
         Err(e) => return Ok(fail(e.to_string())),
     };

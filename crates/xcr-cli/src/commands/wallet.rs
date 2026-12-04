@@ -272,7 +272,7 @@ pub(crate) fn cmd_verify_address_proof(opts: &CliOpts) {
         } else {
             proof_arg.clone()
         };
-        match xcr_sdk::verify_ownership(&proof, &challenge_arg) {
+        match xcr_sdk::verify_ownership(&xcr_wallet::cli_chain(), &proof, &challenge_arg) {
             Ok(address) => {
                 let full = xcr_sdk::hex_encode(address.as_bytes());
                 let want = address_arg.trim().to_ascii_lowercase();

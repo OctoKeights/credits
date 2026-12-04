@@ -6,9 +6,9 @@ use crate::account_keys::{Keypair, PublicKey, Signature, SignatureScheme};
 use crate::ct::{ct_eq_slice, zeroize_bytes};
 use crate::hybrid::HYBRID_SIGNATURE_WITH_KEY_BYTES;
 use crate::ml_kem::{ML_KEM_768, PreparedMlKemDecapsKey};
-use crate::sha256::domain_hash;
+use crate::sha256::{chain_domain_hash, domain_hash};
 use crate::x25519::{x25519, x25519_basepoint};
-use xcr_types::{Address, Hash32};
+use xcr_types::{Address, ChainDomain, Hash32};
 
 /// Public stealth address shareable on invoices, profiles and QR codes (`xcrstealth2_...`).
 ///
@@ -184,9 +184,14 @@ pub(crate) fn one_time_address(spend_pub: &[u8; 32], kdf: &[u8; 32]) -> Address 
     Address(domain_hash("XCR.STEALTH.OT_ADDR.V2", &[spend_pub, kdf]).0)
 }
 
-pub(crate) fn claim_message(one_time_address: &Address, claimant_pocket: &Address) -> Hash32 {
-    domain_hash(
-        "XCR.STEALTH.CLAIM_MSG.V2",
+pub(crate) fn claim_message(
+    chain: &ChainDomain,
+    one_time_address: &Address,
+    claimant_pocket: &Address,
+) -> Hash32 {
+    chain_domain_hash(
+        "XCR.STEALTH.CLAIM_MSG.V3",
+        chain,
         &[one_time_address.as_bytes(), claimant_pocket.as_bytes()],
     )
 }
@@ -339,8 +344,13 @@ impl StealthKeypair {
     /// Signs the claim sweeping `one_time_address` into `claimant_pocket` with the hybrid spend
     /// key. The signature embeds the spend key bundle (5,359 bytes), so it verifies from the
     /// 32-byte `spend_pub` alone.
-    pub fn sign_claim(&self, one_time_address: &Address, claimant_pocket: &Address) -> Vec<u8> {
-        let msg = claim_message(one_time_address, claimant_pocket);
+    pub fn sign_claim(
+        &self,
+        chain: &ChainDomain,
+        one_time_address: &Address,
+        claimant_pocket: &Address,
+    ) -> Vec<u8> {
+        let msg = claim_message(chain, one_time_address, claimant_pocket);
         let mut kp = self.spend_kp.clone();
         kp.sign_publishing_key_bundle(msg.as_bytes())
             .expect("stealth spend keys are hybrid")
@@ -352,6 +362,7 @@ impl StealthKeypair {
 /// `claim_signature` must be a valid hybrid (Schnorr **and** ML-DSA-65) signature by the spend key
 /// committed to by `spend_pub`. Even the sender, who knows `kdf`, can't claim.
 pub fn verify_stealth_claim(
+    chain: &ChainDomain,
     one_time_address: &Address,
     claimant_pocket: &Address,
     spend_pub: &[u8; 32],
@@ -367,7 +378,7 @@ pub fn verify_stealth_claim(
         scheme: SignatureScheme::HybridSchnorr25519MlDsa65,
         merkle_root: Hash32(*spend_pub),
     };
-    let msg = claim_message(one_time_address, claimant_pocket);
+    let msg = claim_message(chain, one_time_address, claimant_pocket);
     Signature::from_bytes(claim_signature).is_some_and(|sig| spend_key.verify(msg.as_bytes(), &sig))
 }
 

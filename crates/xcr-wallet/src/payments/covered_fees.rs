@@ -30,6 +30,7 @@ pub(super) fn build_fee_cover_request(
     )
     .map_err(|e| e.to_string())?;
     FeeCoverRequest::build(
+        &crate::cli_chain(),
         seed,
         recipient,
         amount,
@@ -84,9 +85,9 @@ pub fn read_covered_link(link: &str) -> Result<CoveredLink, String> {
 
 /// Reads someone's covered-fee request and checks it, for the review screen.
 pub fn read_fee_cover_code(code: &str, now_unix: u64) -> Result<FeeCoverRequest, String> {
-    let req = FeeCoverRequest::from_code(code)
+    let req = FeeCoverRequest::from_code(&crate::cli_chain(), code)
         .ok_or_else(|| String::from("That isn't a covered-fee request (xcrfeecover1_…)."))?;
-    req.check(now_unix)
+    req.check(&crate::cli_chain(), now_unix)
         .map_err(|e| format!("Can't cover this request: {e}."))?;
     Ok(req)
 }
@@ -129,11 +130,11 @@ pub fn cover_fee_with_seed(
     now_unix: u64,
     node: SocketAddr,
 ) -> Result<String, String> {
-    req.check(now_unix)
+    req.check(&crate::cli_chain(), now_unix)
         .map_err(|e| format!("Can't cover this request: {e}."))?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let spend_id = req.spend_id();
-    let sponsor = xcr_sdk::sign_covered_fee(coverer_seed, &spend_id, fee);
+    let spend_id = req.spend_id(&crate::cli_chain());
+    let sponsor = xcr_sdk::sign_covered_fee(&crate::cli_chain(), coverer_seed, &spend_id, fee);
     let res = rpc_call(
         node,
         &NodeRpcRequest::ExecuteLimitedKey {

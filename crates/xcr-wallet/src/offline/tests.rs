@@ -31,7 +31,14 @@ fn give_allowance(
     amount: Amount,
     pay_until: u64,
 ) -> OfflineAllowanceTerms {
-    let (terms, _) = sign_allowance_open(&seed, amount, pay_until, Amount::from_bits(10), [3; 16]);
+    let (terms, _) = sign_allowance_open(
+        &crate::cli_chain(),
+        &seed,
+        amount,
+        pay_until,
+        Amount::from_bits(10),
+        [3; 16],
+    );
     let me = xcr_sdk::pocket_keypair(&seed).address();
     let path = offline_book_path(dir, &me, "practice");
     let mut book = match OfflineBook::load(&path, &seed) {
@@ -105,7 +112,10 @@ fn pay_offline_and_receive_offline_with_no_network() {
     .unwrap();
     let second = OfflinePayment::from_text(&pv.outgoing.clone().unwrap().text).unwrap();
     assert_eq!((second.counter, second.slice_start), (2, xcr(5)));
-    assert_eq!(second.allowance_id(), terms.id());
+    assert_eq!(
+        second.allowance_id(&crate::cli_chain()),
+        terms.id(&crate::cli_chain())
+    );
 
     // The shop's phone joins the QR parts and checks them, still with no network.
     let mut collector = xcr_sdk::text_parts::PartCollector::new();
@@ -145,8 +155,17 @@ fn pay_offline_and_receive_offline_with_no_network() {
         Err(OfflineRefusal::AlreadyReceived.message())
     );
     // So is the payer signing the same slice to this shop again, after restoring a backup.
-    let replay =
-        sign_offline_payment(&payer, &terms, 3, Amount::ZERO, xcr(2), &shop_addr, now).unwrap();
+    let replay = sign_offline_payment(
+        &crate::cli_chain(),
+        &payer,
+        &terms,
+        3,
+        Amount::ZERO,
+        xcr(2),
+        &shop_addr,
+        now,
+    )
+    .unwrap();
     run(
         OfflineAction::ReadIncoming {
             text: replay.to_text(),

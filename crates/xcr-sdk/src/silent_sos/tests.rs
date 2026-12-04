@@ -10,6 +10,7 @@ fn pack_for(owner_seed: &[u8; 32], key: [u8; 32], first: u64, count: u16) -> Gua
     let mut kp = pocket_keypair(owner_seed);
     let mut n = 0u8;
     GuardianPack::create(
+        &crate::TEST_CHAIN,
         &mut kp,
         "Sam",
         key,
@@ -85,20 +86,20 @@ fn a_changed_or_ordinary_note_is_not_an_sos() {
 fn tickets_are_the_owners_own_cancellations_and_nothing_else() {
     let mut owner = pocket_keypair(&[1; 32]);
     let pk = owner.public_key();
-    let t = CancelTicket::sign(&mut owner, 4, [5; 16]);
-    assert!(t.verify(&pk));
+    let t = CancelTicket::sign(&crate::TEST_CHAIN, &mut owner, 4, [5; 16]);
+    assert!(t.verify(&crate::TEST_CHAIN, &pk));
     assert_eq!(
-        t.tx_id(&pk.to_address()),
-        vault_emergency_cancel_digest(&pk.to_address(), 4, false, &[5; 16])
+        t.tx_id(&crate::TEST_CHAIN, &pk.to_address()),
+        vault_emergency_cancel_digest(&crate::TEST_CHAIN, &pk.to_address(), 4, false, &[5; 16])
     );
     // Not for another withdrawal, another salt, or another vault.
     let mut other_id = t.clone();
     other_id.withdrawal_id = 5;
-    assert!(!other_id.verify(&pk));
+    assert!(!other_id.verify(&crate::TEST_CHAIN, &pk));
     let mut other_salt = t.clone();
     other_salt.salt = [6; 16];
-    assert!(!other_salt.verify(&pk));
-    assert!(!t.verify(&pocket_keypair(&[2; 32]).public_key()));
+    assert!(!other_salt.verify(&crate::TEST_CHAIN, &pk));
+    assert!(!t.verify(&crate::TEST_CHAIN, &pocket_keypair(&[2; 32]).public_key()));
 }
 
 #[test]
@@ -116,17 +117,20 @@ fn pack_opens_only_for_its_guardian_and_only_if_the_owner_signed_it() {
     );
     let code = pack.seal(&guardian.meta_address(), [9; 32]).unwrap();
     assert!(code.starts_with(SOS_PACK_PREFIX));
-    assert_eq!(GuardianPack::open(&code, &guardian).unwrap(), pack);
     assert_eq!(
-        GuardianPack::open(&code, &stranger),
+        GuardianPack::open(&crate::TEST_CHAIN, &code, &guardian).unwrap(),
+        pack
+    );
+    assert_eq!(
+        GuardianPack::open(&crate::TEST_CHAIN, &code, &stranger),
         Err(SosError::Malformed)
     );
     assert_eq!(
-        GuardianPack::open(&code[..code.len() - 4], &guardian),
+        GuardianPack::open(&crate::TEST_CHAIN, &code[..code.len() - 4], &guardian),
         Err(SosError::Malformed)
     );
     assert_eq!(
-        GuardianPack::open("xcrsos1_AAAA", &guardian),
+        GuardianPack::open(&crate::TEST_CHAIN, "xcrsos1_AAAA", &guardian),
         Err(SosError::Malformed)
     );
 
@@ -135,19 +139,37 @@ fn pack_opens_only_for_its_guardian_and_only_if_the_owner_signed_it() {
     forged.owner_pubkey = pocket_keypair(&[1; 32]).public_key();
     let code = forged.seal(&guardian.meta_address(), [9; 32]).unwrap();
     assert_eq!(
-        GuardianPack::open(&code, &guardian),
+        GuardianPack::open(&crate::TEST_CHAIN, &code, &guardian),
         Err(SosError::BadSignature)
     );
 
     let mut kp = pocket_keypair(&[1; 32]);
     for (first, count) in [(1, 0), (1, MAX_SOS_TICKETS + 1), (0, 1)] {
         assert_eq!(
-            GuardianPack::create(&mut kp, "Sam", [0; 32], first, count, || [0; 16], NOW),
+            GuardianPack::create(
+                &crate::TEST_CHAIN,
+                &mut kp,
+                "Sam",
+                [0; 32],
+                first,
+                count,
+                || [0; 16],
+                NOW
+            ),
             Err(SosError::BadTicketCount)
         );
     }
     assert_eq!(
-        GuardianPack::create(&mut kp, " ", [0; 32], 1, 1, || [0; 16], NOW),
+        GuardianPack::create(
+            &crate::TEST_CHAIN,
+            &mut kp,
+            " ",
+            [0; 32],
+            1,
+            1,
+            || [0; 16],
+            NOW
+        ),
         Err(SosError::BadLabel)
     );
 }

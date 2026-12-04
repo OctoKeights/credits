@@ -9,6 +9,7 @@ use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::time::Duration;
+use xcr_types::ChainDomain;
 
 use xcr_consensus::{
     BitcoinCheckpoint, BitcoinGenesisChainProof, MAINNET_BTC_GENESIS_CHECKPOINT,
@@ -94,6 +95,7 @@ pub type VaultLegacyRpcOutcome = (NodeRpcResponse, bool, Vec<(Address, StealthAn
 
 #[allow(clippy::too_many_arguments)]
 pub fn execute_vault_and_legacy_rpc(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
@@ -105,12 +107,20 @@ pub fn execute_vault_and_legacy_rpc(
 ) -> io::Result<Option<VaultLegacyRpcOutcome>> {
     let out = match req {
         NodeRpcRequest::VaultDeposit(v) => {
-            let (resp, mutated) =
-                handle_vault_deposit(v, ledger, unsettled_fee_bits, active_epoch, now_unix, rules)?;
+            let (resp, mutated) = handle_vault_deposit(
+                chain,
+                v,
+                ledger,
+                unsettled_fee_bits,
+                active_epoch,
+                now_unix,
+                rules,
+            )?;
             (resp, mutated, Vec::new())
         }
         NodeRpcRequest::VaultQueueWithdrawal(v) => {
             let (resp, mutated) = handle_vault_queue_withdrawal(
+                chain,
                 v,
                 ledger,
                 unsettled_fee_bits,
@@ -121,7 +131,8 @@ pub fn execute_vault_and_legacy_rpc(
             (resp, mutated, Vec::new())
         }
         NodeRpcRequest::VaultEmergencyCancel(v) => {
-            let (resp, mutated) = handle_vault_emergency_cancel(v, ledger, active_epoch, now_unix)?;
+            let (resp, mutated) =
+                handle_vault_emergency_cancel(chain, v, ledger, active_epoch, now_unix)?;
             (resp, mutated, Vec::new())
         }
         NodeRpcRequest::GetVaultState { owner } => (
@@ -130,12 +141,18 @@ pub fn execute_vault_and_legacy_rpc(
             Vec::new(),
         ),
         NodeRpcRequest::SetLegacySplitPolicy(s) => {
-            let (resp, mutated) =
-                handle_set_legacy_policy(s, ledger, unsettled_fee_bits, active_epoch, rules)?;
+            let (resp, mutated) = handle_set_legacy_policy(
+                chain,
+                s,
+                ledger,
+                unsettled_fee_bits,
+                active_epoch,
+                rules,
+            )?;
             (resp, mutated, Vec::new())
         }
         NodeRpcRequest::HeartbeatPing(p) => {
-            let (resp, mutated) = handle_heartbeat_ping(p, ledger, active_epoch)?;
+            let (resp, mutated) = handle_heartbeat_ping(chain, p, ledger, active_epoch)?;
             (resp, mutated, Vec::new())
         }
         NodeRpcRequest::BeginLegacyClaim { target_owner } => {
@@ -143,7 +160,8 @@ pub fn execute_vault_and_legacy_rpc(
             (resp, mutated, Vec::new())
         }
         NodeRpcRequest::CancelLegacyClaim(c) => {
-            let (resp, mutated) = handle_cancel_legacy_claim(c, ledger, active_epoch, now_unix)?;
+            let (resp, mutated) =
+                handle_cancel_legacy_claim(chain, c, ledger, active_epoch, now_unix)?;
             (resp, mutated, Vec::new())
         }
         NodeRpcRequest::FinalizeLegacyDistribution { target_owner } => {

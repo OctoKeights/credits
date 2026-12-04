@@ -169,7 +169,7 @@ pub(super) fn refresh_view(s: &Session<'_>, view: &mut OfflineView) {
         .allowances
         .iter()
         .map(|t| {
-            let id = t.id();
+            let id = t.id(&crate::cli_chain());
             let (n, spent) = s
                 .book
                 .sent_from(&id)
@@ -207,7 +207,7 @@ pub(super) fn refresh_view(s: &Session<'_>, view: &mut OfflineView) {
         .iter()
         .rev()
         .map(|r| ReceivedView {
-            payment_id: r.payment.payment_id(),
+            payment_id: r.payment.payment_id(&crate::cli_chain()),
             from: r.payment.terms.owner,
             amount: r.payment.amount,
             made_unix: r.payment.made_unix,

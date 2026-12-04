@@ -65,8 +65,16 @@ pub fn cli_htlc_lock_with_seed(
         amount,
     )?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (sender, sender_pubkey, escrow_id, sig65) =
-        sign_htlc_lock(seed, &recipient, amount, fee, &hashlock, expiry_unix, salt);
+    let (sender, sender_pubkey, escrow_id, sig65) = sign_htlc_lock(
+        &crate::cli_chain(),
+        seed,
+        &recipient,
+        amount,
+        fee,
+        &hashlock,
+        expiry_unix,
+        salt,
+    );
     rpc_call(
         node_addr,
         &NodeRpcRequest::LockHtlc {
@@ -148,8 +156,15 @@ pub fn cli_paychan_open(
         deposit,
     )?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (payer, payer_pubkey, channel_id, sig65) =
-        sign_paychan_open(&seed, &payee, deposit, fee, expiry_unix, salt);
+    let (payer, payer_pubkey, channel_id, sig65) = sign_paychan_open(
+        &crate::cli_chain(),
+        &seed,
+        &payee,
+        deposit,
+        fee,
+        expiry_unix,
+        salt,
+    );
     rpc_call(
         node_addr,
         &NodeRpcRequest::OpenPayChannel {
@@ -179,7 +194,10 @@ pub fn cli_paychan_tick_offline(
             "channel-id must be 64 hex chars",
         )
     })?);
-    Ok(PayChanVoucher::sign_tick(&seed, channel_id, cumulative_amount).to_uri())
+    Ok(
+        PayChanVoucher::sign_tick(&crate::cli_chain(), &seed, channel_id, cumulative_amount)
+            .to_uri(),
+    )
 }
 
 /// Signs a sub-bit streaming voucher (`xcrchanp1_…`) for `cumulative_pico_xcr` in all over the
@@ -196,7 +214,13 @@ pub fn cli_paychan_tick_subbit_offline(
             "channel-id must be 64 hex chars",
         )
     })?);
-    Ok(SubBitPayChanVoucher::sign_subbit_tick(&seed, channel_id, cumulative_pico_xcr).to_uri())
+    Ok(SubBitPayChanVoucher::sign_subbit_tick(
+        &crate::cli_chain(),
+        &seed,
+        channel_id,
+        cumulative_pico_xcr,
+    )
+    .to_uri())
 }
 
 /// Closes a channel with the payer's latest voucher of either kind: a whole-bit one
@@ -252,8 +276,15 @@ pub fn cli_check_issue(
         &crate::co_pilot::ShieldTo::both(payee_str, payee),
         max_amount,
     )?;
-    let chk = DigitalCheck::issue(&seed, payee, max_amount, expiry_unix, salt)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let chk = DigitalCheck::issue(
+        &crate::cli_chain(),
+        &seed,
+        payee,
+        max_amount,
+        expiry_unix,
+        salt,
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     Ok((chk.check_id, chk.to_uri()))
 }
 
@@ -264,11 +295,12 @@ pub fn cli_check_cash(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(payee_wallet)?;
-    let chk = DigitalCheck::from_uri(check_uri).ok_or_else(|| {
+    let chk = DigitalCheck::from_uri(&crate::cli_chain(), check_uri).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "invalid xcrcheck1_ check URI")
     })?;
-    let (actor_pubkey, actor_sig65) = sign_check_cash(&seed, &chk, actual_amount)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let (actor_pubkey, actor_sig65) =
+        sign_check_cash(&crate::cli_chain(), &seed, &chk, actual_amount)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
         &NodeRpcRequest::CashOrCancelCheck {
@@ -289,10 +321,11 @@ pub fn cli_check_cancel(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(drawer_wallet)?;
-    let chk = DigitalCheck::from_uri(check_uri).ok_or_else(|| {
+    let chk = DigitalCheck::from_uri(&crate::cli_chain(), check_uri).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "invalid xcrcheck1_ check URI")
     })?;
-    let (_, actor_pubkey, actor_sig65) = sign_check_cancel(&seed, &chk.check_id);
+    let (_, actor_pubkey, actor_sig65) =
+        sign_check_cancel(&crate::cli_chain(), &seed, &chk.check_id);
     rpc_call(
         node_addr,
         &NodeRpcRequest::CashOrCancelCheck {
@@ -346,6 +379,7 @@ pub fn cli_post_swap_offer_with_seed(
         io::Error::new(io::ErrorKind::InvalidInput, "hashlock must be 64 hex chars")
     })?);
     let offer = AtomicSwapOffer::sign_new(
+        &crate::cli_chain(),
         seed,
         xcr_amount,
         counter_asset,
@@ -374,7 +408,7 @@ pub fn cli_list_swap_offers(node_addr: SocketAddr) -> io::Result<Vec<AtomicSwapO
     )? {
         NodeRpcResponse::SwapOfferList { offers } => Ok(offers
             .into_iter()
-            .filter_map(|raw| AtomicSwapOffer::from_bytes(&raw))
+            .filter_map(|raw| AtomicSwapOffer::from_bytes(&crate::cli_chain(), &raw))
             .collect()),
         other => Err(io::Error::other(format!(
             "unexpected SwapOffer reply: {other:?}"

@@ -58,7 +58,7 @@ fn run(ledger: &mut PersistentLedger, req: &NodeRpcRequest) -> (bool, bool, Stri
 }
 
 fn registration(seed: &[u8; 32], generation: u32, root: Hash32, start: u64) -> NodeRpcRequest {
-    let r = sign_guardian_registration(seed, generation, root, start);
+    let r = sign_guardian_registration(&crate::test_chain(), seed, generation, root, start);
     NodeRpcRequest::RegisterGuardianKey(GuardianRegistrationWire {
         tx_id: r.tx_id,
         owner: r.owner,
@@ -96,7 +96,7 @@ fn a_restored_wallet_registers_a_fresh_guardian_key_and_a_stolen_guardian_key_ca
     // Someone holding only the guardian key tries to register their own replacement.
     let thief_key = DeviceGuardianKey::create(&[0x99; 32], &owner, 2);
     let start = now + GUARDIAN_ROTATION_DELAY_SECS;
-    let tx_id = guardian_register_digest(&owner, 2, &thief_key.root, start);
+    let tx_id = guardian_register_digest(&crate::test_chain(), &owner, 2, &thief_key.root, start);
     let leaves =
         std::env::temp_dir().join(format!("xcr-node-guardian-leaves-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&leaves);
@@ -162,8 +162,16 @@ fn spend(
     amount: Amount,
     salt: u8,
 ) -> NodeRpcRequest {
-    let (spend_id, actor_sig65) =
-        sign_family_spend(child, key, grant, to, amount, [salt; 16]).unwrap();
+    let (spend_id, actor_sig65) = sign_family_spend(
+        &crate::test_chain(),
+        child,
+        key,
+        grant,
+        to,
+        amount,
+        [salt; 16],
+    )
+    .unwrap();
     NodeRpcRequest::ExecuteLimitedKey {
         is_revoke: false,
         grant_bytes: grant.to_bytes(),
@@ -186,7 +194,7 @@ fn adjust(
     cap: Amount,
     expiry: u64,
 ) -> NodeRpcRequest {
-    let a = sign_limited_key_adjust(seed, grant, version, cap, expiry);
+    let a = sign_limited_key_adjust(&crate::test_chain(), seed, grant, version, cap, expiry);
     NodeRpcRequest::AdjustLimitedKey(LimitedKeyAdjustWire {
         tx_id: a.tx_id,
         grant_bytes: grant.to_bytes(),
@@ -215,6 +223,7 @@ fn a_family_pocket_spends_within_its_cap_and_the_parent_changes_or_ends_it() {
     let now = now_unix();
     let key = ChildKey::create();
     let grant = issue_family_grant(
+        &crate::test_chain(),
         &parent,
         &key.public_key(&child),
         xcr(5),
@@ -274,8 +283,11 @@ fn a_family_pocket_spends_within_its_cap_and_the_parent_changes_or_ends_it() {
     assert!(!run(&mut ledger, &tiny).0);
 
     // Ended: revoked, and it can't be changed any more.
-    let (_, owner_pk, sig) =
-        xcr_contracts::limited_keys::sign_limited_key_revoke(&parent, &grant.session_id);
+    let (_, owner_pk, sig) = xcr_contracts::limited_keys::sign_limited_key_revoke(
+        &crate::test_chain(),
+        &parent,
+        &grant.session_id,
+    );
     let revoke = NodeRpcRequest::ExecuteLimitedKey {
         is_revoke: true,
         grant_bytes: grant.to_bytes(),
@@ -310,6 +322,7 @@ fn a_moved_end_date_is_enforced() {
     let now = now_unix();
     let key = ChildKey::create();
     let grant = issue_family_grant(
+        &crate::test_chain(),
         &parent,
         &key.public_key(&child),
         xcr(5),

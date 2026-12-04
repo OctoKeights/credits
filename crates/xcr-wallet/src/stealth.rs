@@ -173,7 +173,7 @@ pub(crate) fn scan_and_claim_stealth_v2_inner(
             matched.push((one_time_address, utxo_amt, false, Amount::ZERO, dec_memo));
             continue;
         }
-        let sig64 = stealth_kp.sign_claim(&one_time_address, &pocket_addr);
+        let sig64 = stealth_kp.sign_claim(&crate::cli_chain(), &one_time_address, &pocket_addr);
         let claim_resp = rpc_call(
             node_addr,
             &NodeRpcRequest::ClaimStealthUtxo {

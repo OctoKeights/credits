@@ -3,8 +3,10 @@
 //! The deposit filter an owner sets on incoming payments.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_set_deposit_filter(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
@@ -35,8 +37,14 @@ pub(super) fn handle_set_deposit_filter(
                 false,
             ));
         }
-        let expected =
-            deposit_filter_digest(owner, *min_deposit, *strict_allowlist_only, allowlist, salt);
+        let expected = deposit_filter_digest(
+            chain,
+            owner,
+            *min_deposit,
+            *strict_allowlist_only,
+            allowlist,
+            salt,
+        );
         if expected != *tx_id
             || allowlist.len() > 16
             || !ledger.pockets.contains_key(owner)

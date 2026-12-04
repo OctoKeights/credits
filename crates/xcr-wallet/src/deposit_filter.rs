@@ -166,9 +166,15 @@ pub fn set_deposit_filter_with_seed(
     for item in items {
         resolved.push(cli_resolve_pocket_address(item, node)?);
     }
-    let (owner, owner_pubkey, tx_id, sig65) =
-        sign_deposit_filter(seed, min_deposit, only_approved, &resolved, salt)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let (owner, owner_pubkey, tx_id, sig65) = sign_deposit_filter(
+        &crate::cli_chain(),
+        seed,
+        min_deposit,
+        only_approved,
+        &resolved,
+        salt,
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node,
         &NodeRpcRequest::SetDepositFilter {

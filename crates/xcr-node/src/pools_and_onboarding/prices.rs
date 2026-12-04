@@ -3,6 +3,7 @@
 //! Price feeds: the pools-and-prices query, price reports and payments priced in a local currency.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_get_pools_and_prices(
     req: &NodeRpcRequest,
@@ -52,6 +53,7 @@ pub(super) fn handle_get_pools_and_prices(
 }
 
 pub(super) fn handle_submit_price_report(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
@@ -75,7 +77,8 @@ pub(super) fn handle_submit_price_report(
                 false,
             ));
         }
-        let expected = price_report_digest(reporter, feed_id, *price_micros, *timestamp_unix);
+        let expected =
+            price_report_digest(chain, reporter, feed_id, *price_micros, *timestamp_unix);
         if !is_valid_feed_id(feed_id)
             || *price_micros == 0
             || expected != *tx_id
@@ -165,6 +168,7 @@ pub(super) fn handle_submit_price_report(
 }
 
 pub(super) fn handle_local_currency_payment(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -194,6 +198,7 @@ pub(super) fn handle_local_currency_payment(
             ));
         }
         let expected = local_currency_pay_digest(
+            chain,
             payer,
             recipient,
             feed_id,

@@ -104,7 +104,7 @@ pub fn cli_presigned_sign_offline(wallet_path: &Path, presigned_uri: &str) -> io
             req.amount,
         )?;
         let (pk, sig65) = req
-            .sign_offline(&seed)
+            .sign_offline(&crate::cli_chain(), &seed)
             .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
         return Ok(format!(
             "{:02x}{}:{}",
@@ -126,7 +126,7 @@ pub fn cli_presigned_sign_offline(wallet_path: &Path, presigned_uri: &str) -> io
         req.amount,
     )?;
     let (pk, sig65) = req
-        .sign_offline(&seed)
+        .sign_offline(&crate::cli_chain(), &seed)
         .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
     let sig_hex = hex_encode(&sig65);
     Ok(format!(
@@ -173,7 +173,7 @@ pub fn cli_presigned_broadcast(
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "sig must be valid hex"))?;
     let request = match (v1, v2) {
         (_, Some(req)) => NodeRpcRequest::ParallelLanePayV2 {
-            tx_id: req.signing_digest(),
+            tx_id: req.signing_digest(&crate::cli_chain()),
             sender: req.sender,
             sender_pubkey,
             recipient: req.recipient,
@@ -185,7 +185,7 @@ pub fn cli_presigned_broadcast(
             sig65,
         },
         (Some(req), None) => NodeRpcRequest::ParallelLanePay {
-            tx_id: req.signing_digest(),
+            tx_id: req.signing_digest(&crate::cli_chain()),
             sender: req.sender,
             sender_pubkey,
             recipient: req.recipient,
@@ -263,12 +263,14 @@ pub fn cli_bind_trade_key(
     let proxy_pubkey = parse_proxy_pubkey(proxy_pubkey_hex66)?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (owner, owner_pubkey, tx_id, sig65) =
-        sign_trade_key_bind(&seed, &proxy_pubkey, band, fee, salt).map_err(|e| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("invalid trade-only key limits: {e}"),
-            )
-        })?;
+        sign_trade_key_bind(&crate::cli_chain(), &seed, &proxy_pubkey, band, fee, salt).map_err(
+            |e| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("invalid trade-only key limits: {e}"),
+                )
+            },
+        )?;
     rpc_call(
         node_addr,
         &NodeRpcRequest::BindTradeKey {
@@ -307,6 +309,7 @@ pub fn cli_restricted_key_trade(
     let side = u8::from(is_sell);
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (actor_pubkey, tx_id, sig65) = sign_restricted_key_use_with_fee(
+        &crate::cli_chain(),
         &proxy_seed,
         &owner,
         KEY_ROLE_TRADE_ONLY,
@@ -360,7 +363,7 @@ pub fn cli_bind_restricted_key(
     };
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (owner, actor_pubkey, tx_id, sig65) =
-        sign_restricted_key_bind(&seed, &proxy_pubkey, role, salt)
+        sign_restricted_key_bind(&crate::cli_chain(), &seed, &proxy_pubkey, role, salt)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
@@ -403,6 +406,7 @@ pub fn cli_restricted_key_poll_vote(
         _ => 2u8,
     };
     let (actor_pubkey, tx_id, sig65) = sign_restricted_key_use(
+        &crate::cli_chain(),
         &proxy_seed,
         &owner,
         KEY_ROLE_POLL_ONLY,

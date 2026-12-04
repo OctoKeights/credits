@@ -30,8 +30,9 @@ pub fn cli_register_handle_with_seed(
     node_addr: SocketAddr,
 ) -> io::Result<(String, NodeRpcResponse)> {
     let stealth_uri = xcr_sdk::stealth_keypair(seed).meta_address().to_uri();
-    let (norm, owner, pk, fee, tx_id, sig65) = sign_handle_register(seed, raw_handle, &stealth_uri)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let (norm, owner, pk, fee, tx_id, sig65) =
+        sign_handle_register(&crate::cli_chain(), seed, raw_handle, &stealth_uri)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let resp = rpc_call(
         node_addr,
         &NodeRpcRequest::RegisterOrTransferHandle {
@@ -62,9 +63,16 @@ pub fn cli_transfer_handle(
     let seed = load_wallet_seed(wallet_path)?;
     let new_owner = cli_resolve_pocket_address(new_owner_str, node_addr)?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (norm, actor, pk, tx_id, sig65) =
-        sign_handle_transfer(&seed, raw_handle, &new_owner, new_stealth_uri, fee, salt)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let (norm, actor, pk, tx_id, sig65) = sign_handle_transfer(
+        &crate::cli_chain(),
+        &seed,
+        raw_handle,
+        &new_owner,
+        new_stealth_uri,
+        fee,
+        salt,
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
         &NodeRpcRequest::RegisterOrTransferHandle {

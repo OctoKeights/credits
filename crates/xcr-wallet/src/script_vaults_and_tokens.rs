@@ -47,8 +47,14 @@ pub fn cli_lock_script_vault(
     // Whoever satisfies the script collects: the shield can't know who that is.
     crate::co_pilot::gate(&seed, &crate::co_pilot::ShieldTo::nobody(), amount)?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (depositor, depositor_pubkey, vault_id, sig65) =
-        sign_script_vault_lock(&seed, &script.script_hash(), amount, fee, salt);
+    let (depositor, depositor_pubkey, vault_id, sig65) = sign_script_vault_lock(
+        &crate::cli_chain(),
+        &seed,
+        &script.script_hash(),
+        amount,
+        fee,
+        salt,
+    );
     rpc_call(
         node_addr,
         &NodeRpcRequest::LockScriptVault {
@@ -82,7 +88,7 @@ pub fn cli_spend_inheritance_vault(
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid xcrscript1_ URI"))?;
     let dest = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let payouts = vec![(dest, amount)];
-    let digest = script_vault_spend_digest(&vault_id, &payouts);
+    let digest = script_vault_spend_digest(&crate::cli_chain(), &vault_id, &payouts);
     let mut kp = xcr_sdk::pocket_keypair(&seed);
     let sig65 = xcr_sdk::sign_self_contained(&mut kp, digest.as_bytes());
     let witness = if is_heir {
@@ -130,8 +136,15 @@ pub fn cli_issue_limited_key(
         crate::co_pilot::ShieldTo::address,
     );
     crate::co_pilot::gate(&seed, &shield_to, max_spend)?;
-    let grant = LimitedKeyGrant::issue(&seed, max_spend, allowed, expiry_unix, entropy)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let grant = LimitedKeyGrant::issue(
+        &crate::cli_chain(),
+        &seed,
+        max_spend,
+        allowed,
+        expiry_unix,
+        entropy,
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     Ok((grant.session_id, grant.to_uri()))
 }
 
@@ -143,7 +156,7 @@ pub fn cli_session_spend(
     spend_salt: [u8; 16],
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
-    let grant = LimitedKeyGrant::from_uri(session_uri).ok_or_else(|| {
+    let grant = LimitedKeyGrant::from_uri(&crate::cli_chain(), session_uri).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             "invalid xcrlimitkey1_ limited key URI",
@@ -151,12 +164,17 @@ pub fn cli_session_spend(
     })?;
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let (spend_id, actor_sig65) = grant
-        .sign_session_spend(recipient, amount, spend_salt)
+        .sign_session_spend(&crate::cli_chain(), recipient, amount, spend_salt)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let sponsor = if let Some(sp_path) = sponsor_wallet {
         let sp_seed = load_wallet_seed(sp_path)?;
-        Some(sign_covered_fee(&sp_seed, &spend_id, fee))
+        Some(sign_covered_fee(
+            &crate::cli_chain(),
+            &sp_seed,
+            &spend_id,
+            fee,
+        ))
     } else {
         None
     };
@@ -185,13 +203,14 @@ pub fn cli_session_revoke(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(owner_wallet)?;
-    let grant = LimitedKeyGrant::from_uri(session_uri).ok_or_else(|| {
+    let grant = LimitedKeyGrant::from_uri(&crate::cli_chain(), session_uri).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             "invalid xcrlimitkey1_ limited key URI",
         )
     })?;
-    let (_, actor_pubkey, actor_sig65) = sign_limited_key_revoke(&seed, &grant.session_id);
+    let (_, actor_pubkey, actor_sig65) =
+        sign_limited_key_revoke(&crate::cli_chain(), &seed, &grant.session_id);
     rpc_call(
         node_addr,
         &NodeRpcRequest::ExecuteLimitedKey {
@@ -230,8 +249,16 @@ pub fn cli_issue_token_with_seed(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let mint = TokenIssue::sign_new(seed, ticker, total_supply, 0, fee, salt)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let mint = TokenIssue::sign_new(
+        &crate::cli_chain(),
+        seed,
+        ticker,
+        total_supply,
+        0,
+        fee,
+        salt,
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
         &NodeRpcRequest::IssueToken {
@@ -274,8 +301,15 @@ pub fn cli_send_token_with_seed(
     })?);
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (sender, sender_pubkey, xfer_id, sig65) =
-        sign_token_send(seed, &asset_id, &recipient, units, fee, salt);
+    let (sender, sender_pubkey, xfer_id, sig65) = sign_token_send(
+        &crate::cli_chain(),
+        seed,
+        &asset_id,
+        &recipient,
+        units,
+        fee,
+        salt,
+    );
     rpc_call(
         node_addr,
         &NodeRpcRequest::SendToken {
@@ -325,9 +359,16 @@ pub fn cli_create_group_pledge(
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
     let beneficiary = cli_resolve_pocket_address(beneficiary_str, node_addr)?;
-    let (creator, creator_pubkey, group_pledge_id, sig65) =
-        sign_group_pledge_create(&seed, &beneficiary, title, goal_amount, deadline_unix, salt)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let (creator, creator_pubkey, group_pledge_id, sig65) = sign_group_pledge_create(
+        &crate::cli_chain(),
+        &seed,
+        &beneficiary,
+        title,
+        goal_amount,
+        deadline_unix,
+        salt,
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
         &NodeRpcRequest::CreateGroupPledge {
@@ -362,8 +403,14 @@ pub fn cli_join_group_pledge(
         })?);
     crate::co_pilot::gate(&seed, &crate::co_pilot::ShieldTo::nobody(), amount)?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (backer, backer_pubkey, pledge_id, sig65) =
-        sign_group_pledge_join(&seed, &group_pledge_id, amount, fee, salt);
+    let (backer, backer_pubkey, pledge_id, sig65) = sign_group_pledge_join(
+        &crate::cli_chain(),
+        &seed,
+        &group_pledge_id,
+        amount,
+        fee,
+        salt,
+    );
     rpc_call(
         node_addr,
         &NodeRpcRequest::JoinGroupPledge {

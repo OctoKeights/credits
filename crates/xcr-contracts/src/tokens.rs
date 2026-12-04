@@ -8,8 +8,8 @@
 //! - Fixed, immutable `total_supply: u64` bound cryptographically into `asset_id`.
 //! - Pure bearer ownership (`(Address, AssetId) -> u64`) with **zero** issuer freeze or clawback keys.
 
-use xcr_crypto::{PublicKey, Signature, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, Signature, chain_domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 /// Signed genesis mint definition for a fixed-supply native bearer asset.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +27,7 @@ pub struct TokenIssue {
 
 impl TokenIssue {
     pub fn compute_asset_id(
+        chain: &ChainDomain,
         issuer: &Address,
         ticker: &str,
         total_supply: u64,
@@ -34,8 +35,9 @@ impl TokenIssue {
         fee: Amount,
         salt: &[u8; 16],
     ) -> Hash32 {
-        domain_hash(
-            "XCR.TOKEN.ISSUE_ID.V1",
+        chain_domain_hash(
+            "XCR.TOKEN.ISSUE_ID.V2",
+            chain,
             &[
                 issuer.as_bytes(),
                 ticker.as_bytes(),
@@ -55,6 +57,7 @@ impl TokenIssue {
     }
 
     pub fn sign_new(
+        chain: &ChainDomain,
         master_seed: &[u8; 32],
         ticker: &str,
         total_supply: u64,
@@ -69,7 +72,8 @@ impl TokenIssue {
         let mut kp = crate::keys::pocket_keypair(master_seed);
         let issuer = kp.address();
         let issuer_pubkey = kp.public_key();
-        let asset_id = Self::compute_asset_id(&issuer, &t, total_supply, decimals, fee, &salt);
+        let asset_id =
+            Self::compute_asset_id(chain, &issuer, &t, total_supply, decimals, fee, &salt);
         let sig_vec = crate::keys::sign_self_contained(&mut kp, asset_id.as_bytes());
         let sig65 = sig_vec;
         Ok(Self {
@@ -85,7 +89,7 @@ impl TokenIssue {
         })
     }
 
-    pub fn verify(&self) -> bool {
+    pub fn verify(&self, chain: &ChainDomain) -> bool {
         if !Self::is_valid_ticker(&self.ticker)
             || self.total_supply == 0
             || self.decimals > 9
@@ -94,6 +98,7 @@ impl TokenIssue {
             return false;
         }
         let expected = Self::compute_asset_id(
+            chain,
             &self.issuer,
             &self.ticker,
             self.total_supply,
@@ -111,6 +116,7 @@ impl TokenIssue {
 
 /// Canonical digest signed when transferring `units` of `asset_id` to `recipient`.
 pub fn token_send_digest(
+    chain: &ChainDomain,
     asset_id: &Hash32,
     sender: &Address,
     recipient: &Address,
@@ -118,8 +124,9 @@ pub fn token_send_digest(
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.TOKEN.SEND.V1",
+    chain_domain_hash(
+        "XCR.TOKEN.SEND.V2",
+        chain,
         &[
             asset_id.as_bytes(),
             sender.as_bytes(),
@@ -133,6 +140,7 @@ pub fn token_send_digest(
 
 /// Signs a direct peer-to-peer native bearer asset transfer (`0` smart contracts, `0` approvals).
 pub fn sign_token_send(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     asset_id: &Hash32,
     recipient: &Address,
@@ -143,7 +151,7 @@ pub fn sign_token_send(
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let pk = kp.public_key();
-    let xfer_id = token_send_digest(asset_id, &sender, recipient, units, fee, &salt);
+    let xfer_id = token_send_digest(chain, asset_id, &sender, recipient, units, fee, &salt);
     let sig_vec = crate::keys::sign_self_contained(&mut kp, xfer_id.as_bytes());
     let sig65 = sig_vec;
     (sender, pk, xfer_id, sig65)
@@ -156,6 +164,7 @@ mod tests {
     #[test]
     fn native_bearer_asset_mint_and_transfer_signatures_verify() {
         let mint = TokenIssue::sign_new(
+            &crate::TEST_CHAIN,
             &[0x33; 32],
             "conf-vip27",
             1_000,
@@ -165,9 +174,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(mint.ticker, "CONF-VIP27");
-        assert!(mint.verify());
+        assert!(mint.verify(&crate::TEST_CHAIN));
 
         let (_, pk, xfer_id, sig65) = sign_token_send(
+            &crate::TEST_CHAIN,
             &[0x33; 32],
             &mint.asset_id,
             &Address::from_bytes([0x77; 32]),

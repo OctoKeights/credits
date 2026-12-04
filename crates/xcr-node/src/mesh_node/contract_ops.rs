@@ -215,6 +215,7 @@ impl NodeState {
         self.ledger.watch_spenders();
         let (outcome, stopped) = self.ledger.check_only(|ledger| {
             run_contract_request(
+                &self.chain,
                 req,
                 ledger,
                 &mut announcements,

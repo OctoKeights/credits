@@ -12,8 +12,8 @@
 //!    network fee, so a new user can pay without holding XCR for fees. Wallets use this through
 //!    `checkout::FeeCoverRequest`.
 
-use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{Keypair, PublicKey, Signature, SignatureScheme, chain_domain_hash, domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 use xcr_codec::hex::{hex_decode, hex_encode};
 
@@ -38,6 +38,7 @@ impl LimitedKeyGrant {
 
     #[allow(clippy::too_many_arguments)]
     pub fn compute_id(
+        chain: &ChainDomain,
         owner: &Address,
         owner_pubkey: &PublicKey,
         session_pubkey: &PublicKey,
@@ -51,8 +52,9 @@ impl LimitedKeyGrant {
             rcpt_buf[0] = 1;
             rcpt_buf[1..33].copy_from_slice(r.as_bytes());
         }
-        domain_hash(
-            "XCR.LIMITED_KEY.GRANT_ID.V1",
+        chain_domain_hash(
+            "XCR.LIMITED_KEY.GRANT_ID.V2",
+            chain,
             &[
                 owner.as_bytes(),
                 &[owner_pubkey.scheme as u8],
@@ -69,6 +71,7 @@ impl LimitedKeyGrant {
 
     /// Mints and owner-signs a fresh `LimitedKeyGrant` bounded by `max_spend` and `expiry_unix`.
     pub fn issue(
+        chain: &ChainDomain,
         owner_master_seed: &[u8; 32],
         max_spend: Amount,
         allowed_recipient: Option<Address>,
@@ -93,6 +96,7 @@ impl LimitedKeyGrant {
         salt.copy_from_slice(&domain_hash("XCR.LIMITED_KEY.SALT.V1", &[&entropy]).0[..16]);
 
         let session_id = Self::compute_id(
+            chain,
             &owner,
             &owner_pubkey,
             &session_pubkey,
@@ -125,11 +129,12 @@ impl LimitedKeyGrant {
     }
 
     /// Verifies owner authorization over `session_id`.
-    pub fn verify_grant(&self) -> bool {
+    pub fn verify_grant(&self, chain: &ChainDomain) -> bool {
         if self.max_spend.is_zero() || self.owner_pubkey.to_address() != self.owner {
             return false;
         }
         let expected = Self::compute_id(
+            chain,
             &self.owner,
             &self.owner_pubkey,
             &self.session_pubkey,
@@ -178,7 +183,7 @@ impl LimitedKeyGrant {
         out
     }
 
-    pub fn from_bytes(raw: &[u8]) -> Option<Self> {
+    pub fn from_bytes(chain: &ChainDomain, raw: &[u8]) -> Option<Self> {
         if raw.len() < 32 + 32 + 33 + 33 + 8 + 1 + 8 + 16 + 2 + 65 + 1 {
             return None;
         }
@@ -244,21 +249,22 @@ impl LimitedKeyGrant {
             owner_sig65,
             session_secret,
         };
-        g.verify_grant().then_some(g)
+        g.verify_grant(chain).then_some(g)
     }
 
     pub fn to_uri(&self) -> String {
         format!("{}{}", Self::PREFIX, hex_encode(&self.to_bytes()))
     }
 
-    pub fn from_uri(uri: &str) -> Option<Self> {
+    pub fn from_uri(chain: &ChainDomain, uri: &str) -> Option<Self> {
         let hex_part = uri.trim().strip_prefix(Self::PREFIX)?;
-        Self::from_bytes(&hex_decode(hex_part)?)
+        Self::from_bytes(chain, &hex_decode(hex_part)?)
     }
 
     /// Signs a spend order using ONLY the delegated `session_secret` (master seed not required!).
     pub fn sign_session_spend(
         &self,
+        chain: &ChainDomain,
         recipient: Address,
         amount: Amount,
         spend_salt: [u8; 16],
@@ -275,7 +281,8 @@ impl LimitedKeyGrant {
         if kp.public_key() != self.session_pubkey {
             return Err("session_secret does not match session_pubkey");
         }
-        let spend_id = limited_key_spend_digest(&self.session_id, &recipient, amount, &spend_salt);
+        let spend_id =
+            limited_key_spend_digest(chain, &self.session_id, &recipient, amount, &spend_salt);
         let sig_vec = crate::keys::sign_self_contained(&mut kp, spend_id.as_bytes());
         let sig65 = sig_vec;
         Ok((spend_id, sig65))
@@ -283,13 +290,15 @@ impl LimitedKeyGrant {
 }
 
 pub fn limited_key_spend_digest(
+    chain: &ChainDomain,
     session_id: &Hash32,
     recipient: &Address,
     amount: Amount,
     spend_salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.LIMITED_KEY.SPEND.V1",
+    chain_domain_hash(
+        "XCR.LIMITED_KEY.SPEND.V2",
+        chain,
         &[
             session_id.as_bytes(),
             recipient.as_bytes(),
@@ -299,36 +308,39 @@ pub fn limited_key_spend_digest(
     )
 }
 
-pub fn limited_key_revoke_digest(session_id: &Hash32) -> Hash32 {
-    domain_hash("XCR.LIMITED_KEY.REVOKE.V1", &[session_id.as_bytes()])
+pub fn limited_key_revoke_digest(chain: &ChainDomain, session_id: &Hash32) -> Hash32 {
+    chain_domain_hash("XCR.LIMITED_KEY.REVOKE.V2", chain, &[session_id.as_bytes()])
 }
 
 /// Digest signed by whoever covers the `fee` for `spend_id`.
-pub fn covered_fee_digest(spend_id: &Hash32, fee: Amount) -> Hash32 {
-    domain_hash(
-        "XCR.COVERED_FEE.V1",
+pub fn covered_fee_digest(chain: &ChainDomain, spend_id: &Hash32, fee: Amount) -> Hash32 {
+    chain_domain_hash(
+        "XCR.COVERED_FEE.V2",
+        chain,
         &[spend_id.as_bytes(), &fee.bits().to_le_bytes()],
     )
 }
 
 pub fn sign_covered_fee(
+    chain: &ChainDomain,
     sponsor_master_seed: &[u8; 32],
     spend_id: &Hash32,
     fee: Amount,
 ) -> (Address, PublicKey, Vec<u8>) {
     let mut kp = crate::keys::pocket_keypair(sponsor_master_seed);
-    let msg = covered_fee_digest(spend_id, fee);
+    let msg = covered_fee_digest(chain, spend_id, fee);
     let sig_vec = crate::keys::sign_self_contained(&mut kp, msg.as_bytes());
     let sig65 = sig_vec;
     (kp.address(), kp.public_key(), sig65)
 }
 
 pub fn sign_limited_key_revoke(
+    chain: &ChainDomain,
     owner_master_seed: &[u8; 32],
     session_id: &Hash32,
 ) -> (Address, PublicKey, Vec<u8>) {
     let mut kp = crate::keys::pocket_keypair(owner_master_seed);
-    let msg = limited_key_revoke_digest(session_id);
+    let msg = limited_key_revoke_digest(chain, session_id);
     let sig_vec = crate::keys::sign_self_contained(&mut kp, msg.as_bytes());
     let sig65 = sig_vec;
     (kp.address(), kp.public_key(), sig65)
@@ -336,13 +348,15 @@ pub fn sign_limited_key_revoke(
 
 /// What the owner signs to change a limited key's cap and end date. Also the change's id.
 pub fn limited_key_adjust_digest(
+    chain: &ChainDomain,
     session_id: &Hash32,
     version: u32,
     max_spend: Amount,
     expiry_unix: u64,
 ) -> Hash32 {
-    domain_hash(
-        "XCR.LIMITED_KEY.ADJUST.V1",
+    chain_domain_hash(
+        "XCR.LIMITED_KEY.ADJUST.V2",
+        chain,
         &[
             session_id.as_bytes(),
             &version.to_le_bytes(),
@@ -362,6 +376,7 @@ pub struct LimitedKeyAdjustment {
 
 /// Signs a change to `grant`'s cap and end date with the owner's account key.
 pub fn sign_limited_key_adjust(
+    chain: &ChainDomain,
     owner_seed: &[u8; 32],
     grant: &LimitedKeyGrant,
     version: u32,
@@ -369,7 +384,8 @@ pub fn sign_limited_key_adjust(
     expiry_unix: u64,
 ) -> LimitedKeyAdjustment {
     let mut kp = crate::keys::pocket_keypair(owner_seed);
-    let tx_id = limited_key_adjust_digest(&grant.session_id, version, max_spend, expiry_unix);
+    let tx_id =
+        limited_key_adjust_digest(chain, &grant.session_id, version, max_spend, expiry_unix);
     let sig = crate::keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     LimitedKeyAdjustment {
         tx_id,
@@ -401,6 +417,7 @@ mod tests {
         let wrong_dest = Address::from_bytes([0x99; 32]);
 
         let grant = LimitedKeyGrant::issue(
+            &crate::TEST_CHAIN,
             &alice,
             Amount::from_credits(5).unwrap(),
             Some(game_server),
@@ -408,17 +425,27 @@ mod tests {
             [7u8; 32],
         )
         .unwrap();
-        let parsed = LimitedKeyGrant::from_uri(&grant.to_uri()).unwrap();
+        let parsed = LimitedKeyGrant::from_uri(&crate::TEST_CHAIN, &grant.to_uri()).unwrap();
         assert_eq!(parsed, grant);
 
         // App can sign for allowed `game_server`, but NOT `wrong_dest`!
         assert!(
             parsed
-                .sign_session_spend(wrong_dest, Amount::from_chips(50).unwrap(), [1u8; 16])
+                .sign_session_spend(
+                    &crate::TEST_CHAIN,
+                    wrong_dest,
+                    Amount::from_chips(50).unwrap(),
+                    [1u8; 16]
+                )
                 .is_err()
         );
         let (spend_id, sp_sig) = parsed
-            .sign_session_spend(game_server, Amount::from_chips(50).unwrap(), [1u8; 16])
+            .sign_session_spend(
+                &crate::TEST_CHAIN,
+                game_server,
+                Amount::from_chips(50).unwrap(),
+                [1u8; 16],
+            )
             .unwrap();
         assert!(parsed.session_pubkey.verify(
             spend_id.as_bytes(),
@@ -427,9 +454,10 @@ mod tests {
 
         // The covered-fee signature verifies:
         let fee = Amount::from_bits(500);
-        let (_, sponsor_pk, sponsor_sig) = sign_covered_fee(&merchant, &spend_id, fee);
+        let (_, sponsor_pk, sponsor_sig) =
+            sign_covered_fee(&crate::TEST_CHAIN, &merchant, &spend_id, fee);
         assert!(sponsor_pk.verify(
-            covered_fee_digest(&spend_id, fee).as_bytes(),
+            covered_fee_digest(&crate::TEST_CHAIN, &spend_id, fee).as_bytes(),
             &Signature::from_bytes(&sponsor_sig).unwrap()
         ));
     }

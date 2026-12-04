@@ -21,8 +21,8 @@
 //! Everything here is integer arithmetic on the arguments. Time reaches these functions as an
 //! argument; a node passes the time of the seal it is applying.
 
-use xcr_crypto::{PublicKey, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, chain_domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 /// The fewest tranches a milestone pledge has. One tranche would be a plain pledge.
 pub const MIN_TRANCHES: usize = 2;
@@ -314,7 +314,9 @@ pub fn pro_rata_refund(
 
 /// The id of a milestone pledge: the digest its creator signs. It binds the whole schedule,
 /// so a tranche cannot be changed after backers have joined.
+#[allow(clippy::too_many_arguments)]
 pub fn milestone_pledge_create_digest(
+    chain: &ChainDomain,
     creator: &Address,
     beneficiary: &Address,
     title: &str,
@@ -329,8 +331,9 @@ pub fn milestone_pledge_create_digest(
         schedule.extend_from_slice(&tranche.share_bps.to_le_bytes());
         schedule.extend_from_slice(&tranche.unlock_unix.to_le_bytes());
     }
-    domain_hash(
-        "XCR.GROUP_PLEDGE.MILESTONE_CREATE.V1",
+    chain_domain_hash(
+        "XCR.GROUP_PLEDGE.MILESTONE_CREATE.V2",
+        chain,
         &[
             creator.as_bytes(),
             beneficiary.as_bytes(),
@@ -347,7 +350,9 @@ pub fn milestone_pledge_create_digest(
 /// Signs the creation of a milestone pledge with the creator's Pocket key. Returns the
 /// creator, their key, the pledge's id and the signature.
 #[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 pub fn sign_milestone_pledge_create(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     beneficiary: &Address,
     title: &str,
@@ -362,6 +367,7 @@ pub fn sign_milestone_pledge_create(
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let creator = kp.address();
     let id = milestone_pledge_create_digest(
+        chain,
         &creator,
         beneficiary,
         title,
@@ -378,13 +384,15 @@ pub fn sign_milestone_pledge_create(
 /// pledge, the backer and the fee; the salt lets a backer who withdrew a veto cast a new one,
 /// and makes each signed veto usable once.
 pub fn group_pledge_veto_digest(
+    chain: &ChainDomain,
     group_pledge_id: &Hash32,
     backer: &Address,
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.GROUP_PLEDGE.VETO.V1",
+    chain_domain_hash(
+        "XCR.GROUP_PLEDGE.VETO.V2",
+        chain,
         &[
             group_pledge_id.as_bytes(),
             backer.as_bytes(),
@@ -397,13 +405,15 @@ pub fn group_pledge_veto_digest(
 /// The digest a backer signs to withdraw their veto. Its own domain, so a veto can never be
 /// read as a withdrawal or the other way round.
 pub fn group_pledge_veto_withdraw_digest(
+    chain: &ChainDomain,
     group_pledge_id: &Hash32,
     backer: &Address,
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.GROUP_PLEDGE.VETO_WITHDRAW.V1",
+    chain_domain_hash(
+        "XCR.GROUP_PLEDGE.VETO_WITHDRAW.V2",
+        chain,
         &[
             group_pledge_id.as_bytes(),
             backer.as_bytes(),
@@ -415,6 +425,7 @@ pub fn group_pledge_veto_withdraw_digest(
 
 /// The digest of a veto (`withdraw` false) or of its withdrawal (`withdraw` true).
 pub fn veto_action_digest(
+    chain: &ChainDomain,
     group_pledge_id: &Hash32,
     backer: &Address,
     withdraw: bool,
@@ -422,15 +433,16 @@ pub fn veto_action_digest(
     salt: &[u8; 16],
 ) -> Hash32 {
     if withdraw {
-        group_pledge_veto_withdraw_digest(group_pledge_id, backer, fee, salt)
+        group_pledge_veto_withdraw_digest(chain, group_pledge_id, backer, fee, salt)
     } else {
-        group_pledge_veto_digest(group_pledge_id, backer, fee, salt)
+        group_pledge_veto_digest(chain, group_pledge_id, backer, fee, salt)
     }
 }
 
 /// Signs a veto, or its withdrawal, with the backer's Pocket key. Returns the backer, their
 /// key, the signed id and the signature.
 pub fn sign_group_pledge_veto(
+    chain: &ChainDomain,
     backer_master_seed: &[u8; 32],
     group_pledge_id: &Hash32,
     withdraw: bool,
@@ -439,7 +451,7 @@ pub fn sign_group_pledge_veto(
 ) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::keys::pocket_keypair(backer_master_seed);
     let backer = kp.address();
-    let id = veto_action_digest(group_pledge_id, &backer, withdraw, fee, &salt);
+    let id = veto_action_digest(chain, group_pledge_id, &backer, withdraw, fee, &salt);
     let sig = crate::keys::sign_self_contained(&mut kp, id.as_bytes());
     (backer, kp.public_key(), id, sig)
 }
@@ -835,6 +847,7 @@ mod tests {
         let beneficiary = addr(0x44);
         let goal = Amount::from_credits(500).unwrap();
         let (creator, pk, id, sig) = sign_milestone_pledge_create(
+            &crate::TEST_CHAIN,
             &[0x19; 32],
             &beneficiary,
             "Open Hardware NFC Wallet",
@@ -847,6 +860,7 @@ mod tests {
         assert!(pk.verify(id.as_bytes(), &Signature::from_bytes(&sig).unwrap()));
         let digest = |tranches: &[Tranche]| {
             milestone_pledge_create_digest(
+                &crate::TEST_CHAIN,
                 &creator,
                 &beneficiary,
                 "Open Hardware NFC Wallet",
@@ -868,6 +882,7 @@ mod tests {
         // A plain pledge with the same terms has another id.
         assert_ne!(
             crate::group_pledges::group_pledge_create_digest(
+                &crate::TEST_CHAIN,
                 &creator,
                 &beneficiary,
                 "Open Hardware NFC Wallet",
@@ -883,35 +898,59 @@ mod tests {
     fn a_veto_and_its_withdrawal_sign_different_digests() {
         let pledge = Hash32::from_bytes([7; 32]);
         let fee = bits(500);
-        let (backer, pk, veto_id, sig) =
-            sign_group_pledge_veto(&[0x29; 32], &pledge, false, fee, [3u8; 16]);
+        let (backer, pk, veto_id, sig) = sign_group_pledge_veto(
+            &crate::TEST_CHAIN,
+            &[0x29; 32],
+            &pledge,
+            false,
+            fee,
+            [3u8; 16],
+        );
         assert!(pk.verify(veto_id.as_bytes(), &Signature::from_bytes(&sig).unwrap()));
         assert_eq!(
             veto_id,
-            group_pledge_veto_digest(&pledge, &backer, fee, &[3u8; 16])
+            group_pledge_veto_digest(&crate::TEST_CHAIN, &pledge, &backer, fee, &[3u8; 16])
         );
-        let (_, _, withdraw_id, _) =
-            sign_group_pledge_veto(&[0x29; 32], &pledge, true, fee, [3u8; 16]);
+        let (_, _, withdraw_id, _) = sign_group_pledge_veto(
+            &crate::TEST_CHAIN,
+            &[0x29; 32],
+            &pledge,
+            true,
+            fee,
+            [3u8; 16],
+        );
         assert_ne!(veto_id, withdraw_id);
         assert_eq!(
             withdraw_id,
-            group_pledge_veto_withdraw_digest(&pledge, &backer, fee, &[3u8; 16])
+            group_pledge_veto_withdraw_digest(
+                &crate::TEST_CHAIN,
+                &pledge,
+                &backer,
+                fee,
+                &[3u8; 16]
+            )
         );
         // The pledge, the backer, the fee and the salt are each bound.
         assert_ne!(
-            group_pledge_veto_digest(&Hash32::from_bytes([8; 32]), &backer, fee, &[3u8; 16]),
+            group_pledge_veto_digest(
+                &crate::TEST_CHAIN,
+                &Hash32::from_bytes([8; 32]),
+                &backer,
+                fee,
+                &[3u8; 16]
+            ),
             veto_id
         );
         assert_ne!(
-            group_pledge_veto_digest(&pledge, &addr(1), fee, &[3u8; 16]),
+            group_pledge_veto_digest(&crate::TEST_CHAIN, &pledge, &addr(1), fee, &[3u8; 16]),
             veto_id
         );
         assert_ne!(
-            group_pledge_veto_digest(&pledge, &backer, bits(501), &[3u8; 16]),
+            group_pledge_veto_digest(&crate::TEST_CHAIN, &pledge, &backer, bits(501), &[3u8; 16]),
             veto_id
         );
         assert_ne!(
-            group_pledge_veto_digest(&pledge, &backer, fee, &[4u8; 16]),
+            group_pledge_veto_digest(&crate::TEST_CHAIN, &pledge, &backer, fee, &[4u8; 16]),
             veto_id
         );
     }

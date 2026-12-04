@@ -3,8 +3,10 @@
 //! Hash time-locked contracts: lock, claim with the preimage, refund after expiry.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_lock_htlc(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -43,6 +45,7 @@ pub(super) fn handle_lock_htlc(
             ));
         }
         let expected_id = htlc_lock_signing_digest(
+            chain,
             sender,
             recipient,
             *amount,

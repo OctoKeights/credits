@@ -3,8 +3,10 @@
 //! Group pledges: create, join and finalize.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_create_group_pledge(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -50,6 +52,7 @@ pub(super) fn handle_create_group_pledge(
             ));
         }
         let expected = group_pledge_create_digest(
+            chain,
             creator,
             beneficiary,
             title,
@@ -109,6 +112,7 @@ pub(super) fn handle_create_group_pledge(
 }
 
 pub(super) fn handle_join_group_pledge(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -163,7 +167,8 @@ pub(super) fn handle_join_group_pledge(
                 false,
             ));
         }
-        let expected = group_pledge_join_digest(group_pledge_id, backer, *amount, *fee, salt);
+        let expected =
+            group_pledge_join_digest(chain, group_pledge_id, backer, *amount, *fee, salt);
         let sig_ok = Signature::from_bytes(sig65)
             .is_some_and(|s| backer_pubkey.verify(expected.as_bytes(), &s));
         if camp.status != 0

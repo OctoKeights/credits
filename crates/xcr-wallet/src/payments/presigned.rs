@@ -26,7 +26,7 @@ pub fn read_presigned_signed(code: &str) -> Result<SignedPresignedTransfer, Stri
             "This transfer isn't signed yet. Sign it on the wallet it's from first.".into(),
         );
     }
-    SignedPresignedTransfer::parse(t).ok_or_else(|| {
+    SignedPresignedTransfer::parse(&crate::cli_chain(), t).ok_or_else(|| {
         String::from("That isn't a signed transfer, or its signature doesn't match.")
     })
 }
@@ -82,6 +82,7 @@ pub(super) fn cancel_presigned(ctx: &PaymentsCtx<'_>, code: &str) -> Result<Stri
     let seed = need_seed(ctx)?;
     let t = read_presigned_any(code)?;
     let (me, pk, tx_id, sig65) = xcr_sdk::sign_parallel_lane_pay(
+        &crate::cli_chain(),
         &seed,
         &t.sender,
         t.lane_id,
@@ -127,7 +128,7 @@ pub(super) fn broadcast_presigned(ctx: &PaymentsCtx<'_>, code: &str) -> Result<S
     let res = rpc_call(
         ctx.node,
         &NodeRpcRequest::ParallelLanePay {
-            tx_id: t.signing_digest(),
+            tx_id: t.signing_digest(&crate::cli_chain()),
             sender: t.sender,
             sender_pubkey: s.pubkey,
             recipient: t.recipient,

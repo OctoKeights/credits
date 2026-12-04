@@ -19,7 +19,7 @@
 //!    straight away. Adding a co-pilot where there is none takes effect at once, and so does
 //!    taking back a removal that has not happened yet.
 //! 3. **A co-pilot's signature is good for nothing else.** It signs
-//!    `XCR.CANCELLABLE_SEND.COPILOT_CANCEL.V1` over the send, its sender and the co-pilot's own
+//!    `XCR.CANCELLABLE_SEND.COPILOT_CANCEL.V2` over the send, its sender and the co-pilot's own
 //!    address. No other operation accepts a signature over that domain, and every other
 //!    operation on the owner's Pocket needs the owner's own key.
 //!
@@ -27,8 +27,8 @@
 //! owner then pays without a cancel window, which no co-pilot can touch, and removes them.
 
 use xcr_codec::hex::{hex_decode_array, hex_encode};
-use xcr_crypto::{PublicKey, Signature, SignatureScheme, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, Signature, SignatureScheme, chain_domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 use crate::keys::ACCOUNT_SCHEME;
 
@@ -101,14 +101,16 @@ pub fn effective_copilot(record: Option<&CopilotRecord>, seal_time_unix: u64) ->
 
 /// What the owner signs to register, replace or remove their co-pilot. Also the operation's id.
 pub fn copilot_register_digest(
+    chain: &ChainDomain,
     owner: &Address,
     change: &CopilotChange,
     effective_from_unix: u64,
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.CANCELLABLE_SEND.COPILOT_REGISTER.V1",
+    chain_domain_hash(
+        "XCR.CANCELLABLE_SEND.COPILOT_REGISTER.V2",
+        chain,
         &[
             owner.as_bytes(),
             &change.encode(),
@@ -135,6 +137,7 @@ pub struct SignedCopilotRegistration {
 /// Signs a co-pilot registration with the owner's key. `effective_from_unix` is the earliest
 /// time the owner wants the change to take effect; 0 means as soon as the rules allow.
 pub fn sign_copilot_register(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     change: CopilotChange,
     effective_from_unix: u64,
@@ -144,7 +147,7 @@ pub fn sign_copilot_register(
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let owner = kp.address();
     check_copilot_key(&owner, &change)?;
-    let tx_id = copilot_register_digest(&owner, &change, effective_from_unix, fee, &salt);
+    let tx_id = copilot_register_digest(chain, &owner, &change, effective_from_unix, fee, &salt);
     let sig = crate::keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok(SignedCopilotRegistration {
         tx_id,
@@ -160,9 +163,10 @@ pub fn sign_copilot_register(
 
 impl SignedCopilotRegistration {
     /// Whether the id is the digest of these fields and the signature is the owner's over it.
-    pub fn verify(&self) -> bool {
+    pub fn verify(&self, chain: &ChainDomain) -> bool {
         self.tx_id
             == copilot_register_digest(
+                chain,
                 &self.owner,
                 &self.change,
                 self.effective_from_unix,
@@ -277,11 +281,17 @@ pub fn check_copilot_registration(
 /// cancel is recorded under.
 ///
 /// It names the co-pilot's own address, and its domain is not the sender's cancel domain
-/// (`XCR.CANCELLABLE_SEND.CANCEL.V1`), so it is never equal to the sender's cancel id for any
+/// (`XCR.CANCELLABLE_SEND.CANCEL.V2`), so it is never equal to the sender's cancel id for any
 /// send, even if the same key were both.
-pub fn copilot_cancel_digest(send_id: &Hash32, sender: &Address, copilot: &Address) -> Hash32 {
-    domain_hash(
-        "XCR.CANCELLABLE_SEND.COPILOT_CANCEL.V1",
+pub fn copilot_cancel_digest(
+    chain: &ChainDomain,
+    send_id: &Hash32,
+    sender: &Address,
+    copilot: &Address,
+) -> Hash32 {
+    chain_domain_hash(
+        "XCR.CANCELLABLE_SEND.COPILOT_CANCEL.V2",
+        chain,
         &[send_id.as_bytes(), sender.as_bytes(), copilot.as_bytes()],
     )
 }
@@ -289,12 +299,13 @@ pub fn copilot_cancel_digest(send_id: &Hash32, sender: &Address, copilot: &Addre
 /// Signs the cancel of `sender`'s send `send_id` with the co-pilot's key:
 /// `(copilot_pubkey, cancel_id, signature)`.
 pub fn sign_copilot_cancel(
+    chain: &ChainDomain,
     copilot_seed: &[u8; 32],
     send_id: &Hash32,
     sender: &Address,
 ) -> (PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::keys::pocket_keypair(copilot_seed);
-    let cancel_id = copilot_cancel_digest(send_id, sender, &kp.address());
+    let cancel_id = copilot_cancel_digest(chain, send_id, sender, &kp.address());
     let sig = crate::keys::sign_self_contained(&mut kp, cancel_id.as_bytes());
     (kp.public_key(), cancel_id, sig)
 }
@@ -366,6 +377,7 @@ impl core::fmt::Display for CopilotCancelError {
 /// the send's deadline. On `Ok` the handler marks the send cancelled and pays its amount to
 /// `refund_to`, which is always the sender.
 pub fn check_copilot_cancel(
+    chain: &ChainDomain,
     send: &CopilotCancelSend<'_>,
     copilot_pubkey: &PublicKey,
     sig: &[u8],
@@ -377,7 +389,12 @@ pub fn check_copilot_cancel(
     if registered != copilot_pubkey {
         return Err(CopilotCancelError::NotTheCopilot);
     }
-    let cancel_id = copilot_cancel_digest(send.send_id, send.sender, &copilot_pubkey.to_address());
+    let cancel_id = copilot_cancel_digest(
+        chain,
+        send.send_id,
+        send.sender,
+        &copilot_pubkey.to_address(),
+    );
     if !Signature::from_bytes(sig).is_some_and(|s| copilot_pubkey.verify(cancel_id.as_bytes(), &s))
     {
         return Err(CopilotCancelError::BadSignature);
@@ -573,6 +590,7 @@ mod tests {
         );
         assert!(
             sign_copilot_register(
+                &crate::TEST_CHAIN,
                 &OWNER_SEED,
                 CopilotChange::Set(key(&OWNER_SEED)),
                 0,
@@ -620,25 +638,76 @@ mod tests {
     fn registration_digest_and_signature_bind_every_field() {
         let (a, b) = (key(&A_SEED), key(&B_SEED));
         let fee = Amount::from_bits(500);
-        let s = sign_copilot_register(&OWNER_SEED, CopilotChange::Set(a), T, fee, [1; 16]).unwrap();
-        assert!(s.verify());
+        let s = sign_copilot_register(
+            &crate::TEST_CHAIN,
+            &OWNER_SEED,
+            CopilotChange::Set(a),
+            T,
+            fee,
+            [1; 16],
+        )
+        .unwrap();
+        assert!(s.verify(&crate::TEST_CHAIN));
         assert_eq!(s.owner, owner());
         let o = owner();
         let base = s.tx_id;
         for other in [
-            copilot_register_digest(&o, &CopilotChange::Set(b), T, fee, &[1; 16]),
-            copilot_register_digest(&o, &CopilotChange::Remove, T, fee, &[1; 16]),
-            copilot_register_digest(&o, &CopilotChange::Set(a), T + 1, fee, &[1; 16]),
-            copilot_register_digest(&o, &CopilotChange::Set(a), 0, fee, &[1; 16]),
             copilot_register_digest(
+                &crate::TEST_CHAIN,
+                &o,
+                &CopilotChange::Set(b),
+                T,
+                fee,
+                &[1; 16],
+            ),
+            copilot_register_digest(
+                &crate::TEST_CHAIN,
+                &o,
+                &CopilotChange::Remove,
+                T,
+                fee,
+                &[1; 16],
+            ),
+            copilot_register_digest(
+                &crate::TEST_CHAIN,
+                &o,
+                &CopilotChange::Set(a),
+                T + 1,
+                fee,
+                &[1; 16],
+            ),
+            copilot_register_digest(
+                &crate::TEST_CHAIN,
+                &o,
+                &CopilotChange::Set(a),
+                0,
+                fee,
+                &[1; 16],
+            ),
+            copilot_register_digest(
+                &crate::TEST_CHAIN,
                 &o,
                 &CopilotChange::Set(a),
                 T,
                 Amount::from_bits(501),
                 &[1; 16],
             ),
-            copilot_register_digest(&o, &CopilotChange::Set(a), T, fee, &[2; 16]),
-            copilot_register_digest(&a.to_address(), &CopilotChange::Set(a), T, fee, &[1; 16]),
+            copilot_register_digest(
+                &crate::TEST_CHAIN,
+                &o,
+                &CopilotChange::Set(a),
+                T,
+                fee,
+                &[2; 16],
+            ),
+            copilot_register_digest(
+                &crate::TEST_CHAIN,
+                &a.to_address(),
+                &CopilotChange::Set(a),
+                T,
+                fee,
+                &[1; 16],
+            ),
         ] {
             assert_ne!(other, base);
         }
@@ -646,17 +715,17 @@ mod tests {
         for change in [CopilotChange::Remove, CopilotChange::Set(b)] {
             let mut t = s.clone();
             t.change = change;
-            assert!(!t.verify());
-            t.tx_id = copilot_register_digest(&o, &change, T, fee, &[1; 16]);
-            assert!(!t.verify());
+            assert!(!t.verify(&crate::TEST_CHAIN));
+            t.tx_id = copilot_register_digest(&crate::TEST_CHAIN, &o, &change, T, fee, &[1; 16]);
+            assert!(!t.verify(&crate::TEST_CHAIN));
         }
         // The co-pilot cannot register itself on the owner's Pocket.
         let mut kp = crate::keys::pocket_keypair(&A_SEED);
         let mut forged = s.clone();
         forged.sig = crate::keys::sign_self_contained(&mut kp, base.as_bytes());
-        assert!(!forged.verify());
+        assert!(!forged.verify(&crate::TEST_CHAIN));
         forged.owner_pubkey = a;
-        assert!(!forged.verify());
+        assert!(!forged.verify(&crate::TEST_CHAIN));
         // Encoding of the change is canonical.
         for change in [CopilotChange::Set(a), CopilotChange::Remove] {
             assert_eq!(CopilotChange::decode(&change.encode()), Some(change));
@@ -681,6 +750,7 @@ mod tests {
         let until = T + 3_600;
         Send {
             id: cancellable_send_id(
+                &crate::TEST_CHAIN,
                 &sender,
                 &Address::from_bytes([9; 32]),
                 Amount::from_bits(5_000_000),
@@ -711,16 +781,24 @@ mod tests {
     fn the_copilot_of_the_time_cancels_and_the_money_goes_to_the_sender() {
         let s = a_send();
         let a = key(&A_SEED);
-        let (pk, cancel_id, sig) = sign_copilot_cancel(&A_SEED, &s.id, &s.sender);
+        let (pk, cancel_id, sig) =
+            sign_copilot_cancel(&crate::TEST_CHAIN, &A_SEED, &s.id, &s.sender);
         assert_eq!(pk, a);
-        let ok =
-            check_copilot_cancel(&view(&s, SendState::Pending, Some(&a)), &pk, &sig, T).unwrap();
+        let ok = check_copilot_cancel(
+            &crate::TEST_CHAIN,
+            &view(&s, SendState::Pending, Some(&a)),
+            &pk,
+            &sig,
+            T,
+        )
+        .unwrap();
         assert_eq!(ok.refund_to, s.sender);
         assert_ne!(ok.refund_to, a.to_address());
         assert_eq!(ok.cancel_id, cancel_id);
         // The last second of the window is in; the deadline itself is out.
         assert!(
             check_copilot_cancel(
+                &crate::TEST_CHAIN,
                 &view(&s, SendState::Pending, Some(&a)),
                 &pk,
                 &sig,
@@ -730,17 +808,35 @@ mod tests {
         );
         for late in [s.until, s.until + 1, u64::MAX] {
             assert_eq!(
-                check_copilot_cancel(&view(&s, SendState::Pending, Some(&a)), &pk, &sig, late),
+                check_copilot_cancel(
+                    &crate::TEST_CHAIN,
+                    &view(&s, SendState::Pending, Some(&a)),
+                    &pk,
+                    &sig,
+                    late
+                ),
                 Err(CopilotCancelError::WindowEnded)
             );
         }
         // A send that already ended never changes again.
         assert_eq!(
-            check_copilot_cancel(&view(&s, SendState::Settled, Some(&a)), &pk, &sig, T),
+            check_copilot_cancel(
+                &crate::TEST_CHAIN,
+                &view(&s, SendState::Settled, Some(&a)),
+                &pk,
+                &sig,
+                T
+            ),
             Err(CopilotCancelError::AlreadySettled)
         );
         assert_eq!(
-            check_copilot_cancel(&view(&s, SendState::Cancelled, Some(&a)), &pk, &sig, T),
+            check_copilot_cancel(
+                &crate::TEST_CHAIN,
+                &view(&s, SendState::Cancelled, Some(&a)),
+                &pk,
+                &sig,
+                T
+            ),
             Err(CopilotCancelError::AlreadyCancelled)
         );
     }
@@ -749,30 +845,61 @@ mod tests {
     fn only_the_copilot_snapshotted_on_the_send_can_cancel_it() {
         let s = a_send();
         let (a, b) = (key(&A_SEED), key(&B_SEED));
-        let (_, _, sig_a) = sign_copilot_cancel(&A_SEED, &s.id, &s.sender);
-        let (_, _, sig_b) = sign_copilot_cancel(&B_SEED, &s.id, &s.sender);
+        let (_, _, sig_a) = sign_copilot_cancel(&crate::TEST_CHAIN, &A_SEED, &s.id, &s.sender);
+        let (_, _, sig_b) = sign_copilot_cancel(&crate::TEST_CHAIN, &B_SEED, &s.id, &s.sender);
         // The send was made with no co-pilot: nobody registered later can cancel it.
         assert_eq!(
-            check_copilot_cancel(&view(&s, SendState::Pending, None), &a, &sig_a, T),
+            check_copilot_cancel(
+                &crate::TEST_CHAIN,
+                &view(&s, SendState::Pending, None),
+                &a,
+                &sig_a,
+                T
+            ),
             Err(CopilotCancelError::NoCopilot)
         );
         // The send was made under A. B became co-pilot afterwards: B cannot cancel it.
         assert_eq!(
-            check_copilot_cancel(&view(&s, SendState::Pending, Some(&a)), &b, &sig_b, T),
+            check_copilot_cancel(
+                &crate::TEST_CHAIN,
+                &view(&s, SendState::Pending, Some(&a)),
+                &b,
+                &sig_b,
+                T
+            ),
             Err(CopilotCancelError::NotTheCopilot)
         );
         // B's signature offered under A's name, and A's under B's.
         assert_eq!(
-            check_copilot_cancel(&view(&s, SendState::Pending, Some(&a)), &a, &sig_b, T),
+            check_copilot_cancel(
+                &crate::TEST_CHAIN,
+                &view(&s, SendState::Pending, Some(&a)),
+                &a,
+                &sig_b,
+                T
+            ),
             Err(CopilotCancelError::BadSignature)
         );
         assert_eq!(
-            check_copilot_cancel(&view(&s, SendState::Pending, Some(&b)), &b, &sig_a, T),
+            check_copilot_cancel(
+                &crate::TEST_CHAIN,
+                &view(&s, SendState::Pending, Some(&b)),
+                &b,
+                &sig_a,
+                T
+            ),
             Err(CopilotCancelError::BadSignature)
         );
         // A was removed after the send was made: the send still names A, so A still can.
         assert!(
-            check_copilot_cancel(&view(&s, SendState::Pending, Some(&a)), &a, &sig_a, T).is_ok()
+            check_copilot_cancel(
+                &crate::TEST_CHAIN,
+                &view(&s, SendState::Pending, Some(&a)),
+                &a,
+                &sig_a,
+                T
+            )
+            .is_ok()
         );
 
         // The whole story through the record: A is co-pilot, the owner removes A at T, a send
@@ -782,6 +909,7 @@ mod tests {
         let after = effective_copilot(Some(&removing), T + DELAY);
         assert!(
             check_copilot_cancel(
+                &crate::TEST_CHAIN,
                 &view(&s, SendState::Pending, during.as_ref()),
                 &a,
                 &sig_a,
@@ -791,6 +919,7 @@ mod tests {
         );
         assert_eq!(
             check_copilot_cancel(
+                &crate::TEST_CHAIN,
                 &view(&s, SendState::Pending, after.as_ref()),
                 &a,
                 &sig_a,
@@ -805,7 +934,13 @@ mod tests {
             merkle_root: a.merkle_root,
         };
         assert_eq!(
-            check_copilot_cancel(&view(&s, SendState::Pending, Some(&a)), &twin, &sig_a, T),
+            check_copilot_cancel(
+                &crate::TEST_CHAIN,
+                &view(&s, SendState::Pending, Some(&a)),
+                &twin,
+                &sig_a,
+                T
+            ),
             Err(CopilotCancelError::NotTheCopilot)
         );
     }
@@ -815,9 +950,15 @@ mod tests {
         let s = a_send();
         let a = key(&A_SEED);
         let pending = |s: &Send, sig: &[u8]| {
-            check_copilot_cancel(&view(s, SendState::Pending, Some(&a)), &a, sig, T)
+            check_copilot_cancel(
+                &crate::TEST_CHAIN,
+                &view(s, SendState::Pending, Some(&a)),
+                &a,
+                sig,
+                T,
+            )
         };
-        let (_, _, sig) = sign_copilot_cancel(&A_SEED, &s.id, &s.sender);
+        let (_, _, sig) = sign_copilot_cancel(&crate::TEST_CHAIN, &A_SEED, &s.id, &s.sender);
         // Another send of the same sender.
         let other = Send {
             id: Hash32::from_bytes([0x44; 32]),
@@ -844,9 +985,11 @@ mod tests {
         );
         // The sender's own cancel signature is not a co-pilot cancel, even if the sender's key
         // were stored as the co-pilot.
-        let (_, sender_pk, _, sender_sig) = sign_cancellable_send_cancel(&OWNER_SEED, &s.id);
+        let (_, sender_pk, _, sender_sig) =
+            sign_cancellable_send_cancel(&crate::TEST_CHAIN, &OWNER_SEED, &s.id);
         assert_eq!(
             check_copilot_cancel(
+                &crate::TEST_CHAIN,
                 &view(&s, SendState::Pending, Some(&sender_pk)),
                 &sender_pk,
                 &sender_sig,
@@ -860,9 +1003,10 @@ mod tests {
     fn a_copilot_signature_is_useless_for_anything_else() {
         let s = a_send();
         let a = key(&A_SEED);
-        let (_, cancel_id, sig) = sign_copilot_cancel(&A_SEED, &s.id, &s.sender);
+        let (_, cancel_id, sig) =
+            sign_copilot_cancel(&crate::TEST_CHAIN, &A_SEED, &s.id, &s.sender);
         // It is not the sender's cancel: wrong id, and the key does not hash to the sender.
-        let sender_cancel = cancellable_send_cancel_id(&s.id, &s.sender);
+        let sender_cancel = cancellable_send_cancel_id(&crate::TEST_CHAIN, &s.id, &s.sender);
         assert_ne!(cancel_id, sender_cancel);
         assert!(!verify_gift_or_burn_sig(
             &a,
@@ -875,20 +1019,27 @@ mod tests {
         assert!(!verify_gift_or_burn_sig(
             &a,
             &a.to_address(),
-            &cancellable_send_cancel_id(&s.id, &a.to_address()),
+            &cancellable_send_cancel_id(&crate::TEST_CHAIN, &s.id, &a.to_address()),
             &sig
         ));
         // The co-pilot digest is none of the send's other ids, for any choice of who is who.
         let ca = a.to_address();
         for d in [
             sender_cancel,
-            cancellable_send_cancel_id(&s.id, &ca),
+            cancellable_send_cancel_id(&crate::TEST_CHAIN, &s.id, &ca),
             cancellable_send_settle_id(&s.id),
             s.id,
-            copilot_cancel_digest(&s.id, &ca, &s.sender),
-            copilot_cancel_digest(&s.id, &s.sender, &s.sender),
-            copilot_cancel_digest(&s.id, &ca, &ca),
-            copilot_register_digest(&s.sender, &CopilotChange::Set(a), 0, Amount::ZERO, &[0; 16]),
+            copilot_cancel_digest(&crate::TEST_CHAIN, &s.id, &ca, &s.sender),
+            copilot_cancel_digest(&crate::TEST_CHAIN, &s.id, &s.sender, &s.sender),
+            copilot_cancel_digest(&crate::TEST_CHAIN, &s.id, &ca, &ca),
+            copilot_register_digest(
+                &crate::TEST_CHAIN,
+                &s.sender,
+                &CopilotChange::Set(a),
+                0,
+                Amount::ZERO,
+                &[0; 16],
+            ),
         ] {
             assert_ne!(d, cancel_id);
         }

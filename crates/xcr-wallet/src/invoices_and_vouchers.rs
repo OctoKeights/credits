@@ -172,7 +172,8 @@ pub fn cli_claim_bearer_voucher(
     let pocket_kp = xcr_sdk::pocket_keypair(&master);
     let pocket_addr = pocket_kp.address();
 
-    let (one_time_address, spend_pub, kdf, claim_signature) = voucher.sign_claim_for(&pocket_addr);
+    let (one_time_address, spend_pub, kdf, claim_signature) =
+        voucher.sign_claim_for(&crate::cli_chain(), &pocket_addr);
     let resp = rpc_call(
         node_addr,
         &NodeRpcRequest::ClaimStealthUtxo {

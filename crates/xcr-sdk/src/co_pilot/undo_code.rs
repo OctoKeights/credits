@@ -3,6 +3,7 @@
 //! The short code a co-pilot reads out to undo a send.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 /// The owner's signed cancel of one cancellable send, made in advance (`xcrundo1_…`).
 ///
@@ -21,8 +22,9 @@ impl UndoCode {
     pub const PREFIX: &'static str = "xcrundo1_";
 
     /// The owner signs the cancel of `send_id`.
-    pub fn sign(owner_seed: &[u8; 32], send_id: &Hash32) -> Self {
-        let (sender, sender_pubkey, _, sig) = sign_cancellable_send_cancel(owner_seed, send_id);
+    pub fn sign(chain: &ChainDomain, owner_seed: &[u8; 32], send_id: &Hash32) -> Self {
+        let (sender, sender_pubkey, _, sig) =
+            sign_cancellable_send_cancel(chain, owner_seed, send_id);
         Self {
             send_id: *send_id,
             sender,
@@ -33,11 +35,11 @@ impl UndoCode {
 
     /// True if the code is the sender's own signature over the cancel of `send_id`: what a node
     /// checks before it cancels.
-    pub fn verify(&self) -> bool {
+    pub fn verify(&self, chain: &ChainDomain) -> bool {
         crate::verify_gift_or_burn_sig(
             &self.sender_pubkey,
             &self.sender,
-            &cancellable_send_cancel_id(&self.send_id, &self.sender),
+            &cancellable_send_cancel_id(chain, &self.send_id, &self.sender),
             &self.sig,
         )
     }

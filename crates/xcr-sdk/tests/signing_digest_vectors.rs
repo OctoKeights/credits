@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Pins every contract signing digest and id to known bytes.
+//! Pins every contract signing digest and id to known bytes, and checks that every signed one
+//! is bound to the network and its genesis.
 //!
 //! A signature made by one release must verify on the next, so these values may only change
 //! together with a deliberate, announced protocol change. Moving a function to another file or
@@ -24,12 +25,13 @@ fn pk(n: u8) -> PublicKey {
     xcr_sdk::pocket_keypair(&[n; 32]).public_key()
 }
 
-/// The network every vector is signed for.
+/// The network every pinned vector is signed for.
 fn chain() -> ChainDomain {
     ChainDomain::new("xcr-vector-chain", h32(9))
 }
 
-fn vectors() -> Vec<(&'static str, Hash32)> {
+/// Every digest and id, computed for the network `chain`.
+fn vectors_for(chain: ChainDomain) -> Vec<(&'static str, Hash32)> {
     vec![
         (
             "NetworkProfile::LocalDevnet::genesis_hash",
@@ -38,7 +40,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "tx_signing_digest(FastTransfer)",
             xcr_consensus::tx_signing_digest(
-                &chain(),
+                &chain,
                 &TransactionKind::FastTransfer {
                     from: addr(1),
                     to_stealth: addr(2),
@@ -54,7 +56,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "tx_signing_digest(VaultQueueWithdrawal)",
             xcr_consensus::tx_signing_digest(
-                &chain(),
+                &chain,
                 &TransactionKind::VaultQueueWithdrawal {
                     vault_owner: addr(1),
                     destination: addr(2),
@@ -67,7 +69,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "tx_signing_digest(VaultEmergencyCancel)",
             xcr_consensus::tx_signing_digest(
-                &chain(),
+                &chain,
                 &TransactionKind::VaultEmergencyCancel {
                     vault_owner: addr(1),
                     withdrawal_id: 6,
@@ -78,11 +80,12 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         ),
         (
             "batch_vote_message",
-            xcr_consensus::batch_vote_message(&chain(), EpochId(8), &h32(6)),
+            xcr_consensus::batch_vote_message(&chain, EpochId(8), &h32(6)),
         ),
         (
             "cancellable_sends::cancellable_send_id",
             xcr_sdk::cancellable_sends::cancellable_send_id(
+                &chain,
                 &addr(1),
                 &addr(2),
                 Amount::from_bits(1021),
@@ -93,7 +96,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         ),
         (
             "cancellable_sends::cancellable_send_cancel_id",
-            xcr_sdk::cancellable_sends::cancellable_send_cancel_id(&h32(1), &addr(2)),
+            xcr_sdk::cancellable_sends::cancellable_send_cancel_id(&chain, &h32(1), &addr(2)),
         ),
         (
             "cancellable_sends::cancellable_send_settle_id",
@@ -101,15 +104,16 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         ),
         (
             "checks::check_cash_digest",
-            xcr_sdk::checks::check_cash_digest(&h32(1), Amount::from_bits(1014)),
+            xcr_sdk::checks::check_cash_digest(&chain, &h32(1), Amount::from_bits(1014)),
         ),
         (
             "checks::check_cancel_digest",
-            xcr_sdk::checks::check_cancel_digest(&h32(1)),
+            xcr_sdk::checks::check_cancel_digest(&chain, &h32(1)),
         ),
         (
             "checks::DigitalCheck::compute_id",
             xcr_sdk::checks::DigitalCheck::compute_id(
+                &chain,
                 &addr(1),
                 &pk(2),
                 &addr(3),
@@ -121,6 +125,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "credscript::script_vault_lock_digest",
             xcr_sdk::credscript::script_vault_lock_digest(
+                &chain,
                 &addr(1),
                 &h32(2),
                 Amount::from_bits(1021),
@@ -131,6 +136,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "deeds_and_endorsements::deed_issue_digest",
             xcr_sdk::deeds_and_endorsements::deed_issue_digest(
+                &chain,
                 &addr(1),
                 &addr(2),
                 "collection-3",
@@ -143,6 +149,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "deeds_and_endorsements::deed_transfer_digest",
             xcr_sdk::deeds_and_endorsements::deed_transfer_digest(
+                &chain,
                 &h32(1),
                 &addr(2),
                 &addr(3),
@@ -157,6 +164,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "deeds_and_endorsements::endorsement_issue_digest",
             xcr_sdk::deeds_and_endorsements::endorsement_issue_digest(
+                &chain,
                 &addr(1),
                 &addr(2),
                 "schema-3",
@@ -168,7 +176,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         ),
         (
             "deeds_and_endorsements::endorsement_revoke_digest",
-            xcr_sdk::deeds_and_endorsements::endorsement_revoke_digest(&addr(1), &h32(2)),
+            xcr_sdk::deeds_and_endorsements::endorsement_revoke_digest(&chain, &addr(1), &h32(2)),
         ),
         (
             "deeds_and_endorsements::deed_content_hash",
@@ -177,6 +185,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "family_pockets::limited_key_adjust_digest",
             xcr_sdk::family_pockets::limited_key_adjust_digest(
+                &chain,
                 &h32(1),
                 42,
                 Amount::from_bits(1021),
@@ -196,6 +205,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "free_transfers::free_transfer_digest",
             xcr_sdk::free_transfers::free_transfer_digest(
+                &chain,
                 &addr(1),
                 &addr(2),
                 1700000039,
@@ -206,6 +216,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "group_pledges::group_pledge_create_digest",
             xcr_sdk::group_pledges::group_pledge_create_digest(
+                &chain,
                 &addr(1),
                 &addr(2),
                 "title-3",
@@ -217,6 +228,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "group_pledges::group_pledge_join_digest",
             xcr_sdk::group_pledges::group_pledge_join_digest(
+                &chain,
                 &h32(1),
                 &addr(2),
                 Amount::from_bits(1021),
@@ -226,11 +238,18 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         ),
         (
             "guardian_keys::guardian_register_digest",
-            xcr_sdk::guardian_keys::guardian_register_digest(&addr(1), 42, &h32(3), 1700000052),
+            xcr_sdk::guardian_keys::guardian_register_digest(
+                &chain,
+                &addr(1),
+                42,
+                &h32(3),
+                1700000052,
+            ),
         ),
         (
             "held_payments_and_drops::held_payment_create_digest",
             xcr_sdk::held_payments_and_drops::held_payment_create_digest(
+                &chain,
                 &addr(1),
                 &addr(2),
                 Amount::from_bits(1021),
@@ -241,7 +260,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         ),
         (
             "held_payments_and_drops::held_payment_claim_digest",
-            xcr_sdk::held_payments_and_drops::held_payment_claim_digest(&h32(1), &addr(2)),
+            xcr_sdk::held_payments_and_drops::held_payment_claim_digest(&chain, &h32(1), &addr(2)),
         ),
         (
             "held_payments_and_drops::drop_secret_hash",
@@ -250,6 +269,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "held_payments_and_drops::drop_create_digest",
             xcr_sdk::held_payments_and_drops::drop_create_digest(
+                &chain,
                 &addr(1),
                 Amount::from_bits(1014),
                 23,
@@ -271,6 +291,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "held_payments_and_drops::burn_receipt_signing_digest",
             xcr_sdk::held_payments_and_drops::burn_receipt_signing_digest(
+                &chain,
                 &h32(1),
                 Amount::from_bits(1014),
             ),
@@ -278,6 +299,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "htlc_offers::htlc_lock_signing_digest",
             xcr_sdk::htlc_offers::htlc_lock_signing_digest(
+                &chain,
                 &addr(1),
                 &addr(2),
                 Amount::from_bits(1021),
@@ -290,6 +312,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "htlc_offers::AtomicSwapOffer::compute_id",
             xcr_sdk::htlc_offers::AtomicSwapOffer::compute_id(
+                &chain,
                 &addr(1),
                 &pk(2),
                 Amount::from_bits(1021),
@@ -303,6 +326,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "lanes_and_bundles::parallel_lane_pay_digest",
             xcr_sdk::lanes_and_bundles::parallel_lane_pay_digest(
+                &chain,
                 &addr(1),
                 &addr(2),
                 43,
@@ -314,6 +338,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "lanes_and_bundles::bundle_digest",
             xcr_sdk::lanes_and_bundles::bundle_digest(
+                &chain,
                 &addr(1),
                 &[2u8, 2, 3, 4, 5],
                 Amount::from_bits(1021),
@@ -324,6 +349,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "legacy_and_vault::vault_deposit_digest",
             xcr_sdk::legacy_and_vault::vault_deposit_digest(
+                &chain,
                 &addr(1),
                 Amount::from_bits(1014),
                 1700000039,
@@ -334,6 +360,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "legacy_and_vault::vault_queue_withdrawal_digest",
             xcr_sdk::legacy_and_vault::vault_queue_withdrawal_digest(
+                &chain,
                 &addr(1),
                 &addr(2),
                 Amount::from_bits(1021),
@@ -344,6 +371,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "legacy_and_vault::vault_emergency_cancel_digest",
             xcr_sdk::legacy_and_vault::vault_emergency_cancel_digest(
+                &chain,
                 &addr(1),
                 1700000026,
                 true,
@@ -353,6 +381,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "legacy_and_vault::legacy_set_policy_digest",
             xcr_sdk::legacy_and_vault::legacy_set_policy_digest(
+                &chain,
                 &addr(1),
                 false,
                 None,
@@ -362,11 +391,17 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         ),
         (
             "legacy_and_vault::heartbeat_ping_digest",
-            xcr_sdk::legacy_and_vault::heartbeat_ping_digest(&addr(1), EpochId(902), &[163u8; 16]),
+            xcr_sdk::legacy_and_vault::heartbeat_ping_digest(
+                &chain,
+                &addr(1),
+                EpochId(902),
+                &[163u8; 16],
+            ),
         ),
         (
             "legacy_and_vault::legacy_cancel_claim_digest",
             xcr_sdk::legacy_and_vault::legacy_cancel_claim_digest(
+                &chain,
                 &addr(1),
                 false,
                 EpochId(903),
@@ -376,6 +411,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "limited_keys::limited_key_spend_digest",
             xcr_sdk::limited_keys::limited_key_spend_digest(
+                &chain,
                 &h32(1),
                 &addr(2),
                 Amount::from_bits(1021),
@@ -384,15 +420,16 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         ),
         (
             "limited_keys::limited_key_revoke_digest",
-            xcr_sdk::limited_keys::limited_key_revoke_digest(&h32(1)),
+            xcr_sdk::limited_keys::limited_key_revoke_digest(&chain, &h32(1)),
         ),
         (
             "limited_keys::covered_fee_digest",
-            xcr_sdk::limited_keys::covered_fee_digest(&h32(1), Amount::from_bits(1014)),
+            xcr_sdk::limited_keys::covered_fee_digest(&chain, &h32(1), Amount::from_bits(1014)),
         ),
         (
             "limited_keys::LimitedKeyGrant::compute_id",
             xcr_sdk::limited_keys::LimitedKeyGrant::compute_id(
+                &chain,
                 &addr(1),
                 &pk(2),
                 &pk(3),
@@ -405,6 +442,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "liquidity_pools::pool_liquidity_digest",
             xcr_sdk::liquidity_pools::pool_liquidity_digest(
+                &chain,
                 true,
                 &addr(2),
                 &h32(3),
@@ -417,6 +455,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "liquidity_pools::best_price_swap_digest",
             xcr_sdk::liquidity_pools::best_price_swap_digest(
+                &chain,
                 &addr(1),
                 &h32(2),
                 true,
@@ -429,6 +468,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "offline_allowance::offline_payment_digest",
             xcr_sdk::offline_allowance::offline_payment_digest(
+                &chain,
                 &h32(1),
                 42,
                 Amount::from_bits(1021),
@@ -440,6 +480,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "onchain_names::handle_register_digest",
             xcr_sdk::onchain_names::handle_register_digest(
+                &chain,
                 "normalized_name-1",
                 &addr(2),
                 "stealth_uri-3",
@@ -449,6 +490,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "onchain_names::handle_transfer_digest",
             xcr_sdk::onchain_names::handle_transfer_digest(
+                &chain,
                 "normalized_name-1",
                 &addr(2),
                 &addr(3),
@@ -459,15 +501,21 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         ),
         (
             "onchain_names::handle_renew_digest",
-            xcr_sdk::onchain_names::handle_renew_digest("normalized_name-1", &addr(2), 1700000039),
+            xcr_sdk::onchain_names::handle_renew_digest(
+                &chain,
+                "normalized_name-1",
+                &addr(2),
+                1700000039,
+            ),
         ),
         (
             "order_book::order_cancel_digest",
-            xcr_sdk::order_book::order_cancel_digest(&addr(1), &h32(2)),
+            xcr_sdk::order_book::order_cancel_digest(&chain, &addr(1), &h32(2)),
         ),
         (
             "order_book::converting_payment_digest",
             xcr_sdk::order_book::converting_payment_digest(
+                &chain,
                 &addr(1),
                 &addr(2),
                 &h32(3),
@@ -481,6 +529,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "order_book::token_fee_transfer_digest",
             xcr_sdk::order_book::token_fee_transfer_digest(
+                &chain,
                 &h32(1),
                 &addr(2),
                 &addr(3),
@@ -492,6 +541,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "order_book::LimitOrder::compute_id",
             xcr_sdk::order_book::LimitOrder::compute_id(
+                &chain,
                 &addr(1),
                 &h32(2),
                 true,
@@ -505,6 +555,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "paychan::paychan_open_signing_digest",
             xcr_sdk::paychan::paychan_open_signing_digest(
+                &chain,
                 &addr(1),
                 &addr(2),
                 Amount::from_bits(1021),
@@ -515,15 +566,16 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         ),
         (
             "paychan::paychan_tick_digest",
-            xcr_sdk::paychan::paychan_tick_digest(&h32(1), Amount::from_bits(1014)),
+            xcr_sdk::paychan::paychan_tick_digest(&chain, &h32(1), Amount::from_bits(1014)),
         ),
         (
             "paychan::paychan_subbit_tick_digest",
-            xcr_sdk::paychan::paychan_subbit_tick_digest(&h32(1), 100000000000000000002),
+            xcr_sdk::paychan::paychan_subbit_tick_digest(&chain, &h32(1), 100000000000000000002),
         ),
         (
             "polls_and_deposit_filter::poll_create_digest",
             xcr_sdk::polls_and_deposit_filter::poll_create_digest(
+                &chain,
                 &addr(1),
                 "title-2",
                 "param_key-3",
@@ -535,6 +587,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "polls_and_deposit_filter::poll_delegate_digest",
             xcr_sdk::polls_and_deposit_filter::poll_delegate_digest(
+                &chain,
                 &addr(1),
                 &addr(2),
                 &[163u8; 16],
@@ -542,11 +595,12 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         ),
         (
             "polls_and_deposit_filter::poll_vote_digest",
-            xcr_sdk::polls_and_deposit_filter::poll_vote_digest(&h32(1), &addr(2), 3),
+            xcr_sdk::polls_and_deposit_filter::poll_vote_digest(&chain, &h32(1), &addr(2), 3),
         ),
         (
             "polls_and_deposit_filter::deposit_filter_digest",
             xcr_sdk::polls_and_deposit_filter::deposit_filter_digest(
+                &chain,
                 &addr(1),
                 Amount::from_bits(1014),
                 true,
@@ -557,6 +611,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "presigned_and_restricted_keys::restricted_key_bind_digest",
             xcr_sdk::presigned_and_restricted_keys::restricted_key_bind_digest(
+                &chain,
                 &addr(1),
                 &pk(2),
                 3,
@@ -566,6 +621,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "presigned_and_restricted_keys::restricted_key_signing_digest",
             xcr_sdk::presigned_and_restricted_keys::restricted_key_signing_digest(
+                &chain,
                 &h32(1),
                 Amount::from_bits(1014),
             ),
@@ -573,6 +629,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "presigned_and_restricted_keys::restricted_key_use_digest",
             xcr_sdk::presigned_and_restricted_keys::restricted_key_use_digest(
+                &chain,
                 &addr(1),
                 2,
                 &h32(3),
@@ -585,6 +642,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "price_feeds::price_report_digest",
             xcr_sdk::price_feeds::price_report_digest(
+                &chain,
                 &addr(1),
                 "feed_id-2",
                 1700000039,
@@ -594,6 +652,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "price_feeds::local_currency_pay_digest",
             xcr_sdk::price_feeds::local_currency_pay_digest(
+                &chain,
                 &addr(1),
                 &addr(2),
                 "feed_id-3",
@@ -606,6 +665,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "tokens::token_send_digest",
             xcr_sdk::tokens::token_send_digest(
+                &chain,
                 &h32(1),
                 &addr(2),
                 &addr(3),
@@ -617,6 +677,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "tokens::TokenIssue::compute_asset_id",
             xcr_sdk::tokens::TokenIssue::compute_asset_id(
+                &chain,
                 &addr(1),
                 "ticker-2",
                 1700000039,
@@ -628,6 +689,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "credscript::script_vault_spend_digest",
             xcr_sdk::credscript::script_vault_spend_digest(
+                &chain,
                 &h32(1),
                 &[
                     (addr(2), Amount::from_bits(1021)),
@@ -638,6 +700,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "lanes_and_bundles::parallel_lane_pay_v2_digest",
             xcr_sdk::lanes_and_bundles::parallel_lane_pay_v2_digest(
+                &chain,
                 &addr(1),
                 &addr(2),
                 3,
@@ -650,6 +713,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "lanes_and_bundles::parallel_lane_pay_v2_digest(not_before=0)",
             xcr_sdk::lanes_and_bundles::parallel_lane_pay_v2_digest(
+                &chain,
                 &addr(1),
                 &addr(2),
                 3,
@@ -662,6 +726,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "lanes_and_bundles::lane_advance_digest",
             xcr_sdk::lanes_and_bundles::lane_advance_digest(
+                &chain,
                 &addr(1),
                 2,
                 3,
@@ -671,6 +736,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "restricted_keys::trade_key_bind_digest",
             xcr_sdk::presigned_and_restricted_keys::trade_key_bind_digest(
+                &chain,
                 &addr(1),
                 &pk(2),
                 &xcr_sdk::TradeKeyBand {
@@ -688,6 +754,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "restricted_keys::trade_key_bind_digest(no order cap)",
             xcr_sdk::presigned_and_restricted_keys::trade_key_bind_digest(
+                &chain,
                 &addr(1),
                 &pk(2),
                 &xcr_sdk::TradeKeyBand {
@@ -705,6 +772,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "cancel_copilot::copilot_register_digest(set)",
             xcr_sdk::cancel_copilot::copilot_register_digest(
+                &chain,
                 &addr(1),
                 &xcr_sdk::cancel_copilot::CopilotChange::Set(pk(2)),
                 1700000039,
@@ -715,6 +783,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "cancel_copilot::copilot_register_digest(remove)",
             xcr_sdk::cancel_copilot::copilot_register_digest(
+                &chain,
                 &addr(1),
                 &xcr_sdk::cancel_copilot::CopilotChange::Remove,
                 1700000039,
@@ -724,15 +793,23 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         ),
         (
             "cancel_copilot::copilot_cancel_digest",
-            xcr_sdk::cancel_copilot::copilot_cancel_digest(&h32(1), &addr(2), &addr(3)),
+            xcr_sdk::cancel_copilot::copilot_cancel_digest(&chain, &h32(1), &addr(2), &addr(3)),
         ),
         (
             "key_rotation::KeyRotationCert::signing_digest",
-            xcr_crypto::KeyRotationCert::signing_digest(&addr(1), 2, &pk(3), &pk(4), EpochId(1065)),
+            xcr_crypto::KeyRotationCert::signing_digest(
+                &chain,
+                &addr(1),
+                2,
+                &pk(3),
+                &pk(4),
+                EpochId(1065),
+            ),
         ),
         (
             "key_rotation::escape_root_register_digest",
             xcr_sdk::key_rotation::escape_root_register_digest(
+                &chain,
                 &addr(1),
                 &pk(2),
                 &h32(3),
@@ -742,6 +819,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "metered_checks::MeteredCheck::compute_id",
             xcr_sdk::metered_checks::MeteredCheck::compute_id(
+                &chain,
                 &addr(1),
                 &pk(2),
                 &addr(3),
@@ -753,11 +831,12 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         ),
         (
             "metered_checks::meter_reading_digest",
-            xcr_sdk::metered_checks::meter_reading_digest(&h32(1), Amount::from_bits(1014)),
+            xcr_sdk::metered_checks::meter_reading_digest(&chain, &h32(1), Amount::from_bits(1014)),
         ),
         (
             "metered_checks::metered_cash_digest",
             xcr_sdk::metered_checks::metered_cash_digest(
+                &chain,
                 &h32(1),
                 Amount::from_bits(1014),
                 Amount::from_bits(1021),
@@ -765,7 +844,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         ),
         (
             "metered_checks::metered_cancel_digest",
-            xcr_sdk::metered_checks::metered_cancel_digest(&h32(1)),
+            xcr_sdk::metered_checks::metered_cancel_digest(&chain, &h32(1)),
         ),
         (
             "metered_checks::meter_keypair(address)",
@@ -778,6 +857,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "milestone_pledges::milestone_pledge_create_digest",
             xcr_sdk::milestone_pledges::milestone_pledge_create_digest(
+                &chain,
                 &addr(1),
                 &addr(2),
                 "title-3",
@@ -803,6 +883,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "milestone_pledges::group_pledge_veto_digest",
             xcr_sdk::milestone_pledges::group_pledge_veto_digest(
+                &chain,
                 &h32(1),
                 &addr(2),
                 Amount::from_bits(1028),
@@ -812,6 +893,7 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
         (
             "milestone_pledges::group_pledge_veto_withdraw_digest",
             xcr_sdk::milestone_pledges::group_pledge_veto_withdraw_digest(
+                &chain,
                 &h32(1),
                 &addr(2),
                 Amount::from_bits(1028),
@@ -819,6 +901,51 @@ fn vectors() -> Vec<(&'static str, Hash32)> {
             ),
         ),
     ]
+}
+
+fn vectors() -> Vec<(&'static str, Hash32)> {
+    vectors_for(chain())
+}
+
+/// Values that are not signed, so they carry no network: ids and hashes that a signed digest
+/// commits to in turn.
+const NOT_SIGNED: &[&str] = &[
+    "NetworkProfile::LocalDevnet::genesis_hash",
+    "cancellable_sends::cancellable_send_settle_id",
+    "deeds_and_endorsements::compute_claim_commitment",
+    "deeds_and_endorsements::deed_content_hash",
+    "family_pockets::FamilyAsk::digest",
+    "held_payments_and_drops::drop_secret_hash",
+    "held_payments_and_drops::burn_receipt_digest",
+    "metered_checks::meter_keypair(address)",
+];
+
+/// Every signed digest commits to the network and its genesis: computed for another chain id,
+/// or for another genesis of the same chain id, it differs, so a signature made for one is
+/// refused on the other.
+#[test]
+fn every_signed_digest_differs_between_networks_and_between_runs() {
+    let here = chain();
+    let other_network = ChainDomain::new("xcr-other-chain", here.genesis_hash);
+    let other_run = ChainDomain::new(here.chain_id, h32(10));
+    let rows = vectors_for(here)
+        .into_iter()
+        .zip(vectors_for(other_network))
+        .zip(vectors_for(other_run));
+    let mut signed = 0;
+    for (((name, a), (_, b)), (_, c)) in rows {
+        if NOT_SIGNED.contains(&name) {
+            assert!(
+                a == b && a == c,
+                "{name} is listed as not signed but depends on the network"
+            );
+        } else {
+            assert_ne!(a, b, "{name} is the same on another network");
+            assert_ne!(a, c, "{name} is the same after the network restarts");
+            signed += 1;
+        }
+    }
+    assert!(signed > 70, "only {signed} signed digests were compared");
 }
 
 #[test]

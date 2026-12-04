@@ -50,13 +50,14 @@ fn send_registration(
     change: CopilotChange,
     node_addr: SocketAddr,
 ) -> Result<String, String> {
-    let s = sign_copilot_register(seed, change, 0, fee(), fresh_salt()).map_err(|e| {
-        let mut why = e.to_string();
-        if let Some(first) = why.get_mut(..1) {
-            first.make_ascii_uppercase();
-        }
-        format!("{why}.")
-    })?;
+    let s = sign_copilot_register(&crate::cli_chain(), seed, change, 0, fee(), fresh_salt())
+        .map_err(|e| {
+            let mut why = e.to_string();
+            if let Some(first) = why.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            format!("{why}.")
+        })?;
     receipt_message(rpc_call(
         node_addr,
         &NodeRpcRequest::RegisterCopilot {
@@ -168,7 +169,7 @@ pub fn copilot_cancel(
     sender: &Address,
     node_addr: SocketAddr,
 ) -> Result<String, String> {
-    let (copilot_pubkey, _, sig) = sign_copilot_cancel(seed, send_id, sender);
+    let (copilot_pubkey, _, sig) = sign_copilot_cancel(&crate::cli_chain(), seed, send_id, sender);
     receipt_message(rpc_call(
         node_addr,
         &NodeRpcRequest::CopilotCancelSend {

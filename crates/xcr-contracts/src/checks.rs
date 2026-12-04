@@ -8,8 +8,8 @@
 //! - Authorizes a specific `payee` to claim **any `actual_amount <= max_amount`** once before `expiry_unix`.
 //! - Drawer can revoke an uncashed check in `1-RTT` (`~200 ms`) via [`sign_check_cancel`].
 
-use xcr_crypto::{PublicKey, Signature, SignatureScheme, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, Signature, SignatureScheme, chain_domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 use xcr_codec::hex::{hex_decode, hex_encode};
 
@@ -36,6 +36,7 @@ impl DigitalCheck {
     pub const MAX_RAW_LEN: usize = Self::BODY_LEN + xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES;
 
     pub fn compute_id(
+        chain: &ChainDomain,
         drawer: &Address,
         drawer_pubkey: &PublicKey,
         payee: &Address,
@@ -43,8 +44,9 @@ impl DigitalCheck {
         expiry_unix: u64,
         salt: &[u8; 16],
     ) -> Hash32 {
-        domain_hash(
-            "XCR.CHECK.ID.V1",
+        chain_domain_hash(
+            "XCR.CHECK.ID.V2",
+            chain,
             &[
                 drawer.as_bytes(),
                 &[drawer_pubkey.scheme as u8],
@@ -59,6 +61,7 @@ impl DigitalCheck {
 
     /// Issues and signs an "up-to-`max_amount`" `DigitalCheck` without moving funds yet.
     pub fn issue(
+        chain: &ChainDomain,
         drawer_master_seed: &[u8; 32],
         payee: Address,
         max_amount: Amount,
@@ -72,6 +75,7 @@ impl DigitalCheck {
         let drawer = kp.address();
         let drawer_pubkey = kp.public_key();
         let check_id = Self::compute_id(
+            chain,
             &drawer,
             &drawer_pubkey,
             &payee,
@@ -93,11 +97,12 @@ impl DigitalCheck {
     }
 
     /// Verifies drawer identity and the drawer's signature over `check_id`.
-    pub fn verify(&self) -> bool {
+    pub fn verify(&self, chain: &ChainDomain) -> bool {
         if self.max_amount.is_zero() || self.drawer_pubkey.to_address() != self.drawer {
             return false;
         }
         let expected_id = Self::compute_id(
+            chain,
             &self.drawer,
             &self.drawer_pubkey,
             &self.payee,
@@ -128,7 +133,7 @@ impl DigitalCheck {
         raw
     }
 
-    pub fn from_bytes(raw: &[u8]) -> Option<Self> {
+    pub fn from_bytes(chain: &ChainDomain, raw: &[u8]) -> Option<Self> {
         if raw.len() <= Self::BODY_LEN || raw.len() > Self::MAX_RAW_LEN {
             return None;
         }
@@ -155,37 +160,39 @@ impl DigitalCheck {
             salt,
             drawer_sig65,
         };
-        chk.verify().then_some(chk)
+        chk.verify(chain).then_some(chk)
     }
 
     pub fn to_uri(&self) -> String {
         format!("{}{}", Self::PREFIX, hex_encode(&self.to_bytes()))
     }
 
-    pub fn from_uri(uri: &str) -> Option<Self> {
+    pub fn from_uri(chain: &ChainDomain, uri: &str) -> Option<Self> {
         let hex_part = uri.trim().strip_prefix(Self::PREFIX)?;
         let raw = hex_decode(hex_part)?;
-        Self::from_bytes(&raw)
+        Self::from_bytes(chain, &raw)
     }
 }
 
 /// Digest signed by `payee` when cashing `actual_amount <= check.max_amount`.
 #[inline]
-pub fn check_cash_digest(check_id: &Hash32, actual_amount: Amount) -> Hash32 {
-    domain_hash(
-        "XCR.CHECK.CASH.V1",
+pub fn check_cash_digest(chain: &ChainDomain, check_id: &Hash32, actual_amount: Amount) -> Hash32 {
+    chain_domain_hash(
+        "XCR.CHECK.CASH.V2",
+        chain,
         &[check_id.as_bytes(), &actual_amount.bits().to_le_bytes()],
     )
 }
 
 /// Digest signed by `drawer` to cancel an uncashed `check_id` on-chain in 1-RTT.
 #[inline]
-pub fn check_cancel_digest(check_id: &Hash32) -> Hash32 {
-    domain_hash("XCR.CHECK.CANCEL.V1", &[check_id.as_bytes()])
+pub fn check_cancel_digest(chain: &ChainDomain, check_id: &Hash32) -> Hash32 {
+    chain_domain_hash("XCR.CHECK.CANCEL.V2", chain, &[check_id.as_bytes()])
 }
 
 /// Signs a `CashCheck` claim as `payee` for `actual_amount <= check.max_amount`.
 pub fn sign_check_cash(
+    chain: &ChainDomain,
     payee_master_seed: &[u8; 32],
     check: &DigitalCheck,
     actual_amount: Amount,
@@ -197,7 +204,7 @@ pub fn sign_check_cash(
     if kp.address() != check.payee {
         return Err("wallet Pocket address does not match check payee");
     }
-    let digest = check_cash_digest(&check.check_id, actual_amount);
+    let digest = check_cash_digest(chain, &check.check_id, actual_amount);
     let sig_vec = crate::keys::sign_self_contained(&mut kp, digest.as_bytes());
     let sig65 = sig_vec;
     Ok((kp.public_key(), sig65))
@@ -205,11 +212,12 @@ pub fn sign_check_cash(
 
 /// Signs a 1-RTT `CancelCheck` revocation as `drawer`.
 pub fn sign_check_cancel(
+    chain: &ChainDomain,
     drawer_master_seed: &[u8; 32],
     check_id: &Hash32,
 ) -> (Address, PublicKey, Vec<u8>) {
     let mut kp = crate::keys::pocket_keypair(drawer_master_seed);
-    let digest = check_cancel_digest(check_id);
+    let digest = check_cancel_digest(chain, check_id);
     let sig_vec = crate::keys::sign_self_contained(&mut kp, digest.as_bytes());
     let sig65 = sig_vec;
     (kp.address(), kp.public_key(), sig65)
@@ -226,6 +234,7 @@ mod tests {
         let bob_pocket = crate::keys::pocket_keypair(&bob).address();
 
         let chk = DigitalCheck::issue(
+            &crate::TEST_CHAIN,
             &alice,
             bob_pocket,
             Amount::from_credits(50).unwrap(),
@@ -233,16 +242,36 @@ mod tests {
             [9u8; 16],
         )
         .unwrap();
-        let parsed = DigitalCheck::from_uri(&chk.to_uri()).unwrap();
+        let parsed = DigitalCheck::from_uri(&crate::TEST_CHAIN, &chk.to_uri()).unwrap();
         assert_eq!(parsed, chk);
 
         // Bob can cash 42.50 XCR (<= 50.00 XCR max), but NOT 51.00 XCR!
-        let (bob_pk, cash_sig) =
-            sign_check_cash(&bob, &parsed, Amount::from_chips(4_250).unwrap()).unwrap();
-        assert!(bob_pk.verify(
-            check_cash_digest(&parsed.check_id, Amount::from_chips(4_250).unwrap()).as_bytes(),
-            &Signature::from_bytes(&cash_sig).unwrap()
-        ));
-        assert!(sign_check_cash(&bob, &parsed, Amount::from_credits(51).unwrap()).is_err());
+        let (bob_pk, cash_sig) = sign_check_cash(
+            &crate::TEST_CHAIN,
+            &bob,
+            &parsed,
+            Amount::from_chips(4_250).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            bob_pk.verify(
+                check_cash_digest(
+                    &crate::TEST_CHAIN,
+                    &parsed.check_id,
+                    Amount::from_chips(4_250).unwrap()
+                )
+                .as_bytes(),
+                &Signature::from_bytes(&cash_sig).unwrap()
+            )
+        );
+        assert!(
+            sign_check_cash(
+                &crate::TEST_CHAIN,
+                &bob,
+                &parsed,
+                Amount::from_credits(51).unwrap()
+            )
+            .is_err()
+        );
     }
 }

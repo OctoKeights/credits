@@ -14,6 +14,11 @@
 //!
 //! Every digest here is pinned byte for byte by `xcr-sdk/tests/signing_digest_vectors.rs`.
 //! Changing one is a protocol change that every node must adopt together.
+//!
+//! Every digest that is signed, and every id that is signed in place of a digest, takes the
+//! network's [`xcr_types::ChainDomain`] first and hashes it in (`xcr_crypto::chain_domain_hash`):
+//! a signature made for one network, or for an earlier run of the same network, verifies on no
+//! other. There is no way to compute one of them without a network.
 
 pub mod cancel_copilot;
 pub mod cancellable_sends;
@@ -42,3 +47,8 @@ pub mod price_feeds;
 pub mod restricted_keys;
 pub mod tokens;
 pub mod wire;
+
+/// The network the contract unit tests sign for.
+#[cfg(test)]
+pub(crate) const TEST_CHAIN: xcr_types::ChainDomain =
+    xcr_types::ChainDomain::new("xcr-contracts-test", xcr_types::Hash32([0x3c; 32]));

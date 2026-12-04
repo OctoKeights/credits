@@ -10,8 +10,8 @@
 //! 3. **Fee paid in token:** someone holding no `XCR` can still send a token, by offering
 //!    `fee_token_units` of it. The offer is sold at the best resting bids to pay the network fee.
 
-use xcr_crypto::{PublicKey, Signature, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, Signature, chain_domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 /// Signed Layer-1 limit order on the `(asset_id / XCR)` native orderbook.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +34,7 @@ pub struct LimitOrder {
 impl LimitOrder {
     #[allow(clippy::too_many_arguments)]
     pub fn compute_id(
+        chain: &ChainDomain,
         maker: &Address,
         asset_id: &Hash32,
         is_sell_asset: bool,
@@ -43,8 +44,9 @@ impl LimitOrder {
         fee: Amount,
         salt: &[u8; 16],
     ) -> Hash32 {
-        domain_hash(
-            "XCR.ORDER_BOOK.ORDER_ID.V1",
+        chain_domain_hash(
+            "XCR.ORDER_BOOK.ORDER_ID.V2",
+            chain,
             &[
                 maker.as_bytes(),
                 asset_id.as_bytes(),
@@ -66,6 +68,7 @@ impl LimitOrder {
 
     #[allow(clippy::too_many_arguments)]
     pub fn sign_new(
+        chain: &ChainDomain,
         master_seed: &[u8; 32],
         asset_id: Hash32,
         is_sell_asset: bool,
@@ -85,6 +88,7 @@ impl LimitOrder {
         let maker = kp.address();
         let maker_pubkey = kp.public_key();
         let order_id = Self::compute_id(
+            chain,
             &maker,
             &asset_id,
             is_sell_asset,
@@ -110,7 +114,7 @@ impl LimitOrder {
         })
     }
 
-    pub fn verify(&self) -> bool {
+    pub fn verify(&self, chain: &ChainDomain) -> bool {
         if self.asset_units == 0
             || self.price_bits_per_unit == 0
             || Self::checked_quote_bits(self.asset_units, self.price_bits_per_unit).is_none()
@@ -119,6 +123,7 @@ impl LimitOrder {
             return false;
         }
         let expected = Self::compute_id(
+            chain,
             &self.maker,
             &self.asset_id,
             self.is_sell_asset,
@@ -138,26 +143,29 @@ impl LimitOrder {
     }
 }
 
-pub fn order_cancel_digest(maker: &Address, order_id: &Hash32) -> Hash32 {
-    domain_hash(
-        "XCR.ORDER_BOOK.CANCEL.V1",
+pub fn order_cancel_digest(chain: &ChainDomain, maker: &Address, order_id: &Hash32) -> Hash32 {
+    chain_domain_hash(
+        "XCR.ORDER_BOOK.CANCEL.V2",
+        chain,
         &[maker.as_bytes(), order_id.as_bytes()],
     )
 }
 
 pub fn sign_order_cancel(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     order_id: &Hash32,
 ) -> (Address, PublicKey, Vec<u8>) {
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let maker = kp.address();
-    let digest = order_cancel_digest(&maker, order_id);
+    let digest = order_cancel_digest(chain, &maker, order_id);
     let sig65 = crate::keys::sign_self_contained(&mut kp, digest.as_bytes());
     (maker, kp.public_key(), sig65)
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn converting_payment_digest(
+    chain: &ChainDomain,
     payer: &Address,
     recipient: &Address,
     in_asset_id: &Hash32,
@@ -172,8 +180,9 @@ pub fn converting_payment_digest(
         out_tag[0] = 1;
         out_tag[1..33].copy_from_slice(aid.as_bytes());
     }
-    domain_hash(
-        "XCR.ORDER_BOOK.CONVERTING_PAY.V1",
+    chain_domain_hash(
+        "XCR.ORDER_BOOK.CONVERTING_PAY.V2",
+        chain,
         &[
             payer.as_bytes(),
             recipient.as_bytes(),
@@ -189,6 +198,7 @@ pub fn converting_payment_digest(
 
 #[allow(clippy::too_many_arguments)]
 pub fn sign_converting_payment(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     recipient: &Address,
     in_asset_id: &Hash32,
@@ -204,6 +214,7 @@ pub fn sign_converting_payment(
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let payer = kp.address();
     let tx_id = converting_payment_digest(
+        chain,
         &payer,
         recipient,
         in_asset_id,
@@ -219,6 +230,7 @@ pub fn sign_converting_payment(
 
 /// Digest for a token transfer whose network fee is paid in the token (no XCR needed).
 pub fn token_fee_transfer_digest(
+    chain: &ChainDomain,
     asset_id: &Hash32,
     sender: &Address,
     recipient: &Address,
@@ -226,8 +238,9 @@ pub fn token_fee_transfer_digest(
     fee_token_units: u64,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.TOKEN.SEND_FEE_IN_TOKEN.V1",
+    chain_domain_hash(
+        "XCR.TOKEN.SEND_FEE_IN_TOKEN.V2",
+        chain,
         &[
             asset_id.as_bytes(),
             sender.as_bytes(),
@@ -241,6 +254,7 @@ pub fn token_fee_transfer_digest(
 
 /// Signs a token transfer that pays the network fee in `asset_id` units.
 pub fn sign_token_fee_transfer(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     asset_id: &Hash32,
     recipient: &Address,
@@ -253,8 +267,15 @@ pub fn sign_token_fee_transfer(
     }
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let sender = kp.address();
-    let xfer_id =
-        token_fee_transfer_digest(asset_id, &sender, recipient, units, fee_token_units, &salt);
+    let xfer_id = token_fee_transfer_digest(
+        chain,
+        asset_id,
+        &sender,
+        recipient,
+        units,
+        fee_token_units,
+        &salt,
+    );
     let sig65 = crate::keys::sign_self_contained(&mut kp, xfer_id.as_bytes());
     Ok((sender, kp.public_key(), xfer_id, sig65))
 }
@@ -267,6 +288,7 @@ mod tests {
     fn dex_order_converting_pay_and_token_fee_signatures_verify() {
         let asset = Hash32::from_bytes([0x44; 32]);
         let ord = LimitOrder::sign_new(
+            &crate::TEST_CHAIN,
             &[0x11; 32],
             asset,
             false,
@@ -277,12 +299,20 @@ mod tests {
             [1u8; 16],
         )
         .unwrap();
-        assert!(ord.verify());
+        assert!(ord.verify(&crate::TEST_CHAIN));
         assert_eq!(LimitOrder::checked_quote_bits(100, 25_000), Some(2_500_000));
 
         let rcpt = Address::from_bytes([0x22; 32]);
-        let (snd, pk, xid, sig) =
-            sign_token_fee_transfer(&[0x33; 32], &asset, &rcpt, 50, 2, [9u8; 16]).unwrap();
+        let (snd, pk, xid, sig) = sign_token_fee_transfer(
+            &crate::TEST_CHAIN,
+            &[0x33; 32],
+            &asset,
+            &rcpt,
+            50,
+            2,
+            [9u8; 16],
+        )
+        .unwrap();
         assert_eq!(pk.to_address(), snd);
         let s = Signature::from_bytes(&sig).unwrap();
         assert!(pk.verify(xid.as_bytes(), &s));

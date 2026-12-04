@@ -56,6 +56,7 @@ pub fn cli_place_order_with_seed(
     })?);
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let ord = LimitOrder::sign_new(
+        &crate::cli_chain(),
         seed,
         asset_id,
         is_sell_asset,
@@ -102,7 +103,7 @@ pub fn cli_cancel_order_with_seed(
     let order_id = Hash32::from_bytes(decode_hex32_cli(order_hex).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "order-id must be 64 hex chars")
     })?);
-    let (maker, maker_pubkey, sig65) = sign_order_cancel(seed, &order_id);
+    let (maker, maker_pubkey, sig65) = sign_order_cancel(&crate::cli_chain(), seed, &order_id);
     rpc_call(
         node_addr,
         &NodeRpcRequest::CancelOrder {
@@ -199,6 +200,7 @@ pub fn cli_converting_payment_with_seed(
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (payer, payer_pubkey, tx_id, sig65) = sign_converting_payment(
+        &crate::cli_chain(),
         seed,
         &recipient,
         &in_asset_id,
@@ -262,9 +264,16 @@ pub fn cli_token_fee_transfer_with_seed(
         io::Error::new(io::ErrorKind::InvalidInput, "asset-id must be 64 hex chars")
     })?);
     let recipient = cli_resolve_pocket_address(recipient_str, node_addr)?;
-    let (sender, sender_pubkey, xfer_id, sig65) =
-        sign_token_fee_transfer(seed, &asset_id, &recipient, units, fee_token_units, salt)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let (sender, sender_pubkey, xfer_id, sig65) = sign_token_fee_transfer(
+        &crate::cli_chain(),
+        seed,
+        &asset_id,
+        &recipient,
+        units,
+        fee_token_units,
+        salt,
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
         &NodeRpcRequest::TokenFeeTransfer {

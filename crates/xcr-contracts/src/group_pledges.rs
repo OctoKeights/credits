@@ -10,10 +10,11 @@
 //! - If `now_unix >= deadline_unix && total_pledged < goal_amount`, settling automatically refunds
 //!   **100% of every backer's exact pledge** back into their `Spending Pocket` in one atomic WAL frame.
 
-use xcr_crypto::{PublicKey, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, chain_domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 pub fn group_pledge_create_digest(
+    chain: &ChainDomain,
     creator: &Address,
     beneficiary: &Address,
     title: &str,
@@ -21,8 +22,9 @@ pub fn group_pledge_create_digest(
     deadline_unix: u64,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.GROUP_PLEDGE.CREATE.V1",
+    chain_domain_hash(
+        "XCR.GROUP_PLEDGE.CREATE.V2",
+        chain,
         &[
             creator.as_bytes(),
             beneficiary.as_bytes(),
@@ -35,6 +37,7 @@ pub fn group_pledge_create_digest(
 }
 
 pub fn sign_group_pledge_create(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     beneficiary: &Address,
     title: &str,
@@ -49,22 +52,31 @@ pub fn sign_group_pledge_create(
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let creator = kp.address();
     let pk = kp.public_key();
-    let group_pledge_id =
-        group_pledge_create_digest(&creator, beneficiary, t, goal_amount, deadline_unix, &salt);
+    let group_pledge_id = group_pledge_create_digest(
+        chain,
+        &creator,
+        beneficiary,
+        t,
+        goal_amount,
+        deadline_unix,
+        &salt,
+    );
     let sig_vec = crate::keys::sign_self_contained(&mut kp, group_pledge_id.as_bytes());
     let sig65 = sig_vec;
     Ok((creator, pk, group_pledge_id, sig65))
 }
 
 pub fn group_pledge_join_digest(
+    chain: &ChainDomain,
     group_pledge_id: &Hash32,
     backer: &Address,
     amount: Amount,
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.GROUP_PLEDGE.JOIN.V1",
+    chain_domain_hash(
+        "XCR.GROUP_PLEDGE.JOIN.V2",
+        chain,
         &[
             group_pledge_id.as_bytes(),
             backer.as_bytes(),
@@ -76,6 +88,7 @@ pub fn group_pledge_join_digest(
 }
 
 pub fn sign_group_pledge_join(
+    chain: &ChainDomain,
     backer_master_seed: &[u8; 32],
     group_pledge_id: &Hash32,
     amount: Amount,
@@ -85,7 +98,7 @@ pub fn sign_group_pledge_join(
     let mut kp = crate::keys::pocket_keypair(backer_master_seed);
     let backer = kp.address();
     let pk = kp.public_key();
-    let pledge_id = group_pledge_join_digest(group_pledge_id, &backer, amount, fee, &salt);
+    let pledge_id = group_pledge_join_digest(chain, group_pledge_id, &backer, amount, fee, &salt);
     let sig_vec = crate::keys::sign_self_contained(&mut kp, pledge_id.as_bytes());
     let sig65 = sig_vec;
     (backer, pk, pledge_id, sig65)
@@ -99,6 +112,7 @@ mod tests {
     #[test]
     fn group_pledge_create_and_join_signatures_verify() {
         let (_, pk, cid, sig) = sign_group_pledge_create(
+            &crate::TEST_CHAIN,
             &[0x19; 32],
             &Address::from_bytes([0x44; 32]),
             "Open Hardware NFC Wallet",
@@ -110,6 +124,7 @@ mod tests {
         assert!(pk.verify(cid.as_bytes(), &Signature::from_bytes(&sig).unwrap()));
 
         let (_, b_pk, pid, p_sig) = sign_group_pledge_join(
+            &crate::TEST_CHAIN,
             &[0x29; 32],
             &cid,
             Amount::from_credits(25).unwrap(),

@@ -272,7 +272,7 @@ fn register_fresh(
     };
 
     let start = GuardianRecord::start_time_for(record.as_ref(), ctx.now_unix);
-    let reg = sign_guardian_registration(seed, generation, key.root, start);
+    let reg = sign_guardian_registration(&crate::cli_chain(), seed, generation, key.root, start);
     let req = NodeRpcRequest::RegisterGuardianKey(GuardianRegistrationWire {
         tx_id: reg.tx_id,
         owner: reg.owner,

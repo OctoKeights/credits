@@ -3,8 +3,10 @@
 //! The savings vault: deposit, queue a withdrawal, emergency cancel, read state and settle matured withdrawals.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_vault_deposit(
+    chain: &ChainDomain,
     v: &VaultDepositWire,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -24,7 +26,7 @@ pub(super) fn handle_vault_deposit(
             false,
         ));
     }
-    let expected = vault_deposit_digest(&v.owner, v.amount, v.timelock_ms, v.fee, &v.salt);
+    let expected = vault_deposit_digest(chain, &v.owner, v.amount, v.timelock_ms, v.fee, &v.salt);
     if expected != v.tx_id
         || !verify_owner_or_guardian_sig(&v.owner, &v.owner_pubkey, false, None, &v.tx_id, &v.sig)
     {
@@ -170,6 +172,7 @@ pub(super) fn handle_vault_deposit(
 }
 
 pub(super) fn handle_vault_queue_withdrawal(
+    chain: &ChainDomain,
     v: &VaultQueueWire,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -190,7 +193,7 @@ pub(super) fn handle_vault_queue_withdrawal(
         ));
     }
     let expected =
-        vault_queue_withdrawal_digest(&v.owner, &v.destination, v.amount, v.fee, &v.salt);
+        vault_queue_withdrawal_digest(chain, &v.owner, &v.destination, v.amount, v.fee, &v.salt);
     if expected != v.tx_id
         || !verify_owner_or_guardian_sig(&v.owner, &v.owner_pubkey, false, None, &v.tx_id, &v.sig)
     {
@@ -316,6 +319,7 @@ pub(super) fn handle_vault_queue_withdrawal(
 }
 
 pub(super) fn handle_vault_emergency_cancel(
+    chain: &ChainDomain,
     v: &VaultCancelWire,
     ledger: &mut PersistentLedger,
     active_epoch: EpochId,
@@ -334,8 +338,13 @@ pub(super) fn handle_vault_emergency_cancel(
         ));
     }
     let active_root = active_guardian_root_at(ledger, &v.owner, now_unix);
-    let expected =
-        vault_emergency_cancel_digest(&v.owner, v.withdrawal_id, v.is_guardian_wots, &v.salt);
+    let expected = vault_emergency_cancel_digest(
+        chain,
+        &v.owner,
+        v.withdrawal_id,
+        v.is_guardian_wots,
+        &v.salt,
+    );
     if expected != v.tx_id
         || !verify_owner_or_guardian_sig(
             &v.owner,

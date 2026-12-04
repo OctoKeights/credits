@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
+use xcr_types::ChainDomain;
 
 use xcr_consensus::ProtocolRules;
 use xcr_contracts::deeds_and_endorsements::{
@@ -78,6 +79,7 @@ pub fn execute_exchange_and_polls_rpc(
     unsettled_fee_bits: &mut i64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     execute_exchange_and_polls_rpc_with_rules(
+        &crate::test_chain(),
         req,
         ledger,
         unsettled_fee_bits,
@@ -86,6 +88,7 @@ pub fn execute_exchange_and_polls_rpc(
 }
 
 pub fn execute_exchange_and_polls_rpc_with_rules(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -94,10 +97,11 @@ pub fn execute_exchange_and_polls_rpc_with_rules(
     let now_unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    execute_exchange_and_polls_rpc_at(req, ledger, unsettled_fee_bits, rules, now_unix)
+    execute_exchange_and_polls_rpc_at(chain, req, ledger, unsettled_fee_bits, rules, now_unix)
 }
 
 pub fn execute_exchange_and_polls_rpc_at(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -113,19 +117,19 @@ pub fn execute_exchange_and_polls_rpc_at(
     };
     match req {
         req @ NodeRpcRequest::PlaceOrder { .. } => {
-            handle_place_order(req, ledger, unsettled_fee_bits, &ctx)
+            handle_place_order(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::CancelOrder { .. } => {
-            handle_cancel_order(req, ledger, unsettled_fee_bits)
+            handle_cancel_order(chain, req, ledger, unsettled_fee_bits)
         }
 
         req @ NodeRpcRequest::ConvertingPayment { .. } => {
-            handle_converting_payment(req, ledger, unsettled_fee_bits, &ctx)
+            handle_converting_payment(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::TokenFeeTransfer { .. } => {
-            handle_token_fee_transfer(req, ledger, unsettled_fee_bits, &ctx)
+            handle_token_fee_transfer(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         NodeRpcRequest::GetOrderBook { asset_id } => {
@@ -152,7 +156,7 @@ pub fn execute_exchange_and_polls_rpc_at(
         }
 
         req @ NodeRpcRequest::RegisterOrTransferHandle { .. } => {
-            handle_register_or_transfer_handle(req, ledger, unsettled_fee_bits, &ctx)
+            handle_register_or_transfer_handle(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::ResolveHandle { .. } => {
@@ -161,11 +165,11 @@ pub fn execute_exchange_and_polls_rpc_at(
 
         req @ (NodeRpcRequest::ParallelLanePay { .. }
         | NodeRpcRequest::ParallelLanePayV2 { .. }) => {
-            handle_parallel_lane_pay(req, ledger, unsettled_fee_bits, &ctx)
+            handle_parallel_lane_pay(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::LaneAdvance { .. } => {
-            handle_lane_advance(req, ledger, unsettled_fee_bits, &ctx)
+            handle_lane_advance(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::GetDeedsAndEndorsements { .. } => {
@@ -181,23 +185,23 @@ pub fn execute_exchange_and_polls_rpc_at(
         }
 
         req @ NodeRpcRequest::ExecuteBundle { .. } => {
-            handle_execute_bundle(req, ledger, unsettled_fee_bits, &ctx)
+            handle_execute_bundle(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::IssueOrTransferDeed { .. } => {
-            handle_issue_or_transfer_deed(req, ledger, unsettled_fee_bits, &ctx)
+            handle_issue_or_transfer_deed(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::IssueOrRevokeEndorsement { .. } => {
-            handle_issue_or_revoke_endorsement(req, ledger, unsettled_fee_bits, &ctx)
+            handle_issue_or_revoke_endorsement(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::PollAction { .. } => {
-            handle_poll_action(req, ledger, unsettled_fee_bits, &ctx)
+            handle_poll_action(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::SetDepositFilter { .. } => {
-            handle_set_deposit_filter(req, ledger, unsettled_fee_bits)
+            handle_set_deposit_filter(chain, req, ledger, unsettled_fee_bits)
         }
 
         req @ NodeRpcRequest::GetPollSummary => {
@@ -205,6 +209,7 @@ pub fn execute_exchange_and_polls_rpc_at(
         }
 
         _ => crate::pools_and_onboarding::execute_pools_and_onboarding_rpc_at(
+            chain,
             req,
             ledger,
             unsettled_fee_bits,

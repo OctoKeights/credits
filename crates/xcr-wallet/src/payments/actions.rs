@@ -234,7 +234,7 @@ pub fn run(
         }
         PaymentsAction::CoverFee { code } => {
             let seed = need_seed(ctx)?;
-            let req = FeeCoverRequest::from_code(&code).ok_or_else(|| {
+            let req = FeeCoverRequest::from_code(&crate::cli_chain(), &code).ok_or_else(|| {
                 String::from("That isn't a covered-fee request (xcrfeecover1_…).")
             })?;
             cover_fee_with_seed(&seed, &req, ctx.now_unix, ctx.node)
@@ -258,7 +258,7 @@ pub fn run(
                 t.amount,
             )
             .map_err(|e| e.to_string())?;
-            let (pk, sig) = t.sign_offline(&seed).map_err(|_| {
+            let (pk, sig) = t.sign_offline(&crate::cli_chain(), &seed).map_err(|_| {
                 String::from(
                     "This transfer is from another wallet. Sign it on the wallet it's from.",
                 )

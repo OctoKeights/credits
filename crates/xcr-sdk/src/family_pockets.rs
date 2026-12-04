@@ -30,6 +30,7 @@
 //! is quantum-safe from the start.
 
 use xcr_crypto::{Keypair, PublicKey, Signature, domain_hash};
+use xcr_types::ChainDomain;
 use xcr_types::{Address, Amount, Hash32};
 
 use crate::hex::{hex_decode, hex_encode};
@@ -143,6 +144,7 @@ pub fn clip_name(name: &str, max: usize) -> String {
 /// The parent signs a limited key for the child's key: any recipient, up to `cap` in total
 /// (fees included), until `expiry_unix`. The returned grant holds no secret.
 pub fn issue_family_grant(
+    chain: &ChainDomain,
     parent_seed: &[u8; 32],
     child_key: &PublicKey,
     cap: Amount,
@@ -158,6 +160,7 @@ pub fn issue_family_grant(
     let mut salt = [0u8; 16];
     salt.copy_from_slice(&domain_hash("XCR.FAMILY.GRANT_SALT.V1", &[&entropy]).0[..16]);
     let session_id = LimitedKeyGrant::compute_id(
+        chain,
         &owner,
         &owner_pubkey,
         child_key,
@@ -184,6 +187,7 @@ pub fn issue_family_grant(
 /// The child signs a payment from the Family Pocket. Returns `(spend_id, signature)` for
 /// `ExecuteLimitedKey`.
 pub fn sign_family_spend(
+    chain: &ChainDomain,
     child_seed: &[u8; 32],
     key: &ChildKey,
     grant: &LimitedKeyGrant,
@@ -195,7 +199,8 @@ pub fn sign_family_spend(
     if kp.public_key() != grant.session_pubkey {
         return Err("this Family Pocket belongs to another key");
     }
-    let spend_id = limited_key_spend_digest(&grant.session_id, &recipient, amount, &spend_salt);
+    let spend_id =
+        limited_key_spend_digest(chain, &grant.session_id, &recipient, amount, &spend_salt);
     let sig = sign_self_contained(&mut kp, spend_id.as_bytes());
     Ok((spend_id, sig))
 }
@@ -379,23 +384,54 @@ mod tests {
         );
         assert_eq!(key_fingerprint(&child_pk).len(), 19);
 
-        let grant = issue_family_grant(&parent, &parsed.child_key, xcr(20), 1_900_000_000, [3; 32])
-            .unwrap();
-        assert!(grant.verify_grant());
-        let public = LimitedKeyGrant::from_uri(&grant.to_uri()).unwrap();
+        let grant = issue_family_grant(
+            &crate::TEST_CHAIN,
+            &parent,
+            &parsed.child_key,
+            xcr(20),
+            1_900_000_000,
+            [3; 32],
+        )
+        .unwrap();
+        assert!(grant.verify_grant(&crate::TEST_CHAIN));
+        let public = LimitedKeyGrant::from_uri(&crate::TEST_CHAIN, &grant.to_uri()).unwrap();
         assert_eq!(public.session_pubkey, child_pk);
         assert!(public.session_secret.is_none());
 
         let shop = Address::from_bytes([9; 32]);
-        let (spend_id, sig) =
-            sign_family_spend(&child, &key, &public, shop, xcr(2), [1; 16]).unwrap();
+        let (spend_id, sig) = sign_family_spend(
+            &crate::TEST_CHAIN,
+            &child,
+            &key,
+            &public,
+            shop,
+            xcr(2),
+            [1; 16],
+        )
+        .unwrap();
         assert!(child_pk.verify(spend_id.as_bytes(), &Signature::from_bytes(&sig).unwrap()));
         // Another device's key can't spend from this pocket.
         assert!(
-            sign_family_spend(&child, &ChildKey::create(), &public, shop, xcr(2), [1; 16]).is_err()
+            sign_family_spend(
+                &crate::TEST_CHAIN,
+                &child,
+                &ChildKey::create(),
+                &public,
+                shop,
+                xcr(2),
+                [1; 16]
+            )
+            .is_err()
         );
 
-        let adj = sign_limited_key_adjust(&parent, &public, 1, xcr(30), 1_900_086_400);
+        let adj = sign_limited_key_adjust(
+            &crate::TEST_CHAIN,
+            &parent,
+            &public,
+            1,
+            xcr(30),
+            1_900_086_400,
+        );
         assert!(verify_limited_key_adjust_sig(
             &public,
             &adj.owner_pubkey,
@@ -403,7 +439,14 @@ mod tests {
             &adj.sig
         ));
         // The child can't raise its own cap.
-        let forged = sign_limited_key_adjust(&child, &public, 1, xcr(1_000), 1_900_086_400);
+        let forged = sign_limited_key_adjust(
+            &crate::TEST_CHAIN,
+            &child,
+            &public,
+            1,
+            xcr(1_000),
+            1_900_086_400,
+        );
         assert!(!verify_limited_key_adjust_sig(
             &public,
             &forged.owner_pubkey,

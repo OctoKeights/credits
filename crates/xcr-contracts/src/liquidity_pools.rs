@@ -6,8 +6,8 @@
 //! fee that stays in the pool (`k_after >= k_before`). A best-price swap compares the pool with
 //! the order book and trades on whichever gives more.
 
-use xcr_crypto::{PublicKey, Signature, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, Signature, chain_domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 /// Exact integer floor `sqrt(n)` over `u128` (`#![forbid(unsafe_code)]`, zero floating point).
 pub fn isqrt_u128(n: u128) -> u64 {
@@ -40,6 +40,7 @@ pub fn pool_swap_out(reserve_in: u64, reserve_out: u64, amount_in: u64) -> Optio
 
 #[allow(clippy::too_many_arguments)]
 pub fn pool_liquidity_digest(
+    chain: &ChainDomain,
     is_remove: bool,
     provider: &Address,
     asset_id: &Hash32,
@@ -48,8 +49,9 @@ pub fn pool_liquidity_digest(
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.POOL.LIQUIDITY.V1",
+    chain_domain_hash(
+        "XCR.POOL.LIQUIDITY.V2",
+        chain,
         &[
             &[is_remove as u8],
             provider.as_bytes(),
@@ -62,7 +64,9 @@ pub fn pool_liquidity_digest(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn sign_pool_liquidity(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     is_remove: bool,
     asset_id: &Hash32,
@@ -77,6 +81,7 @@ pub fn sign_pool_liquidity(
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let provider = kp.address();
     let tx_id = pool_liquidity_digest(
+        chain,
         is_remove,
         &provider,
         asset_id,
@@ -91,6 +96,7 @@ pub fn sign_pool_liquidity(
 
 #[allow(clippy::too_many_arguments)]
 pub fn best_price_swap_digest(
+    chain: &ChainDomain,
     trader: &Address,
     asset_id: &Hash32,
     is_buy_asset: bool,
@@ -99,8 +105,9 @@ pub fn best_price_swap_digest(
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.POOL.BEST_PRICE_SWAP.V1",
+    chain_domain_hash(
+        "XCR.POOL.BEST_PRICE_SWAP.V2",
+        chain,
         &[
             trader.as_bytes(),
             asset_id.as_bytes(),
@@ -113,7 +120,9 @@ pub fn best_price_swap_digest(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn sign_best_price_swap(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     asset_id: &Hash32,
     is_buy_asset: bool,
@@ -128,6 +137,7 @@ pub fn sign_best_price_swap(
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let trader = kp.address();
     let tx_id = best_price_swap_digest(
+        chain,
         &trader,
         asset_id,
         is_buy_asset,

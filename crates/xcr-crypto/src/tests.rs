@@ -320,9 +320,10 @@ fn hybrid_stealth_needs_both_secrets_and_a_hybrid_claim() {
 
     // Claims need the hybrid spend key.
     let pocket = Address([0x77; 32]);
-    let sig = bob.sign_claim(&out.one_time_address, &pocket);
+    let sig = bob.sign_claim(&crate::TEST_CHAIN, &out.one_time_address, &pocket);
     assert_eq!(sig.len(), HYBRID_SIGNATURE_WITH_KEY_BYTES);
     assert!(verify_stealth_claim(
+        &crate::TEST_CHAIN,
         &out.one_time_address,
         &pocket,
         &meta.spend_pub,
@@ -331,6 +332,7 @@ fn hybrid_stealth_needs_both_secrets_and_a_hybrid_claim() {
     ));
     // ...for this pocket and output only.
     assert!(!verify_stealth_claim(
+        &crate::TEST_CHAIN,
         &out.one_time_address,
         &Address([0x78; 32]),
         &meta.spend_pub,
@@ -339,6 +341,7 @@ fn hybrid_stealth_needs_both_secrets_and_a_hybrid_claim() {
     ));
     let (other, other_kdf) = derive_stealth_output(&meta, &[0x02; 32]).unwrap();
     assert!(!verify_stealth_claim(
+        &crate::TEST_CHAIN,
         &other.one_time_address,
         &pocket,
         &meta.spend_pub,
@@ -347,8 +350,9 @@ fn hybrid_stealth_needs_both_secrets_and_a_hybrid_claim() {
     ));
     // The sender knows kdf but not the spend key: another key's signature fails.
     let mallory = StealthKeypair::from_seed(&[0x32; 32]);
-    let forged = mallory.sign_claim(&out.one_time_address, &pocket);
+    let forged = mallory.sign_claim(&crate::TEST_CHAIN, &out.one_time_address, &pocket);
     assert!(!verify_stealth_claim(
+        &crate::TEST_CHAIN,
         &out.one_time_address,
         &pocket,
         &meta.spend_pub,
@@ -359,6 +363,7 @@ fn hybrid_stealth_needs_both_secrets_and_a_hybrid_claim() {
     let mut half = sig.clone();
     half[100] ^= 1;
     assert!(!verify_stealth_claim(
+        &crate::TEST_CHAIN,
         &out.one_time_address,
         &pocket,
         &meta.spend_pub,

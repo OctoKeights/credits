@@ -127,9 +127,16 @@ pub fn cli_create_poll(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    let (actor, actor_pubkey, tx_id, sig65) =
-        sign_poll_create(&seed, title, param_key, param_value, deadline_unix, salt)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let (actor, actor_pubkey, tx_id, sig65) = sign_poll_create(
+        &crate::cli_chain(),
+        &seed,
+        title,
+        param_key,
+        param_value,
+        deadline_unix,
+        salt,
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
         &NodeRpcRequest::PollAction {
@@ -158,7 +165,8 @@ pub fn cli_poll_delegate(
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
     let delegate = cli_resolve_pocket_address(delegate_str, node_addr)?;
-    let (actor, actor_pubkey, tx_id, sig65) = sign_poll_delegate(&seed, &delegate, salt);
+    let (actor, actor_pubkey, tx_id, sig65) =
+        sign_poll_delegate(&crate::cli_chain(), &seed, &delegate, salt);
     rpc_call(
         node_addr,
         &NodeRpcRequest::PollAction {
@@ -200,8 +208,9 @@ pub fn cli_poll_vote(
             ));
         }
     };
-    let (actor, actor_pubkey, tx_id, sig65) = sign_poll_vote(&seed, &poll_id, choice)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let (actor, actor_pubkey, tx_id, sig65) =
+        sign_poll_vote(&crate::cli_chain(), &seed, &poll_id, choice)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
         &NodeRpcRequest::PollAction {

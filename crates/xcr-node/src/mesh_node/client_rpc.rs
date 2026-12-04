@@ -28,6 +28,7 @@ impl NodeState {
     ) -> io::Result<(NodeRpcResponse, bool)> {
         let rules_now = *self.rules.rules_at(self.active_epoch);
         let (resp, mutated, new_anns) = run_contract_request(
+            &self.chain,
             req,
             &mut self.ledger,
             &mut self.stealth_announcements,

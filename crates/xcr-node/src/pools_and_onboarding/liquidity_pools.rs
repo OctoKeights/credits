@@ -3,8 +3,10 @@
 //! Liquidity pools: adding and removing liquidity.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_pool_liquidity(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -34,6 +36,7 @@ pub(super) fn handle_pool_liquidity(
             ));
         }
         let expected = pool_liquidity_digest(
+            chain,
             *is_remove,
             provider,
             asset_id,

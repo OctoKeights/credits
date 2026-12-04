@@ -272,6 +272,7 @@ fn offline_payments_settle_and_a_double_spend_never_pays_twice() {
     //    offline, so it accepts.
     let shop_payment = OfflinePayment::from_text(&to_shop).unwrap();
     let cheat = sign_offline_payment(
+        &xcr_cli::cli_chain(),
         &payer_seed,
         &shop_payment.terms,
         1,
@@ -345,6 +346,7 @@ fn offline_payments_settle_and_a_double_spend_never_pays_twice() {
     let mut fake_terms = shop_payment.terms;
     fake_terms.salt = [0xEE; 16];
     let fake = sign_offline_payment(
+        &xcr_cli::cli_chain(),
         &payer_seed,
         &fake_terms,
         1,

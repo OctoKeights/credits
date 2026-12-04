@@ -26,7 +26,10 @@ fn a_wallet_proves_its_own_address() {
         address,
         pocket_keypair(&xcr_cli::cli_keys_seed(&seed)).address()
     );
-    assert_eq!(verify_ownership(&proof, "ExampleX nonce 41"), Ok(address));
+    assert_eq!(
+        verify_ownership(&xcr_cli::cli_chain(), &proof, "ExampleX nonce 41"),
+        Ok(address)
+    );
     assert!(cli_prove_address(&wallet, "   ").is_err());
     let _ = std::fs::remove_dir_all(wallet.parent().unwrap());
 }

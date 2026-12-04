@@ -3,8 +3,10 @@
 //! Payment channels: open and close, and the marker that stops an opening request being replayed.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_open_pay_channel(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -50,7 +52,7 @@ pub(super) fn handle_open_pay_channel(
             ));
         }
         let expected_id =
-            paychan_open_signing_digest(payer, payee, *deposit, *fee, *expiry_unix, salt);
+            paychan_open_signing_digest(chain, payer, payee, *deposit, *fee, *expiry_unix, salt);
         let sig_ok = Signature::from_bytes(sig65)
             .is_some_and(|s| payer_pubkey.verify(expected_id.as_bytes(), &s));
         if payer_pubkey.to_address() != *payer
@@ -136,6 +138,7 @@ pub(super) fn opened_marker(id: &Hash32) -> Hash32 {
 }
 
 pub(super) fn handle_close_pay_channel(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -201,7 +204,7 @@ pub(super) fn handle_close_pay_channel(
                 cumulative_amount: *cumulative_amount,
                 signature_65: voucher_sig65.clone(),
             };
-            if !v.verify_signature(&ch.payer_pubkey) {
+            if !v.verify_signature(chain, &ch.payer_pubkey) {
                 return Ok((
                     reject(ledger, *channel_id, "invalid PayChan voucher signature"),
                     false,
@@ -234,6 +237,7 @@ pub(super) fn handle_close_pay_channel(
 /// From there the close is the whole-bit close: the same payout, the same refund and the same
 /// record ([`settle_channel`]).
 pub(super) fn handle_close_pay_channel_sub_bit(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     ctx: &HandlerCtx,
@@ -268,6 +272,7 @@ pub(super) fn handle_close_pay_channel_sub_bit(
         signature: voucher_sig.clone(),
     });
     let target_settled = match proof.settle_amount_bits(
+        chain,
         &ch.channel_id,
         &ch.payer_pubkey,
         ch.deposit,

@@ -10,6 +10,7 @@
 use xcr_crypto::{
     StealthKeypair, StealthMetaAddress, StealthOutput, derive_stealth_output, domain_hash,
 };
+use xcr_types::ChainDomain;
 use xcr_types::{Address, Amount};
 
 use crate::hex::{hex_decode_array, hex_encode_into, hex_encode_percent_upper, hex_nibble};
@@ -196,10 +197,11 @@ impl BearerVoucher {
     /// `(one_time_address, spend_pub, kdf, claim_signature)`.
     pub fn sign_claim_for(
         &self,
+        chain: &ChainDomain,
         claimant_pocket: &Address,
     ) -> (Address, [u8; 32], [u8; 32], Vec<u8>) {
         let (out, kdf, spend_pub, kp) = self.derive_claim_material();
-        let claim_signature = kp.sign_claim(&out.one_time_address, claimant_pocket);
+        let claim_signature = kp.sign_claim(chain, &out.one_time_address, claimant_pocket);
         (out.one_time_address, spend_pub, kdf, claim_signature)
     }
 
@@ -363,9 +365,15 @@ mod tests {
         assert!(v_parsed.to_qr_code().is_ok());
 
         let claimant = Address::from_bytes([0x77; 32]);
-        let (ot_addr, spend_pub, kdf, sig64) = v_parsed.sign_claim_for(&claimant);
+        let (ot_addr, spend_pub, kdf, sig64) =
+            v_parsed.sign_claim_for(&crate::TEST_CHAIN, &claimant);
         assert!(verify_stealth_claim(
-            &ot_addr, &claimant, &spend_pub, &kdf, &sig64
+            &crate::TEST_CHAIN,
+            &ot_addr,
+            &claimant,
+            &spend_pub,
+            &kdf,
+            &sig64
         ));
     }
 }

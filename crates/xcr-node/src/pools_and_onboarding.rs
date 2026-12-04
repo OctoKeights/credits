@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
+use xcr_types::ChainDomain;
 
 use xcr_consensus::ProtocolRules;
 use xcr_contracts::free_transfers::{
@@ -62,6 +63,7 @@ pub fn execute_pools_and_onboarding_rpc(
     unsettled_fee_bits: &mut i64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     execute_pools_and_onboarding_rpc_with_rules(
+        &crate::test_chain(),
         req,
         ledger,
         unsettled_fee_bits,
@@ -70,6 +72,7 @@ pub fn execute_pools_and_onboarding_rpc(
 }
 
 pub fn execute_pools_and_onboarding_rpc_with_rules(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -79,10 +82,11 @@ pub fn execute_pools_and_onboarding_rpc_with_rules(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    execute_pools_and_onboarding_rpc_at(req, ledger, unsettled_fee_bits, rules, now_unix)
+    execute_pools_and_onboarding_rpc_at(chain, req, ledger, unsettled_fee_bits, rules, now_unix)
 }
 
 pub fn execute_pools_and_onboarding_rpc_at(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -101,11 +105,11 @@ pub fn execute_pools_and_onboarding_rpc_at(
         // 1. Liquidity pools (`x * y = k`) and best-price swaps
         // ====================================================================
         req @ NodeRpcRequest::PoolLiquidity { .. } => {
-            handle_pool_liquidity(req, ledger, unsettled_fee_bits, &ctx)
+            handle_pool_liquidity(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::BestPriceSwap { .. } => {
-            handle_best_price_swap(req, ledger, unsettled_fee_bits, &ctx)
+            handle_best_price_swap(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         // ====================================================================
@@ -116,33 +120,33 @@ pub fn execute_pools_and_onboarding_rpc_at(
         }
 
         req @ NodeRpcRequest::SubmitPriceReport { .. } => {
-            handle_submit_price_report(req, ledger, unsettled_fee_bits)
+            handle_submit_price_report(chain, req, ledger, unsettled_fee_bits)
         }
 
         req @ NodeRpcRequest::LocalCurrencyPayment { .. } => {
-            handle_local_currency_payment(req, ledger, unsettled_fee_bits, &ctx)
+            handle_local_currency_payment(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         // ====================================================================
         // 3. Free daily transfers
         // ====================================================================
         req @ NodeRpcRequest::FreeDailyTransfer { .. } => {
-            handle_free_transfer(req, ledger, unsettled_fee_bits, &ctx)
+            handle_free_transfer(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         // ====================================================================
         // 4. Held payments, drops and burn receipts
         // ====================================================================
         req @ NodeRpcRequest::CreateHeldPayment { .. } => {
-            handle_create_held_payment(req, ledger, unsettled_fee_bits, &ctx)
+            handle_create_held_payment(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::ClaimOrReclaimHeldPayment { .. } => {
-            handle_claim_or_reclaim_held_payment(req, ledger, unsettled_fee_bits, &ctx)
+            handle_claim_or_reclaim_held_payment(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::CreateDrop { .. } => {
-            handle_create_drop(req, ledger, unsettled_fee_bits, &ctx)
+            handle_create_drop(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::ClaimOrReclaimDrop { .. } => {
@@ -150,18 +154,18 @@ pub fn execute_pools_and_onboarding_rpc_at(
         }
 
         req @ NodeRpcRequest::BurnWithReceipt { .. } => {
-            handle_burn_with_receipt(req, ledger, unsettled_fee_bits, &ctx)
+            handle_burn_with_receipt(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         // ====================================================================
         // 5. Restricted keys that can never withdraw (`PollOnly` / `TradeOnly`)
         // ====================================================================
         req @ NodeRpcRequest::BindOrUseRestrictedKey { .. } => {
-            handle_bind_or_use_restricted_key(req, ledger, unsettled_fee_bits, &ctx)
+            handle_bind_or_use_restricted_key(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::BindTradeKey { .. } => {
-            handle_bind_trade_key(req, ledger, unsettled_fee_bits, &ctx)
+            handle_bind_trade_key(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         _ => Ok(crate::pq_pool::execute_pq_pool_rpc(

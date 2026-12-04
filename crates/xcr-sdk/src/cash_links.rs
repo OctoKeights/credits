@@ -83,6 +83,7 @@
 
 use core::fmt;
 use core::hint::black_box;
+use xcr_types::ChainDomain;
 
 use xcr_codec::base64url::{b64url_decode, b64url_encode};
 use xcr_crypto::{PublicKey, domain_hash};
@@ -513,6 +514,7 @@ pub struct SignedCashLink {
 /// fields would let anyone test a PIN guess offline against the held payment's id.
 #[allow(clippy::too_many_arguments)]
 pub fn sign_cash_link_create(
+    chain: &ChainDomain,
     sender_seed: &[u8; 32],
     link_secret: [u8; 32],
     pin: Option<&str>,
@@ -531,6 +533,7 @@ pub fn sign_cash_link_create(
     let claim_seed = derive_cash_link_seed(&link_secret, pin, kdf_rounds)?;
     let one_time_address = cash_link_address(&claim_seed);
     let (sender, sender_pubkey, claim_id, sig65) = crate::sign_held_payment_create(
+        chain,
         sender_seed,
         &one_time_address,
         held,
@@ -569,9 +572,13 @@ pub struct SignedCashLinkClaim {
 }
 
 /// Signs the claim of a link's held payment with the one-time key.
-pub fn sign_cash_link_claim(claim_seed: &ZeroizingSeed, claim_id: &Hash32) -> SignedCashLinkClaim {
+pub fn sign_cash_link_claim(
+    chain: &ChainDomain,
+    claim_seed: &ZeroizingSeed,
+    claim_id: &Hash32,
+) -> SignedCashLinkClaim {
     let (actor, actor_pubkey, _, sig65) =
-        crate::sign_held_payment_claim(claim_seed.as_bytes(), claim_id);
+        crate::sign_held_payment_claim(chain, claim_seed.as_bytes(), claim_id);
     SignedCashLinkClaim {
         claim_id: *claim_id,
         actor,
@@ -602,6 +609,7 @@ pub struct SignedCashLinkSweep {
 /// The salt is derived from the one-time seed and the destination, so signing the same sweep
 /// twice gives the same id and sending it twice moves the money once.
 pub fn sign_cash_link_sweep(
+    chain: &ChainDomain,
     claim_seed: &ZeroizingSeed,
     destination: &Address,
     balance: Amount,
@@ -619,6 +627,7 @@ pub fn sign_cash_link_sweep(
     let mut salt = [0u8; 16];
     salt.copy_from_slice(&salt_hash[..16]);
     let (one_time_address, one_time_pubkey, sweep_id, sig65) = crate::sign_held_payment_create(
+        chain,
         claim_seed.as_bytes(),
         destination,
         amount,
@@ -655,6 +664,7 @@ mod tests {
 
     fn sample(pin: Option<&str>) -> SignedCashLink {
         sign_cash_link_create(
+            &crate::TEST_CHAIN,
             &[0x11; 32],
             [0x22; 32],
             pin,
@@ -739,6 +749,7 @@ mod tests {
         let signed = sample(Some("4821"));
         let recompute = |seed: &ZeroizingSeed, salt: &[u8; 16]| {
             held_payment_create_digest(
+                &crate::TEST_CHAIN,
                 &a.sender,
                 &cash_link_address(seed),
                 a.amount,
@@ -962,6 +973,7 @@ mod tests {
         assert_eq!(
             link.claim_id,
             held_payment_create_digest(
+                &crate::TEST_CHAIN,
                 &link.sender,
                 &signed.one_time_address,
                 link.amount,
@@ -978,6 +990,7 @@ mod tests {
         ));
         assert_eq!(
             sign_cash_link_create(
+                &crate::TEST_CHAIN,
                 &[0x11; 32],
                 [0x22; 32],
                 None,
@@ -992,6 +1005,7 @@ mod tests {
         );
         assert_eq!(
             sign_cash_link_create(
+                &crate::TEST_CHAIN,
                 &[0x11; 32],
                 [0x22; 32],
                 Some("12"),
@@ -1011,9 +1025,9 @@ mod tests {
     fn claim_is_bound_to_the_one_time_account() {
         let signed = sample(Some("4821"));
         let seed = signed.link.claim_seed(Some("4821")).unwrap();
-        let claim = sign_cash_link_claim(&seed, &signed.link.claim_id);
+        let claim = sign_cash_link_claim(&crate::TEST_CHAIN, &seed, &signed.link.claim_id);
         assert_eq!(claim.actor, signed.one_time_address);
-        let digest = held_payment_claim_digest(&claim.claim_id, &claim.actor);
+        let digest = held_payment_claim_digest(&crate::TEST_CHAIN, &claim.claim_id, &claim.actor);
         assert!(verify_gift_or_burn_sig(
             &claim.actor_pubkey,
             &claim.actor,
@@ -1023,7 +1037,8 @@ mod tests {
         // Someone who copies the claim cannot name themselves: the node checks the signature
         // over a digest that includes the actor, under the key the actor address hashes.
         let thief = crate::pocket_keypair(&[0x99; 32]);
-        let thief_digest = held_payment_claim_digest(&claim.claim_id, &thief.address());
+        let thief_digest =
+            held_payment_claim_digest(&crate::TEST_CHAIN, &claim.claim_id, &thief.address());
         assert!(!verify_gift_or_burn_sig(
             &claim.actor_pubkey,
             &thief.address(),
@@ -1039,7 +1054,7 @@ mod tests {
         // A wrong PIN signs as some other account, which the node will not pay.
         let wrong = signed.link.claim_seed(Some("0000")).unwrap();
         assert_ne!(
-            sign_cash_link_claim(&wrong, &signed.link.claim_id).actor,
+            sign_cash_link_claim(&crate::TEST_CHAIN, &wrong, &signed.link.claim_id).actor,
             signed.one_time_address
         );
     }
@@ -1049,13 +1064,15 @@ mod tests {
         let signed = sample(None);
         let seed = signed.link.claim_seed(None).unwrap();
         let dest = crate::pocket_keypair(&[0x44; 32]).address();
-        let sweep = sign_cash_link_sweep(&seed, &dest, signed.link.amount, FEE).unwrap();
+        let sweep = sign_cash_link_sweep(&crate::TEST_CHAIN, &seed, &dest, signed.link.amount, FEE)
+            .unwrap();
         assert_eq!(sweep.amount, Amount::from_credits(5).unwrap());
         assert_eq!(sweep.one_time_address, signed.one_time_address);
         assert_eq!(sweep.expiry_unix, u64::MAX);
         assert_eq!(
             sweep.sweep_id,
             held_payment_create_digest(
+                &crate::TEST_CHAIN,
                 &sweep.one_time_address,
                 &dest,
                 sweep.amount,
@@ -1072,10 +1089,13 @@ mod tests {
         ));
         // Signing again gives the same id; another destination gives another id, so a sweep
         // cannot be re-pointed without the one-time key signing afresh.
-        let again = sign_cash_link_sweep(&seed, &dest, signed.link.amount, FEE).unwrap();
+        let again = sign_cash_link_sweep(&crate::TEST_CHAIN, &seed, &dest, signed.link.amount, FEE)
+            .unwrap();
         assert_eq!(again.sweep_id, sweep.sweep_id);
         let other = crate::pocket_keypair(&[0x45; 32]).address();
-        let elsewhere = sign_cash_link_sweep(&seed, &other, signed.link.amount, FEE).unwrap();
+        let elsewhere =
+            sign_cash_link_sweep(&crate::TEST_CHAIN, &seed, &other, signed.link.amount, FEE)
+                .unwrap();
         assert_ne!(elsewhere.sweep_id, sweep.sweep_id);
         assert!(!verify_gift_or_burn_sig(
             &sweep.one_time_pubkey,
@@ -1085,7 +1105,7 @@ mod tests {
         ));
         for too_little in [Amount::ZERO, FEE] {
             assert_eq!(
-                sign_cash_link_sweep(&seed, &dest, too_little, FEE).err(),
+                sign_cash_link_sweep(&crate::TEST_CHAIN, &seed, &dest, too_little, FEE).err(),
                 Some(CashLinkError::NothingToSweep)
             );
         }

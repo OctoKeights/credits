@@ -3,6 +3,7 @@
 //! Restricted keys: binding a helper key to one role and acting with it.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 /// Why the first form of bind is refused for a trade-only key.
 pub(super) const TRADE_KEY_NEEDS_LIMITS: &str = "a trade-only key must be bound with its limits: the token it may trade, its lowest sell \
@@ -17,6 +18,7 @@ pub(super) const TRADE_KEY_HAS_NO_LIMITS: &str =
 /// The owner binds a trade-only key with its band. One record lowers the owner's Pocket by the
 /// fee and stores the key, the band and a fresh daily usage.
 pub(super) fn handle_bind_trade_key(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -54,6 +56,7 @@ pub(super) fn handle_bind_trade_key(
         ));
     };
     if let Err(e) = verify_trade_key_bind(
+        chain,
         owner,
         owner_pubkey,
         proxy_pubkey,
@@ -126,6 +129,7 @@ pub(super) fn handle_bind_trade_key(
 }
 
 pub(super) fn handle_bind_or_use_restricted_key(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -173,9 +177,9 @@ pub(super) fn handle_bind_or_use_restricted_key(
             if *role == KEY_ROLE_TRADE_ONLY {
                 return Ok((reject(ledger, *tx_id, TRADE_KEY_NEEDS_LIMITS), false));
             }
-            let expected = restricted_key_bind_digest(owner, proxy_pubkey, *role, salt);
+            let expected = restricted_key_bind_digest(chain, owner, proxy_pubkey, *role, salt);
             let fee_bound =
-                xcr_contracts::restricted_keys::restricted_key_signing_digest(tx_id, *fee);
+                xcr_contracts::restricted_keys::restricted_key_signing_digest(chain, tx_id, *fee);
             let bind_sig_ok = verify_restricted_key_sig(actor_pubkey, &fee_bound, sig65)
                 || (*fee == min_fee && verify_restricted_key_sig(actor_pubkey, tx_id, sig65));
             if actor_pubkey.to_address() != *owner
@@ -237,6 +241,7 @@ pub(super) fn handle_bind_or_use_restricted_key(
                 ));
             };
             let expected = restricted_key_use_digest(
+                chain,
                 owner,
                 *role,
                 target_id,
@@ -246,7 +251,7 @@ pub(super) fn handle_bind_or_use_restricted_key(
                 salt,
             );
             let fee_bound =
-                xcr_contracts::restricted_keys::restricted_key_signing_digest(tx_id, *fee);
+                xcr_contracts::restricted_keys::restricted_key_signing_digest(chain, tx_id, *fee);
             let legacy_fee_ok = (*role == KEY_ROLE_POLL_ONLY && fee.is_zero())
                 || (*role == KEY_ROLE_TRADE_ONLY && *fee == min_fee);
             let use_sig_ok = verify_restricted_key_sig(actor_pubkey, &fee_bound, sig65)

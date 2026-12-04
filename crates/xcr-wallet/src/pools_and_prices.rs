@@ -56,6 +56,7 @@ pub fn cli_pool_liquidity_with_seed(
     })?);
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (provider, provider_pubkey, tx_id, sig65) = sign_pool_liquidity(
+        &crate::cli_chain(),
         seed,
         is_remove,
         &asset_id,
@@ -119,6 +120,7 @@ pub fn cli_best_price_swap_with_seed(
     })?);
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (trader, trader_pubkey, tx_id, sig65) = sign_best_price_swap(
+        &crate::cli_chain(),
         seed,
         &asset_id,
         is_buy_asset,
@@ -169,9 +171,14 @@ pub fn cli_submit_price_report(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    let (reporter, reporter_pubkey, tx_id, sig65) =
-        sign_price_report(&seed, feed_id, price_micros, timestamp_unix)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let (reporter, reporter_pubkey, tx_id, sig65) = sign_price_report(
+        &crate::cli_chain(),
+        &seed,
+        feed_id,
+        price_micros,
+        timestamp_unix,
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
         &NodeRpcRequest::SubmitPriceReport {
@@ -208,6 +215,7 @@ pub fn cli_local_currency_pay(
     )?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (payer, payer_pubkey, tx_id, sig65) = sign_local_currency_payment(
+        &crate::cli_chain(),
         &seed,
         &recipient,
         feed_id,
@@ -260,9 +268,15 @@ pub fn cli_free_transfer_with_seed(
     let utc_day = now_unix / 86_400;
     let mut last_resp = None;
     for slot_index in 0..FREE_TRANSFERS_PER_DAY {
-        let (sender, sender_pubkey, tx_id, sig65) =
-            sign_free_transfer(seed, &recipient, utc_day, slot_index, amount)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        let (sender, sender_pubkey, tx_id, sig65) = sign_free_transfer(
+            &crate::cli_chain(),
+            seed,
+            &recipient,
+            utc_day,
+            slot_index,
+            amount,
+        )
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
         let resp = rpc_call(
             node_addr,
             &NodeRpcRequest::FreeDailyTransfer {

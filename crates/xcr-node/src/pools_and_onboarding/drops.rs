@@ -3,8 +3,10 @@
 //! Drops: create, claim and take back.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_create_drop(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -33,6 +35,7 @@ pub(super) fn handle_create_drop(
             ));
         }
         let expected = drop_create_digest(
+            chain,
             creator,
             *each_amount,
             *max_claims,

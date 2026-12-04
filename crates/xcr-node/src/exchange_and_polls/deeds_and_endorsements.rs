@@ -3,6 +3,7 @@
 //! Deeds and endorsements: issue, transfer, revoke and look up.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_get_deeds_and_endorsements(
     req: &NodeRpcRequest,
@@ -130,6 +131,7 @@ pub(super) fn deposit_filter_record(ledger: &PersistentLedger, owner: &Address) 
 }
 
 pub(super) fn handle_issue_or_transfer_deed(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -181,6 +183,7 @@ pub(super) fn handle_issue_or_transfer_deed(
                 return Ok((reject(ledger, *deed_id, "deed already minted"), false));
             }
             let expected = deed_issue_digest(
+                chain,
                 actor,
                 recipient,
                 collection,
@@ -209,7 +212,7 @@ pub(super) fn handle_issue_or_transfer_deed(
             let Some(mut cur_art) = ledger.deeds.get(deed_id).cloned() else {
                 return Ok((reject(ledger, *deed_id, "deed not found"), false));
             };
-            let expected = deed_transfer_digest(deed_id, actor, recipient, *fee, salt);
+            let expected = deed_transfer_digest(chain, deed_id, actor, recipient, *fee, salt);
             if cur_art.owner != *actor
                 || expected != *tx_id
                 || !verify_deed_or_endorsement_sig(actor_pubkey, actor, tx_id, sig65)
@@ -248,6 +251,7 @@ pub(super) fn handle_issue_or_transfer_deed(
 }
 
 pub(super) fn handle_issue_or_revoke_endorsement(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -303,7 +307,7 @@ pub(super) fn handle_issue_or_revoke_endorsement(
                     false,
                 ));
             }
-            let expected = endorsement_revoke_digest(endorser, endorsement_id);
+            let expected = endorsement_revoke_digest(chain, endorser, endorsement_id);
             if cur_att.endorser != *endorser
                 || expected != *tx_id
                 || !verify_deed_or_endorsement_sig(endorser_pubkey, endorser, tx_id, sig65)
@@ -335,6 +339,7 @@ pub(super) fn handle_issue_or_revoke_endorsement(
         }
 
         let expected = endorsement_issue_digest(
+            chain,
             endorser,
             subject,
             schema,

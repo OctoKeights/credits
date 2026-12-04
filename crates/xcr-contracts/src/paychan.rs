@@ -10,13 +10,14 @@
 //! 3. **Close (`1-RTT`):** Payee submits ONLY the highest `PayChanVoucher` on-chain; `cumulative`
 //!    credits `payee` and `deposit - cumulative` auto-refunds back to `payer`'s `Pocket`.
 
-use xcr_crypto::{PublicKey, Signature, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, Signature, chain_domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 use xcr_codec::hex::{hex_decode, hex_encode};
 
 /// Canonical signing digest for opening a unidirectional `PayChan` on Layer 1.
 pub fn paychan_open_signing_digest(
+    chain: &ChainDomain,
     payer: &Address,
     payee: &Address,
     deposit: Amount,
@@ -24,8 +25,9 @@ pub fn paychan_open_signing_digest(
     expiry_unix: u64,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.PAYCHAN.OPEN_MSG.V1",
+    chain_domain_hash(
+        "XCR.PAYCHAN.OPEN_MSG.V2",
+        chain,
         &[
             payer.as_bytes(),
             payee.as_bytes(),
@@ -39,6 +41,7 @@ pub fn paychan_open_signing_digest(
 
 /// Signs an `OpenPayChannel` request using `master_seed`.
 pub fn sign_paychan_open(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     payee: &Address,
     deposit: Amount,
@@ -49,7 +52,8 @@ pub fn sign_paychan_open(
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let payer = kp.address();
     let pk = kp.public_key();
-    let channel_id = paychan_open_signing_digest(&payer, payee, deposit, fee, expiry_unix, &salt);
+    let channel_id =
+        paychan_open_signing_digest(chain, &payer, payee, deposit, fee, expiry_unix, &salt);
     let sig_vec = crate::keys::sign_self_contained(&mut kp, channel_id.as_bytes());
     let sig65 = sig_vec;
     (payer, pk, channel_id, sig65)
@@ -57,9 +61,14 @@ pub fn sign_paychan_open(
 
 /// Canonical digest signed by each off-chain cumulative `PayChanVoucher`.
 #[inline]
-pub fn paychan_tick_digest(channel_id: &Hash32, cumulative_amount: Amount) -> Hash32 {
-    domain_hash(
-        "XCR.PAYCHAN.TICK.V1",
+pub fn paychan_tick_digest(
+    chain: &ChainDomain,
+    channel_id: &Hash32,
+    cumulative_amount: Amount,
+) -> Hash32 {
+    chain_domain_hash(
+        "XCR.PAYCHAN.TICK.V2",
+        chain,
         &[
             channel_id.as_bytes(),
             &cumulative_amount.bits().to_le_bytes(),
@@ -86,12 +95,13 @@ impl PayChanVoucher {
 
     /// Signs a new cumulative off-chain tick voucher in `~35 µs` with zero network I/O.
     pub fn sign_tick(
+        chain: &ChainDomain,
         master_seed: &[u8; 32],
         channel_id: Hash32,
         cumulative_amount: Amount,
     ) -> Self {
         let mut kp = crate::keys::pocket_keypair(master_seed);
-        let msg = paychan_tick_digest(&channel_id, cumulative_amount);
+        let msg = paychan_tick_digest(chain, &channel_id, cumulative_amount);
         let signature_65 = crate::keys::sign_self_contained(&mut kp, msg.as_bytes());
         Self {
             channel_id,
@@ -103,6 +113,7 @@ impl PayChanVoucher {
     /// Instant off-chain merchant/API verification (`~45 µs`): checks signature, cap, and monotonicity.
     pub fn verify_offchain(
         &self,
+        chain: &ChainDomain,
         expected_channel: &Hash32,
         payer_pubkey: &PublicKey,
         channel_deposit: Amount,
@@ -114,15 +125,15 @@ impl PayChanVoucher {
         {
             return false;
         }
-        self.verify_signature(payer_pubkey)
+        self.verify_signature(chain, payer_pubkey)
     }
 
     /// Verifies the payer's signature against `payer_pubkey`.
-    pub fn verify_signature(&self, payer_pubkey: &PublicKey) -> bool {
+    pub fn verify_signature(&self, chain: &ChainDomain, payer_pubkey: &PublicKey) -> bool {
         let Some(sig) = Signature::from_bytes(&self.signature_65) else {
             return false;
         };
-        let msg = paychan_tick_digest(&self.channel_id, self.cumulative_amount);
+        let msg = paychan_tick_digest(chain, &self.channel_id, self.cumulative_amount);
         payer_pubkey.verify(msg.as_bytes(), &sig)
     }
 
@@ -157,9 +168,14 @@ pub const PICO_PER_BIT: u128 = 1_000_000;
 
 /// Canonical digest signed by each sub-bit (`10^-12 XCR`) streaming voucher.
 #[inline]
-pub fn paychan_subbit_tick_digest(channel_id: &Hash32, cumulative_pico_xcr: u128) -> Hash32 {
-    domain_hash(
-        "XCR.PAYCHAN.SUBBIT_TICK.V1",
+pub fn paychan_subbit_tick_digest(
+    chain: &ChainDomain,
+    channel_id: &Hash32,
+    cumulative_pico_xcr: u128,
+) -> Hash32 {
+    chain_domain_hash(
+        "XCR.PAYCHAN.SUBBIT_TICK.V2",
+        chain,
         &[channel_id.as_bytes(), &cumulative_pico_xcr.to_le_bytes()],
     )
 }
@@ -180,12 +196,13 @@ impl SubBitPayChanVoucher {
     pub const MAX_RAW_LEN: usize = Self::BODY_LEN + xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES;
 
     pub fn sign_subbit_tick(
+        chain: &ChainDomain,
         master_seed: &[u8; 32],
         channel_id: Hash32,
         cumulative_pico_xcr: u128,
     ) -> Self {
         let mut kp = crate::keys::pocket_keypair(master_seed);
-        let msg = paychan_subbit_tick_digest(&channel_id, cumulative_pico_xcr);
+        let msg = paychan_subbit_tick_digest(chain, &channel_id, cumulative_pico_xcr);
         let signature = crate::keys::sign_self_contained(&mut kp, msg.as_bytes());
         Self {
             channel_id,
@@ -204,6 +221,7 @@ impl SubBitPayChanVoucher {
 
     pub fn verify_offchain(
         &self,
+        chain: &ChainDomain,
         expected_channel: &Hash32,
         payer_pubkey: &PublicKey,
         channel_deposit: Amount,
@@ -216,15 +234,15 @@ impl SubBitPayChanVoucher {
         {
             return false;
         }
-        self.verify_signature(payer_pubkey)
+        self.verify_signature(chain, payer_pubkey)
     }
 
     /// Verifies the payer's signature against `payer_pubkey`.
-    pub fn verify_signature(&self, payer_pubkey: &PublicKey) -> bool {
+    pub fn verify_signature(&self, chain: &ChainDomain, payer_pubkey: &PublicKey) -> bool {
         let Some(sig) = Signature::from_bytes(&self.signature) else {
             return false;
         };
-        let msg = paychan_subbit_tick_digest(&self.channel_id, self.cumulative_pico_xcr);
+        let msg = paychan_subbit_tick_digest(chain, &self.channel_id, self.cumulative_pico_xcr);
         payer_pubkey.verify(msg.as_bytes(), &sig)
     }
 
@@ -342,6 +360,7 @@ impl ChannelCloseProof {
     /// `result - already_settled`.
     pub fn settle_amount_bits(
         &self,
+        chain: &ChainDomain,
         channel_id: &Hash32,
         payer_pubkey: &PublicKey,
         deposit: Amount,
@@ -359,11 +378,11 @@ impl ChannelCloseProof {
                 if v.cumulative_amount > capacity {
                     return Err(ChannelCloseError::ExceedsDeposit);
                 }
-                (v.cumulative_amount, v.verify_signature(payer_pubkey))
+                (v.cumulative_amount, v.verify_signature(chain, payer_pubkey))
             }
             Self::SubBit(v) => (
                 v.settleable_l1_amount(capacity),
-                v.verify_signature(payer_pubkey),
+                v.verify_signature(chain, payer_pubkey),
             ),
         };
         if !signature_ok {
@@ -389,6 +408,7 @@ mod tests {
         let payee = Address::from_bytes([0x22; 32]);
         let deposit = Amount::from_credits(10).unwrap();
         let (_, payer_pk, channel_id, _) = sign_paychan_open(
+            &crate::TEST_CHAIN,
             &payer_seed,
             &payee,
             deposit,
@@ -400,7 +420,7 @@ mod tests {
         let mut prev = Amount::ZERO;
         for step in 1..=5 {
             let cum = Amount::from_chips(step * 50).unwrap();
-            let v = PayChanVoucher::sign_tick(&payer_seed, channel_id, cum);
+            let v = PayChanVoucher::sign_tick(&crate::TEST_CHAIN, &payer_seed, channel_id, cum);
             let uri = v.to_uri();
             // Hybrid vouchers embed the payer's key bundle (5,399 bytes): too large for one QR code.
             assert_eq!(
@@ -409,28 +429,54 @@ mod tests {
                     + 2 * (PayChanVoucher::BODY_LEN + xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES)
             );
             let parsed = PayChanVoucher::from_uri(&uri).unwrap();
-            assert!(parsed.verify_offchain(&channel_id, &payer_pk, deposit, prev));
+            assert!(parsed.verify_offchain(
+                &crate::TEST_CHAIN,
+                &channel_id,
+                &payer_pk,
+                deposit,
+                prev
+            ));
             prev = cum;
         }
 
         // Replay of non-increasing voucher or over-cap voucher must reject!
-        let stale = PayChanVoucher::sign_tick(&payer_seed, channel_id, prev);
-        assert!(!stale.verify_offchain(&channel_id, &payer_pk, deposit, prev));
-        let over =
-            PayChanVoucher::sign_tick(&payer_seed, channel_id, Amount::from_credits(11).unwrap());
-        assert!(!over.verify_offchain(&channel_id, &payer_pk, deposit, prev));
+        let stale = PayChanVoucher::sign_tick(&crate::TEST_CHAIN, &payer_seed, channel_id, prev);
+        assert!(!stale.verify_offchain(&crate::TEST_CHAIN, &channel_id, &payer_pk, deposit, prev));
+        let over = PayChanVoucher::sign_tick(
+            &crate::TEST_CHAIN,
+            &payer_seed,
+            channel_id,
+            Amount::from_credits(11).unwrap(),
+        );
+        assert!(!over.verify_offchain(&crate::TEST_CHAIN, &channel_id, &payer_pk, deposit, prev));
 
         // Sub-bit (`10^-12 XCR`) streaming ticks accumulate fractional bits and settle floor(bits) on L1:
         let mut prev_pico = 0u128;
         for step in 1..=5u128 {
             let cum_pico = step * 350_000; // 0.35 bits per tick (`0.000000350000 XCR`)
-            let sv = SubBitPayChanVoucher::sign_subbit_tick(&payer_seed, channel_id, cum_pico);
+            let sv = SubBitPayChanVoucher::sign_subbit_tick(
+                &crate::TEST_CHAIN,
+                &payer_seed,
+                channel_id,
+                cum_pico,
+            );
             let parsed = SubBitPayChanVoucher::from_uri(&sv.to_uri()).unwrap();
-            assert!(parsed.verify_offchain(&channel_id, &payer_pk, deposit, prev_pico));
+            assert!(parsed.verify_offchain(
+                &crate::TEST_CHAIN,
+                &channel_id,
+                &payer_pk,
+                deposit,
+                prev_pico
+            ));
             prev_pico = cum_pico;
         }
         // 5 * 0.35 bits = 1.75 bits -> L1 settles 1 whole bit cleanly:
-        let final_sv = SubBitPayChanVoucher::sign_subbit_tick(&payer_seed, channel_id, prev_pico);
+        let final_sv = SubBitPayChanVoucher::sign_subbit_tick(
+            &crate::TEST_CHAIN,
+            &payer_seed,
+            channel_id,
+            prev_pico,
+        );
         assert_eq!(final_sv.settleable_l1_amount(deposit), Amount::from_bits(1));
     }
 
@@ -438,6 +484,7 @@ mod tests {
 
     fn channel() -> (Hash32, PublicKey) {
         let (_, pk, id, _) = sign_paychan_open(
+            &crate::TEST_CHAIN,
             &SEED,
             &Address::from_bytes([0x22; 32]),
             Amount::from_bits(1_000),
@@ -450,6 +497,7 @@ mod tests {
 
     fn whole(id: Hash32, bits: u64) -> ChannelCloseProof {
         ChannelCloseProof::WholeBit(PayChanVoucher::sign_tick(
+            &crate::TEST_CHAIN,
             &SEED,
             id,
             Amount::from_bits(bits),
@@ -457,7 +505,12 @@ mod tests {
     }
 
     fn sub(id: Hash32, pico: u128) -> ChannelCloseProof {
-        ChannelCloseProof::SubBit(SubBitPayChanVoucher::sign_subbit_tick(&SEED, id, pico))
+        ChannelCloseProof::SubBit(SubBitPayChanVoucher::sign_subbit_tick(
+            &crate::TEST_CHAIN,
+            &SEED,
+            id,
+            pico,
+        ))
     }
 
     fn bits(n: u64) -> Amount {
@@ -470,20 +523,20 @@ mod tests {
         let dep = bits(1_000);
         let none = Amount::ZERO;
         assert_eq!(
-            whole(id, 400).settle_amount_bits(&id, &pk, dep, none, false),
+            whole(id, 400).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none, false),
             Ok(bits(400))
         );
         assert_eq!(
-            whole(id, 1_000).settle_amount_bits(&id, &pk, dep, none, false),
+            whole(id, 1_000).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none, false),
             Ok(bits(1_000))
         );
         // 400.999999 bits settle as 400: the fraction is never paid.
         assert_eq!(
-            sub(id, 400_999_999).settle_amount_bits(&id, &pk, dep, none, false),
+            sub(id, 400_999_999).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none, false),
             Ok(bits(400))
         );
         assert_eq!(
-            sub(id, 401_000_000).settle_amount_bits(&id, &pk, dep, none, false),
+            sub(id, 401_000_000).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none, false),
             Ok(bits(401))
         );
         // Either code parses to its own kind.
@@ -506,36 +559,85 @@ mod tests {
             u128::MAX,
         ] {
             assert_eq!(
-                sub(id, pico).settle_amount_bits(&id, &pk, bits(1_000), Amount::ZERO, false),
+                sub(id, pico).settle_amount_bits(
+                    &crate::TEST_CHAIN,
+                    &id,
+                    &pk,
+                    bits(1_000),
+                    Amount::ZERO,
+                    false
+                ),
                 Ok(bits(1_000)),
                 "{pico}"
             );
         }
         // After a part-settlement of 300 the channel holds 700; the limit is still 1_000.
         assert_eq!(
-            sub(id, u128::MAX).settle_amount_bits(&id, &pk, bits(700), bits(300), false),
+            sub(id, u128::MAX).settle_amount_bits(
+                &crate::TEST_CHAIN,
+                &id,
+                &pk,
+                bits(700),
+                bits(300),
+                false
+            ),
             Ok(bits(1_000))
         );
         // A whole-bit voucher over the limit is refused, as today.
         assert_eq!(
-            whole(id, 1_001).settle_amount_bits(&id, &pk, bits(1_000), Amount::ZERO, false),
+            whole(id, 1_001).settle_amount_bits(
+                &crate::TEST_CHAIN,
+                &id,
+                &pk,
+                bits(1_000),
+                Amount::ZERO,
+                false
+            ),
             Err(ChannelCloseError::ExceedsDeposit)
         );
         assert_eq!(
-            whole(id, 1_001).settle_amount_bits(&id, &pk, bits(700), bits(300), true),
+            whole(id, 1_001).settle_amount_bits(
+                &crate::TEST_CHAIN,
+                &id,
+                &pk,
+                bits(700),
+                bits(300),
+                true
+            ),
             Err(ChannelCloseError::ExceedsDeposit)
         );
         // Sums that do not fit are refused, not wrapped.
         assert_eq!(
-            sub(id, 5).settle_amount_bits(&id, &pk, bits(u64::MAX), bits(1), true),
+            sub(id, 5).settle_amount_bits(
+                &crate::TEST_CHAIN,
+                &id,
+                &pk,
+                bits(u64::MAX),
+                bits(1),
+                true
+            ),
             Err(ChannelCloseError::CapacityOverflow)
         );
         assert_eq!(
-            whole(id, 5).settle_amount_bits(&id, &pk, bits(u64::MAX), bits(1), true),
+            whole(id, 5).settle_amount_bits(
+                &crate::TEST_CHAIN,
+                &id,
+                &pk,
+                bits(u64::MAX),
+                bits(1),
+                true
+            ),
             Err(ChannelCloseError::CapacityOverflow)
         );
         assert_eq!(
-            sub(id, u128::MAX).settle_amount_bits(&id, &pk, bits(u64::MAX), Amount::ZERO, false),
+            sub(id, u128::MAX).settle_amount_bits(
+                &crate::TEST_CHAIN,
+                &id,
+                &pk,
+                bits(u64::MAX),
+                Amount::ZERO,
+                false
+            ),
             Ok(bits(u64::MAX))
         );
     }
@@ -550,7 +652,7 @@ mod tests {
         ] {
             for expired in [false, true] {
                 assert_eq!(
-                    proof.settle_amount_bits(&id, &pk, dep, settled, expired),
+                    proof.settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, settled, expired),
                     Err(ChannelCloseError::Stale),
                     "{label}"
                 );
@@ -558,38 +660,59 @@ mod tests {
         }
         // Dust on a channel that has already paid: refused before and after expiry.
         assert_eq!(
-            sub(id, 1).settle_amount_bits(&id, &pk, dep, settled, false),
+            sub(id, 1).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, settled, false),
             Err(ChannelCloseError::ZeroBeforeExpiry)
         );
         assert_eq!(
-            sub(id, 1).settle_amount_bits(&id, &pk, dep, settled, true),
+            sub(id, 1).settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, settled, true),
             Err(ChannelCloseError::Stale)
         );
         // Equal to what is already paid: nothing to do before expiry, closes after it.
         for proof in [whole(id, 300), sub(id, 300_000_000), sub(id, 300_999_999)] {
             assert_eq!(
-                proof.settle_amount_bits(&id, &pk, dep, settled, false),
+                proof.settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, settled, false),
                 Err(ChannelCloseError::Stale)
             );
             assert_eq!(
-                proof.settle_amount_bits(&id, &pk, dep, settled, true),
+                proof.settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, settled, true),
                 Ok(bits(300))
             );
         }
         // One bit more is always progress.
         assert_eq!(
-            sub(id, 301_000_000).settle_amount_bits(&id, &pk, dep, settled, false),
+            sub(id, 301_000_000).settle_amount_bits(
+                &crate::TEST_CHAIN,
+                &id,
+                &pk,
+                dep,
+                settled,
+                false
+            ),
             Ok(bits(301))
         );
         // A voucher worth no whole bit closes nothing before expiry, even on a fresh channel,
         // and closes it for nothing after.
         for proof in [whole(id, 0), sub(id, 0), sub(id, 999_999)] {
             assert_eq!(
-                proof.settle_amount_bits(&id, &pk, bits(1_000), Amount::ZERO, false),
+                proof.settle_amount_bits(
+                    &crate::TEST_CHAIN,
+                    &id,
+                    &pk,
+                    bits(1_000),
+                    Amount::ZERO,
+                    false
+                ),
                 Err(ChannelCloseError::ZeroBeforeExpiry)
             );
             assert_eq!(
-                proof.settle_amount_bits(&id, &pk, bits(1_000), Amount::ZERO, true),
+                proof.settle_amount_bits(
+                    &crate::TEST_CHAIN,
+                    &id,
+                    &pk,
+                    bits(1_000),
+                    Amount::ZERO,
+                    true
+                ),
                 Ok(Amount::ZERO)
             );
         }
@@ -609,11 +732,11 @@ mod tests {
         let other_pk = crate::keys::pocket_keypair(&[0x92; 32]).public_key();
         for proof in [whole(id, 5), sub(id, 5_000_000)] {
             assert_eq!(
-                proof.settle_amount_bits(&other_id, &pk, dep, none, false),
+                proof.settle_amount_bits(&crate::TEST_CHAIN, &other_id, &pk, dep, none, false),
                 Err(ChannelCloseError::WrongChannel)
             );
             assert_eq!(
-                proof.settle_amount_bits(&id, &other_pk, dep, none, false),
+                proof.settle_amount_bits(&crate::TEST_CHAIN, &id, &other_pk, dep, none, false),
                 Err(ChannelCloseError::BadSignature)
             );
         }
@@ -623,44 +746,59 @@ mod tests {
         };
         moved.channel_id = id;
         assert_eq!(
-            ChannelCloseProof::SubBit(moved).settle_amount_bits(&id, &pk, dep, none, false),
+            ChannelCloseProof::SubBit(moved).settle_amount_bits(
+                &crate::TEST_CHAIN,
+                &id,
+                &pk,
+                dep,
+                none,
+                false
+            ),
             Err(ChannelCloseError::BadSignature)
         );
         // Signed by someone who is not the payer.
-        let forged = SubBitPayChanVoucher::sign_subbit_tick(&[0x92; 32], id, 5_000_000);
+        let forged =
+            SubBitPayChanVoucher::sign_subbit_tick(&crate::TEST_CHAIN, &[0x92; 32], id, 5_000_000);
         assert_eq!(
-            ChannelCloseProof::SubBit(forged).settle_amount_bits(&id, &pk, dep, none, false),
+            ChannelCloseProof::SubBit(forged).settle_amount_bits(
+                &crate::TEST_CHAIN,
+                &id,
+                &pk,
+                dep,
+                none,
+                false
+            ),
             Err(ChannelCloseError::BadSignature)
         );
 
         // The payer signed 5 bits as a sub-bit total (5_000_000 pico). Presented as a whole-bit
         // voucher the same number would be 5 XCR, a million times more. It must not verify.
-        let sv = SubBitPayChanVoucher::sign_subbit_tick(&SEED, id, 5_000_000);
+        let sv = SubBitPayChanVoucher::sign_subbit_tick(&crate::TEST_CHAIN, &SEED, id, 5_000_000);
         let as_whole = ChannelCloseProof::WholeBit(PayChanVoucher {
             channel_id: id,
             cumulative_amount: bits(5_000_000),
             signature_65: sv.signature.clone(),
         });
         assert_eq!(
-            as_whole.settle_amount_bits(&id, &pk, dep, none, false),
+            as_whole.settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none, false),
             Err(ChannelCloseError::BadSignature)
         );
         // And a whole-bit signature is not a sub-bit one for the same number.
-        let wv = PayChanVoucher::sign_tick(&SEED, id, bits(5_000_000));
+        let wv = PayChanVoucher::sign_tick(&crate::TEST_CHAIN, &SEED, id, bits(5_000_000));
         let as_sub = ChannelCloseProof::SubBit(SubBitPayChanVoucher {
             channel_id: id,
             cumulative_pico_xcr: 5_000_000,
             signature: wv.signature_65.clone(),
         });
         assert_eq!(
-            as_sub.settle_amount_bits(&id, &pk, dep, none, false),
+            as_sub.settle_amount_bits(&crate::TEST_CHAIN, &id, &pk, dep, none, false),
             Err(ChannelCloseError::BadSignature)
         );
         // The two digests differ for every equal number, including the ones that fit both.
         for n in [0u64, 1, 5_000_000, u64::MAX] {
             assert_ne!(
-                paychan_tick_digest(&id, bits(n)),
-                paychan_subbit_tick_digest(&id, u128::from(n))
+                paychan_tick_digest(&crate::TEST_CHAIN, &id, bits(n)),
+                paychan_subbit_tick_digest(&crate::TEST_CHAIN, &id, u128::from(n))
             );
         }
         // A raised amount under an honest signature.
@@ -669,7 +807,14 @@ mod tests {
         };
         raised.cumulative_pico_xcr = 6_000_000;
         assert_eq!(
-            ChannelCloseProof::SubBit(raised).settle_amount_bits(&id, &pk, dep, none, false),
+            ChannelCloseProof::SubBit(raised).settle_amount_bits(
+                &crate::TEST_CHAIN,
+                &id,
+                &pk,
+                dep,
+                none,
+                false
+            ),
             Err(ChannelCloseError::BadSignature)
         );
         // An empty or garbage signature.
@@ -680,7 +825,14 @@ mod tests {
                 signature,
             };
             assert_eq!(
-                ChannelCloseProof::SubBit(v).settle_amount_bits(&id, &pk, dep, none, false),
+                ChannelCloseProof::SubBit(v).settle_amount_bits(
+                    &crate::TEST_CHAIN,
+                    &id,
+                    &pk,
+                    dep,
+                    none,
+                    false
+                ),
                 Err(ChannelCloseError::BadSignature)
             );
         }
@@ -709,6 +861,7 @@ mod tests {
                             Ok(cumulative)
                         };
                         let rule = whole(id, cumulative).settle_amount_bits(
+                            &crate::TEST_CHAIN,
                             &id,
                             &pk,
                             bits(deposit),

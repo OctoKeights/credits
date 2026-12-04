@@ -24,9 +24,9 @@
 
 use xcr_crypto::{
     ForsStatelessKeypair, ForsStatelessPublicKey, KeyRotationCert, Keypair, PublicKey,
-    RotationAuth, Signature, SignatureScheme, domain_hash,
+    RotationAuth, Signature, SignatureScheme, chain_domain_hash, domain_hash,
 };
-use xcr_types::{Address, Amount, EpochId, Hash32};
+use xcr_types::{Address, Amount, ChainDomain, EpochId, Hash32};
 
 /// What the ledger keeps for an account whose key is no longer simply "the key that hashes to
 /// the address": one that has rotated, or has registered an escape root.
@@ -189,6 +189,7 @@ impl core::fmt::Display for KeyRotationError {
 /// keys and the epoch, so no signature can be moved to another account, generation or key.
 /// The new record keeps the escape root.
 pub fn check_key_rotation(
+    chain: &ChainDomain,
     account: &Address,
     current_key_record: Option<&KeyRecord>,
     cert: &KeyRotationCert,
@@ -231,6 +232,7 @@ pub fn check_key_rotation(
         });
     }
     let digest = KeyRotationCert::signing_digest(
+        chain,
         &cert.account,
         cert.generation,
         &cert.previous_pubkey,
@@ -276,6 +278,7 @@ pub fn check_key_rotation(
 /// `incoming_seed`, as generation `generation`, for epoch `effective_epoch`. Both seeds are
 /// wallet seeds ([`crate::keys::pocket_keypair`]).
 pub fn sign_key_rotation(
+    chain: &ChainDomain,
     account: &Address,
     generation: u32,
     outgoing_seed: &[u8; 32],
@@ -290,6 +293,7 @@ pub fn sign_key_rotation(
         return Err("the new key is the same as the current key");
     }
     let digest = KeyRotationCert::signing_digest(
+        chain,
         account,
         generation,
         &previous_pubkey,
@@ -310,6 +314,7 @@ pub fn sign_key_rotation(
 /// Signs a rotation of `account` away from `previous_pubkey` under the account's escape key,
 /// for when the outgoing key can no longer be trusted to sign.
 pub fn sign_key_rotation_with_escape(
+    chain: &ChainDomain,
     account: &Address,
     generation: u32,
     previous_pubkey: &PublicKey,
@@ -323,6 +328,7 @@ pub fn sign_key_rotation_with_escape(
         return Err("the new key is the same as the current key");
     }
     let digest = KeyRotationCert::signing_digest(
+        chain,
         account,
         generation,
         previous_pubkey,
@@ -360,13 +366,15 @@ pub fn escape_keypair(master_seed: &[u8; 32]) -> ForsStatelessKeypair {
 
 /// What the account's active key signs to register its escape root. Also the operation's id.
 pub fn escape_root_register_digest(
+    chain: &ChainDomain,
     account: &Address,
     active_pubkey: &PublicKey,
     escape_root: &Hash32,
     fee: Amount,
 ) -> Hash32 {
-    domain_hash(
-        "XCR.ACCOUNT.ESCAPE_ROOT_REGISTER.V1",
+    chain_domain_hash(
+        "XCR.ACCOUNT.ESCAPE_ROOT_REGISTER.V2",
+        chain,
         &[
             account.as_bytes(),
             &[active_pubkey.scheme as u8],
@@ -380,6 +388,7 @@ pub fn escape_root_register_digest(
 /// Signs registering `escape` as the escape key of the wallet's own account, which must not
 /// have rotated yet: `(account, pubkey, tx_id, signature)`.
 pub fn sign_escape_root_register(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     escape: &ForsStatelessPublicKey,
     fee: Amount,
@@ -387,7 +396,7 @@ pub fn sign_escape_root_register(
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let account = kp.address();
     let pubkey = kp.public_key();
-    let tx_id = escape_root_register_digest(&account, &pubkey, &escape.root, fee);
+    let tx_id = escape_root_register_digest(chain, &account, &pubkey, &escape.root, fee);
     let sig = crate::keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     (account, pubkey, tx_id, sig)
 }
@@ -419,6 +428,7 @@ impl core::fmt::Display for EscapeRootError {
 /// account's ordinary signatures can be forged. If the ordinary key could replace the root, a
 /// forger would replace it first.
 pub fn check_escape_root_registration(
+    chain: &ChainDomain,
     account: &Address,
     current_key_record: Option<&KeyRecord>,
     presented_pubkey: &PublicKey,
@@ -432,7 +442,7 @@ pub fn check_escape_root_registration(
     if current_key_record.is_some_and(|r| r.escape_root.is_some()) {
         return Err(EscapeRootError::AlreadyRegistered);
     }
-    let digest = escape_root_register_digest(account, presented_pubkey, escape_root, fee);
+    let digest = escape_root_register_digest(chain, account, presented_pubkey, escape_root, fee);
     if !Signature::from_bytes(sig).is_some_and(|s| presented_pubkey.verify(digest.as_bytes(), &s)) {
         return Err(EscapeRootError::BadSignature);
     }
@@ -481,7 +491,14 @@ mod tests {
         cert: &KeyRotationCert,
         epoch: u64,
     ) -> Result<KeyRecord, KeyRotationError> {
-        check_key_rotation(&account(), record, cert, EpochId(epoch), &LIMITS)
+        check_key_rotation(
+            &crate::TEST_CHAIN,
+            &account(),
+            record,
+            cert,
+            EpochId(epoch),
+            &LIMITS,
+        )
     }
 
     #[test]
@@ -559,25 +576,25 @@ mod tests {
     #[test]
     fn first_and_later_rotations() {
         let a = account();
-        let c1 = sign_key_rotation(&a, 1, &S0, &S1, E).unwrap();
+        let c1 = sign_key_rotation(&crate::TEST_CHAIN, &a, 1, &S0, &S1, E).unwrap();
         // The rule agrees with the certificate's own check.
-        assert!(c1.verify(1, &pk(&S0), None));
+        assert!(c1.verify(&crate::TEST_CHAIN, 1, &pk(&S0), None));
         let r1 = rotate(None, &c1, 1_000).unwrap();
         assert_eq!(r1, rec(1, &S1));
         // The same from a generation-0 record.
         assert_eq!(rotate(Some(&rec(0, &S0)), &c1, 1_000), Ok(rec(1, &S1)));
-        let c2 = sign_key_rotation(&a, 2, &S1, &S2, E).unwrap();
+        let c2 = sign_key_rotation(&crate::TEST_CHAIN, &a, 2, &S1, &S2, E).unwrap();
         let r2 = rotate(Some(&r1), &c2, 1_000).unwrap();
         assert_eq!(r2, rec(2, &S2));
         // Back to the first key is allowed, as a new generation.
-        let c3 = sign_key_rotation(&a, 3, &S2, &S0, E).unwrap();
+        let c3 = sign_key_rotation(&crate::TEST_CHAIN, &a, 3, &S2, &S0, E).unwrap();
         assert_eq!(rotate(Some(&r2), &c3, 1_000), Ok(rec(3, &S0)));
     }
 
     #[test]
     fn a_certificate_cannot_be_replayed_or_reordered() {
         let a = account();
-        let c1 = sign_key_rotation(&a, 1, &S0, &S1, E).unwrap();
+        let c1 = sign_key_rotation(&crate::TEST_CHAIN, &a, 1, &S0, &S1, E).unwrap();
         let r1 = rotate(None, &c1, 1_000).unwrap();
         // The same certificate again.
         assert_eq!(
@@ -589,7 +606,7 @@ mod tests {
         );
         // The account went S0 -> S1 -> S0. The first certificate (S0 -> S1) starts from the
         // key that is active again, but its generation is spent.
-        let c2 = sign_key_rotation(&a, 2, &S1, &S0, E).unwrap();
+        let c2 = sign_key_rotation(&crate::TEST_CHAIN, &a, 2, &S1, &S0, E).unwrap();
         let r2 = rotate(Some(&r1), &c2, 1_000).unwrap();
         assert_eq!(r2.active_pubkey, pk(&S0));
         assert_eq!(
@@ -607,7 +624,7 @@ mod tests {
             Err(KeyRotationError::NoProofOfPossession)
         );
         // Skipping ahead, and generation 0.
-        let c5 = sign_key_rotation(&a, 5, &S0, &S1, E).unwrap();
+        let c5 = sign_key_rotation(&crate::TEST_CHAIN, &a, 5, &S0, &S1, E).unwrap();
         assert!(matches!(
             rotate(None, &c5, 1_000),
             Err(KeyRotationError::WrongGeneration {
@@ -615,7 +632,7 @@ mod tests {
                 got: 5
             })
         ));
-        let c0 = sign_key_rotation(&a, 0, &S0, &S1, E).unwrap();
+        let c0 = sign_key_rotation(&crate::TEST_CHAIN, &a, 0, &S0, &S1, E).unwrap();
         assert!(matches!(
             rotate(None, &c0, 1_000),
             Err(KeyRotationError::WrongGeneration {
@@ -625,14 +642,14 @@ mod tests {
         ));
         // The last generation there is.
         let full = rec(u32::MAX, &S0);
-        let c = sign_key_rotation(&a, u32::MAX, &S0, &S1, E).unwrap();
+        let c = sign_key_rotation(&crate::TEST_CHAIN, &a, u32::MAX, &S0, &S1, E).unwrap();
         assert_eq!(
             rotate(Some(&full), &c, 1_000),
             Err(KeyRotationError::GenerationExhausted)
         );
         // A certificate for another account with the same keys.
         let other = Address::from_bytes([9; 32]);
-        let foreign = sign_key_rotation(&other, 1, &S0, &S1, E).unwrap();
+        let foreign = sign_key_rotation(&crate::TEST_CHAIN, &other, 1, &S0, &S1, E).unwrap();
         assert_eq!(
             rotate(None, &foreign, 1_000),
             Err(KeyRotationError::WrongAccount)
@@ -651,25 +668,26 @@ mod tests {
         let r1 = rec(1, &S1);
         // The first key tries to rotate again after it was rotated away: a stolen old key
         // cannot take the account back.
-        let stale = sign_key_rotation(&a, 2, &S0, &THIEF, E).unwrap();
+        let stale = sign_key_rotation(&crate::TEST_CHAIN, &a, 2, &S0, &THIEF, E).unwrap();
         assert_eq!(
             rotate(Some(&r1), &stale, 1_000),
             Err(KeyRotationError::NotTheActiveKey)
         );
         // A stranger's key as the outgoing key, with or without a record.
-        let stranger = sign_key_rotation(&a, 1, &THIEF, &S2, E).unwrap();
+        let stranger = sign_key_rotation(&crate::TEST_CHAIN, &a, 1, &THIEF, &S2, E).unwrap();
         assert_eq!(
             rotate(None, &stranger, 1_000),
             Err(KeyRotationError::NotTheActiveKey)
         );
-        let stranger2 = sign_key_rotation(&a, 2, &THIEF, &S2, E).unwrap();
+        let stranger2 = sign_key_rotation(&crate::TEST_CHAIN, &a, 2, &THIEF, &S2, E).unwrap();
         assert_eq!(
             rotate(Some(&r1), &stranger2, 1_000),
             Err(KeyRotationError::NotTheActiveKey)
         );
         // The thief names the real active key as outgoing but signs with their own.
-        let mut forged = sign_key_rotation(&a, 2, &S1, &THIEF, E).unwrap();
-        let digest = KeyRotationCert::signing_digest(&a, 2, &pk(&S1), &pk(&THIEF), E);
+        let mut forged = sign_key_rotation(&crate::TEST_CHAIN, &a, 2, &S1, &THIEF, E).unwrap();
+        let digest =
+            KeyRotationCert::signing_digest(&crate::TEST_CHAIN, &a, 2, &pk(&S1), &pk(&THIEF), E);
         forged.auth = RotationAuth::OutgoingSpendKey(
             pocket_keypair(&THIEF)
                 .sign_publishing_key_bundle(digest.as_bytes())
@@ -680,7 +698,7 @@ mod tests {
             Err(KeyRotationError::BadOutgoingSignature)
         );
         // The incoming key's own signature offered as the outgoing key's.
-        let mut doubled = sign_key_rotation(&a, 2, &S1, &THIEF, E).unwrap();
+        let mut doubled = sign_key_rotation(&crate::TEST_CHAIN, &a, 2, &S1, &THIEF, E).unwrap();
         doubled.auth = RotationAuth::OutgoingSpendKey(doubled.new_key_pop_sig.clone());
         assert_eq!(
             rotate(Some(&r1), &doubled, 1_000),
@@ -693,7 +711,7 @@ mod tests {
         let a = account();
         // Rotating to a key the signer does not hold: the outgoing key signs, and the
         // "proof" is the outgoing key's signature again.
-        let mut no_pop = sign_key_rotation(&a, 1, &S0, &S1, E).unwrap();
+        let mut no_pop = sign_key_rotation(&crate::TEST_CHAIN, &a, 1, &S0, &S1, E).unwrap();
         let RotationAuth::OutgoingSpendKey(out_sig) = no_pop.auth.clone() else {
             unreachable!()
         };
@@ -703,19 +721,19 @@ mod tests {
             Err(KeyRotationError::NoProofOfPossession)
         );
         // The incoming key swapped after signing.
-        let mut swapped = sign_key_rotation(&a, 1, &S0, &S1, E).unwrap();
+        let mut swapped = sign_key_rotation(&crate::TEST_CHAIN, &a, 1, &S0, &S1, E).unwrap();
         swapped.new_pubkey = pk(&THIEF);
         assert_eq!(
             rotate(None, &swapped, 1_000),
             Err(KeyRotationError::NoProofOfPossession)
         );
         // The same key in and out.
-        assert!(sign_key_rotation(&a, 1, &S0, &S0, E).is_err());
-        let mut same = sign_key_rotation(&a, 1, &S0, &S1, E).unwrap();
+        assert!(sign_key_rotation(&crate::TEST_CHAIN, &a, 1, &S0, &S0, E).is_err());
+        let mut same = sign_key_rotation(&crate::TEST_CHAIN, &a, 1, &S0, &S1, E).unwrap();
         same.new_pubkey = pk(&S0);
         assert_eq!(rotate(None, &same, 1_000), Err(KeyRotationError::SameKey));
         // An incoming key of a scheme the network does not accept for accounts.
-        let mut weak = sign_key_rotation(&a, 1, &S0, &S1, E).unwrap();
+        let mut weak = sign_key_rotation(&crate::TEST_CHAIN, &a, 1, &S0, &S1, E).unwrap();
         weak.new_pubkey.scheme = SignatureScheme::PocketSchnorr25519;
         assert_eq!(
             rotate(None, &weak, 1_000),
@@ -725,9 +743,9 @@ mod tests {
             allowed_new_schemes: &[],
             ..LIMITS
         };
-        let good = sign_key_rotation(&a, 1, &S0, &S1, E).unwrap();
+        let good = sign_key_rotation(&crate::TEST_CHAIN, &a, 1, &S0, &S1, E).unwrap();
         assert_eq!(
-            check_key_rotation(&a, None, &good, E, &none),
+            check_key_rotation(&crate::TEST_CHAIN, &a, None, &good, E, &none),
             Err(KeyRotationError::SchemeNotAllowed)
         );
     }
@@ -735,7 +753,7 @@ mod tests {
     #[test]
     fn the_epoch_window_has_two_exact_edges() {
         let a = account();
-        let c = sign_key_rotation(&a, 1, &S0, &S1, E).unwrap();
+        let c = sign_key_rotation(&crate::TEST_CHAIN, &a, 1, &S0, &S1, E).unwrap();
         // Two epochs early is in; three is not.
         assert!(rotate(None, &c, 998).is_ok());
         assert_eq!(
@@ -765,11 +783,12 @@ mod tests {
             Err(KeyRotationError::NoProofOfPossession)
         );
         // Epochs at the end of the range neither wrap nor panic.
-        let far = sign_key_rotation(&a, 1, &S0, &S1, EpochId(u64::MAX)).unwrap();
+        let far =
+            sign_key_rotation(&crate::TEST_CHAIN, &a, 1, &S0, &S1, EpochId(u64::MAX)).unwrap();
         assert!(rotate(None, &far, u64::MAX).is_ok());
         assert!(rotate(None, &far, u64::MAX - 2).is_ok());
         assert!(rotate(None, &far, u64::MAX - 3).is_err());
-        let zero = sign_key_rotation(&a, 1, &S0, &S1, EpochId(0)).unwrap();
+        let zero = sign_key_rotation(&crate::TEST_CHAIN, &a, 1, &S0, &S1, EpochId(0)).unwrap();
         assert!(rotate(None, &zero, 0).is_ok());
         assert!(rotate(None, &zero, 101).is_err());
         // A network with no tolerance at all.
@@ -778,9 +797,15 @@ mod tests {
             max_age_epochs: 0,
             ..LIMITS
         };
-        assert!(check_key_rotation(&a, None, &c, EpochId(1_000), &strict).is_ok());
-        assert!(check_key_rotation(&a, None, &c, EpochId(999), &strict).is_err());
-        assert!(check_key_rotation(&a, None, &c, EpochId(1_001), &strict).is_err());
+        assert!(
+            check_key_rotation(&crate::TEST_CHAIN, &a, None, &c, EpochId(1_000), &strict).is_ok()
+        );
+        assert!(
+            check_key_rotation(&crate::TEST_CHAIN, &a, None, &c, EpochId(999), &strict).is_err()
+        );
+        assert!(
+            check_key_rotation(&crate::TEST_CHAIN, &a, None, &c, EpochId(1_001), &strict).is_err()
+        );
     }
 
     #[test]
@@ -790,10 +815,16 @@ mod tests {
         let root = escape.public_key().root;
         // Registration by the active key creates a generation-0 record.
         let fee = Amount::from_bits(500);
-        let (acct, key, tx_id, sig) = sign_escape_root_register(&S0, &escape.public_key(), fee);
+        let (acct, key, tx_id, sig) =
+            sign_escape_root_register(&crate::TEST_CHAIN, &S0, &escape.public_key(), fee);
         assert_eq!(acct, a);
-        assert_eq!(tx_id, escape_root_register_digest(&a, &key, &root, fee));
-        let r0 = check_escape_root_registration(&a, None, &key, &root, fee, &sig).unwrap();
+        assert_eq!(
+            tx_id,
+            escape_root_register_digest(&crate::TEST_CHAIN, &a, &key, &root, fee)
+        );
+        let r0 =
+            check_escape_root_registration(&crate::TEST_CHAIN, &a, None, &key, &root, fee, &sig)
+                .unwrap();
         assert_eq!(
             r0,
             KeyRecord {
@@ -804,8 +835,9 @@ mod tests {
         );
 
         // Rotate with the escape key alone: the outgoing key signs nothing.
-        let c = sign_key_rotation_with_escape(&a, 1, &pk(&S0), &escape, &S1, E).unwrap();
-        assert!(c.verify(1, &pk(&S0), Some(&root)));
+        let c = sign_key_rotation_with_escape(&crate::TEST_CHAIN, &a, 1, &pk(&S0), &escape, &S1, E)
+            .unwrap();
+        assert!(c.verify(&crate::TEST_CHAIN, 1, &pk(&S0), Some(&root)));
         let r1 = rotate(Some(&r0), &c, 1_000).unwrap();
         assert_eq!(r1.generation, 1);
         assert_eq!(r1.active_pubkey, pk(&S1));
@@ -824,7 +856,16 @@ mod tests {
         );
         // A thief's own escape key against an account with a root.
         let thief_escape = escape_keypair(&THIEF);
-        let t = sign_key_rotation_with_escape(&a, 1, &pk(&S0), &thief_escape, &THIEF, E).unwrap();
+        let t = sign_key_rotation_with_escape(
+            &crate::TEST_CHAIN,
+            &a,
+            1,
+            &pk(&S0),
+            &thief_escape,
+            &THIEF,
+            E,
+        )
+        .unwrap();
         assert_eq!(
             rotate(Some(&r0), &t, 1_000),
             Err(KeyRotationError::WrongEscapeKey)
@@ -856,7 +897,9 @@ mod tests {
             Err(KeyRotationError::BadEscapeSignature)
         );
         // The escape path still requires the outgoing key to be the active key...
-        let wrong_prev = sign_key_rotation_with_escape(&a, 1, &pk(&S2), &escape, &S1, E).unwrap();
+        let wrong_prev =
+            sign_key_rotation_with_escape(&crate::TEST_CHAIN, &a, 1, &pk(&S2), &escape, &S1, E)
+                .unwrap();
         assert_eq!(
             rotate(Some(&r0), &wrong_prev, 1_000),
             Err(KeyRotationError::NotTheActiveKey)
@@ -876,43 +919,90 @@ mod tests {
         let escape = escape_keypair(&S0);
         let root = escape.public_key().root;
         let fee = Amount::from_bits(500);
-        let (_, key, _, sig) = sign_escape_root_register(&S0, &escape.public_key(), fee);
-        let r0 = check_escape_root_registration(&a, None, &key, &root, fee, &sig).unwrap();
+        let (_, key, _, sig) =
+            sign_escape_root_register(&crate::TEST_CHAIN, &S0, &escape.public_key(), fee);
+        let r0 =
+            check_escape_root_registration(&crate::TEST_CHAIN, &a, None, &key, &root, fee, &sig)
+                .unwrap();
         // A second registration, by the same key, is refused: even its own root again.
         let thief_root = escape_keypair(&THIEF).public_key().root;
         let mut kp = pocket_keypair(&S0);
         let again = crate::keys::sign_self_contained(
             &mut kp,
-            escape_root_register_digest(&a, &key, &thief_root, fee).as_bytes(),
+            escape_root_register_digest(&crate::TEST_CHAIN, &a, &key, &thief_root, fee).as_bytes(),
         );
         assert_eq!(
-            check_escape_root_registration(&a, Some(&r0), &key, &thief_root, fee, &again),
+            check_escape_root_registration(
+                &crate::TEST_CHAIN,
+                &a,
+                Some(&r0),
+                &key,
+                &thief_root,
+                fee,
+                &again
+            ),
             Err(EscapeRootError::AlreadyRegistered)
         );
         assert_eq!(
-            check_escape_root_registration(&a, Some(&r0), &key, &root, fee, &sig),
+            check_escape_root_registration(
+                &crate::TEST_CHAIN,
+                &a,
+                Some(&r0),
+                &key,
+                &root,
+                fee,
+                &sig
+            ),
             Err(EscapeRootError::AlreadyRegistered)
         );
         // Someone else's key cannot register a root on this account.
-        let (_, thief_key, _, thief_sig) =
-            sign_escape_root_register(&THIEF, &escape_keypair(&THIEF).public_key(), fee);
+        let (_, thief_key, _, thief_sig) = sign_escape_root_register(
+            &crate::TEST_CHAIN,
+            &THIEF,
+            &escape_keypair(&THIEF).public_key(),
+            fee,
+        );
         assert_eq!(
-            check_escape_root_registration(&a, None, &thief_key, &thief_root, fee, &thief_sig),
+            check_escape_root_registration(
+                &crate::TEST_CHAIN,
+                &a,
+                None,
+                &thief_key,
+                &thief_root,
+                fee,
+                &thief_sig
+            ),
             Err(EscapeRootError::NotTheActiveKey)
         );
         // After a rotation the first key cannot register one either; the active key can.
         let r1 = rec(1, &S1);
         assert_eq!(
-            check_escape_root_registration(&a, Some(&r1), &key, &root, fee, &sig),
+            check_escape_root_registration(
+                &crate::TEST_CHAIN,
+                &a,
+                Some(&r1),
+                &key,
+                &root,
+                fee,
+                &sig
+            ),
             Err(EscapeRootError::NotTheActiveKey)
         );
         let mut new_kp = pocket_keypair(&S1);
         let new_sig = crate::keys::sign_self_contained(
             &mut new_kp,
-            escape_root_register_digest(&a, &pk(&S1), &root, fee).as_bytes(),
+            escape_root_register_digest(&crate::TEST_CHAIN, &a, &pk(&S1), &root, fee).as_bytes(),
         );
         assert_eq!(
-            check_escape_root_registration(&a, Some(&r1), &pk(&S1), &root, fee, &new_sig),
+            check_escape_root_registration(
+                &crate::TEST_CHAIN,
+                &a,
+                Some(&r1),
+                &pk(&S1),
+                &root,
+                fee,
+                &new_sig
+            ),
             Ok(KeyRecord {
                 generation: 1,
                 active_pubkey: pk(&S1),
@@ -921,21 +1011,37 @@ mod tests {
         );
         // The signature covers the root and the fee.
         assert_eq!(
-            check_escape_root_registration(&a, None, &key, &thief_root, fee, &sig),
+            check_escape_root_registration(
+                &crate::TEST_CHAIN,
+                &a,
+                None,
+                &key,
+                &thief_root,
+                fee,
+                &sig
+            ),
             Err(EscapeRootError::BadSignature)
         );
         assert_eq!(
-            check_escape_root_registration(&a, None, &key, &root, Amount::from_bits(501), &sig),
+            check_escape_root_registration(
+                &crate::TEST_CHAIN,
+                &a,
+                None,
+                &key,
+                &root,
+                Amount::from_bits(501),
+                &sig
+            ),
             Err(EscapeRootError::BadSignature)
         );
         assert_eq!(
-            check_escape_root_registration(&a, None, &key, &root, fee, &[]),
+            check_escape_root_registration(&crate::TEST_CHAIN, &a, None, &key, &root, fee, &[]),
             Err(EscapeRootError::BadSignature)
         );
         // The registration digest is not a rotation digest.
         assert_ne!(
-            escape_root_register_digest(&a, &key, &root, fee),
-            KeyRotationCert::signing_digest(&a, 1, &key, &pk(&S1), E)
+            escape_root_register_digest(&crate::TEST_CHAIN, &a, &key, &root, fee),
+            KeyRotationCert::signing_digest(&crate::TEST_CHAIN, &a, 1, &key, &pk(&S1), E)
         );
         // The escape key is the wallet's own and repeatable.
         assert_eq!(escape_keypair(&S0).public_key().root, root);
@@ -947,7 +1053,7 @@ mod tests {
         // Every tampering above, once more against `KeyRotationCert::verify`, which the rule
         // must never be laxer than.
         let a = account();
-        let good = sign_key_rotation(&a, 1, &S0, &S1, E).unwrap();
+        let good = sign_key_rotation(&crate::TEST_CHAIN, &a, 1, &S0, &S1, E).unwrap();
         let mut cases = vec![good.clone()];
         let mut c = good.clone();
         c.generation = 2;
@@ -968,9 +1074,11 @@ mod tests {
         c.auth = RotationAuth::OutgoingSpendKey(good.new_key_pop_sig.clone());
         cases.push(c);
         for cert in &cases {
-            let by_cert = cert.verify(1, &pk(&S0), None);
-            let by_rule = check_key_rotation(&cert.account, None, cert, E, &LIMITS).is_ok()
-                && cert.account == a;
+            let by_cert = cert.verify(&crate::TEST_CHAIN, 1, &pk(&S0), None);
+            let by_rule =
+                check_key_rotation(&crate::TEST_CHAIN, &cert.account, None, cert, E, &LIMITS)
+                    .is_ok()
+                    && cert.account == a;
             assert!(by_cert || !by_rule);
         }
         assert!(rotate(None, &good, 1_000).is_ok());

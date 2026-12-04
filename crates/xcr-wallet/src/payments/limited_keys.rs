@@ -19,7 +19,7 @@ pub fn read_issued_keys(path: &Path) -> Vec<(String, LimitedKeyGrant)> {
     text.lines()
         .filter_map(|l| {
             let (label, hex) = l.split_once('\t')?;
-            let grant = LimitedKeyGrant::from_bytes(&hex_decode(hex.trim())?)?;
+            let grant = LimitedKeyGrant::from_bytes(&crate::cli_chain(), &hex_decode(hex.trim())?)?;
             Some((url_decode(label), grant.public_grant()))
         })
         .collect()
@@ -128,6 +128,7 @@ pub(super) fn issue_limited_key(
     crate::co_pilot::gate(&seed, &shield_to, max_spend).map_err(|e| e.to_string())?;
     let entropy = xcr_crypto::os_random_32();
     let grant = LimitedKeyGrant::issue(
+        &crate::cli_chain(),
         &seed,
         max_spend,
         allowed,
@@ -166,7 +167,8 @@ pub(super) fn revoke_limited_key(
     else {
         return Err("This wallet didn't issue that key.".into());
     };
-    let (_, actor_pubkey, actor_sig65) = sign_limited_key_revoke(&seed, &session_id);
+    let (_, actor_pubkey, actor_sig65) =
+        sign_limited_key_revoke(&crate::cli_chain(), &seed, &session_id);
     let res = rpc_call(
         ctx.node,
         &NodeRpcRequest::ExecuteLimitedKey {

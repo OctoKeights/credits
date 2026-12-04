@@ -118,6 +118,7 @@ pub(super) fn pay_local_currency(
     let salt = xcr_sdk::random_salt16("XCR.WALLET.LOCAL_CURRENCY.V1");
     let feed_id = inv.feed_id();
     let (payer, payer_pubkey, tx_id, sig65) = xcr_sdk::sign_local_currency_payment(
+        &crate::cli_chain(),
         &seed,
         &recipient,
         &feed_id,

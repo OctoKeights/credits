@@ -16,6 +16,7 @@
 
 use std::collections::BTreeMap;
 use std::io;
+use xcr_types::ChainDomain;
 
 use xcr_consensus::{NetworkProfile, ProtocolRules};
 use xcr_crypto::{PublicKey, domain_hash, verify_stealth_claim};
@@ -27,7 +28,9 @@ use crate::mesh_node::StealthAnnouncement;
 use crate::pq_pool::PoolRpcOutcome;
 
 /// Runs `req` if it creates or credits a Pocket; `None` if it is some other request.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_account_rpc(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
@@ -66,6 +69,7 @@ pub(crate) fn execute_account_rpc(
             let take = reserved_stealth
                 .map(|reserved| reserved.remove(one_time_address).unwrap_or(Amount::ZERO));
             let outcome = apply_verified_stealth_claim(
+                chain,
                 *one_time_address,
                 *claimant_pocket,
                 *claimant_pubkey,
@@ -169,6 +173,7 @@ fn register_pocket(
 /// the rest in the output for a later claim, gives the same result on both.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_verified_stealth_claim(
+    chain: &ChainDomain,
     one_time_address: Address,
     claimant_pocket: Address,
     claimant_pubkey: PublicKey,
@@ -201,6 +206,7 @@ pub(crate) fn apply_verified_stealth_claim(
         return Ok(Err("rejected: stealth output already claimed".to_owned()));
     }
     if !verify_stealth_claim(
+        chain,
         &one_time_address,
         &claimant_pocket,
         spend_pub,

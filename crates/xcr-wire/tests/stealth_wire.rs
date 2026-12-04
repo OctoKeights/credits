@@ -23,7 +23,11 @@ fn sample() -> (
     let bob = StealthKeypair::from_seed(&[0x61; 32]);
     let (out, kdf) = derive_stealth_output(&bob.meta_address(), &[0x62; 32]).unwrap();
     let pocket = Address::from_bytes([0x63; 32]);
-    let sig = bob.sign_claim(&out.one_time_address, &pocket);
+    let sig = bob.sign_claim(
+        &xcr_consensus::NetworkProfile::LocalDevnet.chain_domain(),
+        &out.one_time_address,
+        &pocket,
+    );
     (
         out.one_time_address,
         out.ephemeral_pub,

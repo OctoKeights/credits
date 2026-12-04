@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
+use xcr_types::ChainDomain;
 
 use xcr_consensus::ProtocolRules;
 use xcr_contracts::checks::{DigitalCheck, check_cancel_digest, check_cash_digest};
@@ -55,6 +56,7 @@ pub fn execute_contract_rpc(
     unsettled_fee_bits: &mut i64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     execute_contract_rpc_with_rules(
+        &crate::test_chain(),
         req,
         ledger,
         swap_offers,
@@ -66,6 +68,7 @@ pub fn execute_contract_rpc(
 /// Applies a contract RPC under `rules` (the rules in force at the node's current epoch).
 /// Returns `(response, newly_mutated)`.
 pub fn execute_contract_rpc_with_rules(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -77,6 +80,7 @@ pub fn execute_contract_rpc_with_rules(
         .map(|d| d.as_secs())
         .unwrap_or(0);
     execute_contract_rpc_at(
+        chain,
         req,
         ledger,
         swap_offers,
@@ -89,6 +93,7 @@ pub fn execute_contract_rpc_with_rules(
 /// Applies a contract RPC at `now_unix`: the time of the seal that lists the operation, so
 /// every node judges expiries and deadlines at the same moment.
 pub fn execute_contract_rpc_at(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -106,7 +111,7 @@ pub fn execute_contract_rpc_at(
     };
     match req {
         req @ NodeRpcRequest::LockHtlc { .. } => {
-            handle_lock_htlc(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
+            handle_lock_htlc(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::ClaimHtlc { .. } => {
@@ -160,15 +165,15 @@ pub fn execute_contract_rpc_at(
         }
 
         req @ NodeRpcRequest::OpenPayChannel { .. } => {
-            handle_open_pay_channel(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
+            handle_open_pay_channel(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::ClosePayChannel { .. } => {
-            handle_close_pay_channel(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
+            handle_close_pay_channel(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::ClosePayChannelSubBit { .. } => {
-            handle_close_pay_channel_sub_bit(req, ledger, &ctx)
+            handle_close_pay_channel_sub_bit(chain, req, ledger, &ctx)
         }
 
         NodeRpcRequest::GetPayChannels => {
@@ -194,15 +199,15 @@ pub fn execute_contract_rpc_at(
         }
 
         req @ NodeRpcRequest::CashOrCancelCheck { .. } => {
-            handle_cash_or_cancel_check(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
+            handle_cash_or_cancel_check(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::CashOrCancelMeteredCheck { .. } => {
-            handle_cash_or_cancel_metered_check(req, ledger, unsettled_fee_bits, &ctx)
+            handle_cash_or_cancel_metered_check(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::PostSwapOffer { .. } => {
-            handle_post_swap_offer(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
+            handle_post_swap_offer(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
 
         NodeRpcRequest::GetSwapOffers => {
@@ -216,30 +221,32 @@ pub fn execute_contract_rpc_at(
         }
 
         req @ NodeRpcRequest::LockScriptVault { .. } => {
-            handle_lock_script_vault(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
+            handle_lock_script_vault(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::SpendScriptVault { .. } => {
-            handle_spend_script_vault(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
+            handle_spend_script_vault(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
 
         req @ (NodeRpcRequest::RegisterGuardianKey(_)
         | NodeRpcRequest::GetGuardianKey { .. }
         | NodeRpcRequest::AdjustLimitedKey(_)
         | NodeRpcRequest::GetFamilyPocket { .. }) => {
-            crate::guardian_and_family::execute_guardian_and_family_rpc_at(req, ledger, now_unix)
+            crate::guardian_and_family::execute_guardian_and_family_rpc_at(
+                chain, req, ledger, now_unix,
+            )
         }
 
         req @ NodeRpcRequest::ExecuteLimitedKey { .. } => {
-            handle_execute_limited_key(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
+            handle_execute_limited_key(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::IssueToken { .. } => {
-            handle_issue_token(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
+            handle_issue_token(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::SendToken { .. } => {
-            handle_send_token(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
+            handle_send_token(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
 
         NodeRpcRequest::GetTokenBalances { owner } => {
@@ -264,18 +271,18 @@ pub fn execute_contract_rpc_at(
         }
 
         req @ NodeRpcRequest::CreateGroupPledge { .. } => {
-            handle_create_group_pledge(req, ledger, swap_offers, unsettled_fee_bits)
+            handle_create_group_pledge(chain, req, ledger, swap_offers, unsettled_fee_bits)
         }
 
         req @ NodeRpcRequest::CreateMilestonePledge { .. } => {
-            handle_create_milestone_pledge(req, ledger, &ctx)
+            handle_create_milestone_pledge(chain, req, ledger, &ctx)
         }
 
         // The plain pledge's join request also joins a milestone pledge.
         req @ NodeRpcRequest::JoinGroupPledge {
             group_pledge_id, ..
         } if ledger.milestone_pledges.contains_key(group_pledge_id) => {
-            handle_join_milestone_pledge(req, ledger, unsettled_fee_bits, &ctx)
+            handle_join_milestone_pledge(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         NodeRpcRequest::FinalizeGroupPledge { group_pledge_id }
@@ -292,7 +299,7 @@ pub fn execute_contract_rpc_at(
         }
 
         req @ NodeRpcRequest::VetoGroupPledge { .. } => {
-            handle_veto_group_pledge(req, ledger, unsettled_fee_bits, &ctx)
+            handle_veto_group_pledge(chain, req, ledger, unsettled_fee_bits, &ctx)
         }
 
         NodeRpcRequest::GetMilestonePledge {
@@ -304,7 +311,7 @@ pub fn execute_contract_rpc_at(
         )),
 
         req @ NodeRpcRequest::JoinGroupPledge { .. } => {
-            handle_join_group_pledge(req, ledger, swap_offers, unsettled_fee_bits, &ctx)
+            handle_join_group_pledge(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
         }
 
         req @ NodeRpcRequest::FinalizeGroupPledge { .. } => {
@@ -317,21 +324,27 @@ pub fn execute_contract_rpc_at(
 
         req @ (NodeRpcRequest::OpenOfflineAllowance { .. }
         | NodeRpcRequest::ClaimOfflinePayment { .. }
-        | NodeRpcRequest::CloseOfflineAllowance { .. }) => {
-            crate::offline_allowance::execute_at(req, ledger, unsettled_fee_bits, rules, now_unix)
-                .map(|out| {
-                    out.unwrap_or((
-                        NodeRpcResponse::Error("unsupported contract RPC".to_owned()),
-                        false,
-                    ))
-                })
-        }
+        | NodeRpcRequest::CloseOfflineAllowance { .. }) => crate::offline_allowance::execute_at(
+            chain,
+            req,
+            ledger,
+            unsettled_fee_bits,
+            rules,
+            now_unix,
+        )
+        .map(|out| {
+            out.unwrap_or((
+                NodeRpcResponse::Error("unsupported contract RPC".to_owned()),
+                false,
+            ))
+        }),
 
         req @ (NodeRpcRequest::CreateCancellableSend { .. }
         | NodeRpcRequest::CancelCancellableSend { .. }
         | NodeRpcRequest::RegisterCopilot { .. }
         | NodeRpcRequest::CopilotCancelSend { .. }) => {
             crate::cancellable_sends::execute_cancellable_send_rpc(
+                chain,
                 req,
                 ledger,
                 unsettled_fee_bits,
@@ -341,6 +354,7 @@ pub fn execute_contract_rpc_at(
         }
 
         _ => crate::exchange_and_polls::execute_exchange_and_polls_rpc_at(
+            chain,
             req,
             ledger,
             unsettled_fee_bits,

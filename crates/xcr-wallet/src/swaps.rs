@@ -239,7 +239,7 @@ pub fn partition_raw_swap_offers(
 ) -> (Vec<AtomicSwapOffer>, Vec<AtomicSwapOffer>) {
     offers
         .iter()
-        .filter_map(|raw| AtomicSwapOffer::from_bytes(raw))
+        .filter_map(|raw| AtomicSwapOffer::from_bytes(&crate::cli_chain(), raw))
         .partition(|off| !off.counter_asset.starts_with(FIAT_OFFER_PREFIX))
 }
 
@@ -678,8 +678,14 @@ pub fn lock_fiat_escrow_with_mediator(
         .checked_add(seller_bond_xcr)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "escrow amount overflow"))?;
     let salt = random_salt16("XCR.SWAPS.FIAT_ESCROW_LOCK.V1");
-    let (depositor, depositor_pubkey, vault_id, sig65) =
-        sign_script_vault_lock(seller_seed, &script.script_hash(), total, fee(), salt);
+    let (depositor, depositor_pubkey, vault_id, sig65) = sign_script_vault_lock(
+        &crate::cli_chain(),
+        seller_seed,
+        &script.script_hash(),
+        total,
+        fee(),
+        salt,
+    );
     let resp = rpc_call(
         node,
         &NodeRpcRequest::LockScriptVault {
@@ -721,7 +727,11 @@ pub fn buyer_sign_fiat_sent(
     if kp.public_key() != escrow.buyer_pubkey {
         return Err("This wallet isn't the buyer in this trade.");
     }
-    let digest = script_vault_spend_digest(&escrow.vault_id, &escrow.canonical_happy_payouts());
+    let digest = script_vault_spend_digest(
+        &crate::cli_chain(),
+        &escrow.vault_id,
+        &escrow.canonical_happy_payouts(),
+    );
     Ok(hex_encode(&xcr_sdk::sign_self_contained(
         &mut kp,
         digest.as_bytes(),
@@ -740,7 +750,7 @@ pub fn seller_release_fiat_escrow(
     let buyer_sig = decode_sig65_hex(buyer_cosig_hex)
         .ok_or_else(|| invalid("That isn't a valid buyer signature."))?;
     let payouts = escrow.canonical_happy_payouts();
-    let digest = script_vault_spend_digest(&escrow.vault_id, &payouts);
+    let digest = script_vault_spend_digest(&crate::cli_chain(), &escrow.vault_id, &payouts);
     let b_sig = Signature::from_bytes(&buyer_sig)
         .ok_or_else(|| invalid("That isn't a valid buyer signature."))?;
     if !escrow.buyer_pubkey.verify(digest.as_bytes(), &b_sig) {
@@ -779,6 +789,7 @@ pub fn seller_release_fiat_escrow(
         let claim = compute_claim_commitment(&escrow.vault_id.to_hex(), &salt);
         let exp = now_secs() + 86_400 * 365 * 5;
         if let Ok((endorser, endorser_pubkey, endorsement_id, sig65)) = sign_endorsement_issue(
+            &crate::cli_chain(),
             seller_seed,
             &escrow.buyer_address,
             P2P_REPUTATION_SCHEMA,
@@ -930,7 +941,7 @@ mod tests {
 
         // The seller alone can't pay themselves.
         let rug = vec![(esc.seller_address, esc.total_locked())];
-        let rug_digest = script_vault_spend_digest(&esc.vault_id, &rug);
+        let rug_digest = script_vault_spend_digest(&crate::cli_chain(), &esc.vault_id, &rug);
         let s_rug = xcr_sdk::sign_self_contained(&mut seller_kp, rug_digest.as_bytes());
         assert!(!script.evaluate(
             &[CredWitnessItem::ThresholdSigs(vec![(1, s_rug)])],
@@ -943,7 +954,11 @@ mod tests {
 
         // Buyer + seller release the trade and return the bond.
         let b_sig = decode_sig65_hex(&buyer_sign_fiat_sent(&[0x11; 32], &esc).unwrap()).unwrap();
-        let happy_digest = script_vault_spend_digest(&esc.vault_id, &esc.canonical_happy_payouts());
+        let happy_digest = script_vault_spend_digest(
+            &crate::cli_chain(),
+            &esc.vault_id,
+            &esc.canonical_happy_payouts(),
+        );
         let s_sig = xcr_sdk::sign_self_contained(&mut seller_kp, happy_digest.as_bytes());
         assert!(script.evaluate(
             &[CredWitnessItem::ThresholdSigs(vec![(0, b_sig), (1, s_sig)])],
@@ -956,7 +971,7 @@ mod tests {
 
         // Buyer + mediator award everything, bond included, to the buyer.
         let disp = vec![(esc.buyer_address, esc.total_locked())];
-        let disp_digest = script_vault_spend_digest(&esc.vault_id, &disp);
+        let disp_digest = script_vault_spend_digest(&crate::cli_chain(), &esc.vault_id, &disp);
         let b = xcr_sdk::sign_self_contained(&mut buyer_kp, disp_digest.as_bytes());
         let m = xcr_sdk::sign_self_contained(&mut med_kp, disp_digest.as_bytes());
         assert!(script.evaluate(

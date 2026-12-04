@@ -271,7 +271,7 @@ fn covered_fee_request_settles_only_when_someone_covers_it() {
     )
     .unwrap();
     let code = view.fee_cover_request.clone();
-    let req = FeeCoverRequest::from_code(&code).unwrap();
+    let req = FeeCoverRequest::from_code(&xcr_cli::cli_chain(), &code).unwrap();
 
     // Whoever holds the request can't make Alice pay the fee: without a cover, or with any fee,
     // it's refused, because the one-off key's limit is the payment itself.
@@ -282,7 +282,7 @@ fn covered_fee_request_settles_only_when_someone_covers_it() {
                 is_revoke: false,
                 grant_bytes: req.grant.to_bytes(),
                 session_id: req.grant.session_id,
-                spend_id: req.spend_id(),
+                spend_id: req.spend_id(&xcr_cli::cli_chain()),
                 recipient: req.recipient,
                 amount: req.amount,
                 fee: Amount::from_bits(fee_bits),

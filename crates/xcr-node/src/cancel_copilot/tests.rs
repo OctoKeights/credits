@@ -78,7 +78,8 @@ fn register_req(owner: &[u8; 32], copilot: Option<&[u8; 32]>, salt: u8) -> NodeR
         Some(seed) => CopilotChange::Set(key(seed)),
         None => CopilotChange::Remove,
     };
-    let s = sign_copilot_register(owner, change, 0, fee(), [salt; 16]).unwrap();
+    let s =
+        sign_copilot_register(&crate::test_chain(), owner, change, 0, fee(), [salt; 16]).unwrap();
     NodeRpcRequest::RegisterCopilot {
         tx_id: s.tx_id,
         owner: s.owner,
@@ -93,7 +94,16 @@ fn register_req(owner: &[u8; 32], copilot: Option<&[u8; 32]>, salt: u8) -> NodeR
 
 /// Alice's signed send of `amount` to Bob, cancellable until `until`.
 fn create_req(amount: Amount, until: u64, salt: u8) -> (NodeRpcRequest, Hash32) {
-    let s = sign_cancellable_send(&ALICE, &addr(&BOB), amount, until, fee(), [salt; 16]).unwrap();
+    let s = sign_cancellable_send(
+        &crate::test_chain(),
+        &ALICE,
+        &addr(&BOB),
+        amount,
+        until,
+        fee(),
+        [salt; 16],
+    )
+    .unwrap();
     let id = s.send_id;
     (
         NodeRpcRequest::CreateCancellableSend {
@@ -113,7 +123,8 @@ fn create_req(amount: Amount, until: u64, salt: u8) -> (NodeRpcRequest, Hash32) 
 
 /// The cancel of Alice's send `send_id`, signed by the co-pilot key of `copilot`.
 fn copilot_cancel_req(copilot: &[u8; 32], send_id: &Hash32) -> NodeRpcRequest {
-    let (copilot_pubkey, _, sig) = sign_copilot_cancel(copilot, send_id, &addr(&ALICE));
+    let (copilot_pubkey, _, sig) =
+        sign_copilot_cancel(&crate::test_chain(), copilot, send_id, &addr(&ALICE));
     NodeRpcRequest::CopilotCancelSend {
         send_id: *send_id,
         sender: addr(&ALICE),
@@ -123,7 +134,8 @@ fn copilot_cancel_req(copilot: &[u8; 32], send_id: &Hash32) -> NodeRpcRequest {
 }
 
 fn sender_cancel_req(send_id: &Hash32) -> NodeRpcRequest {
-    let (sender, sender_pubkey, _, sig) = sign_cancellable_send_cancel(&ALICE, send_id);
+    let (sender, sender_pubkey, _, sig) =
+        sign_cancellable_send_cancel(&crate::test_chain(), &ALICE, send_id);
     NodeRpcRequest::CancelCancellableSend {
         send_id: *send_id,
         sender,
@@ -135,7 +147,9 @@ fn sender_cancel_req(send_id: &Hash32) -> NodeRpcRequest {
 /// Runs `req` at seal time `now`: `(accepted, message, changed the ledger)`.
 fn run(l: &mut PersistentLedger, req: &NodeRpcRequest, now: u64) -> (bool, String, bool) {
     let mut fees = 0i64;
-    let (resp, mutated) = execute_cancellable_send_rpc(req, l, &mut fees, &rules(), now).unwrap();
+    let (resp, mutated) =
+        execute_cancellable_send_rpc(&crate::test_chain(), req, l, &mut fees, &rules(), now)
+            .unwrap();
     match resp {
         NodeRpcResponse::ContractReceipt {
             accepted, message, ..
@@ -248,7 +262,14 @@ fn a_registration_needs_the_owners_own_signature_and_fee() {
     };
     let change = CopilotChange::Set(copilot.unwrap());
     let forged = NodeRpcRequest::RegisterCopilot {
-        tx_id: copilot_register_digest(&addr(&ALICE), &change, effective_from_unix, f, &salt),
+        tx_id: copilot_register_digest(
+            &crate::test_chain(),
+            &addr(&ALICE),
+            &change,
+            effective_from_unix,
+            f,
+            &salt,
+        ),
         owner: addr(&ALICE),
         owner_pubkey,
         copilot,
@@ -289,6 +310,7 @@ fn a_registration_needs_the_owners_own_signature_and_fee() {
 
     // A fee below the minimum.
     let cheap = sign_copilot_register(
+        &crate::test_chain(),
         &ALICE,
         CopilotChange::Set(key(&CAROL)),
         0,
@@ -440,9 +462,12 @@ fn a_copilot_cancel_refunds_only_the_sender_and_cannot_be_replayed() {
     assert!(!mutated && msg.contains("already cancelled"), "{msg}");
     // Both ids are on record: the one the co-pilot signed, and the send's own cancel id, which
     // is what the sender's wallet looks for to learn that the send ended cancelled.
-    let signed_id = copilot_cancel_digest(&id, &addr(&ALICE), &addr(&CAROL));
-    let cancel_id =
-        xcr_contracts::cancellable_sends::cancellable_send_cancel_id(&id, &addr(&ALICE));
+    let signed_id = copilot_cancel_digest(&crate::test_chain(), &id, &addr(&ALICE), &addr(&CAROL));
+    let cancel_id = xcr_contracts::cancellable_sends::cancellable_send_cancel_id(
+        &crate::test_chain(),
+        &id,
+        &addr(&ALICE),
+    );
     assert!(l.spent_nullifiers.contains(&signed_id) && l.spent_nullifiers.contains(&cancel_id));
     assert!(l.finalized_txs.contains(&cancel_id));
     assert_eq!(
@@ -513,7 +538,8 @@ fn a_stranger_a_forger_and_a_late_copilot_are_refused() {
     assert!(!ok && !mutated && msg.contains("signature"), "{msg}");
 
     // Carol's signature over this send as if someone else had sent it.
-    let (copilot_pubkey, _, sig) = sign_copilot_cancel(&CAROL, &id, &addr(&MALLORY));
+    let (copilot_pubkey, _, sig) =
+        sign_copilot_cancel(&crate::test_chain(), &CAROL, &id, &addr(&MALLORY));
     let wrong_sender = NodeRpcRequest::CopilotCancelSend {
         send_id: id,
         sender: addr(&MALLORY),

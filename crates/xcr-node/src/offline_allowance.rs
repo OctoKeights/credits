@@ -22,6 +22,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
+use xcr_types::ChainDomain;
 
 use xcr_consensus::ProtocolRules;
 use xcr_contracts::offline_allowance::{
@@ -47,6 +48,7 @@ pub fn offline_close_tx_id(allowance_id: &Hash32) -> Hash32 {
 
 /// Runs an offline allowance request that changes state. `None` for any other request.
 pub fn execute_offline_allowance_rpc(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -56,11 +58,12 @@ pub fn execute_offline_allowance_rpc(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    execute_at(req, ledger, unsettled_fee_bits, rules, now_unix)
+    execute_at(chain, req, ledger, unsettled_fee_bits, rules, now_unix)
 }
 
 /// [`execute_offline_allowance_rpc`] at a given time, for tests.
 pub fn execute_at(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -69,9 +72,9 @@ pub fn execute_at(
 ) -> io::Result<Option<(NodeRpcResponse, bool)>> {
     let out = match req {
         NodeRpcRequest::OpenOfflineAllowance { .. } => {
-            open(req, ledger, unsettled_fee_bits, rules, now_unix)?
+            open(chain, req, ledger, unsettled_fee_bits, rules, now_unix)?
         }
-        NodeRpcRequest::ClaimOfflinePayment { .. } => claim(req, ledger, rules, now_unix)?,
+        NodeRpcRequest::ClaimOfflinePayment { .. } => claim(chain, req, ledger, rules, now_unix)?,
         NodeRpcRequest::CloseOfflineAllowance { allowance_id } => {
             close(allowance_id, ledger, now_unix)?
         }
@@ -104,6 +107,7 @@ fn refuse(ledger: &PersistentLedger, id: Hash32, msg: &str) -> io::Result<(NodeR
 }
 
 fn open(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -153,7 +157,7 @@ fn open(
         fee: *fee,
         salt: *salt,
     };
-    if terms.id() != *allowance_id || !verify_allowance_open(&terms, sig65) {
+    if terms.id(chain) != *allowance_id || !verify_allowance_open(chain, &terms, sig65) {
         return refuse(ledger, *allowance_id, "invalid offline allowance signature");
     }
     if amount.is_zero() || *amount > cap {
@@ -228,6 +232,7 @@ fn open(
 }
 
 fn claim(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     rules: &ProtocolRules,
@@ -243,8 +248,8 @@ fn claim(
     let Some(p) = OfflinePayment::decode(payment_bytes) else {
         return refuse(ledger, Hash32::ZERO, "malformed offline payment");
     };
-    let payment_id = p.payment_id();
-    let allowance_id = p.allowance_id();
+    let payment_id = p.payment_id(chain);
+    let allowance_id = p.allowance_id(chain);
     let Some(mut a) = ledger.offline_allowances.get(&allowance_id).cloned() else {
         return refuse(
             ledger,
@@ -263,7 +268,7 @@ fn claim(
             "this offline allowance has already closed",
         );
     }
-    if !p.verify_signature() || p.terms.owner_pubkey != a.owner_pubkey {
+    if !p.verify_signature(chain) || p.terms.owner_pubkey != a.owner_pubkey {
         return refuse(ledger, payment_id, "invalid offline payment signature");
     }
     if !p.is_within_allowance() {

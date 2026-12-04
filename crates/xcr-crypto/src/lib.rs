@@ -111,3 +111,8 @@ pub use x25519::{x25519, x25519_basepoint};
 
 #[cfg(test)]
 mod tests;
+
+/// The network the crate's unit tests sign for.
+#[cfg(test)]
+pub(crate) const TEST_CHAIN: xcr_types::ChainDomain =
+    xcr_types::ChainDomain::new("xcr-crypto-test", xcr_types::Hash32([0x2c; 32]));

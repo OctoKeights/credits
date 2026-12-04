@@ -3,8 +3,10 @@
 //! Tokens: issue and send.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_issue_token(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -50,7 +52,7 @@ pub(super) fn handle_issue_token(
             salt: *salt,
             sig65: sig65.clone(),
         };
-        if !mint.verify() || *fee < min_fee {
+        if !mint.verify(chain) || *fee < min_fee {
             return Ok((
                 reject(ledger, *asset_id, "invalid TokenIssue signature or params"),
                 false,
@@ -94,6 +96,7 @@ pub(super) fn handle_issue_token(
 }
 
 pub(super) fn handle_send_token(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -128,7 +131,7 @@ pub(super) fn handle_send_token(
                 false,
             ));
         }
-        let expected = token_send_digest(asset_id, sender, recipient, *units, *fee, salt);
+        let expected = token_send_digest(chain, asset_id, sender, recipient, *units, *fee, salt);
         let sig_ok = Signature::from_bytes(sig65)
             .is_some_and(|s| sender_pubkey.verify(expected.as_bytes(), &s));
         if sender_pubkey.to_address() != *sender

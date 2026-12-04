@@ -204,7 +204,7 @@ fn cash_links_on_a_real_daemon() {
     let one_time_seed = link.claim_seed(Some("4821")).unwrap();
     let one_time = cash_link_address(&one_time_seed);
     assert_eq!(one_time, made.record.recipient);
-    let observed = sign_cash_link_claim(&one_time_seed, &link.claim_id);
+    let observed = sign_cash_link_claim(&xcr_cli::cli_chain(), &one_time_seed, &link.claim_id);
     let copied = receipt_result(rpc_call(
         node,
         &NodeRpcRequest::ClaimOrReclaimHeldPayment {
@@ -219,7 +219,7 @@ fn cash_links_on_a_real_daemon() {
     let mut mallory_kp = xcr_sdk::pocket_keypair(&mallory_seed);
     let own_sig = sign_self_contained(
         &mut mallory_kp,
-        held_payment_claim_digest(&link.claim_id, &mallory).as_bytes(),
+        held_payment_claim_digest(&xcr_cli::cli_chain(), &link.claim_id, &mallory).as_bytes(),
     );
     let own = receipt_result(rpc_call(
         node,

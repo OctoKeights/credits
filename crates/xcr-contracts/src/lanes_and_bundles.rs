@@ -9,11 +9,12 @@
 //!    actions (`TransferXcr`, `TransferAsset`, `BuyToken`, `SellToken`) into one all-or-nothing
 //!    WAL frame guarded by caller-signed `max_xcr_debit` and `min_asset_out` assertions.
 
-use xcr_crypto::{PublicKey, Signature, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, Signature, chain_domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 #[allow(clippy::too_many_arguments)]
 pub fn parallel_lane_pay_digest(
+    chain: &ChainDomain,
     sender: &Address,
     recipient: &Address,
     lane_id: u32,
@@ -21,8 +22,9 @@ pub fn parallel_lane_pay_digest(
     amount: Amount,
     fee: Amount,
 ) -> Hash32 {
-    domain_hash(
-        "XCR.LANE.PAY.V1",
+    chain_domain_hash(
+        "XCR.LANE.PAY.V3",
+        chain,
         &[
             sender.as_bytes(),
             recipient.as_bytes(),
@@ -35,6 +37,7 @@ pub fn parallel_lane_pay_digest(
 }
 
 pub fn sign_parallel_lane_pay(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     recipient: &Address,
     lane_id: u32,
@@ -47,7 +50,7 @@ pub fn sign_parallel_lane_pay(
     }
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let sender = kp.address();
-    let tx_id = parallel_lane_pay_digest(&sender, recipient, lane_id, lane_seq, amount, fee);
+    let tx_id = parallel_lane_pay_digest(chain, &sender, recipient, lane_id, lane_seq, amount, fee);
     let sig65 = crate::keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((sender, kp.public_key(), tx_id, sig65))
 }
@@ -68,6 +71,7 @@ pub const MAX_LANE_ADVANCE_SEQ: u64 = 1 << 62;
 /// one is never a signature for the other.
 #[allow(clippy::too_many_arguments)]
 pub fn parallel_lane_pay_v2_digest(
+    chain: &ChainDomain,
     sender: &Address,
     recipient: &Address,
     lane_id: u32,
@@ -76,8 +80,9 @@ pub fn parallel_lane_pay_v2_digest(
     fee: Amount,
     not_before_unix: u64,
 ) -> Hash32 {
-    domain_hash(
-        "XCR.LANE.PAY.V2",
+    chain_domain_hash(
+        "XCR.LANE.PAY.V4",
+        chain,
         &[
             sender.as_bytes(),
             recipient.as_bytes(),
@@ -92,7 +97,9 @@ pub fn parallel_lane_pay_v2_digest(
 
 /// Signs a lane payment that no node accepts before `not_before_unix`:
 /// `(sender, pubkey, tx_id, signature)`.
+#[allow(clippy::too_many_arguments)]
 pub fn sign_parallel_lane_pay_v2(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     recipient: &Address,
     lane_id: u32,
@@ -110,6 +117,7 @@ pub fn sign_parallel_lane_pay_v2(
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let sender = kp.address();
     let tx_id = parallel_lane_pay_v2_digest(
+        chain,
         &sender,
         recipient,
         lane_id,
@@ -179,9 +187,16 @@ pub const fn next_lane_seq(lane_seq: u64) -> Option<u64> {
 /// Every payment already signed on that lane with a sequence number below `new_seq` can then
 /// never be made: a lane's number only goes up. This is how a schedule of pre-signed payments
 /// is cancelled with one signature.
-pub fn lane_advance_digest(sender: &Address, lane_id: u32, new_seq: u64, fee: Amount) -> Hash32 {
-    domain_hash(
-        "XCR.LANE.ADVANCE.V1",
+pub fn lane_advance_digest(
+    chain: &ChainDomain,
+    sender: &Address,
+    lane_id: u32,
+    new_seq: u64,
+    fee: Amount,
+) -> Hash32 {
+    chain_domain_hash(
+        "XCR.LANE.ADVANCE.V2",
+        chain,
         &[
             sender.as_bytes(),
             &lane_id.to_le_bytes(),
@@ -193,6 +208,7 @@ pub fn lane_advance_digest(sender: &Address, lane_id: u32, new_seq: u64, fee: Am
 
 /// Signs moving lane `lane_id` forward to `new_seq`: `(sender, pubkey, tx_id, signature)`.
 pub fn sign_lane_advance(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     lane_id: u32,
     new_seq: u64,
@@ -206,7 +222,7 @@ pub fn sign_lane_advance(
     }
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let sender = kp.address();
-    let tx_id = lane_advance_digest(&sender, lane_id, new_seq, fee);
+    let tx_id = lane_advance_digest(chain, &sender, lane_id, new_seq, fee);
     let sig65 = crate::keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((sender, kp.public_key(), tx_id, sig65))
 }
@@ -413,14 +429,16 @@ pub fn decode_bundle_ops(bytes: &[u8]) -> Option<Vec<BundleOp>> {
 }
 
 pub fn bundle_digest(
+    chain: &ChainDomain,
     sender: &Address,
     ops_bytes: &[u8],
     max_xcr_debit: Amount,
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.BUNDLE.V1",
+    chain_domain_hash(
+        "XCR.BUNDLE.V2",
+        chain,
         &[
             sender.as_bytes(),
             ops_bytes,
@@ -434,6 +452,7 @@ pub fn bundle_digest(
 pub type SignedBundle = (Address, PublicKey, Vec<u8>, Hash32, Vec<u8>);
 
 pub fn sign_bundle(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     ops: &[BundleOp],
     max_xcr_debit: Amount,
@@ -446,7 +465,7 @@ pub fn sign_bundle(
     let ops_bytes = encode_bundle_ops(ops);
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let sender = kp.address();
-    let batch_id = bundle_digest(&sender, &ops_bytes, max_xcr_debit, fee, &salt);
+    let batch_id = bundle_digest(chain, &sender, &ops_bytes, max_xcr_debit, fee, &salt);
     let sig65 = crate::keys::sign_self_contained(&mut kp, batch_id.as_bytes());
     Ok((sender, kp.public_key(), ops_bytes, batch_id, sig65))
 }
@@ -470,6 +489,7 @@ mod tests {
         let r1 = Address::from_bytes([0x10; 32]);
         let r2 = Address::from_bytes([0x20; 32]);
         let (snd, pk, lid, lsig) = sign_parallel_lane_pay(
+            &crate::TEST_CHAIN,
             &[0x42; 32],
             &r1,
             7,
@@ -492,6 +512,7 @@ mod tests {
             },
         ];
         let (bsnd, bpk, raw, bid, bsig) = sign_bundle(
+            &crate::TEST_CHAIN,
             &[0x42; 32],
             &ops,
             Amount::from_credits(2).unwrap(),
@@ -509,25 +530,35 @@ mod tests {
         let r = Address::from_bytes([2; 32]);
         let a = Amount::from_bits(1_000);
         let f = Amount::from_bits(500);
-        let v1 = parallel_lane_pay_digest(&s, &r, 7, 3, a, f);
-        let v2 = parallel_lane_pay_v2_digest(&s, &r, 7, 3, a, f, 0);
+        let v1 = parallel_lane_pay_digest(&crate::TEST_CHAIN, &s, &r, 7, 3, a, f);
+        let v2 = parallel_lane_pay_v2_digest(&crate::TEST_CHAIN, &s, &r, 7, 3, a, f, 0);
         // "No restriction" in V2 is still its own digest.
         assert_ne!(v1, v2);
-        let base = parallel_lane_pay_v2_digest(&s, &r, 7, 3, a, f, 1_900_000_000);
+        let base =
+            parallel_lane_pay_v2_digest(&crate::TEST_CHAIN, &s, &r, 7, 3, a, f, 1_900_000_000);
         for other in [
             v1,
             v2,
-            parallel_lane_pay_v2_digest(&r, &s, 7, 3, a, f, 1_900_000_000),
-            parallel_lane_pay_v2_digest(&s, &s, 7, 3, a, f, 1_900_000_000),
-            parallel_lane_pay_v2_digest(&s, &r, 8, 3, a, f, 1_900_000_000),
-            parallel_lane_pay_v2_digest(&s, &r, 7, 4, a, f, 1_900_000_000),
-            parallel_lane_pay_v2_digest(&s, &r, 7, 3, f, a, 1_900_000_000),
-            parallel_lane_pay_v2_digest(&s, &r, 7, 3, a, Amount::from_bits(501), 1_900_000_000),
-            parallel_lane_pay_v2_digest(&s, &r, 7, 3, a, f, 1_900_000_001),
-            parallel_lane_pay_v2_digest(&s, &r, 7, 3, a, f, 1_899_999_999),
+            parallel_lane_pay_v2_digest(&crate::TEST_CHAIN, &r, &s, 7, 3, a, f, 1_900_000_000),
+            parallel_lane_pay_v2_digest(&crate::TEST_CHAIN, &s, &s, 7, 3, a, f, 1_900_000_000),
+            parallel_lane_pay_v2_digest(&crate::TEST_CHAIN, &s, &r, 8, 3, a, f, 1_900_000_000),
+            parallel_lane_pay_v2_digest(&crate::TEST_CHAIN, &s, &r, 7, 4, a, f, 1_900_000_000),
+            parallel_lane_pay_v2_digest(&crate::TEST_CHAIN, &s, &r, 7, 3, f, a, 1_900_000_000),
+            parallel_lane_pay_v2_digest(
+                &crate::TEST_CHAIN,
+                &s,
+                &r,
+                7,
+                3,
+                a,
+                Amount::from_bits(501),
+                1_900_000_000,
+            ),
+            parallel_lane_pay_v2_digest(&crate::TEST_CHAIN, &s, &r, 7, 3, a, f, 1_900_000_001),
+            parallel_lane_pay_v2_digest(&crate::TEST_CHAIN, &s, &r, 7, 3, a, f, 1_899_999_999),
             // The time moved into the sequence field, and back.
-            parallel_lane_pay_v2_digest(&s, &r, 7, 1_900_000_000, a, f, 3),
-            lane_advance_digest(&s, 7, 3, f),
+            parallel_lane_pay_v2_digest(&crate::TEST_CHAIN, &s, &r, 7, 1_900_000_000, a, f, 3),
+            lane_advance_digest(&crate::TEST_CHAIN, &s, 7, 3, f),
         ] {
             assert_ne!(other, base);
         }
@@ -540,23 +571,25 @@ mod tests {
         let a = Amount::from_bits(1_000);
         let f = Amount::from_bits(500);
         let (snd, pk, id, sig) =
-            sign_parallel_lane_pay_v2(&seed, &r, 7, 0, a, f, 1_900_000_000).unwrap();
+            sign_parallel_lane_pay_v2(&crate::TEST_CHAIN, &seed, &r, 7, 0, a, f, 1_900_000_000)
+                .unwrap();
         assert_eq!(
             id,
-            parallel_lane_pay_v2_digest(&snd, &r, 7, 0, a, f, 1_900_000_000)
+            parallel_lane_pay_v2_digest(&crate::TEST_CHAIN, &snd, &r, 7, 0, a, f, 1_900_000_000)
         );
         assert!(verify_bundle_or_lane_sig(&pk, &snd, &id, &sig));
         // The holder cannot present it as an ordinary lane payment (no waiting)...
-        let v1 = parallel_lane_pay_digest(&snd, &r, 7, 0, a, f);
+        let v1 = parallel_lane_pay_digest(&crate::TEST_CHAIN, &snd, &r, 7, 0, a, f);
         assert!(!verify_bundle_or_lane_sig(&pk, &snd, &v1, &sig));
         // ...nor bring the time forward, nor drop it to zero.
         for t in [0, 1, 1_899_999_999, 1_900_000_001] {
-            let moved = parallel_lane_pay_v2_digest(&snd, &r, 7, 0, a, f, t);
+            let moved = parallel_lane_pay_v2_digest(&crate::TEST_CHAIN, &snd, &r, 7, 0, a, f, t);
             assert!(!verify_bundle_or_lane_sig(&pk, &snd, &moved, &sig));
         }
         // And an ordinary lane payment's signature is not a V2 one with time 0.
-        let (_, _, id1, sig1) = sign_parallel_lane_pay(&seed, &r, 7, 0, a, f).unwrap();
-        let as_v2 = parallel_lane_pay_v2_digest(&snd, &r, 7, 0, a, f, 0);
+        let (_, _, id1, sig1) =
+            sign_parallel_lane_pay(&crate::TEST_CHAIN, &seed, &r, 7, 0, a, f).unwrap();
+        let as_v2 = parallel_lane_pay_v2_digest(&crate::TEST_CHAIN, &snd, &r, 7, 0, a, f, 0);
         assert_ne!(id1, as_v2);
         assert!(!verify_bundle_or_lane_sig(&pk, &snd, &as_v2, &sig1));
         // Someone else's key never verifies for this sender.
@@ -570,11 +603,31 @@ mod tests {
         let r = Address::from_bytes([2; 32]);
         let a = Amount::from_bits(1);
         let f = Amount::from_bits(500);
-        assert!(sign_parallel_lane_pay_v2(&seed, &r, 0, 0, a, f, 5).is_err());
-        assert!(sign_parallel_lane_pay_v2(&seed, &r, MAX_LANE_ID + 1, 0, a, f, 5).is_err());
-        assert!(sign_parallel_lane_pay_v2(&seed, &r, 1, 0, Amount::ZERO, f, 5).is_err());
-        assert!(sign_parallel_lane_pay_v2(&seed, &r, 1, u64::MAX, a, f, 5).is_err());
-        assert!(sign_parallel_lane_pay_v2(&seed, &r, MAX_LANE_ID, u64::MAX - 1, a, f, 0).is_ok());
+        assert!(sign_parallel_lane_pay_v2(&crate::TEST_CHAIN, &seed, &r, 0, 0, a, f, 5).is_err());
+        assert!(
+            sign_parallel_lane_pay_v2(&crate::TEST_CHAIN, &seed, &r, MAX_LANE_ID + 1, 0, a, f, 5)
+                .is_err()
+        );
+        assert!(
+            sign_parallel_lane_pay_v2(&crate::TEST_CHAIN, &seed, &r, 1, 0, Amount::ZERO, f, 5)
+                .is_err()
+        );
+        assert!(
+            sign_parallel_lane_pay_v2(&crate::TEST_CHAIN, &seed, &r, 1, u64::MAX, a, f, 5).is_err()
+        );
+        assert!(
+            sign_parallel_lane_pay_v2(
+                &crate::TEST_CHAIN,
+                &seed,
+                &r,
+                MAX_LANE_ID,
+                u64::MAX - 1,
+                a,
+                f,
+                0
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -631,20 +684,22 @@ mod tests {
 
         let seed = [0x42; 32];
         let f = Amount::from_bits(500);
-        let (snd, pk, id, sig) = sign_lane_advance(&seed, 9, 12, f).unwrap();
-        assert_eq!(id, lane_advance_digest(&snd, 9, 12, f));
+        let (snd, pk, id, sig) = sign_lane_advance(&crate::TEST_CHAIN, &seed, 9, 12, f).unwrap();
+        assert_eq!(id, lane_advance_digest(&crate::TEST_CHAIN, &snd, 9, 12, f));
         assert!(verify_bundle_or_lane_sig(&pk, &snd, &id, &sig));
         for other in [
-            lane_advance_digest(&snd, 9, 13, f),
-            lane_advance_digest(&snd, 10, 12, f),
-            lane_advance_digest(&snd, 9, 12, Amount::from_bits(501)),
-            lane_advance_digest(&Address::from_bytes([9; 32]), 9, 12, f),
+            lane_advance_digest(&crate::TEST_CHAIN, &snd, 9, 13, f),
+            lane_advance_digest(&crate::TEST_CHAIN, &snd, 10, 12, f),
+            lane_advance_digest(&crate::TEST_CHAIN, &snd, 9, 12, Amount::from_bits(501)),
+            lane_advance_digest(&crate::TEST_CHAIN, &Address::from_bytes([9; 32]), 9, 12, f),
         ] {
             assert_ne!(other, id);
             assert!(!verify_bundle_or_lane_sig(&pk, &snd, &other, &sig));
         }
-        assert!(sign_lane_advance(&seed, 0, 12, f).is_err());
-        assert!(sign_lane_advance(&seed, 9, 0, f).is_err());
-        assert!(sign_lane_advance(&seed, 9, MAX_LANE_ADVANCE_SEQ + 1, f).is_err());
+        assert!(sign_lane_advance(&crate::TEST_CHAIN, &seed, 0, 12, f).is_err());
+        assert!(sign_lane_advance(&crate::TEST_CHAIN, &seed, 9, 0, f).is_err());
+        assert!(
+            sign_lane_advance(&crate::TEST_CHAIN, &seed, 9, MAX_LANE_ADVANCE_SEQ + 1, f).is_err()
+        );
     }
 }

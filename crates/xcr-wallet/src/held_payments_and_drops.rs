@@ -44,9 +44,16 @@ pub fn cli_held_payment_create(
         amount,
     )?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (sender, sender_pubkey, claim_id, sig65) =
-        sign_held_payment_create(&seed, &recipient, amount, expiry_unix, fee, salt)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let (sender, sender_pubkey, claim_id, sig65) = sign_held_payment_create(
+        &crate::cli_chain(),
+        &seed,
+        &recipient,
+        amount,
+        expiry_unix,
+        fee,
+        salt,
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
         &NodeRpcRequest::CreateHeldPayment {
@@ -82,7 +89,8 @@ pub fn cli_held_payment_claim_with_seed(
     let claim_id = Hash32::from_bytes(decode_hex32_cli(claim_id_hex).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "claim-id must be 64 hex chars")
     })?);
-    let (actor, actor_pubkey, _, sig65) = sign_held_payment_claim(seed, &claim_id);
+    let (actor, actor_pubkey, _, sig65) =
+        sign_held_payment_claim(&crate::cli_chain(), seed, &claim_id);
     rpc_call(
         node_addr,
         &NodeRpcRequest::ClaimOrReclaimHeldPayment {
@@ -130,9 +138,16 @@ pub fn cli_drop_create_with_seed(
         Amount::from_bits(each_amount.bits().saturating_mul(u64::from(max_claims))),
     )?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (creator, creator_pubkey, drop_id, secret_hash, uri, sig65) =
-        sign_drop_create(seed, each_amount, max_claims, drop_secret, expiry_unix, fee)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let (creator, creator_pubkey, drop_id, secret_hash, uri, sig65) = sign_drop_create(
+        &crate::cli_chain(),
+        seed,
+        each_amount,
+        max_claims,
+        drop_secret,
+        expiry_unix,
+        fee,
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let resp = rpc_call(
         node_addr,
         &NodeRpcRequest::CreateDrop {
@@ -198,9 +213,15 @@ pub fn cli_burn_with_receipt(
         _ => None,
     };
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (burner, burner_pubkey, burn_id, sig65) =
-        sign_burn_receipt(&seed, asset_id.as_ref(), amount_bits_or_units, memo, salt)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let (burner, burner_pubkey, burn_id, sig65) = sign_burn_receipt(
+        &crate::cli_chain(),
+        &seed,
+        asset_id.as_ref(),
+        amount_bits_or_units,
+        memo,
+        salt,
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
         &NodeRpcRequest::BurnWithReceipt {

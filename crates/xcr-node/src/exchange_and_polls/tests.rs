@@ -60,7 +60,16 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
     let initial_accounted = ledger.total_live_accounted_bits();
 
     // 1. Issue tokens `GOLD` (Alice) and `SILVER` (Bob), post bids and asks, then pay a fee in a token and make a converting payment:
-    let gold = TokenIssue::sign_new(&alice_seed, "GOLD", 1_000, 0, fee, [1u8; 16]).unwrap();
+    let gold = TokenIssue::sign_new(
+        &crate::test_chain(),
+        &alice_seed,
+        "GOLD",
+        1_000,
+        0,
+        fee,
+        [1u8; 16],
+    )
+    .unwrap();
     let (_, m) = crate::contracts::execute_contract_rpc(
         &NodeRpcRequest::IssueToken {
             asset_id: gold.asset_id,
@@ -82,6 +91,7 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
 
     // Give a user with no XCR 50 GOLD, so they can send it and pay the fee in GOLD.
     let (snd, spk, xid, xsig) = xcr_contracts::tokens::sign_token_send(
+        &crate::test_chain(),
         &alice_seed,
         &gold.asset_id,
         &zkp.address(),
@@ -111,6 +121,7 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
 
     // Bob posts a resting Bid on GOLD: 100 units @ 10,000 bits (0.01 XCR) each -> escrows 1.00 XCR
     let bid = LimitOrder::sign_new(
+        &crate::test_chain(),
         &bob_seed,
         gold.asset_id,
         false,
@@ -143,6 +154,7 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
 
     // The user with no XCR sends 20 GOLD to Alice and pays the fee with 1 GOLD:
     let (bsnd, bpk, bxid, bsig) = sign_token_fee_transfer(
+        &crate::test_chain(),
         &zero_xcr_user,
         &gold.asset_id,
         &akp.address(),
@@ -176,6 +188,7 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
 
     // Cross-Asset Auto-Bridged Payment: Alice spends 10 GOLD -> delivers 0.10 XCR to Zero-XCR user!
     let (payer, ppk, br_id, br_sig) = sign_converting_payment(
+        &crate::test_chain(),
         &alice_seed,
         &zkp.address(),
         &gold.asset_id,
@@ -207,8 +220,13 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
     assert!(m5);
 
     // 2. Register @alice.xcr on-chain handle:
-    let (hname, howner, hpk, hfee, htx, hsig) =
-        sign_handle_register(&alice_seed, "@Alice.xcr", "xcrstealth2_test").unwrap();
+    let (hname, howner, hpk, hfee, htx, hsig) = sign_handle_register(
+        &crate::test_chain(),
+        &alice_seed,
+        "@Alice.xcr",
+        "xcrstealth2_test",
+    )
+    .unwrap();
     let (_, m6) = execute_exchange_and_polls_rpc(
         &NodeRpcRequest::RegisterOrTransferHandle {
             is_transfer: false,
@@ -231,6 +249,7 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
     // 3. Parallel 2D Nonce Lanes (#7 & #3 concurrently) + Bundle + Post-Condition revert test:
     for lane in [7u32, 3u32] {
         let (ls, lpk, ltx, lsig) = sign_parallel_lane_pay(
+            &crate::test_chain(),
             &alice_seed,
             &bkp.address(),
             lane,
@@ -271,6 +290,7 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
         },
     ];
     let (bs, b_pk, ops_raw, bad_bid, bad_sig) = sign_bundle(
+        &crate::test_chain(),
         &alice_seed,
         &ops,
         Amount::from_credits(1).unwrap(),
@@ -304,6 +324,7 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
 
     // Valid Post-Condition Guard commits all ops atomically:
     let (bs2, b_pk2, ops_raw2, ok_bid, ok_sig) = sign_bundle(
+        &crate::test_chain(),
         &alice_seed,
         &ops,
         Amount::from_credits(3).unwrap(),
@@ -331,6 +352,7 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
     // 4. 1-of-1 Deed + Zero-PII Endorsement + 1-RTT Revoke:
     let chash = domain_hash("DEED", &[b"Hardware Credchip #0001"]);
     let (ais, apk, art_id, asig) = sign_deed_issue(
+        &crate::test_chain(),
         &alice_seed,
         &bkp.address(),
         "CREDCHIP-GEN1",
@@ -363,6 +385,7 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
 
     let comm = compute_claim_commitment("AML-CLEAN-2027", &[9u8; 16]);
     let (att, att_pk, att_id, att_sig) = sign_endorsement_issue(
+        &crate::test_chain(),
         &alice_seed,
         &bkp.address(),
         "ISO-CLEAN-V1",
@@ -392,7 +415,8 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
     )
     .unwrap();
     assert!(matt);
-    let (ratt, rpk, rtx, rsig) = sign_endorsement_revoke(&alice_seed, &att_id);
+    let (ratt, rpk, rtx, rsig) =
+        sign_endorsement_revoke(&crate::test_chain(), &alice_seed, &att_id);
     let (_, mrev) = execute_exchange_and_polls_rpc(
         &NodeRpcRequest::IssueOrRevokeEndorsement {
             is_revoke: true,
@@ -415,7 +439,8 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
     assert!(mrev && ledger.endorsements[&att_id].revoked);
 
     // 5. Poll delegation, a poll and a vote, then a deposit filter against dust:
-    let (del, del_pk, dtx, dsig) = sign_poll_delegate(&bob_seed, &akp.address(), [10u8; 16]);
+    let (del, del_pk, dtx, dsig) =
+        sign_poll_delegate(&crate::test_chain(), &bob_seed, &akp.address(), [10u8; 16]);
     let (_, mdel) = execute_exchange_and_polls_rpc(
         &NodeRpcRequest::PollAction {
             kind: 1,
@@ -438,6 +463,7 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
     assert!(mdel);
 
     let (pr, pr_pk, pid, psig) = sign_poll_create(
+        &crate::test_chain(),
         &alice_seed,
         "Tune Relay Floor",
         "min_relay_fee_bits",
@@ -466,6 +492,7 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
             .rules_at(xcr_types::EpochId(0));
     let fees_before = unsettled_fees;
     let (main_resp, main_mut) = execute_exchange_and_polls_rpc_with_rules(
+        &crate::test_chain(),
         &poll,
         &mut ledger,
         &mut unsettled_fees,
@@ -482,7 +509,7 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
     let (_, mp) = execute_exchange_and_polls_rpc(&poll, &mut ledger, &mut unsettled_fees).unwrap();
     assert!(mp);
 
-    let (vt, vpk, vid, vsig) = sign_poll_vote(&alice_seed, &pid, 1).unwrap();
+    let (vt, vpk, vid, vsig) = sign_poll_vote(&crate::test_chain(), &alice_seed, &pid, 1).unwrap();
     let (_, mv) = execute_exchange_and_polls_rpc(
         &NodeRpcRequest::PollAction {
             kind: 2,
@@ -506,6 +533,7 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
 
     // Set DepositFilter on Bob (min_deposit = 1.00 XCR) and confirm 0.01 XCR dust is blocked!
     let (so, spk2, stx, ssig) = sign_deposit_filter(
+        &crate::test_chain(),
         &bob_seed,
         Amount::from_credits(1).unwrap(),
         false,
@@ -614,6 +642,7 @@ fn run_lane_op(
     now_unix: u64,
 ) -> (bool, bool, String) {
     let (resp, mutated) = execute_exchange_and_polls_rpc_at(
+        &crate::test_chain(),
         req,
         ledger,
         fees,
@@ -634,9 +663,16 @@ fn run_lane_op(
 fn lane_pay_v1(lane_id: u32, lane_seq: u64, amount: Amount) -> NodeRpcRequest {
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let recipient = lane_addr(&LANE_BOB_SEED);
-    let (sender, sender_pubkey, tx_id, sig65) =
-        sign_parallel_lane_pay(&LANE_ALICE_SEED, &recipient, lane_id, lane_seq, amount, fee)
-            .unwrap();
+    let (sender, sender_pubkey, tx_id, sig65) = sign_parallel_lane_pay(
+        &crate::test_chain(),
+        &LANE_ALICE_SEED,
+        &recipient,
+        lane_id,
+        lane_seq,
+        amount,
+        fee,
+    )
+    .unwrap();
     NodeRpcRequest::ParallelLanePay {
         tx_id,
         sender,
@@ -661,6 +697,7 @@ fn lane_pay_v2(
     let recipient = lane_addr(&LANE_BOB_SEED);
     let (sender, sender_pubkey, tx_id, sig65) =
         xcr_contracts::lanes_and_bundles::sign_parallel_lane_pay_v2(
+            &crate::test_chain(),
             &LANE_ALICE_SEED,
             &recipient,
             lane_id,
@@ -687,7 +724,14 @@ fn lane_pay_v2(
 fn lane_advance(seed: &[u8; 32], lane_id: u32, new_seq: u64) -> NodeRpcRequest {
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (sender, sender_pubkey, tx_id, sig65) =
-        xcr_contracts::lanes_and_bundles::sign_lane_advance(seed, lane_id, new_seq, fee).unwrap();
+        xcr_contracts::lanes_and_bundles::sign_lane_advance(
+            &crate::test_chain(),
+            seed,
+            lane_id,
+            new_seq,
+            fee,
+        )
+        .unwrap();
     NodeRpcRequest::LaneAdvance {
         tx_id,
         sender,
@@ -843,7 +887,14 @@ fn a_not_before_payment_with_a_wrong_digest_or_signature_is_refused() {
     let last = bad_sig.len() - 1;
     bad_sig[last] ^= 1;
     let earlier_id = xcr_contracts::lanes_and_bundles::parallel_lane_pay_v2_digest(
-        &sender, &recipient, lane_id, lane_seq, amount, fee, 0,
+        &crate::test_chain(),
+        &sender,
+        &recipient,
+        lane_id,
+        lane_seq,
+        amount,
+        fee,
+        0,
     );
     let NodeRpcRequest::ParallelLanePay {
         tx_id: v1_id,
@@ -914,6 +965,7 @@ fn a_lane_advance_cancels_lower_payments_and_cannot_go_back_or_be_replayed() {
 
     // A subscription of three payments, one every 100 seconds from 1000.
     let schedule = xcr_sdk::presign_subscription_schedule(
+        &crate::test_chain(),
         &LANE_ALICE_SEED,
         &xcr_sdk::SubscriptionTerms {
             recipient: lane_addr(&LANE_BOB_SEED),
@@ -931,7 +983,7 @@ fn a_lane_advance_cancels_lower_payments_and_cannot_go_back_or_be_replayed() {
         .payments
         .iter()
         .map(|p| NodeRpcRequest::ParallelLanePayV2 {
-            tx_id: p.transfer.signing_digest(),
+            tx_id: p.transfer.signing_digest(&crate::test_chain()),
             sender: p.transfer.sender,
             sender_pubkey: p.pubkey,
             recipient: p.transfer.recipient,
@@ -1014,6 +1066,7 @@ fn a_lane_advance_cancels_lower_payments_and_cannot_go_back_or_be_replayed() {
         let more = Amount::from_bits(fee.bits() + 1);
         let (sender, sender_pubkey, tx_id, sig65) =
             xcr_contracts::lanes_and_bundles::sign_lane_advance(
+                &crate::test_chain(),
                 &LANE_ALICE_SEED,
                 7,
                 not_forward,
@@ -1041,9 +1094,21 @@ fn a_lane_advance_cancels_lower_payments_and_cannot_go_back_or_be_replayed() {
         &mut fees,
         &{
             let (sender, sender_pubkey, _, _) =
-                xcr_contracts::lanes_and_bundles::sign_lane_advance(&LANE_ALICE_SEED, 7, 9, fee)
-                    .unwrap();
-            let tx_id = xcr_contracts::lanes_and_bundles::lane_advance_digest(&sender, 0, 9, fee);
+                xcr_contracts::lanes_and_bundles::sign_lane_advance(
+                    &crate::test_chain(),
+                    &LANE_ALICE_SEED,
+                    7,
+                    9,
+                    fee,
+                )
+                .unwrap();
+            let tx_id = xcr_contracts::lanes_and_bundles::lane_advance_digest(
+                &crate::test_chain(),
+                &sender,
+                0,
+                9,
+                fee,
+            );
             let mut kp = xcr_contracts::keys::pocket_keypair(&LANE_ALICE_SEED);
             NodeRpcRequest::LaneAdvance {
                 tx_id,

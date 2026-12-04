@@ -34,6 +34,7 @@
 //! who the co-pilot was.
 
 use std::io;
+use xcr_types::ChainDomain;
 
 use xcr_consensus::ProtocolRules;
 use xcr_contracts::cancel_copilot::{
@@ -51,6 +52,7 @@ use crate::cancellable_sends::{receipt, refund_to_sender, reject};
 
 /// Runs a [`NodeRpcRequest::RegisterCopilot`] at `now_unix`, the time of the seal that lists it.
 pub(crate) fn register(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -86,7 +88,7 @@ pub(crate) fn register(
         Some(key) => CopilotChange::Set(*key),
         None => CopilotChange::Remove,
     };
-    let expected = copilot_register_digest(owner, &change, *effective_from_unix, *fee, salt);
+    let expected = copilot_register_digest(chain, owner, &change, *effective_from_unix, *fee, salt);
     if expected != id || !verify_gift_or_burn_sig(owner_pubkey, owner, &id, sig) {
         return reject(ledger, id, "invalid co-pilot registration signature");
     }
@@ -134,6 +136,7 @@ pub(crate) fn register(
 /// Runs a [`NodeRpcRequest::CopilotCancelSend`] at `now_unix`, the time of the seal that lists
 /// it. The only thing it can do is end the send as cancelled and pay it back to its sender.
 pub(crate) fn cancel(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     now_unix: u64,
@@ -147,7 +150,7 @@ pub(crate) fn cancel(
     else {
         unreachable!("dispatched by request type")
     };
-    let cancel_id = copilot_cancel_digest(send_id, sender, &copilot_pubkey.to_address());
+    let cancel_id = copilot_cancel_digest(chain, send_id, sender, &copilot_pubkey.to_address());
     if ledger.spent_nullifiers.contains(&cancel_id) {
         return Ok((
             receipt(
@@ -177,6 +180,7 @@ pub(crate) fn cancel(
     // Everything the rule reads comes from the ledger's own record of the send; from the
     // request it takes only the key and the signature.
     let accepted = match check_copilot_cancel(
+        chain,
         &CopilotCancelSend {
             send_id: &send.send_id,
             sender: &send.sender,
@@ -196,6 +200,7 @@ pub(crate) fn cancel(
     let amount = send.amount;
     let sender_short = send.sender.short_hex();
     refund_to_sender(
+        chain,
         ledger,
         send,
         Some(accepted.cancel_id),

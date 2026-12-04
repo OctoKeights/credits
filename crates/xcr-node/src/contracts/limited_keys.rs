@@ -3,6 +3,7 @@
 //! Limited keys: spending within an owner's grant, revoking it, and reading its state.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 /// Most an uncovered limited-key spend may pay in fees, as a multiple of the minimum fee.
 pub(super) const LIMITED_KEY_MAX_FEE_MULTIPLE: u64 = 4;
@@ -22,6 +23,7 @@ pub fn limited_key_states(ledger: &PersistentLedger, session_ids: &[Hash32]) -> 
 }
 
 pub(super) fn handle_execute_limited_key(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -48,7 +50,7 @@ pub(super) fn handle_execute_limited_key(
         unreachable!("dispatched by request type")
     };
     {
-        let Some(grant) = LimitedKeyGrant::from_bytes(grant_bytes) else {
+        let Some(grant) = LimitedKeyGrant::from_bytes(chain, grant_bytes) else {
             return Ok((
                 reject(ledger, *session_id, "invalid LimitedKeyGrant"),
                 false,
@@ -85,8 +87,10 @@ pub(super) fn handle_execute_limited_key(
                 ));
             }
             if actor_pubkey.to_address() != grant.owner
-                || !actor_pubkey
-                    .verify(limited_key_revoke_digest(session_id).as_bytes(), &actor_sig)
+                || !actor_pubkey.verify(
+                    limited_key_revoke_digest(chain, session_id).as_bytes(),
+                    &actor_sig,
+                )
             {
                 return Ok((
                     reject(
@@ -99,7 +103,7 @@ pub(super) fn handle_execute_limited_key(
             }
             let mut rev = cur_state;
             rev.revoked = true;
-            let rev_tx = limited_key_revoke_digest(session_id);
+            let rev_tx = limited_key_revoke_digest(chain, session_id);
             ledger.append_nosync(WalRecord::UpsertSessionState {
                 tx_id: rev_tx,
                 state: rev,
@@ -147,7 +151,8 @@ pub(super) fn handle_execute_limited_key(
                 false,
             ));
         }
-        let expected_spend = limited_key_spend_digest(session_id, recipient, *amount, spend_salt);
+        let expected_spend =
+            limited_key_spend_digest(chain, session_id, recipient, *amount, spend_salt);
         if amount.is_zero()
             || *fee < min_fee
             || *actor_pubkey != grant.session_pubkey
@@ -205,7 +210,10 @@ pub(super) fn handle_execute_limited_key(
                 return Ok((reject(ledger, *spend_id, "malformed sponsor sig"), false));
             };
             if sp_pk.to_address() != *sp_addr
-                || !sp_pk.verify(covered_fee_digest(spend_id, *fee).as_bytes(), &sp_sig)
+                || !sp_pk.verify(
+                    covered_fee_digest(chain, spend_id, *fee).as_bytes(),
+                    &sp_sig,
+                )
             {
                 return Ok((
                     reject(ledger, *spend_id, "invalid covered-fee signature"),

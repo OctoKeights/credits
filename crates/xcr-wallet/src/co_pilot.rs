@@ -651,14 +651,14 @@ pub fn notify_co_pilot(
 /// The owner's signed cancel of `send_id` (`xcrundo1_…`): whoever holds it can undo that one
 /// send while its window is open, and nothing else.
 pub fn undo_code_for(seed: &[u8; 32], send_id: &Hash32) -> String {
-    UndoCode::sign(seed, send_id).to_code()
+    UndoCode::sign(&crate::cli_chain(), seed, send_id).to_code()
 }
 
 /// Hands an undo code to the network. Needs no key: the code is the owner's own signature.
 pub fn undo_with_code(code: &str, node_addr: SocketAddr) -> Result<String, String> {
     let code = UndoCode::parse(code)
         .ok_or_else(|| String::from("That isn't an undo code (xcrundo1_…)."))?;
-    if !code.verify() {
+    if !code.verify(&crate::cli_chain()) {
         return Err(
             "That undo code wasn't signed by the wallet it names. It can't undo anything.".into(),
         );

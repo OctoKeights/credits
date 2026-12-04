@@ -9,6 +9,7 @@ use super::*;
 /// and the stealth outputs it announced.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_contract_request(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
@@ -22,6 +23,7 @@ pub(super) fn run_contract_request(
     now_unix: u64,
 ) -> io::Result<crate::pq_pool::PoolRpcOutcome> {
     if let Some(outcome) = crate::account_ops::execute_account_rpc(
+        chain,
         req,
         ledger,
         stealth_announcements,
@@ -33,6 +35,7 @@ pub(super) fn run_contract_request(
         return Ok(outcome);
     }
     if let Some(outcome) = crate::vault_and_legacy::execute_vault_and_legacy_rpc(
+        chain,
         req,
         ledger,
         stealth_announcements,
@@ -56,6 +59,7 @@ pub(super) fn run_contract_request(
         return Ok(outcome);
     }
     let (resp, mutated) = crate::contracts::execute_contract_rpc_at(
+        chain,
         req,
         ledger,
         swap_offers,

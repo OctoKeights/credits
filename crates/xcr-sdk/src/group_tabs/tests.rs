@@ -852,16 +852,27 @@ fn bundles_are_one_per_payer_and_at_most_sixteen_steps() {
     assert_ne!(salt, bob.salt(&group_id, &state));
 
     // Only the payer's wallet signs it, and what it signs is an ordinary Bundle.
-    assert_eq!(carol.sign(&seed(2), fee, salt), Err(TabError::NotThePayer));
-    let (sender, pubkey, ops_bytes, batch_id, sig) = carol.sign(&seed(3), fee, salt).unwrap();
+    assert_eq!(
+        carol.sign(&crate::TEST_CHAIN, &seed(2), fee, salt),
+        Err(TabError::NotThePayer)
+    );
+    let (sender, pubkey, ops_bytes, batch_id, sig) =
+        carol.sign(&crate::TEST_CHAIN, &seed(3), fee, salt).unwrap();
     assert_eq!(sender, addr_of(3));
     assert_eq!(decode_bundle_ops(&ops_bytes).unwrap(), carol.ops());
     assert_eq!(
         batch_id,
-        bundle_digest(&sender, &ops_bytes, bits(35), fee, &salt)
+        bundle_digest(
+            &crate::TEST_CHAIN,
+            &sender,
+            &ops_bytes,
+            bits(35),
+            fee,
+            &salt
+        )
     );
     assert!(verify_bundle_or_lane_sig(&pubkey, &sender, &batch_id, &sig));
-    let (.., again, _) = carol.sign(&seed(3), fee, salt).unwrap();
+    let (.., again, _) = carol.sign(&crate::TEST_CHAIN, &seed(3), fee, salt).unwrap();
     assert_eq!(again, batch_id);
 
     // Twenty recipients: sixteen in the first Bundle and four in the second.
@@ -955,7 +966,9 @@ fn a_tab_from_first_expense_to_recorded_settlement() {
     // Bob pays on chain, then records it; it counts once Alice confirms.
     let bobs = bundles.iter().find(|x| x.payer == b).unwrap();
     let salt = bobs.salt(&g.id, &ledger.state_id());
-    let (.., bundle_id, _) = bobs.sign(&seed(2), bits(10), salt).unwrap();
+    let (.., bundle_id, _) = bobs
+        .sign(&crate::TEST_CHAIN, &seed(2), bits(10), salt)
+        .unwrap();
     let paid = Expense::settlement(
         g.id,
         &bobs.transfers[0],

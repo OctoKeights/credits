@@ -3,8 +3,10 @@
 //! Script vaults: lock funds under a script and spend them with a witness.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_lock_script_vault(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -48,7 +50,8 @@ pub(super) fn handle_lock_script_vault(
                 false,
             ));
         }
-        let expected_id = script_vault_lock_digest(depositor, script_hash, *amount, *fee, salt);
+        let expected_id =
+            script_vault_lock_digest(chain, depositor, script_hash, *amount, *fee, salt);
         let sig_ok = Signature::from_bytes(sig65)
             .is_some_and(|s| depositor_pubkey.verify(expected_id.as_bytes(), &s));
         if depositor_pubkey.to_address() != *depositor
@@ -113,6 +116,7 @@ pub(super) fn handle_lock_script_vault(
 }
 
 pub(super) fn handle_spend_script_vault(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -219,7 +223,7 @@ pub(super) fn handle_spend_script_vault(
             ));
         }
         let ctx = CredEvalContext {
-            spend_digest: script_vault_spend_digest(vault_id, payouts),
+            spend_digest: script_vault_spend_digest(chain, vault_id, payouts),
             now_unix,
             primary_recipient: payouts[0].0,
         };

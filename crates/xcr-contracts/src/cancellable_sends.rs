@@ -16,8 +16,8 @@
 //! apps share. The node side is `xcr_node::cancellable_sends`; the window limits per network are
 //! `xcr_consensus::CancelWindowRules`.
 
-use xcr_crypto::{PublicKey, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, chain_domain_hash, domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 /// Window choices the apps offer, in seconds, shortest first.
 pub const WINDOW_CHOICES_SECS: [u64; 5] = [600, 1_800, 3_600, 6 * 3_600, 86_400];
@@ -31,6 +31,7 @@ pub const DEFAULT_NEW_RECIPIENT_THRESHOLD_BITS: u64 = 100_000_000;
 
 /// The id of a cancellable send: what the sender signs, and the key it's stored under.
 pub fn cancellable_send_id(
+    chain: &ChainDomain,
     sender: &Address,
     recipient: &Address,
     amount: Amount,
@@ -38,8 +39,9 @@ pub fn cancellable_send_id(
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.CANCELLABLE_SEND.CREATE.V1",
+    chain_domain_hash(
+        "XCR.CANCELLABLE_SEND.CREATE.V2",
+        chain,
         &[
             sender.as_bytes(),
             recipient.as_bytes(),
@@ -53,9 +55,14 @@ pub fn cancellable_send_id(
 
 /// What the sender signs to cancel `send_id`. It is also the id the cancel is recorded under, so
 /// any wallet can ask a node whether a send was cancelled.
-pub fn cancellable_send_cancel_id(send_id: &Hash32, sender: &Address) -> Hash32 {
-    domain_hash(
-        "XCR.CANCELLABLE_SEND.CANCEL.V1",
+pub fn cancellable_send_cancel_id(
+    chain: &ChainDomain,
+    send_id: &Hash32,
+    sender: &Address,
+) -> Hash32 {
+    chain_domain_hash(
+        "XCR.CANCELLABLE_SEND.CANCEL.V2",
+        chain,
         &[send_id.as_bytes(), sender.as_bytes()],
     )
 }
@@ -82,6 +89,7 @@ pub struct SignedCancellableSend {
 
 /// Signs a send of `amount` to `recipient` that the sender may cancel until `cancel_until_unix`.
 pub fn sign_cancellable_send(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     recipient: &Address,
     amount: Amount,
@@ -97,7 +105,15 @@ pub fn sign_cancellable_send(
     if sender == *recipient {
         return Err("you can't send to yourself");
     }
-    let send_id = cancellable_send_id(&sender, recipient, amount, cancel_until_unix, fee, &salt);
+    let send_id = cancellable_send_id(
+        chain,
+        &sender,
+        recipient,
+        amount,
+        cancel_until_unix,
+        fee,
+        &salt,
+    );
     let sig = crate::keys::sign_self_contained(&mut kp, send_id.as_bytes());
     Ok(SignedCancellableSend {
         send_id,
@@ -115,12 +131,13 @@ pub fn sign_cancellable_send(
 /// Signs the cancel of `send_id` with the wallet's own key: `(sender, pubkey, cancel_id, sig)`.
 /// Only the sender's signature is accepted.
 pub fn sign_cancellable_send_cancel(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     send_id: &Hash32,
 ) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let sender = kp.address();
-    let cancel_id = cancellable_send_cancel_id(send_id, &sender);
+    let cancel_id = cancellable_send_cancel_id(chain, send_id, &sender);
     let sig = crate::keys::sign_self_contained(&mut kp, cancel_id.as_bytes());
     (sender, kp.public_key(), cancel_id, sig)
 }
@@ -222,14 +239,40 @@ mod tests {
         let to = Address::from_bytes([9; 32]);
         let a = Amount::from_credits(250).unwrap();
         let fee = Amount::from_bits(10);
-        let s = sign_cancellable_send(&seed, &to, a, 1_900_000_000, fee, [1; 16]).unwrap();
+        let s = sign_cancellable_send(
+            &crate::TEST_CHAIN,
+            &seed,
+            &to,
+            a,
+            1_900_000_000,
+            fee,
+            [1; 16],
+        )
+        .unwrap();
         assert_eq!(
             s.send_id,
-            cancellable_send_id(&s.sender, &to, a, 1_900_000_000, fee, &[1; 16])
+            cancellable_send_id(
+                &crate::TEST_CHAIN,
+                &s.sender,
+                &to,
+                a,
+                1_900_000_000,
+                fee,
+                &[1; 16]
+            )
         );
         for other in [
-            cancellable_send_id(&s.sender, &to, a, 1_900_000_001, fee, &[1; 16]),
             cancellable_send_id(
+                &crate::TEST_CHAIN,
+                &s.sender,
+                &to,
+                a,
+                1_900_000_001,
+                fee,
+                &[1; 16],
+            ),
+            cancellable_send_id(
+                &crate::TEST_CHAIN,
                 &s.sender,
                 &to,
                 Amount::from_bits(1),
@@ -237,21 +280,44 @@ mod tests {
                 fee,
                 &[1; 16],
             ),
-            cancellable_send_id(&s.sender, &to, a, 1_900_000_000, fee, &[2; 16]),
-            cancellable_send_id(&to, &s.sender, a, 1_900_000_000, fee, &[1; 16]),
+            cancellable_send_id(
+                &crate::TEST_CHAIN,
+                &s.sender,
+                &to,
+                a,
+                1_900_000_000,
+                fee,
+                &[2; 16],
+            ),
+            cancellable_send_id(
+                &crate::TEST_CHAIN,
+                &to,
+                &s.sender,
+                a,
+                1_900_000_000,
+                fee,
+                &[1; 16],
+            ),
         ] {
             assert_ne!(other, s.send_id);
         }
         let sig = xcr_crypto::Signature::from_bytes(&s.sig).unwrap();
         assert!(s.sender_pubkey.verify(s.send_id.as_bytes(), &sig));
 
-        let (canceller, pk, cancel_id, csig) = sign_cancellable_send_cancel(&seed, &s.send_id);
+        let (canceller, pk, cancel_id, csig) =
+            sign_cancellable_send_cancel(&crate::TEST_CHAIN, &seed, &s.send_id);
         assert_eq!(canceller, s.sender);
-        assert_eq!(cancel_id, cancellable_send_cancel_id(&s.send_id, &s.sender));
+        assert_eq!(
+            cancel_id,
+            cancellable_send_cancel_id(&crate::TEST_CHAIN, &s.send_id, &s.sender)
+        );
         let csig = xcr_crypto::Signature::from_bytes(&csig).unwrap();
         assert!(pk.verify(cancel_id.as_bytes(), &csig));
         // Someone else's cancel is a different id, which the node never accepts for this send.
-        assert_ne!(cancel_id, cancellable_send_cancel_id(&s.send_id, &to));
+        assert_ne!(
+            cancel_id,
+            cancellable_send_cancel_id(&crate::TEST_CHAIN, &s.send_id, &to)
+        );
         assert_ne!(cancellable_send_settle_id(&s.send_id), cancel_id);
     }
 
@@ -262,6 +328,7 @@ mod tests {
         let fee = Amount::from_bits(10);
         assert!(
             sign_cancellable_send(
+                &crate::TEST_CHAIN,
                 &seed,
                 &Address::from_bytes([9; 32]),
                 Amount::ZERO,
@@ -271,7 +338,18 @@ mod tests {
             )
             .is_err()
         );
-        assert!(sign_cancellable_send(&seed, &me, Amount::from_bits(5), 1, fee, [0; 16]).is_err());
+        assert!(
+            sign_cancellable_send(
+                &crate::TEST_CHAIN,
+                &seed,
+                &me,
+                Amount::from_bits(5),
+                1,
+                fee,
+                [0; 16]
+            )
+            .is_err()
+        );
     }
 
     #[test]

@@ -4,6 +4,7 @@
 //! them.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 /// The vault owner's signed cancellation of one withdrawal number, made before that withdrawal
 /// exists. Whoever holds it can cancel that one withdrawal while it is queued, and nothing else.
@@ -17,8 +18,14 @@ pub struct CancelTicket {
 
 impl CancelTicket {
     /// Signs the cancellation of `withdrawal_id` with the vault owner's account key.
-    pub fn sign(owner: &mut Keypair, withdrawal_id: u64, salt: [u8; 16]) -> Self {
-        let digest = vault_emergency_cancel_digest(&owner.address(), withdrawal_id, false, &salt);
+    pub fn sign(
+        chain: &ChainDomain,
+        owner: &mut Keypair,
+        withdrawal_id: u64,
+        salt: [u8; 16],
+    ) -> Self {
+        let digest =
+            vault_emergency_cancel_digest(chain, &owner.address(), withdrawal_id, false, &salt);
         Self {
             withdrawal_id,
             salt,
@@ -27,19 +34,19 @@ impl CancelTicket {
     }
 
     /// The cancellation's transaction id: what the network checks the signature against.
-    pub fn tx_id(&self, owner: &Address) -> Hash32 {
-        vault_emergency_cancel_digest(owner, self.withdrawal_id, false, &self.salt)
+    pub fn tx_id(&self, chain: &ChainDomain, owner: &Address) -> Hash32 {
+        vault_emergency_cancel_digest(chain, owner, self.withdrawal_id, false, &self.salt)
     }
 
     /// `true` if the network would accept this as `owner_pubkey`'s own cancellation.
-    pub fn verify(&self, owner_pubkey: &PublicKey) -> bool {
+    pub fn verify(&self, chain: &ChainDomain, owner_pubkey: &PublicKey) -> bool {
         let owner = owner_pubkey.to_address();
         verify_owner_or_guardian_sig(
             &owner,
             owner_pubkey,
             false,
             None,
-            &self.tx_id(&owner),
+            &self.tx_id(chain, &owner),
             &self.signature,
         )
     }
@@ -77,7 +84,9 @@ pub struct GuardianPack {
 impl GuardianPack {
     /// Makes a pack: signs `count` cancellations, for withdrawal numbers `first_id` onward, with
     /// the vault owner's account key. `salts` gives each cancellation's salt.
+    #[allow(clippy::too_many_arguments)]
     pub fn create(
+        chain: &ChainDomain,
         owner: &mut Keypair,
         owner_label: &str,
         key: [u8; 32],
@@ -91,7 +100,7 @@ impl GuardianPack {
             return Err(SosError::BadTicketCount);
         }
         let tickets = (0..u64::from(count))
-            .map(|i| CancelTicket::sign(owner, first_id.saturating_add(i), salts()))
+            .map(|i| CancelTicket::sign(chain, owner, first_id.saturating_add(i), salts()))
             .collect();
         Ok(Self {
             owner_label: owner_label.trim().to_owned(),
@@ -171,7 +180,11 @@ impl GuardianPack {
 
     /// Opens a pack sealed to `guardian`'s private address and checks every cancellation in it
     /// is signed by the vault's own key.
-    pub fn open(code: &str, guardian: &StealthKeypair) -> Result<Self, SosError> {
+    pub fn open(
+        chain: &ChainDomain,
+        code: &str,
+        guardian: &StealthKeypair,
+    ) -> Result<Self, SosError> {
         let text = code
             .trim()
             .strip_prefix(SOS_PACK_PREFIX)
@@ -205,7 +218,10 @@ impl GuardianPack {
         let pack = Self::decode(&body).ok_or(SosError::Malformed)?;
         check_label(&pack.owner_label).map_err(|_| SosError::Malformed)?;
         if pack.owner_pubkey.scheme != SignatureScheme::HybridSchnorr25519MlDsa65
-            || !pack.tickets.iter().all(|t| t.verify(&pack.owner_pubkey))
+            || !pack
+                .tickets
+                .iter()
+                .all(|t| t.verify(chain, &pack.owner_pubkey))
         {
             return Err(SosError::BadSignature);
         }

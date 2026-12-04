@@ -115,6 +115,7 @@ pub fn milestone_pledge_create_with_seed(
         .map_err(|e| invalid(format!("That schedule is not allowed: {e}.")))?;
     let beneficiary = cli_resolve_pocket_address(beneficiary, node_addr)?;
     let (creator, creator_pubkey, group_pledge_id, sig65) = sign_milestone_pledge_create(
+        &crate::cli_chain(),
         seed,
         &beneficiary,
         title,
@@ -182,8 +183,14 @@ pub fn milestone_pledge_veto_with_seed(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (backer, backer_pubkey, veto_id, sig65) =
-        sign_group_pledge_veto(seed, group_pledge_id, withdraw, fee, salt);
+    let (backer, backer_pubkey, veto_id, sig65) = sign_group_pledge_veto(
+        &crate::cli_chain(),
+        seed,
+        group_pledge_id,
+        withdraw,
+        fee,
+        salt,
+    );
     rpc_call(
         node_addr,
         &NodeRpcRequest::VetoGroupPledge {

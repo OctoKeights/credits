@@ -50,6 +50,7 @@ fn a_closed_channel_cannot_be_reopened_by_sending_its_request_again() {
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let deposit = Amount::from_credits(5).unwrap();
     let (payer, payer_pk, cid, ch_sig) = sign_paychan_open(
+        &crate::test_chain(),
         &alice_master,
         &bob_kp.address(),
         deposit,
@@ -68,7 +69,7 @@ fn a_closed_channel_cannot_be_reopened_by_sending_its_request_again() {
         salt: [9u8; 16],
         sig65: ch_sig,
     };
-    let tick = PayChanVoucher::sign_tick(&alice_master, cid, deposit);
+    let tick = PayChanVoucher::sign_tick(&crate::test_chain(), &alice_master, cid, deposit);
     let close = NodeRpcRequest::ClosePayChannel {
         channel_id: cid,
         cumulative_amount: tick.cumulative_amount,
@@ -165,6 +166,7 @@ fn htlc_paychan_check_and_swap_offer_end_to_end_wal_persistence() {
     let (preimage, hashlock) = generate_htlc_secret(&[0x55; 32]);
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (snd, snd_pk, eid, sig65) = sign_htlc_lock(
+        &crate::test_chain(),
         &alice_master,
         &bob_kp.address(),
         Amount::from_credits(5).unwrap(),
@@ -208,6 +210,7 @@ fn htlc_paychan_check_and_swap_offer_end_to_end_wal_persistence() {
 
     // 2. PayChan Open -> Off-Chain Tick -> Close (settles 1.25 XCR, refunds 3.75 XCR):
     let (payer, payer_pk, cid, ch_sig) = sign_paychan_open(
+        &crate::test_chain(),
         &alice_master,
         &bob_kp.address(),
         Amount::from_credits(5).unwrap(),
@@ -233,7 +236,12 @@ fn htlc_paychan_check_and_swap_offer_end_to_end_wal_persistence() {
     )
     .unwrap();
     assert!(m3);
-    let tick = PayChanVoucher::sign_tick(&alice_master, cid, Amount::from_chips(125).unwrap());
+    let tick = PayChanVoucher::sign_tick(
+        &crate::test_chain(),
+        &alice_master,
+        cid,
+        Amount::from_chips(125).unwrap(),
+    );
     let (_, m4) = execute_contract_rpc(
         &NodeRpcRequest::ClosePayChannel {
             channel_id: cid,
@@ -249,6 +257,7 @@ fn htlc_paychan_check_and_swap_offer_end_to_end_wal_persistence() {
 
     // 3. Up-To-Max Digital Check (max 10 XCR, cashed for 3.50 XCR):
     let chk = DigitalCheck::issue(
+        &crate::test_chain(),
         &alice_master,
         bob_kp.address(),
         Amount::from_credits(10).unwrap(),
@@ -256,8 +265,69 @@ fn htlc_paychan_check_and_swap_offer_end_to_end_wal_persistence() {
         [3u8; 16],
     )
     .unwrap();
-    let (b_pk, b_sig) =
-        sign_check_cash(&bob_master, &chk, Amount::from_chips(350).unwrap()).unwrap();
+    let (b_pk, b_sig) = sign_check_cash(
+        &crate::test_chain(),
+        &bob_master,
+        &chk,
+        Amount::from_chips(350).unwrap(),
+    )
+    .unwrap();
+    // A check, or a cash, signed for another run of this network is refused, and changes
+    // nothing: the signatures cover the other genesis.
+    let earlier_run = ChainDomain::new(crate::test_chain().chain_id, Hash32([0xEE; 32]));
+    let old_chk = DigitalCheck::issue(
+        &earlier_run,
+        &alice_master,
+        bob_kp.address(),
+        Amount::from_credits(10).unwrap(),
+        now + 3600,
+        [4u8; 16],
+    )
+    .unwrap();
+    let (old_pk, old_sig) = sign_check_cash(
+        &earlier_run,
+        &bob_master,
+        &old_chk,
+        Amount::from_chips(350).unwrap(),
+    )
+    .unwrap();
+    let wrong_run_cash = sign_check_cash(
+        &earlier_run,
+        &bob_master,
+        &chk,
+        Amount::from_chips(350).unwrap(),
+    )
+    .unwrap();
+    for (check, (pk, sig)) in [(&old_chk, (old_pk, old_sig)), (&chk, wrong_run_cash)] {
+        let root = ledger.state_merkle_root();
+        let (resp, mutated) = execute_contract_rpc(
+            &NodeRpcRequest::CashOrCancelCheck {
+                is_cancel: false,
+                check_bytes: check.to_bytes().to_vec(),
+                check_id: check.check_id,
+                actor_pubkey: pk,
+                actual_amount: Amount::from_chips(350).unwrap(),
+                actor_sig65: sig,
+            },
+            &mut ledger,
+            &mut offers,
+            &mut fees,
+        )
+        .unwrap();
+        assert!(!mutated, "{resp:?}");
+        assert!(
+            matches!(
+                resp,
+                NodeRpcResponse::ContractReceipt {
+                    accepted: false,
+                    ..
+                }
+            ),
+            "{resp:?}"
+        );
+        assert_eq!(ledger.state_merkle_root(), root);
+    }
+
     let (_, m5) = execute_contract_rpc(
         &NodeRpcRequest::CashOrCancelCheck {
             is_cancel: false,
@@ -286,6 +356,7 @@ fn htlc_paychan_check_and_swap_offer_end_to_end_wal_persistence() {
     let (exp_preimage, exp_hashlock) = generate_htlc_secret(&[0x77; 32]);
     let expiry = now + 60;
     let (snd2, snd_pk2, eid2, sig2) = sign_htlc_lock(
+        &crate::test_chain(),
         &alice_master,
         &bob_kp.address(),
         Amount::from_credits(2).unwrap(),
@@ -295,6 +366,7 @@ fn htlc_paychan_check_and_swap_offer_end_to_end_wal_persistence() {
         [9u8; 16],
     );
     let (lock_resp, locked) = execute_contract_rpc_at(
+        &crate::test_chain(),
         &NodeRpcRequest::LockHtlc {
             escrow_id: eid2,
             sender: snd2,
@@ -323,6 +395,7 @@ fn htlc_paychan_check_and_swap_offer_end_to_end_wal_persistence() {
     );
 
     let (late_claim, mutated_claim) = execute_contract_rpc_at(
+        &crate::test_chain(),
         &NodeRpcRequest::ClaimHtlc {
             escrow_id: eid2,
             preimage: exp_preimage,
@@ -346,6 +419,7 @@ fn htlc_paychan_check_and_swap_offer_end_to_end_wal_persistence() {
     );
 
     let (refund_resp, mutated_refund) = execute_contract_rpc_at(
+        &crate::test_chain(),
         &NodeRpcRequest::RefundHtlc { escrow_id: eid2 },
         &mut reopened,
         &mut offers,

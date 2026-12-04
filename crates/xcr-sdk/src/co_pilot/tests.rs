@@ -574,14 +574,15 @@ fn the_book_seals_opens_and_refuses_another_wallet() {
 fn an_undo_code_is_the_owners_cancel_and_nothing_else() {
     let seed = [0x33; 32];
     let send_id = Hash32::from_bytes([6; 32]);
-    let code = UndoCode::sign(&seed, &send_id);
-    assert!(code.verify());
+    let code = UndoCode::sign(&crate::TEST_CHAIN, &seed, &send_id);
+    assert!(code.verify(&crate::TEST_CHAIN));
     assert_eq!(code.sender, crate::pocket_keypair(&seed).address());
     let text = code.to_code();
     assert!(text.starts_with("xcrundo1_"));
     assert_eq!(UndoCode::parse(&text), Some(code.clone()));
     // It is the very signature a node checks for a cancel by the sender.
-    let (sender, pubkey, cancel_id, _) = sign_cancellable_send_cancel(&seed, &send_id);
+    let (sender, pubkey, cancel_id, _) =
+        sign_cancellable_send_cancel(&crate::TEST_CHAIN, &seed, &send_id);
     assert!(crate::verify_gift_or_burn_sig(
         &pubkey, &sender, &cancel_id, &code.sig
     ));
@@ -589,10 +590,10 @@ fn an_undo_code_is_the_owners_cancel_and_nothing_else() {
     // it no longer verifies.
     let mut other = code.clone();
     other.send_id = Hash32::from_bytes([7; 32]);
-    assert!(!other.verify());
+    assert!(!other.verify(&crate::TEST_CHAIN));
     let mut stolen = code.clone();
     stolen.sender = Address::from_bytes([9; 32]);
-    assert!(!stolen.verify());
+    assert!(!stolen.verify(&crate::TEST_CHAIN));
     // And it is not a signature over the send itself, a payment, or any other id.
     assert!(!crate::verify_gift_or_burn_sig(
         &pubkey, &sender, &send_id, &code.sig

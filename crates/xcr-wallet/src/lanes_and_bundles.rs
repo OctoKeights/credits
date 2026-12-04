@@ -44,9 +44,16 @@ pub fn cli_parallel_lane_pay(
         return Err(io::Error::other("failed to query lane sequence"));
     };
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (sender, sender_pubkey, tx_id, sig65) =
-        sign_parallel_lane_pay(&seed, &recipient, lane_id, next_lane_seq, amount, fee)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let (sender, sender_pubkey, tx_id, sig65) = sign_parallel_lane_pay(
+        &crate::cli_chain(),
+        &seed,
+        &recipient,
+        lane_id,
+        next_lane_seq,
+        amount,
+        fee,
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let resp = rpc_call(
         node_addr,
         &NodeRpcRequest::ParallelLanePay {
@@ -82,8 +89,9 @@ pub fn cli_lane_advance(
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (sender, sender_pubkey, tx_id, sig65) = sign_lane_advance(&seed, lane_id, new_seq, fee)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let (sender, sender_pubkey, tx_id, sig65) =
+        sign_lane_advance(&crate::cli_chain(), &seed, lane_id, new_seq, fee)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,
         &NodeRpcRequest::LaneAdvance {
@@ -218,7 +226,7 @@ pub fn cli_execute_bundle_ops_with_seed(
     }
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let (sender, sender_pubkey, ops_bytes, batch_id, sig65) =
-        sign_bundle(seed, ops, max_xcr_debit, fee, salt)
+        sign_bundle(&crate::cli_chain(), seed, ops, max_xcr_debit, fee, salt)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node_addr,

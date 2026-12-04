@@ -3,8 +3,10 @@
 //! On-chain names: register, transfer and resolve.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_register_or_transfer_handle(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -57,7 +59,7 @@ pub(super) fn handle_register_or_transfer_handle(
                 ));
             }
             let req_fee = registration_fee_for_handle(&clean);
-            let expected = handle_register_digest(&clean, actor, stealth_uri, *fee);
+            let expected = handle_register_digest(chain, &clean, actor, stealth_uri, *fee);
             if *fee < req_fee
                 || expected != *tx_id
                 || !verify_handle_sig(actor_pubkey, actor, tx_id, sig65)
@@ -77,7 +79,7 @@ pub(super) fn handle_register_or_transfer_handle(
                 return Ok((reject(ledger, *tx_id, "handle not registered"), false));
             };
             let expected =
-                handle_transfer_digest(&clean, actor, target_owner, stealth_uri, *fee, salt);
+                handle_transfer_digest(chain, &clean, actor, target_owner, stealth_uri, *fee, salt);
             if cur_h.owner != *actor
                 || *fee < min_fee
                 || expected != *tx_id

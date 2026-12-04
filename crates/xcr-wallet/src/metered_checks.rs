@@ -57,6 +57,7 @@ impl WrittenMeteredCheck {
     /// one stored, so a damaged entry is refused and never signed for.
     pub fn rebuild(&self, seed: &[u8; 32]) -> io::Result<MeteredCheck> {
         let check = MeteredCheck::issue(
+            &crate::cli_chain(),
             seed,
             self.payee,
             self.max_amount,
@@ -142,7 +143,7 @@ impl MeterBook {
 pub fn metered_check_id_of(reference: &str) -> Option<Hash32> {
     let text = reference.trim();
     if text.starts_with(MeteredCheck::PREFIX) {
-        return MeteredCheck::from_uri(text).map(|c| c.check_id);
+        return MeteredCheck::from_uri(&crate::cli_chain(), text).map(|c| c.check_id);
     }
     hex_decode_array::<32>(text).map(Hash32::from_bytes)
 }
@@ -186,6 +187,7 @@ pub fn cli_metered_check_issue(
     let meter_secret = os_random_32();
     let salt = os_random_16();
     let check = MeteredCheck::issue(
+        &crate::cli_chain(),
         &seed,
         payee,
         max_amount,
@@ -239,8 +241,14 @@ pub fn cli_metered_check_reading(
 ) -> io::Result<(MeterReading, Option<Amount>)> {
     let seed = load_wallet_seed(wallet_path)?;
     let (written, check) = written_check(wallet_path, &seed, check_reference)?;
-    let reading = MeterReading::sign(&written.meter_secret, &check, total, written.last_reading)
-        .map_err(|e| invalid(e.to_string()))?;
+    let reading = MeterReading::sign(
+        &crate::cli_chain(),
+        &written.meter_secret,
+        &check,
+        total,
+        written.last_reading,
+    )
+    .map_err(|e| invalid(e.to_string()))?;
     // The total is on record before the reading leaves the wallet.
     if written.last_reading != Some(total) {
         append(
@@ -264,13 +272,14 @@ pub fn cli_metered_check_cash(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(payee_wallet)?;
-    let check = MeteredCheck::from_uri(check_uri)
+    let check = MeteredCheck::from_uri(&crate::cli_chain(), check_uri)
         .ok_or_else(|| invalid("that is not a valid xcrmeter1_ metered cheque"))?;
     let reading = MeterReading::from_uri(reading_uri)
         .ok_or_else(|| invalid("that is not a valid xcrreading1_ meter reading"))?;
     let amount = amount.unwrap_or(reading.cumulative_amount);
     let (actor_pubkey, actor_sig) =
-        sign_metered_cash(&seed, &check, &reading, amount).map_err(|e| invalid(e.to_string()))?;
+        sign_metered_cash(&crate::cli_chain(), &seed, &check, &reading, amount)
+            .map_err(|e| invalid(e.to_string()))?;
     rpc_call(
         node_addr,
         &NodeRpcRequest::CashOrCancelMeteredCheck {
@@ -295,11 +304,12 @@ pub fn cli_metered_check_cancel(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(drawer_wallet)?;
-    let check = match MeteredCheck::from_uri(check_reference) {
+    let check = match MeteredCheck::from_uri(&crate::cli_chain(), check_reference) {
         Some(check) => check,
         None => written_check(drawer_wallet, &seed, check_reference)?.1,
     };
-    let (actor_pubkey, actor_sig) = sign_metered_cancel(&seed, &check.check_id);
+    let (actor_pubkey, actor_sig) =
+        sign_metered_cancel(&crate::cli_chain(), &seed, &check.check_id);
     rpc_call(
         node_addr,
         &NodeRpcRequest::CashOrCancelMeteredCheck {
@@ -338,6 +348,7 @@ mod tests {
         for n in 1..=2u8 {
             let (secret, salt) = ([n; 32], [n; 16]);
             let check = MeteredCheck::issue(
+                &crate::cli_chain(),
                 &seed,
                 payee,
                 xcr(300),
@@ -373,13 +384,26 @@ mod tests {
         assert_eq!(by_uri, by_id);
         let rebuilt = by_id.rebuild(&seed).unwrap();
         assert_eq!(rebuilt.check_id, cheques[0].check_id);
-        assert_eq!(rebuilt.verify(), Ok(()));
+        assert_eq!(rebuilt.verify(&crate::cli_chain()), Ok(()));
         // The stored secret signs readings the cheque accepts.
-        let reading =
-            MeterReading::sign(&by_id.meter_secret, &rebuilt, xcr(41), by_id.last_reading).unwrap();
-        assert_eq!(reading.verify_for(&cheques[0]), Ok(()));
+        let reading = MeterReading::sign(
+            &crate::cli_chain(),
+            &by_id.meter_secret,
+            &rebuilt,
+            xcr(41),
+            by_id.last_reading,
+        )
+        .unwrap();
+        assert_eq!(reading.verify_for(&crate::cli_chain(), &cheques[0]), Ok(()));
         assert!(
-            MeterReading::sign(&by_id.meter_secret, &rebuilt, xcr(39), by_id.last_reading).is_err()
+            MeterReading::sign(
+                &crate::cli_chain(),
+                &by_id.meter_secret,
+                &rebuilt,
+                xcr(39),
+                by_id.last_reading
+            )
+            .is_err()
         );
         assert!(book.find("xcrmeter1_00").is_none());
         // Another wallet's seed opens nothing, and cannot rebuild the cheque.

@@ -39,8 +39,8 @@
 //! far below `B`) is as dangerous as no band, up to the daily caps: the owner must move the band
 //! or revoke the key. Units count against the day when the order is placed, filled or not.
 
-use xcr_crypto::{PublicKey, Signature, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, Signature, chain_domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 pub const KEY_ROLE_REVOKE: u8 = 0;
 pub const KEY_ROLE_POLL_ONLY: u8 = 1;
@@ -50,13 +50,15 @@ pub const KEY_ROLE_TRADE_ONLY: u8 = 2;
 pub const TRADE_KEY_DAY_SECS: u64 = 86_400;
 
 pub fn restricted_key_bind_digest(
+    chain: &ChainDomain,
     owner: &Address,
     proxy_pubkey: &PublicKey,
     role: u8,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.RESTRICTED_KEY.BIND.V1",
+    chain_domain_hash(
+        "XCR.RESTRICTED_KEY.BIND.V3",
+        chain,
         &[
             owner.as_bytes(),
             &[proxy_pubkey.scheme as u8],
@@ -67,15 +69,17 @@ pub fn restricted_key_bind_digest(
     )
 }
 
-pub fn restricted_key_signing_digest(tx_id: &Hash32, fee: Amount) -> Hash32 {
-    domain_hash(
-        "XCR.RESTRICTED_KEY.FEE_SIGN.V2",
+pub fn restricted_key_signing_digest(chain: &ChainDomain, tx_id: &Hash32, fee: Amount) -> Hash32 {
+    chain_domain_hash(
+        "XCR.RESTRICTED_KEY.FEE_SIGN.V3",
+        chain,
         &[tx_id.as_bytes(), &fee.bits().to_le_bytes()],
     )
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn restricted_key_use_digest(
+    chain: &ChainDomain,
     owner: &Address,
     role: u8,
     target_id: &Hash32,
@@ -84,8 +88,9 @@ pub fn restricted_key_use_digest(
     price_bits: u64,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.RESTRICTED_KEY.USE.V1",
+    chain_domain_hash(
+        "XCR.RESTRICTED_KEY.USE.V2",
+        chain,
         &[
             owner.as_bytes(),
             &[role],
@@ -239,13 +244,15 @@ impl TradeKeyBand {
 /// differs from [`restricted_key_bind_digest`], so a bind without a band is never a bind with
 /// one.
 pub fn trade_key_bind_digest(
+    chain: &ChainDomain,
     owner: &Address,
     proxy_pubkey: &PublicKey,
     band: &TradeKeyBand,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.RESTRICTED_KEY.BIND.V2",
+    chain_domain_hash(
+        "XCR.RESTRICTED_KEY.BIND.V4",
+        chain,
         &[
             owner.as_bytes(),
             &[proxy_pubkey.scheme as u8],
@@ -260,6 +267,7 @@ pub fn trade_key_bind_digest(
 /// Signs binding `proxy_pubkey` as a trade-only key under `band`, paying `fee`:
 /// `(owner, owner_pubkey, tx_id, signature)`. Refuses a band [`TradeKeyBand::validate`] refuses.
 pub fn sign_trade_key_bind(
+    chain: &ChainDomain,
     owner_seed: &[u8; 32],
     proxy_pubkey: &PublicKey,
     band: &TradeKeyBand,
@@ -269,8 +277,8 @@ pub fn sign_trade_key_bind(
     band.validate()?;
     let mut kp = crate::keys::pocket_keypair(owner_seed);
     let owner = kp.address();
-    let tx_id = trade_key_bind_digest(&owner, proxy_pubkey, band, &salt);
-    let sign_msg = restricted_key_signing_digest(&tx_id, fee);
+    let tx_id = trade_key_bind_digest(chain, &owner, proxy_pubkey, band, &salt);
+    let sign_msg = restricted_key_signing_digest(chain, &tx_id, fee);
     let sig = crate::keys::sign_self_contained(&mut kp, sign_msg.as_bytes());
     Ok((owner, kp.public_key(), tx_id, sig))
 }
@@ -280,6 +288,7 @@ pub fn sign_trade_key_bind(
 /// band is one an owner may bind.
 #[allow(clippy::too_many_arguments)]
 pub fn verify_trade_key_bind(
+    chain: &ChainDomain,
     owner: &Address,
     owner_pubkey: &PublicKey,
     proxy_pubkey: &PublicKey,
@@ -291,10 +300,10 @@ pub fn verify_trade_key_bind(
 ) -> Result<(), TradeKeyBindError> {
     band.validate().map_err(TradeKeyBindError::Band)?;
     if owner_pubkey.to_address() != *owner
-        || trade_key_bind_digest(owner, proxy_pubkey, band, salt) != *tx_id
+        || trade_key_bind_digest(chain, owner, proxy_pubkey, band, salt) != *tx_id
         || !verify_restricted_key_sig(
             owner_pubkey,
-            &restricted_key_signing_digest(tx_id, fee),
+            &restricted_key_signing_digest(chain, tx_id, fee),
             sig,
         )
     {
@@ -686,10 +695,16 @@ mod tests {
         let owner = Address::from_bytes([1; 32]);
         let proxy = crate::keys::pocket_keypair(&[2; 32]).public_key();
         let salt = [7u8; 16];
-        let base = trade_key_bind_digest(&owner, &proxy, &band(), &salt);
+        let base = trade_key_bind_digest(&crate::TEST_CHAIN, &owner, &proxy, &band(), &salt);
         assert_ne!(
             base,
-            restricted_key_bind_digest(&owner, &proxy, KEY_ROLE_TRADE_ONLY, &salt)
+            restricted_key_bind_digest(
+                &crate::TEST_CHAIN,
+                &owner,
+                &proxy,
+                KEY_ROLE_TRADE_ONLY,
+                &salt
+            )
         );
         let mut seen = vec![base];
         let edits: [&dyn Fn(&mut TradeKeyBand); 9] = [
@@ -710,15 +725,21 @@ mod tests {
         for edit in edits {
             let mut b = band();
             edit(&mut b);
-            let d = trade_key_bind_digest(&owner, &proxy, &b, &salt);
+            let d = trade_key_bind_digest(&crate::TEST_CHAIN, &owner, &proxy, &b, &salt);
             assert!(!seen.contains(&d));
             seen.push(d);
         }
         let other_proxy = crate::keys::pocket_keypair(&[3; 32]).public_key();
         for d in [
-            trade_key_bind_digest(&Address::from_bytes([9; 32]), &proxy, &band(), &salt),
-            trade_key_bind_digest(&owner, &other_proxy, &band(), &salt),
-            trade_key_bind_digest(&owner, &proxy, &band(), &[8u8; 16]),
+            trade_key_bind_digest(
+                &crate::TEST_CHAIN,
+                &Address::from_bytes([9; 32]),
+                &proxy,
+                &band(),
+                &salt,
+            ),
+            trade_key_bind_digest(&crate::TEST_CHAIN, &owner, &other_proxy, &band(), &salt),
+            trade_key_bind_digest(&crate::TEST_CHAIN, &owner, &proxy, &band(), &[8u8; 16]),
         ] {
             assert!(!seen.contains(&d));
             seen.push(d);
@@ -732,9 +753,20 @@ mod tests {
         let fee = Amount::from_bits(500);
         let salt = [4u8; 16];
         let (owner, owner_pk, tx_id, sig) =
-            sign_trade_key_bind(&owner_seed, &proxy, &band(), fee, salt).unwrap();
+            sign_trade_key_bind(&crate::TEST_CHAIN, &owner_seed, &proxy, &band(), fee, salt)
+                .unwrap();
         let ok = |b: &TradeKeyBand, f: Amount, id: &Hash32, s: &[u8]| {
-            verify_trade_key_bind(&owner, &owner_pk, &proxy, b, f, &salt, id, s)
+            verify_trade_key_bind(
+                &crate::TEST_CHAIN,
+                &owner,
+                &owner_pk,
+                &proxy,
+                b,
+                f,
+                &salt,
+                id,
+                s,
+            )
         };
         assert_eq!(ok(&band(), fee, &tx_id, &sig), Ok(()));
         // A wider band under the same signature: the id no longer matches.
@@ -746,7 +778,7 @@ mod tests {
             Err(TradeKeyBindError::BadSignature)
         );
         // The wider band with its own correct id but the old signature.
-        let wide_id = trade_key_bind_digest(&owner, &proxy, &wide, &salt);
+        let wide_id = trade_key_bind_digest(&crate::TEST_CHAIN, &owner, &proxy, &wide, &salt);
         assert_eq!(
             ok(&wide, fee, &wide_id, &sig),
             Err(TradeKeyBindError::BadSignature)
@@ -760,14 +792,24 @@ mod tests {
         let mut proxy_kp = crate::keys::pocket_keypair(&[0x32; 32]);
         let forged = crate::keys::sign_self_contained(
             &mut proxy_kp,
-            restricted_key_signing_digest(&tx_id, fee).as_bytes(),
+            restricted_key_signing_digest(&crate::TEST_CHAIN, &tx_id, fee).as_bytes(),
         );
         assert_eq!(
             ok(&band(), fee, &tx_id, &forged),
             Err(TradeKeyBindError::BadSignature)
         );
         assert_eq!(
-            verify_trade_key_bind(&owner, &proxy, &proxy, &band(), fee, &salt, &tx_id, &forged),
+            verify_trade_key_bind(
+                &crate::TEST_CHAIN,
+                &owner,
+                &proxy,
+                &proxy,
+                &band(),
+                fee,
+                &salt,
+                &tx_id,
+                &forged
+            ),
             Err(TradeKeyBindError::BadSignature)
         );
         // A signature over the bare id, without the fee, is not accepted.
@@ -778,10 +820,16 @@ mod tests {
             Err(TradeKeyBindError::BadSignature)
         );
         // A first-form bind signature for the same key is not a banded bind.
-        let v1 = restricted_key_bind_digest(&owner, &proxy, KEY_ROLE_TRADE_ONLY, &salt);
+        let v1 = restricted_key_bind_digest(
+            &crate::TEST_CHAIN,
+            &owner,
+            &proxy,
+            KEY_ROLE_TRADE_ONLY,
+            &salt,
+        );
         let v1_sig = crate::keys::sign_self_contained(
             &mut owner_kp,
-            restricted_key_signing_digest(&v1, fee).as_bytes(),
+            restricted_key_signing_digest(&crate::TEST_CHAIN, &v1, fee).as_bytes(),
         );
         assert_eq!(
             ok(&band(), fee, &tx_id, &v1_sig),
@@ -791,7 +839,15 @@ mod tests {
         let mut inverted = band();
         inverted.max_buy_price_bits = 2_000;
         assert_eq!(
-            sign_trade_key_bind(&owner_seed, &proxy, &inverted, fee, salt).unwrap_err(),
+            sign_trade_key_bind(
+                &crate::TEST_CHAIN,
+                &owner_seed,
+                &proxy,
+                &inverted,
+                fee,
+                salt
+            )
+            .unwrap_err(),
             TradeKeyBandError::BuyAboveSell
         );
         assert_eq!(
@@ -799,10 +855,27 @@ mod tests {
             Err(TradeKeyBindError::Band(TradeKeyBandError::BuyAboveSell))
         );
         // The owner's own key as the restricted key.
-        let (o2, o2_pk, id2, sig2) =
-            sign_trade_key_bind(&owner_seed, &owner_pk, &band(), fee, salt).unwrap();
+        let (o2, o2_pk, id2, sig2) = sign_trade_key_bind(
+            &crate::TEST_CHAIN,
+            &owner_seed,
+            &owner_pk,
+            &band(),
+            fee,
+            salt,
+        )
+        .unwrap();
         assert_eq!(
-            verify_trade_key_bind(&o2, &o2_pk, &owner_pk, &band(), fee, &salt, &id2, &sig2),
+            verify_trade_key_bind(
+                &crate::TEST_CHAIN,
+                &o2,
+                &o2_pk,
+                &owner_pk,
+                &band(),
+                fee,
+                &salt,
+                &id2,
+                &sig2
+            ),
             Err(TradeKeyBindError::OwnKey)
         );
     }
@@ -1048,19 +1121,38 @@ mod tests {
         let owner = Address::from_bytes([1; 32]);
         let target = asset();
         let salt = [3u8; 16];
-        let use_trade =
-            restricted_key_use_digest(&owner, KEY_ROLE_TRADE_ONLY, &target, 1, 10, 1_100, &salt);
-        let use_poll =
-            restricted_key_use_digest(&owner, KEY_ROLE_POLL_ONLY, &target, 1, 10, 1_100, &salt);
+        let use_trade = restricted_key_use_digest(
+            &crate::TEST_CHAIN,
+            &owner,
+            KEY_ROLE_TRADE_ONLY,
+            &target,
+            1,
+            10,
+            1_100,
+            &salt,
+        );
+        let use_poll = restricted_key_use_digest(
+            &crate::TEST_CHAIN,
+            &owner,
+            KEY_ROLE_POLL_ONLY,
+            &target,
+            1,
+            10,
+            1_100,
+            &salt,
+        );
         assert_ne!(use_trade, use_poll);
         let proxy = crate::keys::pocket_keypair(&[2; 32]).public_key();
-        let bind2 = trade_key_bind_digest(&owner, &proxy, &band(), &salt);
+        let bind2 = trade_key_bind_digest(&crate::TEST_CHAIN, &owner, &proxy, &band(), &salt);
         assert_ne!(bind2, use_trade);
         let fee = Amount::from_bits(500);
         assert_ne!(
-            restricted_key_signing_digest(&bind2, fee),
-            restricted_key_signing_digest(&use_trade, fee)
+            restricted_key_signing_digest(&crate::TEST_CHAIN, &bind2, fee),
+            restricted_key_signing_digest(&crate::TEST_CHAIN, &use_trade, fee)
         );
-        assert_ne!(restricted_key_signing_digest(&bind2, fee), bind2);
+        assert_ne!(
+            restricted_key_signing_digest(&crate::TEST_CHAIN, &bind2, fee),
+            bind2
+        );
     }
 }

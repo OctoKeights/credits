@@ -128,6 +128,8 @@ fn is_accepted(resp: &NodeRpcResponse) -> bool {
 
 #[test]
 fn two_conflicting_operations_sent_to_two_nodes_end_the_same_way_everywhere() {
+    // The wallet signs for the network the peers run: a node refuses anything signed for another.
+    xcr_cli::set_cli_network(xcr_node::NetworkProfile::TestnetBeta);
     if let Ok(dir) = env::var(ENV_DIR) {
         run_mesh_peer(MeshPeerConfig {
             network: xcr_node::NetworkProfile::TestnetBeta,

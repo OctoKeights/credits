@@ -9,11 +9,12 @@
 //!    `(endorser, subject, schema, claim_commitment, expiry_unix, revoked)` storing **zero PII**
 //!    on-chain while allowing instant cryptographic verification and `1-RTT` revocation.
 
-use xcr_crypto::{PublicKey, Signature, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, Signature, chain_domain_hash, domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 #[allow(clippy::too_many_arguments)]
 pub fn deed_issue_digest(
+    chain: &ChainDomain,
     issuer: &Address,
     recipient: &Address,
     collection: &str,
@@ -22,8 +23,9 @@ pub fn deed_issue_digest(
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.DEED.ISSUE.V1",
+    chain_domain_hash(
+        "XCR.DEED.ISSUE.V2",
+        chain,
         &[
             issuer.as_bytes(),
             recipient.as_bytes(),
@@ -36,7 +38,9 @@ pub fn deed_issue_digest(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn sign_deed_issue(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     recipient: &Address,
     collection: &str,
@@ -51,6 +55,7 @@ pub fn sign_deed_issue(
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let issuer = kp.address();
     let aid = deed_issue_digest(
+        chain,
         &issuer,
         recipient,
         collection.trim(),
@@ -64,14 +69,16 @@ pub fn sign_deed_issue(
 }
 
 pub fn deed_transfer_digest(
+    chain: &ChainDomain,
     deed_id: &Hash32,
     sender: &Address,
     recipient: &Address,
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.DEED.TRANSFER.V1",
+    chain_domain_hash(
+        "XCR.DEED.TRANSFER.V2",
+        chain,
         &[
             deed_id.as_bytes(),
             sender.as_bytes(),
@@ -83,6 +90,7 @@ pub fn deed_transfer_digest(
 }
 
 pub fn sign_deed_transfer(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     deed_id: &Hash32,
     recipient: &Address,
@@ -91,7 +99,7 @@ pub fn sign_deed_transfer(
 ) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let sender = kp.address();
-    let xid = deed_transfer_digest(deed_id, &sender, recipient, fee, &salt);
+    let xid = deed_transfer_digest(chain, deed_id, &sender, recipient, fee, &salt);
     let sig65 = crate::keys::sign_self_contained(&mut kp, xid.as_bytes());
     (sender, kp.public_key(), xid, sig65)
 }
@@ -103,6 +111,7 @@ pub fn compute_claim_commitment(raw_claim: &str, claim_salt: &[u8; 16]) -> Hash3
 
 #[allow(clippy::too_many_arguments)]
 pub fn endorsement_issue_digest(
+    chain: &ChainDomain,
     endorser: &Address,
     subject: &Address,
     schema: &str,
@@ -111,8 +120,9 @@ pub fn endorsement_issue_digest(
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.ENDORSE.ISSUE.V1",
+    chain_domain_hash(
+        "XCR.ENDORSE.ISSUE.V2",
+        chain,
         &[
             endorser.as_bytes(),
             subject.as_bytes(),
@@ -125,7 +135,9 @@ pub fn endorsement_issue_digest(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn sign_endorsement_issue(
+    chain: &ChainDomain,
     endorser_seed: &[u8; 32],
     subject: &Address,
     schema: &str,
@@ -140,6 +152,7 @@ pub fn sign_endorsement_issue(
     let mut kp = crate::keys::pocket_keypair(endorser_seed);
     let endorser = kp.address();
     let att_id = endorsement_issue_digest(
+        chain,
         &endorser,
         subject,
         schema.trim(),
@@ -152,20 +165,26 @@ pub fn sign_endorsement_issue(
     Ok((endorser, kp.public_key(), att_id, sig65))
 }
 
-pub fn endorsement_revoke_digest(endorser: &Address, endorsement_id: &Hash32) -> Hash32 {
-    domain_hash(
-        "XCR.ENDORSE.REVOKE.V1",
+pub fn endorsement_revoke_digest(
+    chain: &ChainDomain,
+    endorser: &Address,
+    endorsement_id: &Hash32,
+) -> Hash32 {
+    chain_domain_hash(
+        "XCR.ENDORSE.REVOKE.V2",
+        chain,
         &[endorser.as_bytes(), endorsement_id.as_bytes()],
     )
 }
 
 pub fn sign_endorsement_revoke(
+    chain: &ChainDomain,
     endorser_seed: &[u8; 32],
     endorsement_id: &Hash32,
 ) -> (Address, PublicKey, Hash32, Vec<u8>) {
     let mut kp = crate::keys::pocket_keypair(endorser_seed);
     let endorser = kp.address();
-    let rev_id = endorsement_revoke_digest(&endorser, endorsement_id);
+    let rev_id = endorsement_revoke_digest(chain, &endorser, endorsement_id);
     let sig65 = crate::keys::sign_self_contained(&mut kp, rev_id.as_bytes());
     (endorser, kp.public_key(), rev_id, sig65)
 }
@@ -346,6 +365,7 @@ mod tests {
         let rcpt = Address::from_bytes([0x99; 32]);
         let content = domain_hash("TEST.DEED", &[b"Seat Row A #12"]);
         let (iss, pk, aid, sig) = sign_deed_issue(
+            &crate::TEST_CHAIN,
             &[0x12; 32],
             &rcpt,
             "DEVCON-VIP",
@@ -359,6 +379,7 @@ mod tests {
 
         let comm = compute_claim_commitment("ISO-27001-AUDITED", &[7u8; 16]);
         let (att, apk, att_id, asig) = sign_endorsement_issue(
+            &crate::TEST_CHAIN,
             &[0x34; 32],
             &rcpt,
             "AUDIT-PASS-V1",

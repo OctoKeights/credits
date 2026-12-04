@@ -149,9 +149,16 @@ pub fn cli_export_signed_raw_lane_hex(
         return Err(io::Error::other("failed to query lane sequence"));
     };
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let (sender, sender_pubkey, tx_id, sig65) =
-        sign_parallel_lane_pay(&seed, &recipient, lane_id, next_lane_seq, amount, fee)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let (sender, sender_pubkey, tx_id, sig65) = sign_parallel_lane_pay(
+        &crate::cli_chain(),
+        &seed,
+        &recipient,
+        lane_id,
+        next_lane_seq,
+        amount,
+        fee,
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let raw = NodeRpcRequest::ParallelLanePay {
         tx_id,
         sender,

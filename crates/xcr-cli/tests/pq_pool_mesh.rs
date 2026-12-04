@@ -160,6 +160,8 @@ fn credits(n: u64) -> Amount {
 
 #[test]
 fn quantum_safe_pool_across_a_mesh() {
+    // The wallet signs for the network the peers run: a node refuses anything signed for another.
+    xcr_cli::set_cli_network(xcr_node::NetworkProfile::TestnetBeta);
     if let Ok(dir) = env::var(ENV_DIR) {
         run_mesh_peer(MeshPeerConfig {
             network: xcr_node::NetworkProfile::TestnetBeta,

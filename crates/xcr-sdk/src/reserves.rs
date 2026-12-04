@@ -22,6 +22,7 @@
 //! anything from the shop beyond the report, plus a node to read the pockets' balances.
 
 use std::fmt;
+use xcr_types::ChainDomain;
 
 use xcr_crypto::{EdwardsPoint, Scalar, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
@@ -470,6 +471,7 @@ impl ReservesReport {
     /// seed with its pocket's current balance. Fails with [`ReservesError::Short`] when the
     /// pockets hold less than customers are owed.
     pub fn build(
+        chain: &ChainDomain,
         set: &LiabilitySet,
         wallets: &[([u8; 32], Amount)],
         entropy: [u8; 32],
@@ -501,7 +503,7 @@ impl ReservesReport {
                     "The same pocket is listed twice.".into(),
                 ));
             }
-            let ownership_proof = prove_pocket_ownership(seed, &challenge)
+            let ownership_proof = prove_pocket_ownership(chain, seed, &challenge)
                 .map_err(|e| ReservesError::Invalid(e.to_string()))?;
             assets.push(AssetClaim {
                 address,
@@ -619,6 +621,7 @@ impl ReservesReport {
 /// up, each pocket's owner signed this report, each pocket still holds at least what was
 /// counted (read through `balance_now`), and the pockets cover the hidden total owed.
 pub fn verify_reserves(
+    chain: &ChainDomain,
     report: &ReservesReport,
     balance_now: &mut dyn FnMut(&Address) -> Result<Amount, String>,
 ) -> Result<ReservesSummary, ReservesError> {
@@ -679,7 +682,7 @@ pub fn verify_reserves(
     let mut addresses = Vec::with_capacity(report.assets.len());
     let mut asset_total_now = Amount::ZERO;
     for a in &report.assets {
-        match verify_ownership(&a.ownership_proof, &challenge) {
+        match verify_ownership(chain, &a.ownership_proof, &challenge) {
             Ok(addr) if addr == a.address => {}
             _ => return Err(ReservesError::BadOwnershipProof(a.address)),
         }
@@ -862,7 +865,13 @@ mod tests {
     fn report(pad: usize, hot: Amount, cold: Amount) -> (ReservesReport, LiabilitySet) {
         let set =
             commit_liabilities("Example Exchange", 1_800_000_000, &books(), pad, [7; 32]).unwrap();
-        let r = ReservesReport::build(&set, &[(HOT, hot), (COLD, cold)], [8; 32]).unwrap();
+        let r = ReservesReport::build(
+            &crate::TEST_CHAIN,
+            &set,
+            &[(HOT, hot), (COLD, cold)],
+            [8; 32],
+        )
+        .unwrap();
         (r, set)
     }
 
@@ -883,7 +892,7 @@ mod tests {
         let text = r.to_text();
         let back = ReservesReport::from_text(&text).unwrap();
         assert_eq!(back, r);
-        let s = verify_reserves(&back, &mut chain(&r)).unwrap();
+        let s = verify_reserves(&crate::TEST_CHAIN, &back, &mut chain(&r)).unwrap();
         assert_eq!(s.asset_total, xcr(70));
         assert_eq!(s.entries, 5);
         assert_eq!(s.addresses.len(), 2);
@@ -942,7 +951,7 @@ mod tests {
         let copy = doubled.leaves[0].clone();
         doubled.leaves.push(copy);
         assert_eq!(
-            verify_reserves(&doubled, &mut chain(&r)),
+            verify_reserves(&crate::TEST_CHAIN, &doubled, &mut chain(&r)),
             Err(ReservesError::DuplicateEntry(doubled.leaves.len() - 1))
         );
     }
@@ -963,7 +972,7 @@ mod tests {
         let claim = AssetClaim {
             address: crate::wallet_keys::pocket_keypair(&HOT).address(),
             balance: xcr(50),
-            ownership_proof: prove_pocket_ownership(&HOT, &challenge).unwrap(),
+            ownership_proof: prove_pocket_ownership(&crate::TEST_CHAIN, &HOT, &challenge).unwrap(),
         };
         let surplus = claimed_total.checked_sub(set.total).unwrap();
         let (_, surplus_proof) =
@@ -975,25 +984,26 @@ mod tests {
             assets: vec![claim.clone(), claim],
             surplus_proof: surplus_proof.to_bytes(),
         };
-        let err = verify_reserves(&doubled, &mut |_| Ok(xcr(50))).unwrap_err();
+        let err = verify_reserves(&crate::TEST_CHAIN, &doubled, &mut |_| Ok(xcr(50))).unwrap_err();
         assert!(
             matches!(&err, ReservesError::Invalid(m) if m.contains("same pocket twice")),
             "{err}"
         );
         // It survives the text form too.
         let back = ReservesReport::from_text(&doubled.to_text()).unwrap();
-        assert!(verify_reserves(&back, &mut |_| Ok(xcr(50))).is_err());
+        assert!(verify_reserves(&crate::TEST_CHAIN, &back, &mut |_| Ok(xcr(50))).is_err());
     }
 
     #[test]
     fn an_exact_match_is_enough_but_a_shortfall_cannot_be_proven() {
         let set = commit_liabilities("Shop", 1, &books(), 0, [1; 32]).unwrap();
         let owed = set.total;
-        let exact = ReservesReport::build(&set, &[(HOT, owed)], [2; 32]).unwrap();
-        verify_reserves(&exact, &mut chain(&exact)).unwrap();
+        let exact =
+            ReservesReport::build(&crate::TEST_CHAIN, &set, &[(HOT, owed)], [2; 32]).unwrap();
+        verify_reserves(&crate::TEST_CHAIN, &exact, &mut chain(&exact)).unwrap();
         let short = owed.checked_sub(Amount::from_bits(1)).unwrap();
         assert!(matches!(
-            ReservesReport::build(&set, &[(HOT, short)], [2; 32]),
+            ReservesReport::build(&crate::TEST_CHAIN, &set, &[(HOT, short)], [2; 32]),
             Err(ReservesError::Short { .. })
         ));
     }
@@ -1005,13 +1015,14 @@ mod tests {
         // Overstating a pocket's balance breaks its signature over the challenge.
         let mut inflated = r.clone();
         inflated.assets[0].balance = xcr(500);
-        let err = verify_reserves(&inflated, &mut chain(&inflated)).unwrap_err();
+        let err =
+            verify_reserves(&crate::TEST_CHAIN, &inflated, &mut chain(&inflated)).unwrap_err();
         assert!(matches!(err, ReservesError::BadOwnershipProof(_)), "{err}");
 
         // Dropping a customer changes the root the pockets signed.
         let mut dropped = r.clone();
         dropped.leaves.pop();
-        let err = verify_reserves(&dropped, &mut chain(&r)).unwrap_err();
+        let err = verify_reserves(&crate::TEST_CHAIN, &dropped, &mut chain(&r)).unwrap_err();
         assert!(matches!(err, ReservesError::BadOwnershipProof(_)), "{err}");
 
         // Swapping in a smaller hidden balance breaks that leaf's range proof binding.
@@ -1019,10 +1030,10 @@ mod tests {
         let fake = PedersenCommitment::commit(Amount::ZERO, set.entries[0].blinding).to_bytes();
         let idx = set.entries[0].index as usize;
         swapped.leaves[idx].commitment = fake;
-        assert!(verify_reserves(&swapped, &mut chain(&r)).is_err());
+        assert!(verify_reserves(&crate::TEST_CHAIN, &swapped, &mut chain(&r)).is_err());
 
         // Funds moved out after the report was made.
-        let err = verify_reserves(&r, &mut |_| Ok(xcr(1))).unwrap_err();
+        let err = verify_reserves(&crate::TEST_CHAIN, &r, &mut |_| Ok(xcr(1))).unwrap_err();
         assert!(matches!(err, ReservesError::BalanceMoved { .. }), "{err}");
 
         // An entry from another report is told apart.

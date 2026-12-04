@@ -3,6 +3,7 @@
 //! Parallel lane payments and bundles of operations that apply together or not at all.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 /// The fields of a lane payment, whichever way it was signed.
 struct LanePay<'a> {
@@ -20,6 +21,7 @@ struct LanePay<'a> {
 }
 
 pub(super) fn handle_parallel_lane_pay(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -73,10 +75,11 @@ pub(super) fn handle_parallel_lane_pay(
         },
         _ => unreachable!("dispatched by request type"),
     };
-    settle_lane_pay(&pay, ledger, unsettled_fee_bits, ctx)
+    settle_lane_pay(chain, &pay, ledger, unsettled_fee_bits, ctx)
 }
 
 fn settle_lane_pay(
+    chain: &ChainDomain,
     pay: &LanePay<'_>,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -117,9 +120,9 @@ fn settle_lane_pay(
     // The two ways of signing have different domains, so a signature for one is never a
     // signature for the other.
     let expected_id = match not_before_unix {
-        None => parallel_lane_pay_digest(sender, recipient, lane_id, lane_seq, amount, fee),
+        None => parallel_lane_pay_digest(chain, sender, recipient, lane_id, lane_seq, amount, fee),
         Some(not_before) => parallel_lane_pay_v2_digest(
-            sender, recipient, lane_id, lane_seq, amount, fee, not_before,
+            chain, sender, recipient, lane_id, lane_seq, amount, fee, not_before,
         ),
     };
     let signed_ok = lane_id != 0
@@ -201,6 +204,7 @@ fn settle_lane_pay(
 /// lane with a lower sequence number can then never be made. One record lowers the owner's
 /// Pocket by the fee, stores the lane's new number and spends the operation's id.
 pub(super) fn handle_lane_advance(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -231,7 +235,7 @@ pub(super) fn handle_lane_advance(
             false,
         ));
     }
-    if lane_advance_digest(sender, *lane_id, *new_seq, *fee) != *tx_id
+    if lane_advance_digest(chain, sender, *lane_id, *new_seq, *fee) != *tx_id
         || !verify_bundle_or_lane_sig(sender_pubkey, sender, tx_id, sig65)
     {
         return Ok((
@@ -285,6 +289,7 @@ pub(super) fn handle_lane_advance(
 }
 
 pub(super) fn handle_execute_bundle(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -320,7 +325,7 @@ pub(super) fn handle_execute_bundle(
         let Some(ops) = decode_bundle_ops(ops_bytes) else {
             return Ok((reject(ledger, *batch_id, "malformed Bundle ops"), false));
         };
-        let expected = bundle_digest(sender, ops_bytes, *max_xcr_debit, *fee, salt);
+        let expected = bundle_digest(chain, sender, ops_bytes, *max_xcr_debit, *fee, salt);
         if expected != *batch_id
             || *fee < min_fee
             || !verify_bundle_or_lane_sig(sender_pubkey, sender, batch_id, sig65)

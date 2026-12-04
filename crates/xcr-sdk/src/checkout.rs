@@ -20,6 +20,7 @@
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
+use xcr_types::ChainDomain;
 
 use xcr_crypto::{Signature, domain_hash};
 use xcr_types::{Address, Amount, Hash32};
@@ -52,6 +53,7 @@ impl FeeCoverRequest {
 
     /// Signs a payment of `amount` to `recipient` that only settles if someone covers its fee.
     pub fn build(
+        chain: &ChainDomain,
         owner_seed: &[u8; 32],
         recipient: Address,
         amount: Amount,
@@ -67,6 +69,7 @@ impl FeeCoverRequest {
             return Err("invoice reference is too long");
         }
         let grant = LimitedKeyGrant::issue(
+            chain,
             owner_seed,
             amount,
             Some(recipient),
@@ -76,7 +79,7 @@ impl FeeCoverRequest {
         let mut spend_salt = [0u8; 16];
         spend_salt
             .copy_from_slice(&domain_hash("XCR.COVERED_FEE.SPEND_SALT.V1", &[&entropy]).0[..16]);
-        let (_, spend_sig) = grant.sign_session_spend(recipient, amount, spend_salt)?;
+        let (_, spend_sig) = grant.sign_session_spend(chain, recipient, amount, spend_salt)?;
         Ok(Self {
             grant: grant.public_grant(),
             recipient,
@@ -92,8 +95,9 @@ impl FeeCoverRequest {
         self.grant.owner
     }
 
-    pub fn spend_id(&self) -> Hash32 {
+    pub fn spend_id(&self, chain: &ChainDomain) -> Hash32 {
         limited_key_spend_digest(
+            chain,
             &self.grant.session_id,
             &self.recipient,
             self.amount,
@@ -104,8 +108,8 @@ impl FeeCoverRequest {
     /// Checks everything a fee coverer relies on before signing: the grant is the payer's, its
     /// limit is exactly this payment to exactly this recipient (so nothing else can be drawn
     /// from it), it hasn't expired, and the payment is signed by its key.
-    pub fn check(&self, now_unix: u64) -> Result<(), &'static str> {
-        if !self.grant.verify_grant() {
+    pub fn check(&self, chain: &ChainDomain, now_unix: u64) -> Result<(), &'static str> {
+        if !self.grant.verify_grant(chain) {
             return Err("the payment's key isn't signed by the payer");
         }
         if self.grant.allowed_recipient != Some(self.recipient) {
@@ -124,7 +128,7 @@ impl FeeCoverRequest {
         if !self
             .grant
             .session_pubkey
-            .verify(self.spend_id().as_bytes(), &sig)
+            .verify(self.spend_id(chain).as_bytes(), &sig)
         {
             return Err("the payment signature doesn't match");
         }
@@ -146,7 +150,7 @@ impl FeeCoverRequest {
         out
     }
 
-    pub fn from_bytes(raw: &[u8]) -> Option<Self> {
+    pub fn from_bytes(chain: &ChainDomain, raw: &[u8]) -> Option<Self> {
         let mut pos = 0usize;
         let take = |pos: &mut usize, n: usize| -> Option<&[u8]> {
             let s = raw.get(*pos..pos.checked_add(n)?)?;
@@ -157,7 +161,7 @@ impl FeeCoverRequest {
         if glen > 230 + xcr_crypto::HYBRID_SIGNATURE_WITH_KEY_BYTES {
             return None;
         }
-        let grant = LimitedKeyGrant::from_bytes(take(&mut pos, glen)?)?;
+        let grant = LimitedKeyGrant::from_bytes(chain, take(&mut pos, glen)?)?;
         if grant.session_secret.is_some() {
             return None;
         }
@@ -188,8 +192,8 @@ impl FeeCoverRequest {
         format!("{}{}", Self::PREFIX, hex_encode(&self.to_bytes()))
     }
 
-    pub fn from_code(code: &str) -> Option<Self> {
-        Self::from_bytes(&hex_decode(code.trim().strip_prefix(Self::PREFIX)?)?)
+    pub fn from_code(chain: &ChainDomain, code: &str) -> Option<Self> {
+        Self::from_bytes(chain, &hex_decode(code.trim().strip_prefix(Self::PREFIX)?)?)
     }
 }
 
@@ -695,31 +699,46 @@ mod tests {
         let shop = Address::from_bytes([0x77; 32]);
         let now = 1_800_000_000;
         let amount = Amount::from_chips(495).unwrap();
-        let req = FeeCoverRequest::build(&seed, shop, amount, "POS-7", now, [3; 32]).unwrap();
+        let req = FeeCoverRequest::build(
+            &crate::TEST_CHAIN,
+            &seed,
+            shop,
+            amount,
+            "POS-7",
+            now,
+            [3; 32],
+        )
+        .unwrap();
         assert_eq!(req.payer(), pocket_keypair(&seed).address());
         assert!(
             req.grant.session_secret.is_none(),
             "the key's secret left the wallet"
         );
         assert_eq!(req.grant.max_spend, amount);
-        assert!(req.check(now).is_ok());
+        assert!(req.check(&crate::TEST_CHAIN, now).is_ok());
         let code = req.to_code();
         assert!(code.starts_with(FeeCoverRequest::PREFIX));
-        assert_eq!(FeeCoverRequest::from_code(&code), Some(req.clone()));
+        assert_eq!(
+            FeeCoverRequest::from_code(&crate::TEST_CHAIN, &code),
+            Some(req.clone())
+        );
 
         // Expired.
-        assert!(req.check(now + FEE_COVER_WINDOW_SECS + 1).is_err());
+        assert!(
+            req.check(&crate::TEST_CHAIN, now + FEE_COVER_WINDOW_SECS + 1)
+                .is_err()
+        );
         // Pointed at someone else, or for a different amount: the signature no longer matches.
         let mut other = req.clone();
         other.recipient = Address::from_bytes([0x78; 32]);
-        assert!(other.check(now).is_err());
+        assert!(other.check(&crate::TEST_CHAIN, now).is_err());
         let mut more = req.clone();
         more.amount = Amount::from_chips(496).unwrap();
-        assert!(more.check(now).is_err());
+        assert!(more.check(&crate::TEST_CHAIN, now).is_err());
         // Trailing bytes are refused.
         let mut raw = req.to_bytes();
         raw.push(0);
-        assert!(FeeCoverRequest::from_bytes(&raw).is_none());
+        assert!(FeeCoverRequest::from_bytes(&crate::TEST_CHAIN, &raw).is_none());
     }
 
     #[test]

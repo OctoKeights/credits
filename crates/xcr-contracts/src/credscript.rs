@@ -10,8 +10,8 @@
 //! - **Composable multi-output splits:** Spending a `CredScript` vault can atomically distribute
 //!   exact payouts across multiple recipients (e.g. `60% / 40%` revenue split or arbiter release).
 
-use xcr_crypto::{PublicKey, Signature, SignatureScheme, domain_hash, sha256};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, Signature, SignatureScheme, chain_domain_hash, domain_hash, sha256};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 use xcr_codec::hex::{hex_decode, hex_encode};
 
@@ -411,14 +411,16 @@ pub fn decode_witness_stack(raw: &[u8]) -> Option<Vec<CredWitnessItem>> {
 
 /// Canonical digest signed when locking funds into a `CredScript` P2SH vault.
 pub fn script_vault_lock_digest(
+    chain: &ChainDomain,
     depositor: &Address,
     script_hash: &Hash32,
     amount: Amount,
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.CREDSCRIPT.LOCK.V1",
+    chain_domain_hash(
+        "XCR.CREDSCRIPT.LOCK.V2",
+        chain,
         &[
             depositor.as_bytes(),
             script_hash.as_bytes(),
@@ -430,17 +432,26 @@ pub fn script_vault_lock_digest(
 }
 
 /// Canonical digest signed by `CredWitnessItem` signatures when spending `vault_id` into `payouts`.
-pub fn script_vault_spend_digest(vault_id: &Hash32, payouts: &[(Address, Amount)]) -> Hash32 {
+pub fn script_vault_spend_digest(
+    chain: &ChainDomain,
+    vault_id: &Hash32,
+    payouts: &[(Address, Amount)],
+) -> Hash32 {
     let mut flat = Vec::with_capacity(payouts.len() * 40);
     for (addr, amt) in payouts {
         flat.extend_from_slice(addr.as_bytes());
         flat.extend_from_slice(&amt.bits().to_le_bytes());
     }
-    domain_hash("XCR.CREDSCRIPT.SPEND.V1", &[vault_id.as_bytes(), &flat])
+    chain_domain_hash(
+        "XCR.CREDSCRIPT.SPEND.V2",
+        chain,
+        &[vault_id.as_bytes(), &flat],
+    )
 }
 
 /// Signs a `LockScriptVault` funding request using `master_seed`.
 pub fn sign_script_vault_lock(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     script_hash: &Hash32,
     amount: Amount,
@@ -450,7 +461,7 @@ pub fn sign_script_vault_lock(
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let depositor = kp.address();
     let pk = kp.public_key();
-    let vault_id = script_vault_lock_digest(&depositor, script_hash, amount, fee, &salt);
+    let vault_id = script_vault_lock_digest(chain, &depositor, script_hash, amount, fee, &salt);
     let sig_vec = crate::keys::sign_self_contained(&mut kp, vault_id.as_bytes());
     let sig65 = sig_vec;
     (depositor, pk, vault_id, sig65)
@@ -471,7 +482,7 @@ mod tests {
 
         let vault_id = Hash32::from_bytes([0x99; 32]);
         let payouts = vec![(heir.address(), Amount::from_credits(50).unwrap())];
-        let digest = script_vault_spend_digest(&vault_id, &payouts);
+        let digest = script_vault_spend_digest(&crate::TEST_CHAIN, &vault_id, &payouts);
         let heir_sig = heir.sign(digest.as_bytes()).to_bytes();
 
         let wit = vec![

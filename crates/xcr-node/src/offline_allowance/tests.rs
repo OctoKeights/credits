@@ -68,7 +68,7 @@ fn ledger(name: &str) -> (PersistentLedger, PathBuf) {
 
 fn open_req(terms: &OfflineAllowanceTerms, sig: Vec<u8>) -> NodeRpcRequest {
     NodeRpcRequest::OpenOfflineAllowance {
-        allowance_id: terms.id(),
+        allowance_id: terms.id(&crate::test_chain()),
         owner: terms.owner,
         owner_pubkey: terms.owner_pubkey,
         amount: terms.amount,
@@ -89,7 +89,7 @@ fn claim_req(p: &OfflinePayment, recipient_seed: Option<&[u8; 32]>) -> NodeRpcRe
 
 fn run(l: &mut PersistentLedger, req: &NodeRpcRequest, now: u64) -> (NodeRpcResponse, bool) {
     let mut fees = 0i64;
-    execute_at(req, l, &mut fees, &rules(), now)
+    execute_at(&crate::test_chain(), req, l, &mut fees, &rules(), now)
         .unwrap()
         .expect("an offline allowance request")
 }
@@ -121,7 +121,14 @@ fn total(l: &PersistentLedger) -> u128 {
 }
 
 fn open_allowance(l: &mut PersistentLedger, amount: Amount) -> OfflineAllowanceTerms {
-    let (terms, sig) = sign_allowance_open(&PAYER, amount, PAY_UNTIL, FEE, [5; 16]);
+    let (terms, sig) = sign_allowance_open(
+        &crate::test_chain(),
+        &PAYER,
+        amount,
+        PAY_UNTIL,
+        FEE,
+        [5; 16],
+    );
     let (resp, mutated) = run(l, &open_req(&terms, sig), NOW);
     assert!(accepted(&resp) && mutated, "{}", message(&resp));
     terms
@@ -135,6 +142,7 @@ fn pay(
     to: &[u8; 32],
 ) -> OfflinePayment {
     sign_offline_payment(
+        &crate::test_chain(),
         &PAYER,
         terms,
         counter,
@@ -168,7 +176,7 @@ fn honest_payments_settle_in_any_order_and_the_rest_comes_back() {
     assert_eq!(balance(&l, &BOB), xcr(15));
     assert_eq!(balance(&l, &CAROL), xcr(13));
     assert_eq!(balance(&l, &DAVE), xcr(4));
-    let a = &l.offline_allowances[&terms.id()];
+    let a = &l.offline_allowances[&terms.id(&crate::test_chain())];
     assert_eq!((a.paid_out, a.double_spent), (xcr(12), false));
     assert!(a.claims.iter().all(|c| c.status == CLAIM_PAID));
 
@@ -184,19 +192,35 @@ fn honest_payments_settle_in_any_order_and_the_rest_comes_back() {
     for req in [
         open_req(
             &terms,
-            sign_allowance_open(&PAYER, xcr(20), PAY_UNTIL, FEE, [5; 16]).1,
+            sign_allowance_open(
+                &crate::test_chain(),
+                &PAYER,
+                xcr(20),
+                PAY_UNTIL,
+                FEE,
+                [5; 16],
+            )
+            .1,
         ),
         claim_req(&p2, Some(&CAROL)),
         claim_req(&p1, Some(&BOB)),
         claim_req(&p3, Some(&DAVE)),
     ] {
-        execute_at(&req, &mut other, &mut fees, &rules(), NOW + 300).unwrap();
+        execute_at(
+            &crate::test_chain(),
+            &req,
+            &mut other,
+            &mut fees,
+            &rules(),
+            NOW + 300,
+        )
+        .unwrap();
     }
     assert_eq!(other.state_merkle_root(), l.state_merkle_root());
 
     // Nobody can close it early: an offline receiver may still be on the way.
     let close = NodeRpcRequest::CloseOfflineAllowance {
-        allowance_id: terms.id(),
+        allowance_id: terms.id(&crate::test_chain()),
     };
     let (r, _) = run(&mut l, &close, terms.claims_until_unix());
     assert!(!accepted(&r) && message(&r).contains("too early"));
@@ -240,6 +264,7 @@ fn a_double_spend_never_pays_out_more_than_the_allowance() {
     for (p, seed) in [(&to_bob, &BOB), (&to_carol, &CAROL), (&to_dave, &DAVE)] {
         assert_eq!(
             xcr_contracts::offline_allowance::check_offline_payment(
+                &crate::test_chain(),
                 p,
                 &addr(seed),
                 NOW + 70,
@@ -267,7 +292,7 @@ fn a_double_spend_never_pays_out_more_than_the_allowance() {
         "nothing paid to a held payment yet"
     );
     assert_eq!(balance(&l, &DAVE), Amount::ZERO);
-    let a = &l.offline_allowances[&terms.id()];
+    let a = &l.offline_allowances[&terms.id(&crate::test_chain())];
     assert!(a.double_spent);
     assert_eq!(
         a.claims.iter().filter(|c| c.status == CLAIM_HELD).count(),
@@ -278,7 +303,7 @@ fn a_double_spend_never_pays_out_more_than_the_allowance() {
     // nothing goes back to the payer who cheated.
     let payer_before = balance(&l, &PAYER);
     let close = NodeRpcRequest::CloseOfflineAllowance {
-        allowance_id: terms.id(),
+        allowance_id: terms.id(&crate::test_chain()),
     };
     let (r, _) = run(&mut l, &close, terms.closes_from_unix());
     assert!(accepted(&r), "{}", message(&r));
@@ -287,7 +312,7 @@ fn a_double_spend_never_pays_out_more_than_the_allowance() {
     let dave_got = balance(&l, &DAVE).bits();
     assert_eq!(carol_got, 6_666_666);
     assert_eq!(dave_got, 3_333_333);
-    let a = &l.offline_allowances[&terms.id()];
+    let a = &l.offline_allowances[&terms.id(&crate::test_chain())];
     assert!(a.closed && a.paid_out <= a.amount);
     assert!(a.claims.iter().all(|c| c.status != CLAIM_HELD));
     assert_eq!(
@@ -316,7 +341,7 @@ fn a_partial_double_spend_is_made_whole_from_what_is_left() {
         run(&mut l, &claim_req(p, None), NOW + 100);
     }
     let close = NodeRpcRequest::CloseOfflineAllowance {
-        allowance_id: terms.id(),
+        allowance_id: terms.id(&crate::test_chain()),
     };
     let payer_before = balance(&l, &PAYER);
     run(&mut l, &close, terms.closes_from_unix());
@@ -332,28 +357,72 @@ fn a_partial_double_spend_is_made_whole_from_what_is_left() {
 fn bad_opens_and_payments_are_refused() {
     let (mut l, _) = ledger("refused");
     // Over the network's cap, signed by someone else, or not in the future.
-    let (big, sig) = sign_allowance_open(&PAYER, xcr(101), PAY_UNTIL, FEE, [1; 16]);
+    let (big, sig) = sign_allowance_open(
+        &crate::test_chain(),
+        &PAYER,
+        xcr(101),
+        PAY_UNTIL,
+        FEE,
+        [1; 16],
+    );
     assert!(message(&run(&mut l, &open_req(&big, sig), NOW).0).contains("at most"));
-    let (terms, _) = sign_allowance_open(&PAYER, xcr(5), PAY_UNTIL, FEE, [2; 16]);
-    let (_, other_sig) = sign_allowance_open(&BOB, xcr(5), PAY_UNTIL, FEE, [2; 16]);
+    let (terms, _) = sign_allowance_open(
+        &crate::test_chain(),
+        &PAYER,
+        xcr(5),
+        PAY_UNTIL,
+        FEE,
+        [2; 16],
+    );
+    let (_, other_sig) =
+        sign_allowance_open(&crate::test_chain(), &BOB, xcr(5), PAY_UNTIL, FEE, [2; 16]);
     assert!(!accepted(&run(&mut l, &open_req(&terms, other_sig), NOW).0));
-    let (past, sig) = sign_allowance_open(&PAYER, xcr(5), NOW - 1, FEE, [3; 16]);
+    let (past, sig) =
+        sign_allowance_open(&crate::test_chain(), &PAYER, xcr(5), NOW - 1, FEE, [3; 16]);
     assert!(!accepted(&run(&mut l, &open_req(&past, sig), NOW).0));
-    let (far, sig) = sign_allowance_open(&PAYER, xcr(5), NOW + 31 * 86_400, FEE, [4; 16]);
+    let (far, sig) = sign_allowance_open(
+        &crate::test_chain(),
+        &PAYER,
+        xcr(5),
+        NOW + 31 * 86_400,
+        FEE,
+        [4; 16],
+    );
     assert!(!accepted(&run(&mut l, &open_req(&far, sig), NOW).0));
     let mut off = rules();
     off.max_offline_allowance_bits = 0;
-    let (t, sig) = sign_allowance_open(&PAYER, xcr(5), PAY_UNTIL, FEE, [6; 16]);
+    let (t, sig) = sign_allowance_open(
+        &crate::test_chain(),
+        &PAYER,
+        xcr(5),
+        PAY_UNTIL,
+        FEE,
+        [6; 16],
+    );
     let mut fees = 0i64;
-    let (r, _) = execute_at(&open_req(&t, sig), &mut l, &mut fees, &off, NOW)
-        .unwrap()
-        .unwrap();
+    let (r, _) = execute_at(
+        &crate::test_chain(),
+        &open_req(&t, sig),
+        &mut l,
+        &mut fees,
+        &off,
+        NOW,
+    )
+    .unwrap()
+    .unwrap();
     assert!(message(&r).contains("not enabled"));
     assert_eq!(balance(&l, &PAYER), xcr(100), "nothing was locked");
 
     let terms = open_allowance(&mut l, xcr(10));
     // A payment for an allowance the network never saw.
-    let (ghost, _) = sign_allowance_open(&PAYER, xcr(10), PAY_UNTIL, FEE, [9; 16]);
+    let (ghost, _) = sign_allowance_open(
+        &crate::test_chain(),
+        &PAYER,
+        xcr(10),
+        PAY_UNTIL,
+        FEE,
+        [9; 16],
+    );
     let p = pay(&ghost, 1, 0, 1, &BOB);
     assert!(message(&run(&mut l, &claim_req(&p, None), NOW).0).contains("not found"));
     // Changed after signing: amount, recipient.
@@ -408,14 +477,18 @@ fn states_report_each_payment() {
     let terms = open_allowance(&mut l, xcr(10));
     let p = pay(&terms, 1, 0, 2, &BOB);
     run(&mut l, &claim_req(&p, None), NOW);
-    let NodeRpcResponse::OfflineAllowanceStates { states } =
-        offline_allowance_states(&l, &[terms.id(), Hash32::from_bytes([7; 32])])
-    else {
+    let NodeRpcResponse::OfflineAllowanceStates { states } = offline_allowance_states(
+        &l,
+        &[terms.id(&crate::test_chain()), Hash32::from_bytes([7; 32])],
+    ) else {
         panic!("wrong reply")
     };
     assert!(states[0].found && !states[1].found);
     assert_eq!(states[0].claims.len(), 1);
-    assert_eq!(states[0].claims[0].payment_id, p.payment_id());
+    assert_eq!(
+        states[0].claims[0].payment_id,
+        p.payment_id(&crate::test_chain())
+    );
     assert_eq!(
         (states[0].claims[0].status, states[0].claims[0].paid),
         (CLAIM_PAID, xcr(2))
@@ -426,6 +499,9 @@ fn states_report_each_payment() {
 fn an_owner_can_find_their_allowances_without_their_ids() {
     let (mut l, _) = ledger("by_owner");
     let terms = open_allowance(&mut l, xcr(10));
-    assert_eq!(allowances_of(&l, &addr(&PAYER)), vec![terms.id()]);
+    assert_eq!(
+        allowances_of(&l, &addr(&PAYER)),
+        vec![terms.id(&crate::test_chain())]
+    );
     assert!(allowances_of(&l, &addr(&BOB)).is_empty());
 }

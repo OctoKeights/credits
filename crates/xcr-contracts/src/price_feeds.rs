@@ -6,8 +6,8 @@
 //! signed reports, so a few outliers can't move them. No separate token is needed. Each feed stores
 //! only a compact 32-byte median slot per feed (`0` historical ledger bloat).
 
-use xcr_crypto::{PublicKey, Signature, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, Signature, chain_domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 /// Validates canonical feed tickers (`"USD/XCR"`, `"EUR/XCR"`, `"BTC/USD"`, `"CPI-BASKET"`).
 pub fn is_valid_feed_id(feed_id: &str) -> bool {
@@ -53,13 +53,15 @@ pub fn fiat_cents_to_xcr(fiat_cents: u64, fiat_micros_per_xcr: u64) -> Option<Am
 }
 
 pub fn price_report_digest(
+    chain: &ChainDomain,
     reporter: &Address,
     feed_id: &str,
     price_micros: u64,
     timestamp_unix: u64,
 ) -> Hash32 {
-    domain_hash(
-        "XCR.PRICE.REPORT.V1",
+    chain_domain_hash(
+        "XCR.PRICE.REPORT.V2",
+        chain,
         &[
             reporter.as_bytes(),
             feed_id.as_bytes(),
@@ -70,6 +72,7 @@ pub fn price_report_digest(
 }
 
 pub fn sign_price_report(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     feed_id: &str,
     price_micros: u64,
@@ -80,13 +83,14 @@ pub fn sign_price_report(
     }
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let reporter = kp.address();
-    let tx_id = price_report_digest(&reporter, feed_id, price_micros, timestamp_unix);
+    let tx_id = price_report_digest(chain, &reporter, feed_id, price_micros, timestamp_unix);
     let sig65 = crate::keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((reporter, kp.public_key(), tx_id, sig65))
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn local_currency_pay_digest(
+    chain: &ChainDomain,
     payer: &Address,
     recipient: &Address,
     feed_id: &str,
@@ -95,8 +99,9 @@ pub fn local_currency_pay_digest(
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.PRICE.LOCAL_CURRENCY_PAY.V1",
+    chain_domain_hash(
+        "XCR.PRICE.LOCAL_CURRENCY_PAY.V2",
+        chain,
         &[
             payer.as_bytes(),
             recipient.as_bytes(),
@@ -109,7 +114,9 @@ pub fn local_currency_pay_digest(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn sign_local_currency_payment(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     recipient: &Address,
     feed_id: &str,
@@ -124,6 +131,7 @@ pub fn sign_local_currency_payment(
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let payer = kp.address();
     let tx_id = local_currency_pay_digest(
+        chain,
         &payer,
         recipient,
         feed_id,

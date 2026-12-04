@@ -31,6 +31,7 @@ fn balance(l: &PersistentLedger, seed: &[u8; 32]) -> u64 {
 /// Runs `req` at seal time `now`: `(accepted, message, changed the ledger)`.
 fn run(l: &mut PersistentLedger, req: &NodeRpcRequest, now: u64) -> (bool, String, bool) {
     let (resp, mutated) = execute_contract_rpc_at(
+        &crate::test_chain(),
         req,
         l,
         &mut BTreeMap::new(),
@@ -79,6 +80,7 @@ fn open_channel(name: &str) -> (PersistentLedger, PathBuf, Hash32, u64) {
     }
     let fee = bits(MIN_BASE_FEE_BITS);
     let (payer, payer_pubkey, channel_id, sig65) = sign_paychan_open(
+        &crate::test_chain(),
         &ALICE,
         &addr(&BOB),
         bits(DEPOSIT_BITS),
@@ -106,7 +108,7 @@ fn open_channel(name: &str) -> (PersistentLedger, PathBuf, Hash32, u64) {
 
 /// A close with a sub-bit voucher for `pico` pico-XCR in all, signed by `signer`.
 fn sub_bit_close(signer: &[u8; 32], channel_id: Hash32, pico: u128) -> NodeRpcRequest {
-    let v = SubBitPayChanVoucher::sign_subbit_tick(signer, channel_id, pico);
+    let v = SubBitPayChanVoucher::sign_subbit_tick(&crate::test_chain(), signer, channel_id, pico);
     NodeRpcRequest::ClosePayChannelSubBit {
         channel_id,
         cumulative_pico_xcr_le: v.cumulative_pico_xcr.to_le_bytes(),
@@ -115,7 +117,7 @@ fn sub_bit_close(signer: &[u8; 32], channel_id: Hash32, pico: u128) -> NodeRpcRe
 }
 
 fn whole_bit_close(signer: &[u8; 32], channel_id: Hash32, amount_bits: u64) -> NodeRpcRequest {
-    let v = PayChanVoucher::sign_tick(signer, channel_id, bits(amount_bits));
+    let v = PayChanVoucher::sign_tick(&crate::test_chain(), signer, channel_id, bits(amount_bits));
     NodeRpcRequest::ClosePayChannel {
         channel_id,
         cumulative_amount: v.cumulative_amount,
@@ -256,7 +258,7 @@ fn a_forged_misplaced_or_worthless_sub_bit_voucher_is_refused() {
     }
 
     // The payer's voucher with its total raised after signing.
-    let v = SubBitPayChanVoucher::sign_subbit_tick(&ALICE, cid, pico);
+    let v = SubBitPayChanVoucher::sign_subbit_tick(&crate::test_chain(), &ALICE, cid, pico);
     let raised = NodeRpcRequest::ClosePayChannelSubBit {
         channel_id: cid,
         cumulative_pico_xcr_le: (pico * 3).to_le_bytes(),
@@ -267,7 +269,7 @@ fn a_forged_misplaced_or_worthless_sub_bit_voucher_is_refused() {
 
     // The payer's voucher for another channel, presented for this one.
     let other = Hash32::from_bytes([0x55; 32]);
-    let v = SubBitPayChanVoucher::sign_subbit_tick(&ALICE, other, pico);
+    let v = SubBitPayChanVoucher::sign_subbit_tick(&crate::test_chain(), &ALICE, other, pico);
     let moved = NodeRpcRequest::ClosePayChannelSubBit {
         channel_id: cid,
         cumulative_pico_xcr_le: pico.to_le_bytes(),
@@ -278,7 +280,7 @@ fn a_forged_misplaced_or_worthless_sub_bit_voucher_is_refused() {
 
     // The payer's whole-bit signature over 1,000,000 bits, presented as a sub-bit voucher for
     // 1,000,000 pico-XCR, and as one for 1,000,000 bits' worth: neither digest matches.
-    let whole = PayChanVoucher::sign_tick(&ALICE, cid, bits(1_000_000));
+    let whole = PayChanVoucher::sign_tick(&crate::test_chain(), &ALICE, cid, bits(1_000_000));
     for claimed in [1_000_000u128, pico] {
         let crossed = NodeRpcRequest::ClosePayChannelSubBit {
             channel_id: cid,
@@ -289,7 +291,7 @@ fn a_forged_misplaced_or_worthless_sub_bit_voucher_is_refused() {
         assert!(!ok && !mutated && msg.contains("signature"), "{msg}");
     }
     // And a sub-bit signature never closes a channel as a whole-bit voucher.
-    let sub = SubBitPayChanVoucher::sign_subbit_tick(&ALICE, cid, pico);
+    let sub = SubBitPayChanVoucher::sign_subbit_tick(&crate::test_chain(), &ALICE, cid, pico);
     let crossed = NodeRpcRequest::ClosePayChannel {
         channel_id: cid,
         cumulative_amount: bits(1_000_000),

@@ -223,8 +223,10 @@ fn read_book(path: &Path) -> FamilyBook {
     let Ok(text) = fs::read_to_string(path) else {
         return book;
     };
-    let grant =
-        |h: &str| LimitedKeyGrant::from_bytes(&hex_decode(h.trim())?).map(|g| g.public_grant());
+    let grant = |h: &str| {
+        LimitedKeyGrant::from_bytes(&crate::cli_chain(), &hex_decode(h.trim())?)
+            .map(|g| g.public_grant())
+    };
     for line in text.lines() {
         let parts: Vec<&str> = line.split('\t').collect();
         match parts.as_slice() {
@@ -493,7 +495,7 @@ fn make_join_code(path: &Path, name: &str) -> Result<String, String> {
 }
 
 fn import_pocket(path: &Path, seed: &[u8; 32], code: &str) -> Result<String, String> {
-    let grant = LimitedKeyGrant::from_uri(code).ok_or_else(|| {
+    let grant = LimitedKeyGrant::from_uri(&crate::cli_chain(), code).ok_or_else(|| {
         String::from("That isn't a Family Pocket from a parent (xcrlimitkey1_…).")
     })?;
     let book = read_book(path);
@@ -549,8 +551,16 @@ fn pay(
     let recipient = crate::cli_resolve_pocket_address(to, ctx.node)
         .map_err(|_| String::from("Pay an @handle or an xcr1_ address that's on the network."))?;
     let salt = xcr_sdk::random_salt16("XCR.FAMILY.SPEND_SALT.V1");
-    let (spend_id, sig) =
-        sign_family_spend(seed, &key, &grant, recipient, amount, salt).map_err(String::from)?;
+    let (spend_id, sig) = sign_family_spend(
+        &crate::cli_chain(),
+        seed,
+        &key,
+        &grant,
+        recipient,
+        amount,
+        salt,
+    )
+    .map_err(String::from)?;
     receipt(rpc_call(
         ctx.node,
         &NodeRpcRequest::ExecuteLimitedKey {
@@ -624,6 +634,7 @@ fn set_up(
         .map_err(|e| e.to_string())?;
     let entropy = xcr_crypto::os_random_32();
     let grant = issue_family_grant(
+        &crate::cli_chain(),
         seed,
         &join.child_key,
         cap,
@@ -674,7 +685,7 @@ fn change(
         .saturating_add(1);
     crate::co_pilot::gate(seed, &crate::co_pilot::ShieldTo::nobody(), cap)
         .map_err(|e| e.to_string())?;
-    let adj = sign_limited_key_adjust(seed, &grant, version, cap, expiry_unix);
+    let adj = sign_limited_key_adjust(&crate::cli_chain(), seed, &grant, version, cap, expiry_unix);
     receipt(rpc_call(
         ctx.node,
         &NodeRpcRequest::AdjustLimitedKey(LimitedKeyAdjustWire {
@@ -704,7 +715,8 @@ fn end(
     session_id: &Hash32,
 ) -> Result<String, String> {
     let (name, grant) = child_grant(path, session_id)?;
-    let (_, actor_pubkey, actor_sig65) = sign_limited_key_revoke(seed, session_id);
+    let (_, actor_pubkey, actor_sig65) =
+        sign_limited_key_revoke(&crate::cli_chain(), seed, session_id);
     receipt(rpc_call(
         ctx.node,
         &NodeRpcRequest::ExecuteLimitedKey {
@@ -841,6 +853,7 @@ mod tests {
         let path = family_file(&dir, &me, "practice");
         let key = ChildKey::create();
         let grant = issue_family_grant(
+            &crate::cli_chain(),
             &parent,
             &key.public_key(&child),
             Amount::from_bits(5),

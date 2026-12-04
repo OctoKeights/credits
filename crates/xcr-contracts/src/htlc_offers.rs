@@ -10,8 +10,8 @@
 //! 3. Revealing `preimage` to claim one leg automatically exposes `preimage` on-chain so the
 //!    counterparty claims the second leg; if abandoned, both sides refund 100% after `expiry_unix`.
 
-use xcr_crypto::{PublicKey, Signature, SignatureScheme, domain_hash, sha256};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, Signature, SignatureScheme, chain_domain_hash, domain_hash, sha256};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 use xcr_codec::hex::{hex_decode, hex_encode};
 
@@ -29,7 +29,9 @@ pub fn verify_htlc_preimage(preimage: &[u8; 32], hashlock: &Hash32) -> bool {
 }
 
 /// Computes the canonical `escrow_id` and signing digest for locking an on-chain HTLC.
+#[allow(clippy::too_many_arguments)]
 pub fn htlc_lock_signing_digest(
+    chain: &ChainDomain,
     sender: &Address,
     recipient: &Address,
     amount: Amount,
@@ -38,8 +40,9 @@ pub fn htlc_lock_signing_digest(
     expiry_unix: u64,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.HTLC.LOCK_MSG.V1",
+    chain_domain_hash(
+        "XCR.HTLC.LOCK_MSG.V2",
+        chain,
         &[
             sender.as_bytes(),
             recipient.as_bytes(),
@@ -53,7 +56,9 @@ pub fn htlc_lock_signing_digest(
 }
 
 /// Signs an `HtlcLock` request with the sender's `Spending Pocket` keypair.
+#[allow(clippy::too_many_arguments)]
 pub fn sign_htlc_lock(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     recipient: &Address,
     amount: Amount,
@@ -66,6 +71,7 @@ pub fn sign_htlc_lock(
     let sender = kp.address();
     let pk = kp.public_key();
     let escrow_id = htlc_lock_signing_digest(
+        chain,
         &sender,
         recipient,
         amount,
@@ -98,7 +104,9 @@ impl AtomicSwapOffer {
     pub const PREFIX: &'static str = "xcroffer1_";
 
     /// Creates and signs a new P2P Atomic Swap intent using `master_seed`.
+    #[allow(clippy::too_many_arguments)]
     pub fn sign_new(
+        chain: &ChainDomain,
         master_seed: &[u8; 32],
         xcr_amount: Amount,
         counter_asset: &str,
@@ -121,6 +129,7 @@ impl AtomicSwapOffer {
         let maker_address = kp.address();
         let maker_pubkey = kp.public_key();
         let offer_id = Self::compute_id(
+            chain,
             &maker_address,
             &maker_pubkey,
             xcr_amount,
@@ -148,6 +157,7 @@ impl AtomicSwapOffer {
 
     #[allow(clippy::too_many_arguments)]
     pub fn compute_id(
+        chain: &ChainDomain,
         maker_address: &Address,
         maker_pubkey: &PublicKey,
         xcr_amount: Amount,
@@ -157,8 +167,9 @@ impl AtomicSwapOffer {
         timelock_secs: u64,
         expiry_unix: u64,
     ) -> Hash32 {
-        domain_hash(
-            "XCR.SWAP.OFFER_ID.V1",
+        chain_domain_hash(
+            "XCR.SWAP.OFFER_ID.V2",
+            chain,
             &[
                 maker_address.as_bytes(),
                 &[maker_pubkey.scheme as u8],
@@ -174,7 +185,7 @@ impl AtomicSwapOffer {
     }
 
     /// Verifies maker key ownership, canonical `offer_id`, and the maker's signature.
-    pub fn verify(&self) -> bool {
+    pub fn verify(&self, chain: &ChainDomain) -> bool {
         if self.xcr_amount.is_zero()
             || self.counter_asset.is_empty()
             || self.counter_asset.len() > 24
@@ -185,6 +196,7 @@ impl AtomicSwapOffer {
             return false;
         }
         let expected_id = Self::compute_id(
+            chain,
             &self.maker_address,
             &self.maker_pubkey,
             self.xcr_amount,
@@ -221,7 +233,7 @@ impl AtomicSwapOffer {
         out
     }
 
-    pub fn from_bytes(raw: &[u8]) -> Option<Self> {
+    pub fn from_bytes(chain: &ChainDomain, raw: &[u8]) -> Option<Self> {
         if raw.len() < 32 + 32 + 1 + 32 + 8 + 2 + 32 + 16 + 65 {
             return None;
         }
@@ -272,17 +284,17 @@ impl AtomicSwapOffer {
             expiry_unix,
             signature_65,
         };
-        offer.verify().then_some(offer)
+        offer.verify(chain).then_some(offer)
     }
 
     pub fn to_uri(&self) -> String {
         format!("{}{}", Self::PREFIX, hex_encode(&self.to_bytes()))
     }
 
-    pub fn from_uri(uri: &str) -> Option<Self> {
+    pub fn from_uri(chain: &ChainDomain, uri: &str) -> Option<Self> {
         let hex_part = uri.trim().strip_prefix(Self::PREFIX)?;
         let raw = hex_decode(hex_part)?;
-        Self::from_bytes(&raw)
+        Self::from_bytes(chain, &raw)
     }
 }
 
@@ -297,6 +309,7 @@ mod tests {
         assert!(!verify_htlc_preimage(&[0u8; 32], &hashlock));
 
         let offer = AtomicSwapOffer::sign_new(
+            &crate::TEST_CHAIN,
             &[0x33; 32],
             Amount::from_credits(100).unwrap(),
             "BTC-LN",
@@ -306,9 +319,10 @@ mod tests {
             1_900_000_000,
         )
         .unwrap();
-        assert!(offer.verify());
+        assert!(offer.verify(&crate::TEST_CHAIN));
         let uri = offer.to_uri();
-        let parsed = AtomicSwapOffer::from_uri(&uri).expect("valid swap offer URI");
+        let parsed =
+            AtomicSwapOffer::from_uri(&crate::TEST_CHAIN, &uri).expect("valid swap offer URI");
         assert_eq!(parsed, offer);
     }
 }

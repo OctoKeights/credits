@@ -697,7 +697,7 @@ fn the_shield_and_the_co_pilot_on_a_real_daemon() {
         .expect("at the threshold a first payment is shielded");
     let dave_id = shielded.send.send_id;
     let code = UndoCode::parse(&shielded.undo_code).unwrap();
-    assert!(code.verify());
+    assert!(code.verify(&xcr_cli::cli_chain()));
     assert_eq!((code.send_id, code.sender), (dave_id, alice));
     // Pointed at another send it is worthless.
     let mut bent = code.clone();

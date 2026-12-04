@@ -8,8 +8,8 @@
 //! - Anti-squatting fee is **100% protocol-routed** (`85%` PoNC miners + `15%` permanent burn; `0%` company cut).
 //! - Maps `@name.xcr` -> `(owner_pocket, owner_pubkey, stealth_meta_uri)` with `1-RTT` key rotation/transfer.
 
-use xcr_crypto::{PublicKey, Signature, domain_hash};
-use xcr_types::{Address, Amount, Hash32};
+use xcr_crypto::{PublicKey, Signature, chain_domain_hash};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 /// Normalizes `@alice.xcr`, `@alice`, or `alice.xcr` into canonical lowercase `alice`.
 pub fn normalize_xcr_handle(raw: &str) -> Option<String> {
@@ -47,13 +47,15 @@ pub fn registration_fee_for_handle(normalized: &str) -> Amount {
 }
 
 pub fn handle_register_digest(
+    chain: &ChainDomain,
     normalized_name: &str,
     owner: &Address,
     stealth_uri: &str,
     fee: Amount,
 ) -> Hash32 {
-    domain_hash(
-        "XCR.HANDLE.REGISTER.V1",
+    chain_domain_hash(
+        "XCR.HANDLE.REGISTER.V2",
+        chain,
         &[
             normalized_name.as_bytes(),
             owner.as_bytes(),
@@ -66,6 +68,7 @@ pub fn handle_register_digest(
 pub type SignedHandleRegistration = (String, Address, PublicKey, Amount, Hash32, Vec<u8>);
 
 pub fn sign_handle_register(
+    chain: &ChainDomain,
     master_seed: &[u8; 32],
     raw_handle: &str,
     stealth_uri: &str,
@@ -79,12 +82,13 @@ pub fn sign_handle_register(
     let fee = registration_fee_for_handle(&name);
     let mut kp = crate::keys::pocket_keypair(master_seed);
     let owner = kp.address();
-    let tx_id = handle_register_digest(&name, &owner, stealth_uri, fee);
+    let tx_id = handle_register_digest(chain, &name, &owner, stealth_uri, fee);
     let sig65 = crate::keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((name, owner, kp.public_key(), fee, tx_id, sig65))
 }
 
 pub fn handle_transfer_digest(
+    chain: &ChainDomain,
     normalized_name: &str,
     current_owner: &Address,
     new_owner: &Address,
@@ -92,8 +96,9 @@ pub fn handle_transfer_digest(
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.HANDLE.TRANSFER.V1",
+    chain_domain_hash(
+        "XCR.HANDLE.TRANSFER.V2",
+        chain,
         &[
             normalized_name.as_bytes(),
             current_owner.as_bytes(),
@@ -106,6 +111,7 @@ pub fn handle_transfer_digest(
 }
 
 pub fn sign_handle_transfer(
+    chain: &ChainDomain,
     current_owner_seed: &[u8; 32],
     raw_handle: &str,
     new_owner: &Address,
@@ -121,7 +127,8 @@ pub fn sign_handle_transfer(
     }
     let mut kp = crate::keys::pocket_keypair(current_owner_seed);
     let owner = kp.address();
-    let tx_id = handle_transfer_digest(&name, &owner, new_owner, new_stealth_uri, fee, &salt);
+    let tx_id =
+        handle_transfer_digest(chain, &name, &owner, new_owner, new_stealth_uri, fee, &salt);
     let sig65 = crate::keys::sign_self_contained(&mut kp, tx_id.as_bytes());
     Ok((name, owner, kp.public_key(), tx_id, sig65))
 }
@@ -145,9 +152,15 @@ pub const DEFAULT_HANDLE_LEASE_EPOCHS: u64 = 2_628_000;
 pub const DEFAULT_HANDLE_GRACE_EPOCHS: u64 = 262_800;
 
 /// Domain-separated zero-burn proof-of-life renewal digest extending `@name.xcr` at `renewal_epoch`.
-pub fn handle_renew_digest(normalized_name: &str, owner: &Address, renewal_epoch: u64) -> Hash32 {
-    domain_hash(
-        "XCR.HANDLE.RENEW.V1",
+pub fn handle_renew_digest(
+    chain: &ChainDomain,
+    normalized_name: &str,
+    owner: &Address,
+    renewal_epoch: u64,
+) -> Hash32 {
+    chain_domain_hash(
+        "XCR.HANDLE.RENEW.V2",
+        chain,
         &[
             normalized_name.as_bytes(),
             owner.as_bytes(),
@@ -158,6 +171,7 @@ pub fn handle_renew_digest(normalized_name: &str, owner: &Address, renewal_epoch
 
 /// Signs a zero-burn `@name.xcr` proof-of-life heartbeat renewal.
 pub fn sign_handle_renew(
+    chain: &ChainDomain,
     owner_seed: &[u8; 32],
     raw_handle: &str,
     renewal_epoch: u64,
@@ -167,7 +181,7 @@ pub fn sign_handle_renew(
     };
     let mut kp = crate::keys::pocket_keypair(owner_seed);
     let owner = kp.address();
-    let digest = handle_renew_digest(&name, &owner, renewal_epoch);
+    let digest = handle_renew_digest(chain, &name, &owner, renewal_epoch);
     let sig = crate::keys::sign_self_contained(&mut kp, digest.as_bytes());
     Ok((name, owner, kp.public_key(), digest, sig))
 }
@@ -195,8 +209,13 @@ mod tests {
             Amount::from_chips(10).unwrap()
         );
 
-        let (name, owner, pk, _fee, digest, sig) =
-            sign_handle_register(&[0x77; 32], "@Sam.xcr", "xcrstealth2_demo").unwrap();
+        let (name, owner, pk, _fee, digest, sig) = sign_handle_register(
+            &crate::TEST_CHAIN,
+            &[0x77; 32],
+            "@Sam.xcr",
+            "xcrstealth2_demo",
+        )
+        .unwrap();
         assert_eq!(name, "sam");
         assert!(verify_handle_sig(&pk, &owner, &digest, &sig));
     }

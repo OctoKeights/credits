@@ -30,12 +30,14 @@
 //! the cheque is dead.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 use xcr_contracts::metered_checks::{
     MeterReading, MeteredCash, MeteredCheck, check_metered_cancel, check_metered_cash,
 };
 
 pub(super) fn handle_cash_or_cancel_metered_check(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -86,7 +88,7 @@ pub(super) fn handle_cash_or_cancel_metered_check(
     }
 
     if *is_cancel {
-        if let Err(e) = check_metered_cancel(&chk, actor_pubkey, actor_sig) {
+        if let Err(e) = check_metered_cancel(chain, &chk, actor_pubkey, actor_sig) {
             return Ok((reject(ledger, id, &e.to_string()), false));
         }
         ledger.append_nosync(WalRecord::SettleCheck {
@@ -125,6 +127,7 @@ pub(super) fn handle_cash_or_cancel_metered_check(
         meter_sig: reading_sig.clone(),
     };
     let amount = match check_metered_cash(
+        chain,
         &MeteredCash {
             check: &chk,
             reading: &reading,

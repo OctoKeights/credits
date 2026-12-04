@@ -75,6 +75,7 @@ fn safety_vault_deposit_queue_and_wots_guardian_emergency_cancel_conserve_supply
     let dep_amt = Amount::from_credits(800).unwrap();
     let dep_salt = [1u8; 16];
     let dep_id = vault_deposit_digest(
+        &crate::test_chain(),
         &owner_kp.address(),
         dep_amt,
         DEFAULT_SAFETY_VAULT_TIMELOCK_MS,
@@ -82,6 +83,7 @@ fn safety_vault_deposit_queue_and_wots_guardian_emergency_cancel_conserve_supply
         &dep_salt,
     );
     let (_, m1, _) = execute_vault_and_legacy_rpc(
+        &crate::test_chain(),
         &NodeRpcRequest::VaultDeposit(VaultDepositWire {
             tx_id: dep_id,
             owner: owner_kp.address(),
@@ -109,6 +111,7 @@ fn safety_vault_deposit_queue_and_wots_guardian_emergency_cancel_conserve_supply
     let q_amt = Amount::from_credits(500).unwrap();
     let q_salt = [2u8; 16];
     let q_id = vault_queue_withdrawal_digest(
+        &crate::test_chain(),
         &owner_kp.address(),
         &thief_kp.address(),
         q_amt,
@@ -116,6 +119,7 @@ fn safety_vault_deposit_queue_and_wots_guardian_emergency_cancel_conserve_supply
         &q_salt,
     );
     let (_, m2, _) = execute_vault_and_legacy_rpc(
+        &crate::test_chain(),
         &NodeRpcRequest::VaultQueueWithdrawal(VaultQueueWire {
             tx_id: q_id,
             owner: owner_kp.address(),
@@ -145,9 +149,11 @@ fn safety_vault_deposit_queue_and_wots_guardian_emergency_cancel_conserve_supply
 
     // 3. WOTS+ Guardian key emergency-cancels withdrawal #1 with 0 fee!
     let c_salt = [3u8; 16];
-    let c_id = vault_emergency_cancel_digest(&owner_kp.address(), 1, true, &c_salt);
+    let c_id =
+        vault_emergency_cancel_digest(&crate::test_chain(), &owner_kp.address(), 1, true, &c_salt);
     let (g_pk, g_sig) = sign_guardian_cancel(&mut guardian_kp, &mut leaf_store, &c_id).unwrap();
     let (_, m3, _) = execute_vault_and_legacy_rpc(
+        &crate::test_chain(),
         &NodeRpcRequest::VaultEmergencyCancel(VaultCancelWire {
             tx_id: c_id,
             owner: owner_kp.address(),
@@ -273,11 +279,19 @@ fn multi_recipient_legacy_splits_hide_living_plans_veto_premature_claims_and_spl
     };
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let salt = [9u8; 16];
-    let set_id = legacy_set_policy_digest(&owner_kp.address(), false, Some(&policy), fee, &salt);
+    let set_id = legacy_set_policy_digest(
+        &crate::test_chain(),
+        &owner_kp.address(),
+        false,
+        Some(&policy),
+        fee,
+        &salt,
+    );
     let mut anns = BTreeMap::new();
     let mut fees = 0i64;
 
     let (_, mutated, _) = execute_vault_and_legacy_rpc(
+        &crate::test_chain(),
         &NodeRpcRequest::SetLegacySplitPolicy(LegacySetPolicyWire {
             tx_id: set_id,
             owner: owner_kp.address(),
@@ -328,8 +342,15 @@ fn multi_recipient_legacy_splits_hide_living_plans_veto_premature_claims_and_spl
 
     // Owner vetoes in 1 tap at epoch 16!
     let veto_salt = [10u8; 16];
-    let veto_id = legacy_cancel_claim_digest(&owner_kp.address(), false, EpochId(16), &veto_salt);
+    let veto_id = legacy_cancel_claim_digest(
+        &crate::test_chain(),
+        &owner_kp.address(),
+        false,
+        EpochId(16),
+        &veto_salt,
+    );
     let (_, veto_ok, _) = execute_vault_and_legacy_rpc(
+        &crate::test_chain(),
         &NodeRpcRequest::CancelLegacyClaim(LegacyCancelClaimWire {
             tx_id: veto_id,
             owner: owner_kp.address(),

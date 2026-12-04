@@ -3,8 +3,10 @@
 //! The order book: place and cancel.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_place_order(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -53,7 +55,7 @@ pub(super) fn handle_place_order(
             salt: *salt,
             sig65: sig65.clone(),
         };
-        if !ord.verify() || *fee < min_fee || !ledger.tokens.contains_key(asset_id) {
+        if !ord.verify(chain) || *fee < min_fee || !ledger.tokens.contains_key(asset_id) {
             return Ok((
                 reject(ledger, *order_id, "invalid LimitOrder or unknown asset"),
                 false,
@@ -179,6 +181,7 @@ pub(super) fn handle_place_order(
 }
 
 pub(super) fn handle_cancel_order(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
@@ -208,7 +211,7 @@ pub(super) fn handle_cancel_order(
                 false,
             ));
         }
-        let digest = order_cancel_digest(maker, order_id);
+        let digest = order_cancel_digest(chain, maker, order_id);
         if existing.maker != *maker
             || !verify_bundle_or_lane_sig(maker_pubkey, maker, &digest, sig65)
         {

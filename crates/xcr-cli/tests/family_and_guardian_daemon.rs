@@ -409,7 +409,7 @@ fn restored_wallet_registers_a_fresh_guardian_key_and_signs_again() {
     // Someone holding only the laptop's guardian key can't register a replacement.
     let thief = DeviceGuardianKey::create(&[0x66; 32], &owner, 2);
     let start = t + GUARDIAN_ROTATION_DELAY_SECS;
-    let tx_id = guardian_register_digest(&owner, 2, &thief.root, start);
+    let tx_id = guardian_register_digest(&xcr_cli::cli_chain(), &owner, 2, &thief.root, start);
     let forged_sig =
         authorize_vault_recovery(&ctx(seed, node, &laptop, t), tx_id.as_bytes()).unwrap();
     let forged = rpc_call(

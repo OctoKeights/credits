@@ -3,6 +3,7 @@
 //! Turning a settlement into all-or-nothing payment Bundles.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 /// One member's settlement payments as one all-or-nothing Bundle for that member to sign.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +62,7 @@ impl SettlementBundle {
     /// Signs the Bundle with the payer's wallet. Refused if `seed` is another member's.
     pub fn sign(
         &self,
+        chain: &ChainDomain,
         seed: &[u8; 32],
         fee: Amount,
         salt: [u8; 16],
@@ -69,7 +71,8 @@ impl SettlementBundle {
             return Err(TabError::NotThePayer);
         }
         let max_xcr_debit = self.max_xcr_debit(fee)?;
-        sign_bundle(seed, &self.ops(), max_xcr_debit, fee, salt).map_err(|_| TabError::BadTransfer)
+        sign_bundle(chain, seed, &self.ops(), max_xcr_debit, fee, salt)
+            .map_err(|_| TabError::BadTransfer)
     }
 }
 

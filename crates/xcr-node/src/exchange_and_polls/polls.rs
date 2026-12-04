@@ -3,8 +3,10 @@
 //! Polls: actions and the summary query.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_poll_action(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -56,8 +58,15 @@ pub(super) fn handle_poll_action(
                 if let Err(unconst) = check_poll_parameter(param_key, *param_value) {
                     return Ok((reject(ledger, *tx_id, unconst), false));
                 }
-                let expected =
-                    poll_create_digest(actor, title, param_key, *param_value, *deadline_unix, salt);
+                let expected = poll_create_digest(
+                    chain,
+                    actor,
+                    title,
+                    param_key,
+                    *param_value,
+                    *deadline_unix,
+                    salt,
+                );
                 if expected != *tx_id
                     || title.is_empty()
                     || !verify_gov_or_shield_sig(actor_pubkey, actor, tx_id, sig65)
@@ -109,7 +118,7 @@ pub(super) fn handle_poll_action(
             }
             1 => {
                 let delegate = Address::from_bytes(target_id.0);
-                let expected = poll_delegate_digest(actor, &delegate, salt);
+                let expected = poll_delegate_digest(chain, actor, &delegate, salt);
                 if expected != *tx_id
                     || !verify_gov_or_shield_sig(actor_pubkey, actor, tx_id, sig65)
                 {
@@ -145,7 +154,7 @@ pub(super) fn handle_poll_action(
                 let Some(mut prop) = ledger.polls.get(target_id).cloned() else {
                     return Ok((reject(ledger, *target_id, "poll not found"), false));
                 };
-                let expected = poll_vote_digest(target_id, actor, *choice);
+                let expected = poll_vote_digest(chain, target_id, actor, *choice);
                 if *choice > 2
                     || expected != *tx_id
                     || !verify_gov_or_shield_sig(actor_pubkey, actor, tx_id, sig65)

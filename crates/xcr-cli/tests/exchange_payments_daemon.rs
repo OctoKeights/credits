@@ -160,9 +160,17 @@ fn salt(n: u8) -> [u8; 16] {
 /// Issues `ticker` from `w` and returns its asset id.
 fn issue(w: &Wallet, ticker: &str, supply: u64, s: u8, node: SocketAddr) -> Hash32 {
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
-    let id = TokenIssue::sign_new(&w.seed, ticker, supply, 0, fee, salt(s))
-        .unwrap()
-        .asset_id;
+    let id = TokenIssue::sign_new(
+        &xcr_cli::cli_chain(),
+        &w.seed,
+        ticker,
+        supply,
+        0,
+        fee,
+        salt(s),
+    )
+    .unwrap()
+    .asset_id;
     accepted(cli_issue_token_with_seed(
         &w.seed,
         ticker,

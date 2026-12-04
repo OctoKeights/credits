@@ -50,8 +50,15 @@ pub fn read_relay_code(code: &str) -> Result<RelayRequest, String> {
             fee,
             sig65,
         } => {
-            let expected =
-                parallel_lane_pay_digest(sender, recipient, *lane_id, *lane_seq, *amount, *fee);
+            let expected = parallel_lane_pay_digest(
+                &crate::cli_chain(),
+                sender,
+                recipient,
+                *lane_id,
+                *lane_seq,
+                *amount,
+                *fee,
+            );
             if expected != *tx_id || !verify_bundle_or_lane_sig(sender_pubkey, sender, tx_id, sig65)
             {
                 return Err("That payment's signature doesn't check out.".into());
@@ -87,7 +94,7 @@ pub(super) fn relay_offline_payment(
     p: &OfflinePayment,
     recipient_pubkey: Option<PublicKey>,
 ) -> Result<RelayRequest, String> {
-    if !p.verify_signature() || !p.is_within_allowance() {
+    if !p.verify_signature(&crate::cli_chain()) || !p.is_within_allowance() {
         return Err("That offline payment's signature doesn't check out.".into());
     }
     if recipient_pubkey.is_some_and(|pk| pk.to_address() != p.recipient) {
@@ -98,7 +105,7 @@ pub(super) fn relay_offline_payment(
             payment_bytes: p.encode(),
             recipient_pubkey,
         },
-        tx_id: p.payment_id(),
+        tx_id: p.payment_id(&crate::cli_chain()),
         from: p.terms.owner,
         to: p.recipient,
         amount: p.amount,
@@ -194,9 +201,16 @@ pub(super) fn sign_for_relay(
         lane_id = lane_id % MAX_LANE_ID + 1;
     }
     let fee = Amount::from_bits(s.rules.min_base_fee_bits);
-    let (sender, sender_pubkey, tx_id, sig65) =
-        sign_parallel_lane_pay(&s.seed, &recipient, lane_id, 0, amount, fee)
-            .map_err(|e| format!("Couldn't sign: {e}."))?;
+    let (sender, sender_pubkey, tx_id, sig65) = sign_parallel_lane_pay(
+        &crate::cli_chain(),
+        &s.seed,
+        &recipient,
+        lane_id,
+        0,
+        amount,
+        fee,
+    )
+    .map_err(|e| format!("Couldn't sign: {e}."))?;
     let req = NodeRpcRequest::ParallelLanePay {
         tx_id,
         sender,
@@ -267,9 +281,16 @@ pub(super) fn cancel_relayed(s: &mut Session<'_>, tx_id: &Hash32) -> Result<Stri
         return Err("Too late: it has already settled.".into());
     }
     // Use up its lane slot with the smallest payment to yourself.
-    let (sender, sender_pubkey, cancel_id, sig65) =
-        sign_parallel_lane_pay(&seed, &me, o.lane_id, 0, Amount::from_bits(1), fee)
-            .map_err(|e| format!("Couldn't sign: {e}."))?;
+    let (sender, sender_pubkey, cancel_id, sig65) = sign_parallel_lane_pay(
+        &crate::cli_chain(),
+        &seed,
+        &me,
+        o.lane_id,
+        0,
+        Amount::from_bits(1),
+        fee,
+    )
+    .map_err(|e| format!("Couldn't sign: {e}."))?;
     let res = rpc_call(
         node,
         &NodeRpcRequest::ParallelLanePay {
@@ -321,7 +342,7 @@ pub fn received_relay_code(ctx: &OfflineCtx<'_>, payment_id: &Hash32) -> Result<
     let r = book
         .received
         .iter()
-        .find(|r| r.payment.payment_id() == *payment_id)
+        .find(|r| r.payment.payment_id(&crate::cli_chain()) == *payment_id)
         .ok_or_else(|| String::from("That payment isn't in your list any more."))?;
     Ok(relay_code(&NodeRpcRequest::ClaimOfflinePayment {
         payment_bytes: r.payment.encode(),

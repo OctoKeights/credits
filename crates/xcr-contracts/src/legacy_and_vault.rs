@@ -7,11 +7,11 @@
 use xcr_crypto::chacha20poly1305::{open_in_place, seal_in_place};
 use xcr_crypto::{
     Keypair, OneTimeLeafStore, PublicKey, Signature, SignatureScheme, StealthKeypair,
-    StealthMetaAddress, StealthOutput, derive_stealth_output, domain_hash,
+    StealthMetaAddress, StealthOutput, chain_domain_hash, derive_stealth_output, domain_hash,
 };
 use xcr_types::{
-    Address, Amount, EpochId, Hash32, LEGACY_NOTE_PLAIN_BYTES, LEGACY_NOTE_SEALED_BYTES,
-    LegacyAllocation, LegacySplitPolicy,
+    Address, Amount, ChainDomain, EpochId, Hash32, LEGACY_NOTE_PLAIN_BYTES,
+    LEGACY_NOTE_SEALED_BYTES, LegacyAllocation, LegacySplitPolicy,
 };
 
 /// Maximum UTF-8 bytes of personal message text inside the `512`-byte zero-padded block (`2` bytes
@@ -176,14 +176,16 @@ pub fn scan_finalized_legacy_allocation(
 // =============================================================================================
 
 pub fn vault_deposit_digest(
+    chain: &ChainDomain,
     owner: &Address,
     amount: Amount,
     timelock_ms: u64,
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.VAULT.DEPOSIT.V1",
+    chain_domain_hash(
+        "XCR.VAULT.DEPOSIT.V2",
+        chain,
         &[
             owner.as_bytes(),
             &amount.bits().to_le_bytes(),
@@ -195,14 +197,16 @@ pub fn vault_deposit_digest(
 }
 
 pub fn vault_queue_withdrawal_digest(
+    chain: &ChainDomain,
     owner: &Address,
     destination: &Address,
     amount: Amount,
     fee: Amount,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.VAULT.QUEUE_WITHDRAWAL.V1",
+    chain_domain_hash(
+        "XCR.VAULT.QUEUE_WITHDRAWAL.V2",
+        chain,
         &[
             owner.as_bytes(),
             destination.as_bytes(),
@@ -214,13 +218,15 @@ pub fn vault_queue_withdrawal_digest(
 }
 
 pub fn vault_emergency_cancel_digest(
+    chain: &ChainDomain,
     owner: &Address,
     withdrawal_id: u64,
     is_guardian_wots: bool,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.VAULT.EMERGENCY_CANCEL.V1",
+    chain_domain_hash(
+        "XCR.VAULT.EMERGENCY_CANCEL.V2",
+        chain,
         &[
             owner.as_bytes(),
             &withdrawal_id.to_le_bytes(),
@@ -251,6 +257,7 @@ pub fn policy_commitment_hash(policy: &LegacySplitPolicy) -> Hash32 {
 }
 
 pub fn legacy_set_policy_digest(
+    chain: &ChainDomain,
     owner: &Address,
     clear: bool,
     policy: Option<&LegacySplitPolicy>,
@@ -258,8 +265,9 @@ pub fn legacy_set_policy_digest(
     salt: &[u8; 16],
 ) -> Hash32 {
     let pol_hash = policy.map_or(Hash32::ZERO, policy_commitment_hash);
-    domain_hash(
-        "XCR.LEGACY.SET_POLICY.V1",
+    chain_domain_hash(
+        "XCR.LEGACY.SET_POLICY.V2",
+        chain,
         &[
             owner.as_bytes(),
             &[u8::from(clear)],
@@ -270,21 +278,29 @@ pub fn legacy_set_policy_digest(
     )
 }
 
-pub fn heartbeat_ping_digest(owner: &Address, epoch: EpochId, salt: &[u8; 16]) -> Hash32 {
-    domain_hash(
-        "XCR.LEGACY.HEARTBEAT_PING.V1",
+pub fn heartbeat_ping_digest(
+    chain: &ChainDomain,
+    owner: &Address,
+    epoch: EpochId,
+    salt: &[u8; 16],
+) -> Hash32 {
+    chain_domain_hash(
+        "XCR.LEGACY.HEARTBEAT_PING.V2",
+        chain,
         &[owner.as_bytes(), &epoch.0.to_le_bytes(), salt],
     )
 }
 
 pub fn legacy_cancel_claim_digest(
+    chain: &ChainDomain,
     owner: &Address,
     is_guardian_wots: bool,
     epoch: EpochId,
     salt: &[u8; 16],
 ) -> Hash32 {
-    domain_hash(
-        "XCR.LEGACY.CANCEL_CLAIM.V1",
+    chain_domain_hash(
+        "XCR.LEGACY.CANCEL_CLAIM.V2",
+        chain,
         &[
             owner.as_bytes(),
             &[u8::from(is_guardian_wots)],

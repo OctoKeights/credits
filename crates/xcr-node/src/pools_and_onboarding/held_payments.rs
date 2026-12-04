@@ -3,6 +3,7 @@
 //! Held payments: create, claim and take back.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 /// Returns every held payment that has expired unclaimed by `time_unix` to its sender, and
 /// returns how many it refunded. `time_unix` is a seal's time, so every node refunds the same
@@ -15,6 +16,7 @@ use super::*;
 /// refunded into, or whose refund would overflow it, stays held. Payments that never expire
 /// (`expiry_unix == u64::MAX`, an inheritance share waiting for its heir) are never due.
 pub fn refund_expired_held_payments(
+    chain: &ChainDomain,
     ledger: &mut PersistentLedger,
     time_unix: u64,
 ) -> io::Result<usize> {
@@ -29,7 +31,7 @@ pub fn refund_expired_held_payments(
         let Some(mut held) = ledger.held_payments.get(&claim_id).cloned() else {
             continue;
         };
-        let refund_id = held_payment_claim_digest(&claim_id, &held.sender);
+        let refund_id = held_payment_claim_digest(chain, &claim_id, &held.sender);
         if held.closed || ledger.spent_nullifiers.contains(&refund_id) {
             continue;
         }
@@ -60,6 +62,7 @@ pub fn refund_expired_held_payments(
 }
 
 pub(super) fn handle_create_held_payment(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -88,7 +91,7 @@ pub(super) fn handle_create_held_payment(
             ));
         }
         let expected =
-            held_payment_create_digest(sender, recipient, *amount, *expiry_unix, *fee, salt);
+            held_payment_create_digest(chain, sender, recipient, *amount, *expiry_unix, *fee, salt);
         if expected != *claim_id
             || !verify_gift_or_burn_sig(sender_pubkey, sender, claim_id, sig65)
             || amount.is_zero()
@@ -149,6 +152,7 @@ pub(super) fn handle_create_held_payment(
 }
 
 pub(super) fn handle_claim_or_reclaim_held_payment(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _unsettled_fee_bits: &mut i64,
@@ -165,7 +169,7 @@ pub(super) fn handle_claim_or_reclaim_held_payment(
         unreachable!("dispatched by request type")
     };
     {
-        let sweep_tx = held_payment_claim_digest(claim_id, actor);
+        let sweep_tx = held_payment_claim_digest(chain, claim_id, actor);
         if ledger.spent_nullifiers.contains(&sweep_tx) {
             return Ok((
                 already_ok(ledger, sweep_tx, Amount::ZERO, "held payment claimed"),

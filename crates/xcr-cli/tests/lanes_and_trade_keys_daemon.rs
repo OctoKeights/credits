@@ -274,6 +274,7 @@ fn lanes_and_trade_keys_on_a_real_daemon() {
 
     // --- 2. A subscription of three payments; a lane advance cancels the last two. ---
     let schedule = presign_subscription_schedule(
+        &xcr_cli::cli_chain(),
         &alice.seed,
         &SubscriptionTerms {
             recipient: bob.address,
@@ -328,9 +329,17 @@ fn lanes_and_trade_keys_on_a_real_daemon() {
     assert_eq!(lane_seq(alice.address, 9, node), cancel_seq);
 
     // --- 3. A trade-only key with a band. ---
-    let gold = TokenIssue::sign_new(&alice.seed, "GOLD", 1_000, 0, fee(), salt(1))
-        .unwrap()
-        .asset_id;
+    let gold = TokenIssue::sign_new(
+        &xcr_cli::cli_chain(),
+        &alice.seed,
+        "GOLD",
+        1_000,
+        0,
+        fee(),
+        salt(1),
+    )
+    .unwrap()
+    .asset_id;
     accepted(cli_issue_token_with_seed(
         &alice.seed,
         "GOLD",
@@ -346,8 +355,14 @@ fn lanes_and_trade_keys_on_a_real_daemon() {
     // directly.
     let e = cli_bind_restricted_key(&alice.path, &key_hex, "trade", salt(2), node).unwrap_err();
     assert!(e.to_string().contains("--min-sell-bits"), "{e}");
-    let (owner, actor_pubkey, tx_id, sig65) =
-        sign_restricted_key_bind(&alice.seed, &key_pubkey, KEY_ROLE_TRADE_ONLY, salt(2)).unwrap();
+    let (owner, actor_pubkey, tx_id, sig65) = sign_restricted_key_bind(
+        &xcr_cli::cli_chain(),
+        &alice.seed,
+        &key_pubkey,
+        KEY_ROLE_TRADE_ONLY,
+        salt(2),
+    )
+    .unwrap();
     let why = refused(xcr_net::rpc_call(
         node,
         &NodeRpcRequest::BindOrUseRestrictedKey {

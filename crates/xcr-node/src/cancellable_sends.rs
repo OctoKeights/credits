@@ -35,6 +35,7 @@
 
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
+use xcr_types::ChainDomain;
 
 use xcr_consensus::ProtocolRules;
 use xcr_contracts::cancel_copilot::effective_copilot;
@@ -60,6 +61,7 @@ pub fn unix_now_secs() -> u64 {
 /// [`NodeRpcRequest::RegisterCopilot`] and [`NodeRpcRequest::CopilotCancelSend`] at `now_unix`,
 /// the time of the seal that runs the operation. Returns `(response, newly_mutated)`.
 pub fn execute_cancellable_send_rpc(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -68,14 +70,14 @@ pub fn execute_cancellable_send_rpc(
 ) -> io::Result<(NodeRpcResponse, bool)> {
     match req {
         NodeRpcRequest::CreateCancellableSend { .. } => {
-            create(req, ledger, unsettled_fee_bits, rules, now_unix)
+            create(chain, req, ledger, unsettled_fee_bits, rules, now_unix)
         }
-        NodeRpcRequest::CancelCancellableSend { .. } => cancel(req, ledger, now_unix),
+        NodeRpcRequest::CancelCancellableSend { .. } => cancel(chain, req, ledger, now_unix),
         NodeRpcRequest::RegisterCopilot { .. } => {
-            crate::cancel_copilot::register(req, ledger, unsettled_fee_bits, rules, now_unix)
+            crate::cancel_copilot::register(chain, req, ledger, unsettled_fee_bits, rules, now_unix)
         }
         NodeRpcRequest::CopilotCancelSend { .. } => {
-            crate::cancel_copilot::cancel(req, ledger, now_unix)
+            crate::cancel_copilot::cancel(chain, req, ledger, now_unix)
         }
         _ => Ok((
             NodeRpcResponse::Error("not a cancellable send request".to_owned()),
@@ -117,6 +119,7 @@ pub(crate) fn reject(
 }
 
 fn create(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -149,7 +152,15 @@ fn create(
             false,
         ));
     }
-    let expected = cancellable_send_id(sender, recipient, *amount, *cancel_until_unix, *fee, salt);
+    let expected = cancellable_send_id(
+        chain,
+        sender,
+        recipient,
+        *amount,
+        *cancel_until_unix,
+        *fee,
+        salt,
+    );
     if expected != id || !verify_gift_or_burn_sig(sender_pubkey, sender, &id, sig) {
         return reject(ledger, id, "invalid cancellable send signature");
     }
@@ -232,6 +243,7 @@ fn create(
 }
 
 fn cancel(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     now_unix: u64,
@@ -245,7 +257,7 @@ fn cancel(
     else {
         unreachable!("dispatched by request type")
     };
-    let cancel_id = cancellable_send_cancel_id(send_id, sender);
+    let cancel_id = cancellable_send_cancel_id(chain, send_id, sender);
     if ledger.spent_nullifiers.contains(&cancel_id) {
         return Ok((
             receipt(
@@ -283,6 +295,7 @@ fn cancel(
     }
     let amount = send.amount;
     refund_to_sender(
+        chain,
         ledger,
         send,
         None,
@@ -306,6 +319,7 @@ fn cancel(
 /// The caller has checked who is cancelling, that the send is still pending and that the
 /// window is open.
 pub(crate) fn refund_to_sender(
+    chain: &ChainDomain,
     ledger: &mut PersistentLedger,
     send: StoredCancellableSend,
     also_spent: Option<Hash32>,
@@ -314,7 +328,7 @@ pub(crate) fn refund_to_sender(
     let send_id = send.send_id;
     let sender = send.sender;
     let amount = send.amount;
-    let cancel_id = cancellable_send_cancel_id(&send_id, &sender);
+    let cancel_id = cancellable_send_cancel_id(chain, &send_id, &sender);
     let Some(balance) = ledger.pockets.get(&sender).map(|p| p.state.balance) else {
         return reject(ledger, send_id, "sender Pocket not found");
     };
@@ -471,8 +485,16 @@ mod tests {
 
     /// Alice's signed send of `amount` to Bob, cancellable for `window` seconds from `T0`.
     fn create_req(amount: Amount, window: u64, salt: u8) -> (NodeRpcRequest, Hash32) {
-        let s = sign_cancellable_send(&ALICE, &addr(&BOB), amount, T0 + window, fee(), [salt; 16])
-            .unwrap();
+        let s = sign_cancellable_send(
+            &crate::test_chain(),
+            &ALICE,
+            &addr(&BOB),
+            amount,
+            T0 + window,
+            fee(),
+            [salt; 16],
+        )
+        .unwrap();
         let id = s.send_id;
         (
             NodeRpcRequest::CreateCancellableSend {
@@ -491,7 +513,8 @@ mod tests {
     }
 
     fn cancel_req(seed: &[u8; 32], send_id: &Hash32) -> NodeRpcRequest {
-        let (sender, sender_pubkey, _, sig) = sign_cancellable_send_cancel(seed, send_id);
+        let (sender, sender_pubkey, _, sig) =
+            sign_cancellable_send_cancel(&crate::test_chain(), seed, send_id);
         NodeRpcRequest::CancelCancellableSend {
             send_id: *send_id,
             sender,
@@ -503,7 +526,8 @@ mod tests {
     fn run(l: &mut PersistentLedger, req: &NodeRpcRequest, now: u64) -> (bool, String, bool) {
         let mut fees = 0i64;
         let (resp, mutated) =
-            execute_cancellable_send_rpc(req, l, &mut fees, &rules(), now).unwrap();
+            execute_cancellable_send_rpc(&crate::test_chain(), req, l, &mut fees, &rules(), now)
+                .unwrap();
         match resp {
             NodeRpcResponse::ContractReceipt {
                 accepted, message, ..
@@ -632,8 +656,16 @@ mod tests {
         assert!(!ok && msg.contains("insufficient"), "{msg}");
 
         let stranger = Address::from_bytes([0x99; 32]);
-        let s =
-            sign_cancellable_send(&ALICE, &stranger, xcr(1), T0 + 3_600, fee(), [7; 16]).unwrap();
+        let s = sign_cancellable_send(
+            &crate::test_chain(),
+            &ALICE,
+            &stranger,
+            xcr(1),
+            T0 + 3_600,
+            fee(),
+            [7; 16],
+        )
+        .unwrap();
         let to_stranger = NodeRpcRequest::CreateCancellableSend {
             send_id: s.send_id,
             sender: s.sender,

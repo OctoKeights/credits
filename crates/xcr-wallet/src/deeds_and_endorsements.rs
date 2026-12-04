@@ -149,9 +149,17 @@ pub fn issue_deed_with_seed(
     let recipient = cli_resolve_pocket_address(recipient, node)?;
     let content_hash = deed_content_hash(content);
     let fee = deed_fee();
-    let (actor, actor_pubkey, deed_id, sig65) =
-        sign_deed_issue(seed, &recipient, collection, title, content_hash, fee, salt)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let (actor, actor_pubkey, deed_id, sig65) = sign_deed_issue(
+        &crate::cli_chain(),
+        seed,
+        &recipient,
+        collection,
+        title,
+        content_hash,
+        fee,
+        salt,
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     rpc_call(
         node,
         &NodeRpcRequest::IssueOrTransferDeed {
@@ -183,7 +191,7 @@ pub fn send_deed_with_seed(
     let recipient = cli_resolve_pocket_address(recipient, node)?;
     let fee = deed_fee();
     let (actor, actor_pubkey, tx_id, sig65) =
-        sign_deed_transfer(seed, &deed_id, &recipient, fee, salt);
+        sign_deed_transfer(&crate::cli_chain(), seed, &deed_id, &recipient, fee, salt);
     rpc_call(
         node,
         &NodeRpcRequest::IssueOrTransferDeed {
@@ -219,6 +227,7 @@ pub fn issue_endorsement_with_seed(
     let claim_commitment = compute_claim_commitment(claim, &salt);
     let fee = deed_fee();
     let (endorser, endorser_pubkey, endorsement_id, sig65) = sign_endorsement_issue(
+        &crate::cli_chain(),
         seed,
         &subject,
         schema,
@@ -260,7 +269,8 @@ pub fn revoke_endorsement_with_seed(
     endorsement_id: Hash32,
     node: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
-    let (endorser, endorser_pubkey, tx_id, sig65) = sign_endorsement_revoke(seed, &endorsement_id);
+    let (endorser, endorser_pubkey, tx_id, sig65) =
+        sign_endorsement_revoke(&crate::cli_chain(), seed, &endorsement_id);
     rpc_call(
         node,
         &NodeRpcRequest::IssueOrRevokeEndorsement {

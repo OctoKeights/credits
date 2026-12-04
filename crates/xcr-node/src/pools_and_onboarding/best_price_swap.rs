@@ -3,8 +3,10 @@
 //! A swap routed to whichever of the pool and the order book gives the better price.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_best_price_swap(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -34,6 +36,7 @@ pub(super) fn handle_best_price_swap(
             ));
         }
         let expected = best_price_swap_digest(
+            chain,
             trader,
             asset_id,
             *is_buy_asset,

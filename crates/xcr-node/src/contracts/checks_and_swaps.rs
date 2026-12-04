@@ -3,8 +3,10 @@
 //! Signed checks (cash or cancel) and posted swap offers.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn handle_cash_or_cancel_check(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     _swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -41,7 +43,7 @@ pub(super) fn handle_cash_or_cancel_check(
                 false,
             ));
         }
-        let Some(chk) = DigitalCheck::from_bytes(check_bytes) else {
+        let Some(chk) = DigitalCheck::from_bytes(chain, check_bytes) else {
             return Ok((
                 reject(
                     ledger,
@@ -63,7 +65,7 @@ pub(super) fn handle_cash_or_cancel_check(
 
         if *is_cancel {
             if actor_pubkey.to_address() != chk.drawer
-                || !actor_pubkey.verify(check_cancel_digest(check_id).as_bytes(), &actor_sig)
+                || !actor_pubkey.verify(check_cancel_digest(chain, check_id).as_bytes(), &actor_sig)
             {
                 return Ok((
                     reject(ledger, *check_id, "only check drawer can cancel check"),
@@ -98,7 +100,7 @@ pub(super) fn handle_cash_or_cancel_check(
             || *actual_amount > chk.max_amount
             || actor_pubkey.to_address() != chk.payee
             || !actor_pubkey.verify(
-                check_cash_digest(check_id, *actual_amount).as_bytes(),
+                check_cash_digest(chain, check_id, *actual_amount).as_bytes(),
                 &actor_sig,
             )
         {
@@ -184,6 +186,7 @@ pub(super) fn handle_cash_or_cancel_check(
 }
 
 pub(super) fn handle_post_swap_offer(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     swap_offers: &mut BTreeMap<Hash32, (u64, Vec<u8>)>,
@@ -195,7 +198,7 @@ pub(super) fn handle_post_swap_offer(
         unreachable!("dispatched by request type")
     };
     {
-        let Some(offer) = AtomicSwapOffer::from_bytes(offer_bytes) else {
+        let Some(offer) = AtomicSwapOffer::from_bytes(chain, offer_bytes) else {
             return Ok((
                 reject(ledger, Hash32::ZERO, "invalid signed AtomicSwapOffer"),
                 false,

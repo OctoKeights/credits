@@ -199,6 +199,7 @@ pub fn enrol_guardian(
     // Checked before any signing, so a refusal costs nothing.
     kit.enrol(guardian.clone()).map_err(|e| e.to_string())?;
     let pack = GuardianPack::create(
+        &crate::cli_chain(),
         &mut owner,
         owner_label,
         key,
@@ -938,8 +939,12 @@ pub fn add_ward(
     label: Option<&str>,
     now_unix: u64,
 ) -> Result<Ward, String> {
-    let pack = GuardianPack::open(pack_code, &xcr_sdk::stealth_keypair(seed))
-        .map_err(|e| e.to_string())?;
+    let pack = GuardianPack::open(
+        &crate::cli_chain(),
+        pack_code,
+        &xcr_sdk::stealth_keypair(seed),
+    )
+    .map_err(|e| e.to_string())?;
     let mut book = load_book(book_path, seed)?;
     let ward = book
         .add_ward(pack, label, now_unix)
@@ -1014,7 +1019,7 @@ fn submit_cancel(ward: &Ward, withdrawal_id: u64, node: SocketAddr) -> Result<bo
     match rpc_call(
         node,
         &NodeRpcRequest::VaultEmergencyCancel(VaultCancelWire {
-            tx_id: ticket.tx_id(&owner),
+            tx_id: ticket.tx_id(&crate::cli_chain(), &owner),
             owner,
             withdrawal_id,
             actor_pubkey: ward.owner_pubkey,
@@ -1308,11 +1313,18 @@ mod tests {
         assert_eq!(fs::read(&kit_path).unwrap(), sealed, "not rewritten");
 
         // The pack opens for Ana alone and carries the decoy's own cancellations.
-        let pack = GuardianPack::open(&enrolled.pack_code, &ana).unwrap();
+        let pack = GuardianPack::open(&crate::cli_chain(), &enrolled.pack_code, &ana).unwrap();
         assert_eq!(pack.owner(), enrolled.vault_owner);
         assert_eq!(pack.owner_label, "Sam");
         assert_eq!(pack.tickets.len(), 2);
-        assert!(GuardianPack::open(&enrolled.pack_code, &xcr_sdk::stealth_keypair(&real)).is_err());
+        assert!(
+            GuardianPack::open(
+                &crate::cli_chain(),
+                &enrolled.pack_code,
+                &xcr_sdk::stealth_keypair(&real)
+            )
+            .is_err()
+        );
 
         // The same guardian twice is refused and nothing changes.
         assert!(

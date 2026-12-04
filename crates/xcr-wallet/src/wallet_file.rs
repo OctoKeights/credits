@@ -220,7 +220,7 @@ pub fn cli_read_activity_history(wallet_path: &Path) -> io::Result<Vec<ActivityE
 /// must check a self-hosted wallet (`docs/FINANCIAL_REGULATION.md` 2.2).
 pub fn cli_prove_address(wallet_path: &Path, challenge: &str) -> io::Result<(Address, String)> {
     let master = load_wallet_seed(wallet_path)?;
-    let proof = xcr_sdk::prove_pocket_ownership(&master, challenge)
+    let proof = xcr_sdk::prove_pocket_ownership(&crate::cli_chain(), &master, challenge)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
     Ok((
         xcr_sdk::wallet_keys::pocket_keypair(&master).address(),

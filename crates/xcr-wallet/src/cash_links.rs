@@ -96,6 +96,7 @@ pub fn cash_link_create_with_seed(
     let secret = xcr_crypto::os_random_32();
     let salt = xcr_crypto::os_random_16();
     let signed = sign_cash_link_create(
+        &crate::cli_chain(),
         seed,
         secret,
         terms.pin,
@@ -184,7 +185,7 @@ pub fn cash_link_state(
         return Ok(CashLinkState::NotFound);
     }
     if is_on_chain(
-        &held_payment_claim_digest(&link.claim_id, &link.sender),
+        &held_payment_claim_digest(&crate::cli_chain(), &link.claim_id, &link.sender),
         node_addr,
     )? {
         return Ok(CashLinkState::TakenBack);
@@ -193,7 +194,7 @@ pub fn cash_link_state(
         let seed = link.claim_seed(pin).map_err(invalid)?;
         let one_time = xcr_sdk::cash_link_address(&seed);
         if is_on_chain(
-            &held_payment_claim_digest(&link.claim_id, &one_time),
+            &held_payment_claim_digest(&crate::cli_chain(), &link.claim_id, &one_time),
             node_addr,
         )? {
             return Ok(CashLinkState::Claimed);
@@ -327,10 +328,10 @@ pub fn cash_link_claim_with_seed(
     let destination = xcr_sdk::pocket_keypair(wallet_seed).address();
 
     // Step 1: the one-time account claims the link's held payment, unless it already has.
-    let one_time_claim = held_payment_claim_digest(&link.claim_id, &one_time);
+    let one_time_claim = held_payment_claim_digest(&crate::cli_chain(), &link.claim_id, &one_time);
     let claimed_before = is_on_chain(&one_time_claim, node_addr).map_err(node)?;
     if !claimed_before {
-        let claim = sign_cash_link_claim(&claim_seed, &link.claim_id);
+        let claim = sign_cash_link_claim(&crate::cli_chain(), &claim_seed, &link.claim_id);
         let resp = rpc_call(
             node_addr,
             &NodeRpcRequest::ClaimOrReclaimHeldPayment {
@@ -357,6 +358,7 @@ pub fn cash_link_claim_with_seed(
         return Err(CashLinkError::NothingToSweep.into());
     }
     let sweep = sign_cash_link_sweep(
+        &crate::cli_chain(),
         &claim_seed,
         &destination,
         if already_swept { link.amount } else { balance },
@@ -389,7 +391,8 @@ pub fn cash_link_claim_with_seed(
         one_time_address: one_time,
         sweep_id: sweep.sweep_id,
     };
-    let wallet_claim = held_payment_claim_digest(&sweep.sweep_id, &destination);
+    let wallet_claim =
+        held_payment_claim_digest(&crate::cli_chain(), &sweep.sweep_id, &destination);
     let landed = || is_on_chain(&wallet_claim, node_addr).unwrap_or(false);
     if landed() {
         return Ok(done);
@@ -522,6 +525,7 @@ mod tests {
             CashLinkClaimError::Link(CashLinkError::NotACashLink)
         );
         let signed = xcr_sdk::sign_cash_link_create(
+            &crate::cli_chain(),
             &[0x31; 32],
             [0x32; 32],
             Some("4821"),

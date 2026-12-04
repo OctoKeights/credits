@@ -581,8 +581,9 @@ pub fn settle_tab(
         }
         let salt = bundle.salt(&group_id, &state_id);
         let max_xcr_debit = bundle.max_xcr_debit(fee).map_err(refused)?;
-        let (sender, sender_pubkey, ops_bytes, batch_id, sig65) =
-            bundle.sign(seed, fee, salt).map_err(refused)?;
+        let (sender, sender_pubkey, ops_bytes, batch_id, sig65) = bundle
+            .sign(&crate::cli_chain(), seed, fee, salt)
+            .map_err(refused)?;
 
         // Write the payments down before sending them.
         let tab = book

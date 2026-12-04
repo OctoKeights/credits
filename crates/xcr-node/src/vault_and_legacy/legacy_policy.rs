@@ -3,6 +3,7 @@
 //! Legacy (inheritance) policy: setting it, owner check-ins, and starting or cancelling a claim.
 
 use super::*;
+use xcr_types::ChainDomain;
 
 pub(super) fn touch_owner_liveness(
     ledger: &mut PersistentLedger,
@@ -21,6 +22,7 @@ pub(super) fn touch_owner_liveness(
 }
 
 pub(super) fn handle_set_legacy_policy(
+    chain: &ChainDomain,
     s: &LegacySetPolicyWire,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
@@ -39,7 +41,8 @@ pub(super) fn handle_set_legacy_policy(
             false,
         ));
     }
-    let expected = legacy_set_policy_digest(&s.owner, s.clear, s.policy.as_ref(), s.fee, &s.salt);
+    let expected =
+        legacy_set_policy_digest(chain, &s.owner, s.clear, s.policy.as_ref(), s.fee, &s.salt);
     if expected != s.tx_id
         || !verify_owner_or_guardian_sig(&s.owner, &s.owner_pubkey, false, None, &s.tx_id, &s.sig)
     {
@@ -181,6 +184,7 @@ pub(super) fn handle_set_legacy_policy(
 }
 
 pub(super) fn handle_heartbeat_ping(
+    chain: &ChainDomain,
     p: &HeartbeatPingWire,
     ledger: &mut PersistentLedger,
     active_epoch: EpochId,
@@ -197,7 +201,7 @@ pub(super) fn handle_heartbeat_ping(
             false,
         ));
     }
-    let expected = heartbeat_ping_digest(&p.owner, p.epoch, &p.salt);
+    let expected = heartbeat_ping_digest(chain, &p.owner, p.epoch, &p.salt);
     if expected != p.tx_id
         || !verify_owner_or_guardian_sig(&p.owner, &p.owner_pubkey, false, None, &p.tx_id, &p.sig)
     {
@@ -338,6 +342,7 @@ pub(super) fn handle_begin_legacy_claim(
 }
 
 pub(super) fn handle_cancel_legacy_claim(
+    chain: &ChainDomain,
     c: &LegacyCancelClaimWire,
     ledger: &mut PersistentLedger,
     active_epoch: EpochId,
@@ -356,7 +361,8 @@ pub(super) fn handle_cancel_legacy_claim(
         ));
     }
     let active_root = active_guardian_root_at(ledger, &c.owner, now_unix);
-    let expected = legacy_cancel_claim_digest(&c.owner, c.is_guardian_wots, c.epoch, &c.salt);
+    let expected =
+        legacy_cancel_claim_digest(chain, &c.owner, c.is_guardian_wots, c.epoch, &c.salt);
     if expected != c.tx_id
         || !verify_owner_or_guardian_sig(
             &c.owner,

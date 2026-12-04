@@ -11,6 +11,7 @@
 
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
+use xcr_types::ChainDomain;
 
 #[cfg(doc)]
 use xcr_contracts::guardian_keys::GUARDIAN_ROTATION_DELAY_SECS;
@@ -61,21 +62,23 @@ pub fn effective_limits(ledger: &PersistentLedger, grant: &LimitedKeyGrant) -> (
 
 /// Handles the four guardian and Family Pocket requests. Returns `(reply, changed_state)`.
 pub fn execute_guardian_and_family_rpc(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    execute_guardian_and_family_rpc_at(req, ledger, now_unix())
+    execute_guardian_and_family_rpc_at(chain, req, ledger, now_unix())
 }
 
 pub fn execute_guardian_and_family_rpc_at(
+    chain: &ChainDomain,
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     now: u64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
     match req {
-        NodeRpcRequest::RegisterGuardianKey(r) => register_guardian_key(r, ledger, now),
+        NodeRpcRequest::RegisterGuardianKey(r) => register_guardian_key(chain, r, ledger, now),
         NodeRpcRequest::GetGuardianKey { owner } => Ok((guardian_key_record(ledger, owner), false)),
-        NodeRpcRequest::AdjustLimitedKey(a) => adjust_limited_key(a, ledger, now),
+        NodeRpcRequest::AdjustLimitedKey(a) => adjust_limited_key(chain, a, ledger, now),
         NodeRpcRequest::GetFamilyPocket { session_id } => {
             Ok((family_pocket_record(ledger, session_id), false))
         }
@@ -112,6 +115,7 @@ pub fn guardian_key_record(ledger: &PersistentLedger, owner: &Address) -> NodeRp
 }
 
 fn register_guardian_key(
+    chain: &ChainDomain,
     r: &GuardianRegistrationWire,
     ledger: &mut PersistentLedger,
     now: u64,
@@ -120,8 +124,13 @@ fn register_guardian_key(
         let msg = String::from("guardian key already registered");
         return Ok((receipt(ledger, true, r.tx_id, msg), false));
     }
-    let expected =
-        guardian_register_digest(&r.owner, r.generation, &r.new_root, r.active_from_unix);
+    let expected = guardian_register_digest(
+        chain,
+        &r.owner,
+        r.generation,
+        &r.new_root,
+        r.active_from_unix,
+    );
     // Only the account's own hybrid key may register: never a guardian key, so a stolen
     // guardian key can't replace the guardian.
     if expected != r.tx_id
@@ -170,6 +179,7 @@ fn register_guardian_key(
 }
 
 fn adjust_limited_key(
+    chain: &ChainDomain,
     a: &LimitedKeyAdjustWire,
     ledger: &mut PersistentLedger,
     now: u64,
@@ -178,14 +188,19 @@ fn adjust_limited_key(
         let msg = String::from("limited key change already applied");
         return Ok((receipt(ledger, true, a.tx_id, msg), false));
     }
-    let Some(grant) = LimitedKeyGrant::from_bytes(&a.grant_bytes) else {
+    let Some(grant) = LimitedKeyGrant::from_bytes(chain, &a.grant_bytes) else {
         return Ok((
             receipt(ledger, false, a.tx_id, "invalid limited key grant".into()),
             false,
         ));
     };
-    let expected =
-        limited_key_adjust_digest(&grant.session_id, a.version, a.max_spend, a.expiry_unix);
+    let expected = limited_key_adjust_digest(
+        chain,
+        &grant.session_id,
+        a.version,
+        a.max_spend,
+        a.expiry_unix,
+    );
     if expected != a.tx_id
         || !verify_limited_key_adjust_sig(&grant, &a.owner_pubkey, &a.tx_id, &a.sig)
     {

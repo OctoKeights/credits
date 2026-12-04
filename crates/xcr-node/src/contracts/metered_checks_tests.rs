@@ -43,8 +43,16 @@ fn run_under(
     now: u64,
     rules: &ProtocolRules,
 ) -> (bool, String, bool) {
-    let (resp, mutated) =
-        execute_contract_rpc_at(req, l, &mut BTreeMap::new(), &mut 0i64, rules, now).unwrap();
+    let (resp, mutated) = execute_contract_rpc_at(
+        &crate::test_chain(),
+        req,
+        l,
+        &mut BTreeMap::new(),
+        &mut 0i64,
+        rules,
+        now,
+    )
+    .unwrap();
     match resp {
         NodeRpcResponse::ContractReceipt {
             accepted, message, ..
@@ -104,6 +112,7 @@ fn done(path: PathBuf) {
 /// Alice's metered cheque to `payee` up to `max`, metered by [`METER`].
 fn cheque_to(payee: &[u8; 32], max: Amount, salt: u8) -> MeteredCheck {
     MeteredCheck::issue(
+        &crate::test_chain(),
         &ALICE,
         addr(payee),
         max,
@@ -123,7 +132,7 @@ fn cheque() -> MeteredCheck {
 /// cheque says its meter is.
 fn reading_by(meter_secret: &[u8; 32], chk: &MeteredCheck, total: Amount) -> MeterReading {
     let mut kp = meter_keypair(meter_secret);
-    let digest = meter_reading_digest(&chk.check_id, total);
+    let digest = meter_reading_digest(&crate::test_chain(), &chk.check_id, total);
     MeterReading {
         check_id: chk.check_id,
         cumulative_amount: total,
@@ -140,7 +149,12 @@ fn cash(
     signer: &[u8; 32],
 ) -> NodeRpcRequest {
     let mut kp = xcr_sdk::pocket_keypair(signer);
-    let digest = metered_cash_digest(&chk.check_id, amount, reading.cumulative_amount);
+    let digest = metered_cash_digest(
+        &crate::test_chain(),
+        &chk.check_id,
+        amount,
+        reading.cumulative_amount,
+    );
     NodeRpcRequest::CashOrCancelMeteredCheck {
         is_cancel: false,
         check_bytes: chk.to_bytes(),
@@ -154,7 +168,8 @@ fn cash(
 }
 
 fn cancel(chk: &MeteredCheck, signer: &[u8; 32]) -> NodeRpcRequest {
-    let (actor_pubkey, actor_sig) = sign_metered_cancel(signer, &chk.check_id);
+    let (actor_pubkey, actor_sig) =
+        sign_metered_cancel(&crate::test_chain(), signer, &chk.check_id);
     NodeRpcRequest::CashOrCancelMeteredCheck {
         is_cancel: true,
         check_bytes: chk.to_bytes(),
@@ -264,7 +279,7 @@ fn a_reading_signed_by_another_key_is_refused() {
         cumulative_amount: xcr(8),
         meter_sig: sign_self_contained(
             &mut bob,
-            meter_reading_digest(&chk.check_id, xcr(8)).as_bytes(),
+            meter_reading_digest(&crate::test_chain(), &chk.check_id, xcr(8)).as_bytes(),
         ),
     };
     refused(
@@ -313,12 +328,20 @@ fn plain_and_metered_cheques_are_refused_by_the_request_of_the_other_kind() {
     let (mut l, path) = ledger("cross");
     let metered = cheque();
     let reading = reading_by(&METER, &metered, xcr(8));
-    let plain = DigitalCheck::issue(&ALICE, addr(&BOB), xcr(20), EXPIRY, [7; 16]).unwrap();
+    let plain = DigitalCheck::issue(
+        &crate::test_chain(),
+        &ALICE,
+        addr(&BOB),
+        xcr(20),
+        EXPIRY,
+        [7; 16],
+    )
+    .unwrap();
 
     // A plain cheque's bytes in the metered request, with Bob's signatures made as well as he
     // can make them.
     let mut bob = xcr_sdk::pocket_keypair(&BOB);
-    let digest = metered_cash_digest(&plain.check_id, xcr(8), xcr(8));
+    let digest = metered_cash_digest(&crate::test_chain(), &plain.check_id, xcr(8), xcr(8));
     let plain_as_metered = NodeRpcRequest::CashOrCancelMeteredCheck {
         is_cancel: false,
         check_bytes: plain.to_bytes(),
@@ -331,7 +354,7 @@ fn plain_and_metered_cheques_are_refused_by_the_request_of_the_other_kind() {
     };
     refused(&mut l, &plain_as_metered, T0, "not a metered cheque");
     // The drawer cannot cancel a plain cheque through the metered request either.
-    let (_, pk, sig) = sign_check_cancel(&ALICE, &plain.check_id);
+    let (_, pk, sig) = sign_check_cancel(&crate::test_chain(), &ALICE, &plain.check_id);
     let plain_cancel_as_metered = NodeRpcRequest::CashOrCancelMeteredCheck {
         is_cancel: true,
         check_bytes: plain.to_bytes(),
@@ -356,7 +379,8 @@ fn plain_and_metered_cheques_are_refused_by_the_request_of_the_other_kind() {
         salt: metered.salt,
         drawer_sig65: metered.drawer_sig.clone(),
     };
-    let (bob_pk, bob_sig) = sign_check_cash(&BOB, &lookalike, xcr(20)).unwrap();
+    let (bob_pk, bob_sig) =
+        sign_check_cash(&crate::test_chain(), &BOB, &lookalike, xcr(20)).unwrap();
     for check_bytes in [metered.to_bytes(), lookalike.to_bytes()] {
         let metered_as_plain = NodeRpcRequest::CashOrCancelCheck {
             is_cancel: false,
@@ -585,7 +609,15 @@ fn a_cash_spends_from_the_pocket_of_the_drawer_and_no_other() {
     let request = cash(&chk, &reading, xcr(8), &BOB);
     let rules = crate::test_genesis_rules();
     let attempt = |l: &mut PersistentLedger| {
-        execute_contract_rpc_at(&request, l, &mut BTreeMap::new(), &mut 0i64, &rules, T0)
+        execute_contract_rpc_at(
+            &crate::test_chain(),
+            &request,
+            l,
+            &mut BTreeMap::new(),
+            &mut 0i64,
+            &rules,
+            T0,
+        )
     };
 
     // The dry run a node makes before it lists the operation.
@@ -627,6 +659,7 @@ fn a_classical_meter_key_is_refused_on_a_quantum_safe_network() {
     let mut meter =
         xcr_crypto::Keypair::from_seed(xcr_crypto::SignatureScheme::PocketSchnorr25519, [0x33; 32]);
     let chk = MeteredCheck::issue(
+        &crate::test_chain(),
         &ALICE,
         addr(&BOB),
         xcr(20),
@@ -635,7 +668,7 @@ fn a_classical_meter_key_is_refused_on_a_quantum_safe_network() {
         [7; 16],
     )
     .unwrap();
-    let digest = meter_reading_digest(&chk.check_id, xcr(8));
+    let digest = meter_reading_digest(&crate::test_chain(), &chk.check_id, xcr(8));
     let reading = MeterReading {
         check_id: chk.check_id,
         cumulative_amount: xcr(8),

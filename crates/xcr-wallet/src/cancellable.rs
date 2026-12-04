@@ -107,8 +107,16 @@ pub fn send_cancellable_with_seed(
     let mut salt = [0u8; 16];
     salt.copy_from_slice(&entropy[..16]);
     let cancel_until = now_unix().saturating_add(window_secs);
-    let s = sign_cancellable_send(seed, &recipient, amount, cancel_until, fee(), salt)
-        .map_err(invalid)?;
+    let s = sign_cancellable_send(
+        &crate::cli_chain(),
+        seed,
+        &recipient,
+        amount,
+        cancel_until,
+        fee(),
+        salt,
+    )
+    .map_err(invalid)?;
     let resp = rpc_call(
         node_addr,
         &NodeRpcRequest::CreateCancellableSend {
@@ -142,7 +150,8 @@ pub fn cancel_send_with_seed(
     send_id: &Hash32,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
-    let (sender, sender_pubkey, _, sig) = sign_cancellable_send_cancel(seed, send_id);
+    let (sender, sender_pubkey, _, sig) =
+        sign_cancellable_send_cancel(&crate::cli_chain(), seed, send_id);
     let resp = rpc_call(
         node_addr,
         &NodeRpcRequest::CancelCancellableSend {
@@ -266,7 +275,12 @@ pub fn send_outcome(
     sender: &Address,
     node_addr: SocketAddr,
 ) -> Option<CancellableStatus> {
-    if is_on_chain(&cancellable_send_cancel_id(send_id, sender), node_addr).ok()? {
+    if is_on_chain(
+        &cancellable_send_cancel_id(&crate::cli_chain(), send_id, sender),
+        node_addr,
+    )
+    .ok()?
+    {
         return Some(CancellableStatus::Cancelled);
     }
     if is_on_chain(&cancellable_send_settle_id(send_id), node_addr).ok()? {
@@ -564,6 +578,7 @@ mod tests {
         assert!(!book.window_on_by_default(&to_text, Amount::from_credits(100).unwrap()));
 
         let s = sign_cancellable_send(
+            &crate::cli_chain(),
             &seed,
             &to,
             Amount::from_credits(5).unwrap(),

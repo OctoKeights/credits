@@ -25,7 +25,7 @@ pub(super) fn refresh_inner(s: &mut Session<'_>) -> bool {
     // 2. Allowances this phone was paid from: did held payments settle?
     let mut ids: Vec<Hash32> = Vec::new();
     for r in &s.book.received {
-        let id = r.payment.allowance_id();
+        let id = r.payment.allowance_id(&crate::cli_chain());
         if r.status == "held" && !ids.contains(&id) {
             ids.push(id);
         }
@@ -36,7 +36,7 @@ pub(super) fn refresh_inner(s: &mut Session<'_>) -> bool {
         };
         for st in states.iter().filter(|st| st.found) {
             for r in s.book.received.iter_mut() {
-                let pid = r.payment.payment_id();
+                let pid = r.payment.payment_id(&crate::cli_chain());
                 if let Some(c) = st.claims.iter().find(|c| c.payment_id == pid)
                     && c.status == 2
                 {
@@ -50,7 +50,7 @@ pub(super) fn refresh_inner(s: &mut Session<'_>) -> bool {
         .book
         .allowances
         .iter()
-        .map(OfflineAllowanceTerms::id)
+        .map(|t| t.id(&crate::cli_chain()))
         .collect();
     let listed = match rpc_call(
         s.ctx.node,

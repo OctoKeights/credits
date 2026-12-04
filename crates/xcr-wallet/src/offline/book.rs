@@ -246,8 +246,13 @@ impl OfflineBook {
         {
             fs::create_dir_all(parent)?;
         }
+        // A fresh random nonce for every save. The key stream depends only on the key and the
+        // nonce, so two versions of the record saved with the same nonce (it is often saved more
+        // than once within a second) would give away what changed.
+        let r = xcr_crypto::os_random_32();
+        let nonce = u64::from_le_bytes([r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]]) ^ now_unix;
         // The log's own save is crash-safe: temporary file, fsync, rename, folder fsync.
-        log.save(path, seed, now_unix ^ (self.sent.len() as u64) << 40)
+        log.save(path, seed, nonce)
     }
 
     pub(super) fn sent_from(&self, id: &Hash32) -> impl Iterator<Item = &SentRecord> {

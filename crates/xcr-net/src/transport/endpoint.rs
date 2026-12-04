@@ -85,6 +85,9 @@ pub(crate) const COOKIE_REQUEST_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Datagrams the most a receive thread queues before it drops new ones (about 20 MB of
 /// full-size datagrams, far more than an operating-system socket buffer holds).
+/// Anything longer than [`MAX_DATAGRAM_BYTES`] is dropped in the thread, before it is
+/// copied onto this queue. The socket can deliver 65,535 bytes, and 16,384 of those
+/// would be about a gigabyte, copied before the datagram cap or a cookie is checked.
 pub(crate) const RECEIVE_QUEUE_DATAGRAMS: usize = 16_384;
 
 /// A thread that drains the socket into a queue as fast as datagrams arrive, so bursts
@@ -132,6 +135,12 @@ impl UdpQuicEndpoint {
                 while !thread_stop.load(Ordering::Relaxed) {
                     match socket.recv_from(&mut buf) {
                         Ok((len, src)) => {
+                            // Drop it here, not after the queue copy. No datagram this
+                            // format sends is longer than one full packet, and a cookie
+                            // request is exactly that long.
+                            if len == 0 || len > MAX_DATAGRAM_BYTES {
+                                continue;
+                            }
                             thread_queued.fetch_add(1, Ordering::Relaxed);
                             let src = canonical_peer_addr(src);
                             match tx.try_send((buf[..len].to_vec(), src)) {
@@ -162,6 +171,15 @@ impl UdpQuicEndpoint {
             read_timeout,
         });
         Ok(())
+    }
+
+    /// Datagrams waiting on the receive thread's queue, or 0 when that thread is not running.
+    #[cfg(test)]
+    pub(crate) fn receive_queue_len(&self) -> usize {
+        self.receiver
+            .as_ref()
+            .map(|r| r.queued.load(Ordering::Relaxed))
+            .unwrap_or(0)
     }
 
     /// Binds to `bind_addr` (e.g. `127.0.0.1:9400` or `0.0.0.0:9400`) with `read_timeout`.

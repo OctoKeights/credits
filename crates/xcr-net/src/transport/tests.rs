@@ -37,6 +37,7 @@
 use super::session::PeerSession;
 use super::*;
 use std::net::{SocketAddr, UdpSocket};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::{ChannelTag, WireFrame};
@@ -690,6 +691,34 @@ fn ipv4_mapped_peers_have_one_address() {
     assert_eq!(wire_peer_addr(false, v4), v4);
     assert_eq!(wire_peer_addr(true, v6), v6);
     assert_eq!(canonical_peer_addr(wire_peer_addr(true, v4)), v4);
+}
+
+/// The receive thread copies a datagram onto its queue only after the size cap. A longer
+/// one is dropped first, so a sender with no cookie cannot fill the queue with 64 KB copies.
+#[test]
+fn the_receive_thread_drops_an_oversized_datagram_before_queueing_it() {
+    let mut ep = UdpQuicEndpoint::bind_loopback(0x6101, Duration::from_millis(50)).unwrap();
+    ep.spawn_receive_thread().unwrap();
+    let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+    sender
+        .send_to(&vec![0u8; MAX_DATAGRAM_BYTES + 1], ep.local_addr())
+        .unwrap();
+    sender.send_to(&[0u8; 32], ep.local_addr()).unwrap();
+    let started = Instant::now();
+    let queued = loop {
+        let n = ep.receive_queue_len();
+        if n > 1 {
+            break n;
+        }
+        if n == 1 {
+            break n;
+        }
+        if started.elapsed() > Duration::from_secs(2) {
+            break n;
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(queued, 1, "an oversized datagram was queued");
 }
 
 /// An IPv4 endpoint dials only unicast IPv4 addresses (IPv4-mapped ones included); never an IPv6

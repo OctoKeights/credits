@@ -27,7 +27,7 @@ PoNC separates **Sybil-resistant participation** from **real-time transaction or
 | :--- | :--- | :--- |
 | CPU work (`CpuVm`, §2.1) | Accepted | Accepted |
 | Proving (`RecursiveZkState`, §2.2) | Not accepted (`recursive_zk_fold_enabled: false`) | Accepted |
-| Relaying (`EdgeRelay`, §2.3) | Not accepted | Not accepted |
+| Forwarding traffic (`EdgeRelay`, §2.3) | Not accepted | Not accepted |
 | Earn-only CPU work (`EarnOnlyCpu`, §2.4) | Not accepted (`earn_only_cpu_enabled: false`) | Accepted |
 
 A class that Mainnet does not accept at genesis can be switched on only by a signalled upgrade ([UPGRADES.md](UPGRADES.md) §3).
@@ -43,8 +43,8 @@ A class that Mainnet does not accept at genesis can be switched on only by a sig
 - **Only when needed:** the proof, an 8-round SHA-256 state fold (`execute_zk_fold_from_context`, `MIN_ZK_ZERO_BITS = 6`), runs only when the epoch has verified transactions (`verified_tx_count > 0`). Its weight (`canonical_zk_share_weight`) grows with the number of verified transactions, counted up to 10,000, and checking it costs eight SHA-256 compressions on any CPU.
 - **Where it is accepted:** the practice network. Mainnet's genesis rules refuse this class (§2).
 
-### 2.3 Relaying (`EdgeRelay`)
-- **Status:** reserved. The share format has an `EdgeRelay` class for nodes that relay authenticated packets, but no network accepts it: a relay share carries no work that a node can verify, so every node refuses it (`ShareError::EdgeRelayDisabled`, `crates/xcr-ponc/src/epoch_dag.rs`). Relaying earns nothing today.
+### 2.3 Forwarding traffic (`EdgeRelay`)
+- **Status:** reserved. The share format has an `EdgeRelay` class that pays a node for forwarding other nodes' authenticated packets, but no network accepts it: such a share carries no work that another node can verify, so every node refuses it (`ShareError::EdgeRelayDisabled`, `crates/xcr-ponc/src/epoch_dag.rs`). Nodes forward traffic, but are not paid for it today; they earn through CPU work (§2.1).
 
 ### 2.4 Earn-only CPU work (`EarnOnlyCpu`)
 - **Hardware:** phones and other devices that can't stay online as a node. The practice network accepts this class; Mainnet's genesis rules do not.

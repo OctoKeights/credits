@@ -55,7 +55,7 @@ Miners race to solve a SHA-256 puzzle about every 10 minutes. The winner adds a 
 - Payments settle in **under a second**, rather than in about an hour.
 - **Private payments** through stealth addresses and a shielded pool, with transparent public Pockets kept for exchanges.
 - **Quantum-resistant accounts from day one**, so no migration and no stranded coins.
-- **Participation on ordinary computers** (memory-hard CPU work, proving, relaying) rather than specialised mining farms.
+- **Participation on ordinary computers** (memory-hard CPU work run by nodes) rather than specialised mining farms.
 - **Consumer safety built in:** a 24-hour Safety Vault with emergency cancel, k-of-n multisig, and daily Pocket limits.
 - **Built-in exchange, escrow and assets,** with no extra layers needed.
 

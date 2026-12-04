@@ -57,7 +57,7 @@ In each 60-second epoch $E_k$, nodes contribute verifiable work of these kinds:
 - **CPU work (laptops, desktops and servers).** `CpuVm` runs data-dependent 64-bit multiply, rotate and XOR loops over a scratchpad sized for L2/L3 cache, on background threads (Eco, Balanced or Max in Credits Desktop, or `--threads N`). Rewards scale smoothly with the work done, weighted by $w(s) = \lfloor (100 \cdot 256 \cdot 2^z) / d \rfloor$, and splitting one machine into many identities earns nothing extra.
 - **Proving (GPUs and servers).** `RecursiveZkState` produces epoch state-folding proofs weighted by verified transaction throughput, and stays idle when there are no transactions.
 - **Earn-only CPU work (devices that cannot stay online to vote).** `EarnOnlyCpu` is the same workload with the same weight per unit of work, but its author is never drawn for a committee.
-- **Relaying (not active).** An `EdgeRelay` share type for forwarding authenticated datagrams is defined, but nodes refuse relay shares today, so relaying earns no reward.
+- **Forwarding traffic (not active).** An `EdgeRelay` share type that pays a node for forwarding authenticated datagrams is defined, but nodes refuse these shares today, so forwarding earns no reward.
 
 Shares that meet the share target $T_{\text{share}}$ enter the `EpochShareDag` directly. When the epoch closes, new issuance $M(E_k)$, the workers' 70% of fees $F_{\text{worker}}(E_k)$ and the Security Endurance Pool's release $D_{\text{endurance}}(E_k)$ are shared in proportion to each contributor's weight:
 

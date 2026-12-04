@@ -27,7 +27,7 @@ For protocols (DeFi, bridges, staking) see [CRYPTO_PROTOCOL_COMPARISON.md](CRYPT
 | **Initial allocation** | Zero. No premine, venture allocation or token sale. Every XCR is earned. |
 | **Issuance** | 100 XCR per 60-second epoch in year 1. The bonus above a 5 XCR tail halves each year. |
 | **Supply over time** | 52.56 M after year 1 · 80.15 M after year 2 · 109.9 M after year 5 · 126.1 M after year 10. Then a permanent tail of 2.628 M a year (about 2.1% in year 10, falling slowly), less the 15% of fees that are burned. |
-| **Consensus** | Proof of Network Compute (memory-hard CPU work, GPU proving and relaying) elects committees. Batched hybrid-signed BFT votes. |
+| **Consensus** | Proof of Network Compute (memory-hard CPU work, with GPU proving and paid traffic forwarding defined for later) elects committees. Batched hybrid-signed BFT votes. |
 | **Finality** | About 150–250 ms for single-owner payments. Contract operations, new accounts and stealth claims confirm at the next epoch seal, within a minute. |
 | **Fees** | Sub-tenth-cent target. 70% to workers, 15% to an endurance pool, 15% burned. Three free transfers a day per Pocket. |
 | **Privacy** | Public Pockets (`xcr1_`) and private stealth addresses (`xcrstealth2_`), which hide the recipient. An optional quantum-safe shielded pool with viewing keys, which hides sender, recipient and amount. |

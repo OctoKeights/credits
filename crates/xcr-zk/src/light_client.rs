@@ -8,7 +8,7 @@
 //!    roots, PoNC minting, `30%` fee burn, and Curve25519 homomorphic supply conservation from
 //!    `Genesis (0 XCR)` up to `Epoch k` without downloading historical transactions.
 //! 2. **Trustless Account Balance Inclusion (`AuthenticatedStateTree` + `StateInclusionProof`):**
-//!    Proves an account's exact `balance` and `nonce` in `O(log2 N)` hashes against `new_state_root`
+//!    Proves an account's exact `balance`, `nonce` and daily spending in `O(log2 N)` hashes against `new_state_root`
 //!    so an untrusted RPC node can never spoof wallet balances.
 
 use std::sync::OnceLock;
@@ -39,22 +39,43 @@ fn state_empty_hashes() -> &'static [Hash32; MAX_STATE_TREE_DEPTH + 1] {
     })
 }
 
-/// Canonical account state leaf committed inside `AuthenticatedStateTree`.
+/// Canonical account state leaf committed inside `AuthenticatedStateTree`: a Pocket's balance
+/// and nonce, and its daily limit with what it has spent on its current day, so a proof shows
+/// what the Pocket may still spend today. The Pocket's key is pinned by its address (the
+/// address is the key's hash) until accounts can rotate keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StateLeaf {
     pub address: Address,
     pub balance: Amount,
     pub nonce: u64,
+    pub daily_limit: Amount,
+    pub daily_spent: Amount,
+    pub current_day: u64,
 }
 
 impl StateLeaf {
+    /// The leaf of `address`'s Pocket in `state`.
+    pub const fn of_pocket(address: Address, state: &xcr_types::PocketState) -> Self {
+        Self {
+            address,
+            balance: state.balance,
+            nonce: state.nonce,
+            daily_limit: state.daily_limit,
+            daily_spent: state.daily_spent,
+            current_day: state.current_day,
+        }
+    }
+
     pub fn hash(&self) -> Hash32 {
         domain_hash(
-            "XCR.LIGHT.ACCOUNT_LEAF.V1",
+            "XCR.LIGHT.ACCOUNT_LEAF.V2",
             &[
                 self.address.as_bytes(),
                 &self.balance.bits().to_le_bytes(),
                 &self.nonce.to_le_bytes(),
+                &self.daily_limit.bits().to_le_bytes(),
+                &self.daily_spent.bits().to_le_bytes(),
+                &self.current_day.to_le_bytes(),
             ],
         )
     }
@@ -529,16 +550,25 @@ mod tests {
                 address: alice,
                 balance: Amount::from_credits(42).unwrap(),
                 nonce: 3,
+                daily_limit: Amount::from_credits(25).unwrap(),
+                daily_spent: Amount::ZERO,
+                current_day: 20_000,
             },
             StateLeaf {
                 address: bob,
                 balance: Amount::from_credits(58).unwrap(),
                 nonce: 1,
+                daily_limit: Amount::from_credits(25).unwrap(),
+                daily_spent: Amount::ZERO,
+                current_day: 20_000,
             },
             StateLeaf {
                 address: carol,
                 balance: Amount::ZERO,
                 nonce: 0,
+                daily_limit: Amount::from_credits(25).unwrap(),
+                daily_spent: Amount::ZERO,
+                current_day: 20_000,
             },
         ]);
         let state_root = tree.root();
@@ -557,6 +587,17 @@ mod tests {
             ..alice_leaf
         };
         assert!(!alice_proof.verify(&fake_leaf, &state_root));
+        // A node cannot claim the Pocket may spend more today than it may.
+        let fresh_day = StateLeaf {
+            daily_limit: Amount::from_credits(1_000).unwrap(),
+            ..alice_leaf
+        };
+        assert!(!alice_proof.verify(&fresh_day, &state_root));
+        let unspent = StateLeaf {
+            current_day: alice_leaf.current_day + 1,
+            ..alice_leaf
+        };
+        assert!(!alice_proof.verify(&unspent, &state_root));
 
         // Prove succinct Epoch 0 -> Epoch 1 transition from Genesis (`0 XCR` -> `99.999850 XCR`):
         let v1 = Keypair::from_seed(SignatureScheme::Ed25519, [1; 32]);

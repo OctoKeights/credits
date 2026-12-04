@@ -169,7 +169,7 @@ fn the_decoder_returns_every_sample_and_refuses_the_refused_ones() {
     }
 }
 
-/// The state-root leaves of legacy states and offline allowances are hashes of the same bytes
+/// The state-root leaves of Pockets, legacy states and offline allowances are hashes of the same bytes
 /// their log records hold, so they are pinned too, in `tests/vectors/wal_leaf_hashes.txt`
 /// (also written before the record table replaced the hand-written encoder). A changed line
 /// means nodes would disagree about the state root.
@@ -182,6 +182,9 @@ fn state_leaves_built_from_record_bytes_match_the_pinned_vectors() {
                 Some(crate::legacy_leaf_hash(owner, state))
             }
             WalRecord::UpsertOfflineAllowance { allowance, .. } => allowance.leaf_hash(),
+            WalRecord::UpsertPocket { address, state, .. } => {
+                Some(crate::state_leaves::pocket_leaf_hash(address, state))
+            }
             _ => continue,
         };
         let leaf = leaf.map_or("none".to_owned(), |h| hex(h.as_bytes()));

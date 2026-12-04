@@ -361,41 +361,28 @@ pub(crate) fn paychan_leaf_hash(ch: &StoredPayChannel) -> Hash32 {
     )
 }
 
-#[inline]
-/// A Pocket's leaf. One whose spare commitment is unset hashes under the V2 domain exactly as
-/// it did before the slot existed; one whose slot is set hashes under V3 with the commitment.
-/// The two domains differ, so no Pocket with a commitment shares a leaf with one without.
-pub(crate) fn pocket_leaf_hash(
-    addr: &Address,
-    balance: Amount,
-    nonce: u64,
-    aux_commitment: &Hash32,
-) -> Hash32 {
-    if *aux_commitment == Hash32::ZERO {
-        return domain_hash(
-            "XCR.STATE.POCKET_LEAF.V2",
-            &[
-                addr.as_bytes(),
-                &balance.bits().to_le_bytes(),
-                &nonce.to_le_bytes(),
-            ],
-        );
-    }
+/// A Pocket's leaf: everything the ledger rules read from a Pocket. Its balance and nonce, its
+/// daily limit with what it has spent on its current day (so a proof of a Pocket proves what it
+/// may still spend today, and two nodes that disagree on a daily spend have different roots),
+/// and its spare commitment ([`Hash32::ZERO`] while unset, so setting it later changes only that
+/// Pocket's leaf).
+///
+/// The Pocket's public key is not in the leaf: the address is the hash of the key, so the
+/// address pins the key. Until accounts can rotate keys (the spare commitment is reserved for
+/// that), a leaf for an address is a leaf for exactly one key.
+pub(crate) fn pocket_leaf_hash(addr: &Address, state: &xcr_types::PocketState) -> Hash32 {
     domain_hash(
-        "XCR.STATE.POCKET_LEAF.V3",
+        "XCR.STATE.POCKET_LEAF.V4",
         &[
             addr.as_bytes(),
-            &balance.bits().to_le_bytes(),
-            &nonce.to_le_bytes(),
-            aux_commitment.as_bytes(),
+            &state.balance.bits().to_le_bytes(),
+            &state.nonce.to_le_bytes(),
+            &state.daily_limit.bits().to_le_bytes(),
+            &state.daily_spent.bits().to_le_bytes(),
+            &state.current_day.to_le_bytes(),
+            state.aux_commitment.as_bytes(),
         ],
     )
-}
-
-/// A Pocket's leaf, from its whole state.
-#[inline]
-pub(crate) fn pocket_state_leaf_hash(addr: &Address, state: &xcr_types::PocketState) -> Hash32 {
-    pocket_leaf_hash(addr, state.balance, state.nonce, &state.aux_commitment)
 }
 
 #[inline]

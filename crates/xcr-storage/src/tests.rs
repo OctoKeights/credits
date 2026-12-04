@@ -2276,12 +2276,7 @@ fn state_merkle_root_commits_to_tokens_orders_htlcs_allowances_and_never_stales(
     assert_ne!(root_pq_2, root_pq_1);
 
     // Pocket Merkle inclusion proof inside `state_tree` stays 100% valid alongside contract leaves:
-    let alice_leaf = pocket_leaf_hash(
-        &alice,
-        ledger.pockets[&alice].state.balance,
-        ledger.pockets[&alice].state.nonce,
-        &ledger.pockets[&alice].state.aux_commitment,
-    );
+    let alice_leaf = pocket_leaf_hash(&alice, &ledger.pockets[&alice].state);
     let proof = ledger.state_tree.prove(&alice_leaf).unwrap();
     assert!(proof.verify(&alice_leaf, &ledger.state_tree.root()));
 
@@ -2314,4 +2309,59 @@ fn state_merkle_root_commits_to_tokens_orders_htlcs_allowances_and_never_stales(
     assert_eq!(synced_root, after_compact.compute_state_merkle_root());
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// Everything a rule reads from a Pocket is in its leaf: changing its daily limit, what it has
+/// spent today or its current day changes the state root, so two nodes that disagree on what a
+/// Pocket may still spend today cannot certify the same root.
+#[test]
+fn the_pocket_leaf_changes_when_the_limit_or_the_days_spending_changes() {
+    use crate::state_leaves::pocket_leaf_hash;
+    let addr = Address::from_bytes([0x5A; 32]);
+    let base = PocketState::new(
+        Amount::from_credits(10).unwrap(),
+        Amount::from_credits(25).unwrap(),
+    );
+    let leaf = pocket_leaf_hash(&addr, &base);
+    let changes: [fn(&mut PocketState); 6] = [
+        |s| s.balance = Amount::from_credits(11).unwrap(),
+        |s| s.nonce += 1,
+        |s| s.daily_limit = Amount::from_credits(26).unwrap(),
+        |s| s.daily_spent = Amount::from_bits(1),
+        |s| s.current_day += 1,
+        |s| s.aux_commitment = Hash32::from_bytes([1; 32]),
+    ];
+    for change in changes {
+        let mut other = base.clone();
+        change(&mut other);
+        assert_ne!(pocket_leaf_hash(&addr, &other), leaf);
+    }
+
+    // In the ledger: the same Pocket with another limit gives another root, and a contract
+    // spend (which only moves the day's spending besides the balance) is in the root too.
+    let dir = env::temp_dir().join(format!("xcr_pocket_leaf_v4_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x5B; 32]);
+    let mut ledger = PersistentLedger::open(dir.join("leaf.wal")).unwrap();
+    let put = |ledger: &mut PersistentLedger, state: PocketState| {
+        ledger
+            .append(WalRecord::UpsertPocket {
+                address: kp.address(),
+                public_key: kp.public_key(),
+                state,
+            })
+            .unwrap();
+        ledger.state_merkle_root()
+    };
+    let root_25 = put(&mut ledger, base.clone());
+    let mut higher = base.clone();
+    higher.daily_limit = Amount::from_credits(26).unwrap();
+    let root_26 = put(&mut ledger, higher.clone());
+    assert_ne!(root_25, root_26);
+    let mut spent = higher;
+    spent.daily_spent = Amount::from_credits(1).unwrap();
+    assert_ne!(put(&mut ledger, spent), root_26);
+    assert_incremental_matches_full_scan(&ledger);
+    let _ = fs::remove_dir_all(dir);
 }

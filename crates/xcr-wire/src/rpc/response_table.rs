@@ -38,8 +38,8 @@ wire_table! {
     4 => AckShutdown,
     5 => Error(message: Str(65_535)),
     6 => LightAccountProof {
-        found: Flag, authenticated_root: Hash, balance: Amt, nonce: U64,
-        inclusion_proof_bytes: Bytes(65_535),
+        found: Flag, authenticated_root: Hash, balance: Amt, nonce: U64, daily_limit: Amt,
+        daily_spent: Amt, current_day: U64, inclusion_proof_bytes: Bytes(65_535),
     },
     7 => GenesisUnlocked {
         unlocked: Flag, active_epoch: Epoch, epoch0_seed: Hash, message: Str(65_535),
@@ -52,7 +52,8 @@ wire_table! {
     },
     12 => StealthOutputsV2 { outputs: List32(0..=64, (Addr, Amt, Raw, U8, Bytes(80), Kem)) },
     13 => InspectResult {
-        kind: U8, target_hex: Str(160), address: Addr, balance: Amt, nonce: U64, epoch: Epoch,
+        kind: U8, target_hex: Str(160), address: Addr, balance: Amt, nonce: U64,
+        daily_limit: Amt, daily_spent: Amt, current_day: U64, epoch: Epoch,
         authenticated_root: Hash, inclusion_proof_bytes: Bytes(1024),
     },
     14 => ContractReceipt {

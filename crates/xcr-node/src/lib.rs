@@ -182,62 +182,104 @@ pub fn build_light_account_proof(ledger: &PersistentLedger, address: &Address) -
     if let Some(tree) = cached_tree {
         let proof = tree.prove(address);
         let consistent = match (&proof, expected_sp) {
-            (Some((leaf, _)), Some(sp)) => {
-                leaf.balance == sp.state.balance && leaf.nonce == sp.state.nonce
-            }
+            (Some((leaf, _)), Some(sp)) => *leaf == StateLeaf::of_pocket(*address, &sp.state),
             (None, None) => true,
             _ => false,
         };
         if consistent {
-            let authenticated_root = tree.root();
-            return match proof {
-                Some((leaf, branch)) => NodeRpcResponse::LightAccountProof {
-                    found: true,
-                    authenticated_root,
-                    balance: leaf.balance,
-                    nonce: leaf.nonce,
-                    inclusion_proof_bytes: branch.to_bytes(),
-                },
-                None => NodeRpcResponse::LightAccountProof {
-                    found: false,
-                    authenticated_root,
-                    balance: Amount::ZERO,
-                    nonce: 0,
-                    inclusion_proof_bytes: Vec::new(),
-                },
-            };
+            return light_account_proof_reply(tree.root(), proof);
         }
     }
 
-    let mut leaves = Vec::with_capacity(ledger.pockets.len());
-    for (&addr, sp) in &ledger.pockets {
-        leaves.push(StateLeaf {
-            address: addr,
-            balance: sp.state.balance,
-            nonce: sp.state.nonce,
-        });
-    }
+    let leaves = ledger
+        .pockets
+        .iter()
+        .map(|(&addr, sp)| StateLeaf::of_pocket(addr, &sp.state))
+        .collect();
     let tree = Arc::new(AuthenticatedStateTree::build(leaves));
     let authenticated_root = tree.root();
     let proof = tree.prove(address);
     if let Ok(mut g) = cache_mutex.lock() {
         *g = Some((key.0, key.1, key.2, tree));
     }
-    match proof {
-        Some((leaf, branch)) => NodeRpcResponse::LightAccountProof {
-            found: true,
-            authenticated_root,
-            balance: leaf.balance,
-            nonce: leaf.nonce,
-            inclusion_proof_bytes: branch.to_bytes(),
-        },
-        None => NodeRpcResponse::LightAccountProof {
-            found: false,
-            authenticated_root,
-            balance: Amount::ZERO,
-            nonce: 0,
-            inclusion_proof_bytes: Vec::new(),
-        },
+    light_account_proof_reply(authenticated_root, proof)
+}
+
+fn light_account_proof_reply(
+    authenticated_root: Hash32,
+    proof: Option<(StateLeaf, xcr_zk::StateInclusionProof)>,
+) -> NodeRpcResponse {
+    let (found, leaf, branch) = match proof {
+        Some((leaf, branch)) => (true, Some(leaf), branch.to_bytes()),
+        None => (false, None, Vec::new()),
+    };
+    NodeRpcResponse::LightAccountProof {
+        found,
+        authenticated_root,
+        balance: leaf.map_or(Amount::ZERO, |l| l.balance),
+        nonce: leaf.map_or(0, |l| l.nonce),
+        daily_limit: leaf.map_or(Amount::ZERO, |l| l.daily_limit),
+        daily_spent: leaf.map_or(Amount::ZERO, |l| l.daily_spent),
+        current_day: leaf.map_or(0, |l| l.current_day),
+        inclusion_proof_bytes: branch,
+    }
+}
+
+/// An `InspectResult` for `address`'s Pocket with its light-client proof, if it has one.
+fn pocket_inspect_result(
+    ledger: &PersistentLedger,
+    address: Address,
+    target_hex: String,
+    epoch: EpochId,
+) -> Option<NodeRpcResponse> {
+    let NodeRpcResponse::LightAccountProof {
+        found: true,
+        authenticated_root,
+        balance,
+        nonce,
+        daily_limit,
+        daily_spent,
+        current_day,
+        inclusion_proof_bytes,
+    } = build_light_account_proof(ledger, &address)
+    else {
+        return None;
+    };
+    Some(NodeRpcResponse::InspectResult {
+        kind: 1,
+        target_hex,
+        address,
+        balance,
+        nonce,
+        daily_limit,
+        daily_spent,
+        current_day,
+        epoch,
+        authenticated_root,
+        inclusion_proof_bytes,
+    })
+}
+
+/// An `InspectResult` that names no Pocket: `kind` 2 for a finalized transaction, 0 for
+/// nothing found.
+fn bare_inspect_result(
+    ledger: &PersistentLedger,
+    kind: u8,
+    target_hex: String,
+    epoch: EpochId,
+) -> NodeRpcResponse {
+    NodeRpcResponse::InspectResult {
+        kind,
+        target_hex,
+        address: Address::default(),
+        balance: Amount::ZERO,
+        nonce: 0,
+        daily_limit: Amount::ZERO,
+        daily_spent: Amount::ZERO,
+        current_day: 0,
+        epoch,
+        authenticated_root: ledger.state_merkle_root(),
+        inclusion_proof_bytes: Vec::new(),
     }
 }
 
@@ -285,24 +327,14 @@ pub fn handle_inspect_query(
 ) -> NodeRpcResponse {
     if let Some(norm) = xcr_contracts::onchain_names::normalize_xcr_handle(raw_query)
         && let Some(h) = ledger.handles.get(&norm)
-        && let NodeRpcResponse::LightAccountProof {
-            found: true,
-            authenticated_root,
-            balance,
-            nonce,
-            inclusion_proof_bytes,
-        } = build_light_account_proof(ledger, &h.owner)
+        && let Some(result) = pocket_inspect_result(
+            ledger,
+            h.owner,
+            format!("@{}.xcr ({})", h.name, h.owner.short_hex()),
+            active_epoch,
+        )
     {
-        return NodeRpcResponse::InspectResult {
-            kind: 1,
-            target_hex: format!("@{}.xcr ({})", h.name, h.owner.short_hex()),
-            address: h.owner,
-            balance,
-            nonce,
-            epoch: active_epoch,
-            authenticated_root,
-            inclusion_proof_bytes,
-        };
+        return result;
     }
 
     let q = raw_query.trim().to_ascii_lowercase();
@@ -314,24 +346,10 @@ pub fn handle_inspect_query(
             .pockets
             .range(Address::from_bytes(low)..=Address::from_bytes(high))
             .next()
-            && let NodeRpcResponse::LightAccountProof {
-                found: true,
-                authenticated_root,
-                balance,
-                nonce,
-                inclusion_proof_bytes,
-            } = build_light_account_proof(ledger, &found_addr)
+            && let Some(result) =
+                pocket_inspect_result(ledger, found_addr, found_addr.short_hex(), active_epoch)
         {
-            return NodeRpcResponse::InspectResult {
-                kind: 1,
-                target_hex: found_addr.short_hex(),
-                address: found_addr,
-                balance,
-                nonce,
-                epoch: active_epoch,
-                authenticated_root,
-                inclusion_proof_bytes,
-            };
+            return result;
         }
 
         if !q.starts_with("xcr1_")
@@ -341,29 +359,11 @@ pub fn handle_inspect_query(
                 .range(Hash32::from_bytes(low)..=Hash32::from_bytes(high))
                 .next()
         {
-            return NodeRpcResponse::InspectResult {
-                kind: 2,
-                target_hex: tx_id.to_hex(),
-                address: Address::default(),
-                balance: Amount::ZERO,
-                nonce: 0,
-                epoch: active_epoch,
-                authenticated_root: ledger.state_merkle_root(),
-                inclusion_proof_bytes: Vec::new(),
-            };
+            return bare_inspect_result(ledger, 2, tx_id.to_hex(), active_epoch);
         }
     }
 
-    NodeRpcResponse::InspectResult {
-        kind: 0,
-        target_hex: String::new(),
-        address: Address::default(),
-        balance: Amount::ZERO,
-        nonce: 0,
-        epoch: active_epoch,
-        authenticated_root: ledger.state_merkle_root(),
-        inclusion_proof_bytes: Vec::new(),
-    }
+    bare_inspect_result(ledger, 0, String::new(), active_epoch)
 }
 
 #[cfg(test)]

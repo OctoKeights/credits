@@ -520,6 +520,9 @@ pub fn run_genesis_simulation() -> GenesisSimulationSummary {
             address: w_addr,
             balance: Amount::from_bits(17_999_500),
             nonce: 1,
+            daily_limit: xcr_types::DEFAULT_POCKET_DAILY_LIMIT,
+            daily_spent: Amount::ZERO,
+            current_day: 0,
         });
     }
     let wave = sharded_cluster.execute_parallel_wave(&wave_txs, &mut shard_signers, 1);

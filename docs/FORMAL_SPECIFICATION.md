@@ -126,6 +126,11 @@ $$w(D, Q_{\min}) = \max\left( \left\lfloor \frac{25{,}600 \cdot 2^{z_{\text{rel}
    - For $|S| \ge 2$, let $b \in [0, 255]$ be the smallest MSB-first bit index on which keys in $S$ differ ($S_0 = \{k \in S : k_b = 0\}$, $S_1 = \{k \in S : k_b = 1\}$):
 
 $$\text{Root}(S) = \text{domain\_hash}\big(\texttt{"XCR.SMT.BRANCH.V1"},\; [[b],\; \text{Root}(S_0),\; \text{Root}(S_1)]\big)$$
+3. **Pocket leaf.** A Pocket at address $a$ with state $(\beta, n, L, \sigma, d, x)$ (balance, nonce, daily limit, amount spent on day $d$, current day, spare commitment) puts this digest in $S$:
+
+$$\text{domain\_hash}\big(\texttt{"XCR.STATE.POCKET\_LEAF.V4"},\; [a,\; \text{LE}_{64}(\beta),\; \text{LE}_{64}(n),\; \text{LE}_{64}(L),\; \text{LE}_{64}(\sigma),\; \text{LE}_{64}(d),\; x]\big)$$
+
+   Every field a ledger rule reads is in the leaf, so two nodes that disagree on what a Pocket may still spend today ($\max(L - \sigma, 0)$ on day $d$) have different roots. The public key is not in the leaf: $a$ is the key's hash, so the address pins the key until accounts can rotate keys ($x$ is reserved for that). The light-client tree (`xcr_zk::StateLeaf`, `XCR.LIGHT.ACCOUNT_LEAF.V2`) commits to $(a, \beta, n, L, \sigma, d)$ the same way.
 
 ---
 

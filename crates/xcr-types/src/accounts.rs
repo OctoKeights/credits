@@ -92,8 +92,9 @@ pub struct PocketState {
     /// A spare 32-byte commitment, [`Hash32::ZERO`] while unset. No operation sets it yet. It
     /// is kept for an upgrade that lets an account commit to a second key (a quantum-safe
     /// escape key, or the record of a key rotation) without changing how a Pocket is stored
-    /// or hashed into the state root: a Pocket whose slot is unset has the leaf it has today,
-    /// so one proof of a Pocket also proves whether its slot is set.
+    /// or hashed into the state root: the Pocket leaf always commits to the slot, so setting it
+    /// changes only that Pocket's leaf, and one proof of a Pocket also proves whether its slot
+    /// is set.
     pub aux_commitment: Hash32,
 }
 

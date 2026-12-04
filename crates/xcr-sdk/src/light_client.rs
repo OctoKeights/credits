@@ -150,6 +150,9 @@ mod tests {
             address: alice,
             balance: Amount::from_credits(100).unwrap(),
             nonce: 0,
+            daily_limit: Amount::from_credits(250).unwrap(),
+            daily_spent: Amount::ZERO,
+            current_day: 0,
         }]);
 
         let hdr = EpochStateHeader {

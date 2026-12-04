@@ -107,6 +107,9 @@ pub fn cli_verify_light_balance(
         authenticated_root,
         balance,
         nonce,
+        daily_limit,
+        daily_spent,
+        current_day,
         inclusion_proof_bytes,
     } = resp
     else {
@@ -126,6 +129,9 @@ pub fn cli_verify_light_balance(
         address,
         balance,
         nonce,
+        daily_limit,
+        daily_spent,
+        current_day,
     };
     if !branch.verify(&leaf, &authenticated_root) {
         return Err(io::Error::new(
@@ -182,6 +188,9 @@ pub fn cli_inspect_query(
             address,
             balance,
             nonce,
+            daily_limit,
+            daily_spent,
+            current_day,
             authenticated_root,
             inclusion_proof_bytes,
             ..
@@ -191,6 +200,9 @@ pub fn cli_inspect_query(
                     address: *address,
                     balance: *balance,
                     nonce: *nonce,
+                    daily_limit: *daily_limit,
+                    daily_spent: *daily_spent,
+                    current_day: *current_day,
                 },
                 authenticated_root,
             )

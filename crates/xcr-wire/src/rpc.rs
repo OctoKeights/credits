@@ -905,11 +905,17 @@ pub enum NodeRpcResponse {
         new_state_root: Hash32,
         message: String,
     },
+    /// A Pocket's leaf in the node's light-client state tree, with its proof. The leaf holds the
+    /// Pocket's daily limit, what it has spent and the day it was spent on, so a wallet checks
+    /// those too (`xcr_zk::StateLeaf`).
     LightAccountProof {
         found: bool,
         authenticated_root: Hash32,
         balance: Amount,
         nonce: u64,
+        daily_limit: Amount,
+        daily_spent: Amount,
+        current_day: u64,
         inclusion_proof_bytes: Vec<u8>,
     },
     AckShutdown,
@@ -976,6 +982,9 @@ pub enum NodeRpcResponse {
         address: Address,
         balance: Amount,
         nonce: u64,
+        daily_limit: Amount,
+        daily_spent: Amount,
+        current_day: u64,
         epoch: EpochId,
         authenticated_root: Hash32,
         inclusion_proof_bytes: Vec<u8>,

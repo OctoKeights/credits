@@ -28,7 +28,7 @@ use xcr_types::{AccountError, Address, Amount, EpochId, PocketState};
 
 use crate::ledger::PersistentLedger;
 use crate::records::StoredPocket;
-use crate::state_leaves::pocket_state_leaf_hash;
+use crate::state_leaves::pocket_leaf_hash;
 use crate::wal_record::WalRecord;
 
 /// The seal whose operations are being applied: its epoch and its UTC day (its time divided by
@@ -184,7 +184,7 @@ impl PersistentLedger {
                 continue;
             };
             let day = self.spending_day(&pocket.state);
-            let old_leaf = pocket_state_leaf_hash(&address, &pocket.state);
+            let old_leaf = pocket_leaf_hash(&address, &pocket.state);
             let Some(pocket) = self.pockets.get_mut(&address) else {
                 continue;
             };
@@ -195,7 +195,7 @@ impl PersistentLedger {
             }
             // Checked when the record was appended; a record read back from the log was too.
             state.daily_spent = state.daily_spent.saturating_add(taken);
-            let new_leaf = pocket_state_leaf_hash(&address, state);
+            let new_leaf = pocket_leaf_hash(&address, state);
             if update_acc && new_leaf != old_leaf {
                 self.state_tree.replace(Some(&old_leaf), Some(new_leaf));
             }

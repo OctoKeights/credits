@@ -11,7 +11,7 @@
 | Item | Where | State |
 | :--- | :--- | :--- |
 | A reserved slot on every Pocket, `PocketState::aux_commitment` | `crates/xcr-types/src/accounts.rs` | Reserved. It is `Hash32::ZERO` on every Pocket and no operation sets it. The write-ahead log, catch-up sync and the archive leaf already carry it, and a record that changes it counts as spending from the Pocket (`spenders_of`, `crates/xcr-storage/src/ledger.rs`). |
-| A Pocket leaf that can commit to the slot | `pocket_leaf_hash`, `crates/xcr-storage/src/state_leaves.rs` | Reserved. A Pocket whose slot is unset hashes as it always has (`XCR.STATE.POCKET_LEAF.V2`: address, balance, nonce). A Pocket whose slot is set would hash under `XCR.STATE.POCKET_LEAF.V3` with the commitment added. No Pocket takes the second path today. |
+| A Pocket leaf that commits to the slot | `pocket_leaf_hash`, `crates/xcr-storage/src/state_leaves.rs` | Reserved. Every Pocket hashes under `XCR.STATE.POCKET_LEAF.V4` (address, balance, nonce, daily limit, daily spend, current day, slot), with the slot all zeros while unset, so setting it changes only that Pocket's leaf. No operation sets it today. |
 | The rotation rule: `KeyRecord`, `authorised_spend_key`, `verify_account_sig`, `check_key_rotation`, `check_escape_root_registration` | `crates/xcr-contracts/src/key_rotation.rs`, specified in [FORMAL_SPECIFICATION.md](FORMAL_SPECIFICATION.md) §8.5 | Written and unit-tested as pure functions. Nothing in `xcr-node` or `xcr-storage` calls them. `xcr-sdk` re-exports them and no wallet uses them. |
 | The certificate and the hash-only escape key: `KeyRotationCert`, `ForsStatelessKeypair` | `crates/xcr-crypto/src/hash_sig.rs` | Written and unit-tested. Used only by the rule above. |
 
@@ -136,7 +136,7 @@ Not account keys, and not affected: miner and validator identity (a share's auth
 | `ledger_apply.rs` | `apply_in_memory` (`UpsertRestrictedKey`) | restricted keys are stored under `(owner, proxy_pubkey.to_address())` |
 | `archival.rs` | `revive_archived_pocket` | refuses a leaf with `public_key.to_address() != address` |
 | `archival.rs` | `archive_pockets`, `apply_archive_mem` | an archived leaf carries the Pocket's `public_key` and its `aux_commitment`; a revived Pocket gets the leaf's key and keeps the commitment |
-| `state_leaves.rs` | `pocket_leaf_hash` | the Pocket's state leaf commits to address, balance and nonce, and to `aux_commitment` when that is set. It does **not** commit to the key. Until a key record is committed, through the reserved slot or through a leaf of its own, two nodes could disagree about who may spend and still agree on the root |
+| `state_leaves.rs` | `pocket_leaf_hash` | the Pocket's state leaf commits to address, balance, nonce, daily limit, daily spend, current day and `aux_commitment`. It does **not** commit to the key: today the address pins it (the address is the key's hash), which stops holding once a key can rotate. Until a key record is committed, through the reserved slot or through a leaf of its own, two nodes could disagree about who may spend and still agree on the root |
 
 ## 3. What else hangs off an account's key, and what rotation should do to it
 

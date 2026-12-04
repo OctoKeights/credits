@@ -1073,26 +1073,20 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// A Pocket whose slot is unset has the leaf it had before the slot existed.
+    /// Setting a Pocket's spare commitment changes its leaf, and two commitments give two
+    /// leaves, so one proof of a Pocket also proves whether its slot is set and to what.
     #[test]
-    fn an_unset_spare_commitment_leaves_the_pocket_leaf_as_it_was() {
+    fn the_spare_commitment_is_in_the_pocket_leaf() {
         use crate::state_leaves::pocket_leaf_hash;
         let addr = keypair(0x82).address();
-        let before = domain_hash(
-            "XCR.STATE.POCKET_LEAF.V2",
-            &[
-                addr.as_bytes(),
-                &xcr(3).bits().to_le_bytes(),
-                &7u64.to_le_bytes(),
-            ],
-        );
-        assert_eq!(pocket_leaf_hash(&addr, xcr(3), 7, &Hash32::ZERO), before);
-        let set = pocket_leaf_hash(&addr, xcr(3), 7, &Hash32::from_bytes([1; 32]));
-        assert_ne!(set, before);
-        assert_ne!(
-            set,
-            pocket_leaf_hash(&addr, xcr(3), 7, &Hash32::from_bytes([2; 32]))
-        );
+        let mut state = PocketState::new(xcr(3), xcr(25));
+        state.nonce = 7;
+        let unset = pocket_leaf_hash(&addr, &state);
+        state.aux_commitment = Hash32::from_bytes([1; 32]);
+        let set = pocket_leaf_hash(&addr, &state);
+        assert_ne!(set, unset);
+        state.aux_commitment = Hash32::from_bytes([2; 32]);
+        assert_ne!(set, pocket_leaf_hash(&addr, &state));
     }
 
     /// Catch-up sync carries contract records of at most 96 KiB

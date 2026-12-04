@@ -91,6 +91,9 @@ pub(crate) fn cmd_inspect(opts: &CliOpts) {
                     target_hex,
                     balance,
                     nonce,
+                    daily_limit,
+                    daily_spent,
+                    current_day,
                     epoch,
                     authenticated_root,
                     inclusion_proof_bytes,
@@ -101,6 +104,11 @@ pub(crate) fn cmd_inspect(opts: &CliOpts) {
                 println!("Inspect Type       : Pocket Account ({target_hex})");
                 println!("Balance            : {}", balance.format_symbolic());
                 println!("Nonce              : {nonce} (Epoch {})", epoch.0);
+                println!(
+                    "Daily Limit        : {} ({} spent on day {current_day})",
+                    daily_limit.format_symbolic(),
+                    daily_spent.format_symbolic()
+                );
                 println!(
                     "Merkle Inclusion   : verified={merkle_ok} ({} bytes, root {authenticated_root})",
                     inclusion_proof_bytes.len()

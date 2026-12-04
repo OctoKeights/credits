@@ -123,10 +123,11 @@ xcr-core/
 │   ├── xcr-contracts/              Contract rules: types, signing digests, signature checks and limits
 │   ├── xcr-wire/                   Every message format: XCR1 framing, peer messages, RPC requests and replies
 │   ├── xcr-kernel/                 Epoch sealing rules: seeds, difficulty, share admission, seal id and seal judgement
+│   ├── xcr-state/                  Ledger state, its records, how a record applies, and the state root
 │   │                               Node: how a node talks, stores and updates itself
 │   ├── xcr-net/                    XQ02 UDP transport, Kademlia DHT, NAT traversal, mesh handshake and RPC client
 │   ├── xcr-durable-fs/             Crash-safe file replacement (temporary file, fsync, rename, folder fsync)
-│   ├── xcr-storage/                Crash-safe write-ahead log, sparse Merkle state tree and dormant-account archiving
+│   ├── xcr-storage/                Crash-safe write-ahead log of the ledger records, replay, compaction and snapshots
 │   ├── xcr-release/                Release manifests for nodes and apps, and who may sign them
 │   ├── xcr-secrets/                Master seed, per-network seed and the node's admin token
 │   ├── xcr-gpu-sys/                Optional OpenCL bridge for headless Linux servers

@@ -47,9 +47,9 @@ use xcr_types::{Address, Amount, Hash32, PocketState};
 
 use crate::radix_merkle::RadixMerkleSet;
 use crate::wal_fields::{AtMost, Counted16};
-use crate::{PersistentLedger, StoredPocket, WalRecord};
+use crate::{LedgerState, StoredPocket, WalRecord};
 
-pub(crate) const TAG_UPSERT_OFFLINE_ALLOWANCE: u8 = 36;
+pub const TAG_UPSERT_OFFLINE_ALLOWANCE: u8 = 36;
 
 /// Most payments recorded against one allowance (`xcr_sdk::offline_allowance`).
 pub const MAX_STORED_OFFLINE_CLAIMS: usize = 200;
@@ -155,7 +155,7 @@ impl StoredOfflineAllowance {
 
 struct_codec! {
     /// One recorded payment. A status past [`CLAIM_SETTLED_AT_CLOSE`] is refused.
-    pub(crate) Claim for StoredOfflineClaim {
+    pub Claim for StoredOfflineClaim {
         payment_id: Hash, recipient: Addr, counter: U32, slice_start: Amt, amount: Amt,
         status: AtMost(CLAIM_SETTLED_AT_CLOSE), paid: Amt,
     }
@@ -167,7 +167,7 @@ const FLAGS: AtMost = AtMost(3);
 
 /// An allowance as a log record stores it. Written by hand because its two yes/no fields
 /// share one byte, and because its claims must be in order of payment id with no two alike.
-pub(crate) struct Allowance;
+pub struct Allowance;
 impl Codec<StoredOfflineAllowance> for Allowance {
     fn put(&self, a: &StoredOfflineAllowance, out: &mut Vec<u8>) {
         Hash.put(&a.allowance_id, out);
@@ -234,9 +234,9 @@ impl Codec<StoredOfflineAllowance> for Allowance {
     }
 }
 
-impl PersistentLedger {
+impl LedgerState {
     /// Applies an [`WalRecord::UpsertOfflineAllowance`] in memory.
-    pub(crate) fn apply_offline_allowance(
+    pub fn apply_offline_allowance(
         &mut self,
         tx_id: Hash32,
         allowance: StoredOfflineAllowance,
@@ -266,7 +266,7 @@ impl PersistentLedger {
 
     /// Adds every open allowance to a state tree and returns what they hold, for a
     /// full recomputation.
-    pub(crate) fn offline_allowances_into_tree(&self, tree: &mut RadixMerkleSet) -> u128 {
+    pub fn offline_allowances_into_tree(&self, tree: &mut RadixMerkleSet) -> u128 {
         let mut locked = 0u128;
         for a in self.offline_allowances.values() {
             locked += a.locked().bits() as u128;
@@ -280,7 +280,7 @@ impl PersistentLedger {
     /// Forgets allowances that closed more than `keep_secs` ago. Closed allowances are not in
     /// the state root, so this doesn't change it; wallets asking about a forgotten one are told
     /// it isn't found.
-    pub(crate) fn prune_offline_allowances(&mut self, now_unix: u64, keep_secs: u64) -> usize {
+    pub fn prune_offline_allowances(&mut self, now_unix: u64, keep_secs: u64) -> usize {
         let before = self.offline_allowances.len();
         self.offline_allowances
             .retain(|_, a| !a.closed || now_unix < a.claims_until_unix.saturating_add(keep_secs));
@@ -288,7 +288,7 @@ impl PersistentLedger {
     }
 
     /// Open allowances as records for a snapshot, anchored to `anchor_tx`.
-    pub(crate) fn offline_allowance_snapshot(&self, anchor_tx: Hash32, out: &mut Vec<WalRecord>) {
+    pub fn offline_allowance_snapshot(&self, anchor_tx: Hash32, out: &mut Vec<WalRecord>) {
         for a in self.offline_allowances.values().filter(|a| !a.closed) {
             out.push(WalRecord::UpsertOfflineAllowance {
                 tx_id: anchor_tx,
@@ -382,172 +382,4 @@ pub fn merge_partitioned_allowances(
         merged.paid_out = Amount::from_bits(paid_sum.min(merged.amount.bits()));
     }
     Some(merged)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use xcr_crypto::SignatureScheme;
-
-    fn sample(closed: bool) -> StoredOfflineAllowance {
-        let mut a = StoredOfflineAllowance {
-            allowance_id: Hash32::from_bytes([1; 32]),
-            owner: Address::from_bytes([2; 32]),
-            owner_pubkey: PublicKey {
-                scheme: SignatureScheme::HybridSchnorr25519MlDsa65,
-                merkle_root: Hash32::from_bytes([3; 32]),
-            },
-            amount: Amount::from_bits(1_000),
-            pay_until_unix: 100,
-            claims_until_unix: 200,
-            paid_out: Amount::from_bits(300),
-            double_spent: true,
-            closed,
-            claims: Vec::new(),
-        };
-        for b in [9u8, 4, 7] {
-            assert!(a.insert_claim(StoredOfflineClaim {
-                payment_id: Hash32::from_bytes([b; 32]),
-                recipient: Address::from_bytes([b; 32]),
-                counter: u32::from(b),
-                slice_start: Amount::from_bits(0),
-                amount: Amount::from_bits(100),
-                status: CLAIM_PAID,
-                paid: Amount::from_bits(100),
-            }));
-        }
-        assert!(!a.insert_claim(a.claims[0].clone()));
-        a
-    }
-
-    #[test]
-    fn record_round_trips_and_claims_stay_sorted() {
-        let a = sample(false);
-        assert!(
-            a.claims
-                .windows(2)
-                .all(|w| w[0].payment_id < w[1].payment_id)
-        );
-        assert!(a.claim(&Hash32::from_bytes([7; 32])).is_some());
-        assert_eq!(a.locked(), Amount::from_bits(700));
-        let rec = WalRecord::UpsertOfflineAllowance {
-            tx_id: Hash32::from_bytes([5; 32]),
-            allowance: a.clone(),
-            auto_onboard_pocket: Some((
-                Address::from_bytes([6; 32]),
-                a.owner_pubkey,
-                PocketState::new(Amount::from_bits(100), Amount::from_bits(5)),
-            )),
-            pocket_updates: vec![(Address::from_bytes([8; 32]), Amount::from_bits(42))],
-            fee_burned: Amount::from_bits(3),
-        };
-        let mut payload = Vec::new();
-        let tag = rec.encode_payload_into(&mut payload);
-        assert_eq!(tag, TAG_UPSERT_OFFLINE_ALLOWANCE);
-        assert_eq!(payload.len(), rec.payload_size_hint());
-        let mut tagged = vec![tag];
-        tagged.extend_from_slice(&payload);
-        assert_eq!(WalRecord::from_tagged_bytes(&tagged), Some(rec));
-    }
-
-    #[test]
-    fn compaction_and_replay_keep_open_allowances_and_the_root() {
-        let dir = std::env::temp_dir().join(format!("xcr_offline_store_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("offline.wal");
-        let mut l = PersistentLedger::open(&path).unwrap();
-        let mut closed = sample(true);
-        closed.allowance_id = Hash32::from_bytes([0xc1; 32]);
-        for (i, a) in [sample(false), closed].into_iter().enumerate() {
-            l.append(WalRecord::UpsertOfflineAllowance {
-                tx_id: Hash32::from_bytes([0x50 + i as u8; 32]),
-                allowance: a,
-                auto_onboard_pocket: None,
-                pocket_updates: Vec::new(),
-                fee_burned: Amount::ZERO,
-            })
-            .unwrap();
-        }
-        let root = l.state_merkle_root();
-        assert_eq!(
-            l.supply_check_report().locked_contracts_total,
-            Amount::from_bits(700)
-        );
-        l.compact_checkpoint().unwrap();
-        assert_eq!(l.state_merkle_root(), root);
-        drop(l);
-        let reopened = PersistentLedger::open(&path).unwrap();
-        assert_eq!(reopened.state_merkle_root(), root);
-        assert_eq!(
-            reopened.offline_allowances[&Hash32::from_bytes([1; 32])],
-            sample(false)
-        );
-        assert_eq!(
-            reopened.supply_check_report().locked_contracts_total,
-            Amount::from_bits(700)
-        );
-        assert!(crate::is_known_wal_tag(TAG_UPSERT_OFFLINE_ALLOWANCE));
-    }
-
-    #[test]
-    fn closed_allowances_leave_the_state_root_and_the_locked_total() {
-        assert!(sample(false).leaf_hash().is_some());
-        let closed = sample(true);
-        assert_eq!(closed.leaf_hash(), None);
-        assert_eq!(closed.locked(), Amount::ZERO);
-        // The leaf commits to the claims.
-        let mut other = sample(false);
-        other.claims[0].status = CLAIM_HELD;
-        assert_ne!(other.leaf_hash(), sample(false).leaf_hash());
-    }
-
-    #[test]
-    fn partitioned_hemispheres_merge_offline_allowances_commutatively_with_zero_reorg() {
-        let base = StoredOfflineAllowance {
-            allowance_id: Hash32::from_bytes([0x77; 32]),
-            owner: Address::from_bytes([0x01; 32]),
-            owner_pubkey: sample(false).owner_pubkey,
-            amount: Amount::from_bits(1_000),
-            pay_until_unix: 2_000_000_000,
-            claims_until_unix: 2_000_086_400,
-            paid_out: Amount::ZERO,
-            double_spent: false,
-            closed: false,
-            claims: Vec::new(),
-        };
-
-        let mut americas = base.clone();
-        americas.insert_claim(StoredOfflineClaim {
-            payment_id: Hash32::from_bytes([0x10; 32]),
-            recipient: Address::from_bytes([0xa1; 32]),
-            counter: 1,
-            slice_start: Amount::ZERO,
-            amount: Amount::from_bits(300),
-            status: CLAIM_PAID,
-            paid: Amount::from_bits(300),
-        });
-        americas.paid_out = Amount::from_bits(300);
-
-        let mut eurasia = base;
-        eurasia.insert_claim(StoredOfflineClaim {
-            payment_id: Hash32::from_bytes([0x20; 32]),
-            recipient: Address::from_bytes([0xb2; 32]),
-            counter: 2,
-            slice_start: Amount::from_bits(300),
-            amount: Amount::from_bits(450),
-            status: CLAIM_PAID,
-            paid: Amount::from_bits(450),
-        });
-        eurasia.paid_out = Amount::from_bits(450);
-
-        // Reconnecting after a multi-week cable cut produces bit-identical state roots in either order!
-        let ab = merge_partitioned_allowances(&americas, &eurasia).unwrap();
-        let ba = merge_partitioned_allowances(&eurasia, &americas).unwrap();
-        assert_eq!(ab, ba);
-        assert_eq!(ab.leaf_hash(), ba.leaf_hash());
-        assert!(!ab.double_spent);
-        assert_eq!(ab.paid_out, Amount::from_bits(750));
-        assert_eq!(ab.claims.len(), 2);
-    }
 }

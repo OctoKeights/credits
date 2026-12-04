@@ -36,7 +36,7 @@
 //!
 //! A rule that read a file, a socket, the clock or the random generator could give two honest
 //! nodes two different answers. This test reads every source file of the sealed crates
-//! (`xcr-codec`, `xcr-contracts`, `xcr-wire` and `xcr-kernel`) and fails if one names such an API outside its
+//! (`xcr-codec`, `xcr-contracts`, `xcr-wire`, `xcr-kernel` and `xcr-state`) and fails if one names such an API outside its
 //! tests, and checks that none depends on a crate that could reach one on its behalf.
 
 use std::fs;
@@ -96,6 +96,10 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "xcr-consensus",
             "xcr-wire",
         ],
+    ),
+    (
+        "xcr-state",
+        &["xcr-types", "xcr-crypto", "xcr-codec", "xcr-contracts"],
     ),
 ];
 

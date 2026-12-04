@@ -32,67 +32,16 @@
 //                            :::::::::::                                                         //
 // ============================================================================================== //
 
-//! Shared pieces of the log format: list counts, frame authentication and torn-write
-//! detection. The layout of each record is in `wal_table`.
+//! The log file's frame around each record: writing a frame, reading one back, and telling a
+//! torn write from damage. The record format itself is `xcr_state`.
 
 use std::io;
 use std::io::{Read, Write};
 use std::path::Path;
 
-use xcr_crypto::domain_hash;
+use crate::wal_record::WalRecord;
 
-use crate::archival::TAG_ARCHIVE;
-use crate::legacy_splits::TAG_UPSERT_LEGACY_STATE;
-use crate::offline_allowances;
-use crate::wal_record::{
-    TAG_KEEP_STEALTH_REMAINDER, TAG_RECORD_SPENT_NULLIFIERS, TAG_RETIRED_SHIELDED_POOL,
-    TAG_UPSERT_CANCELLABLE_SEND, TAG_UPSERT_POCKET, TAG_UPSERT_TRADE_KEY, TAG_UPSERT_VAULT_STATE,
-    WalRecord,
-};
-
-#[inline]
-pub(crate) const fn encoded_var_count_len(len: usize) -> usize {
-    if len < 0xFF { 1 } else { 5 }
-}
-
-#[inline]
-pub(crate) fn encode_var_count(out: &mut Vec<u8>, len: usize) {
-    if len < 0xFF {
-        out.push(len as u8);
-    } else {
-        out.push(0xFF);
-        let n = u32::try_from(len).unwrap_or(u32::MAX);
-        out.extend_from_slice(&n.to_le_bytes());
-    }
-}
-
-#[inline]
-pub(crate) fn decode_var_count(
-    bytes: &[u8],
-    pos: &mut usize,
-    item_bytes: usize,
-    max_items: usize,
-) -> Option<usize> {
-    let first = *bytes.get(*pos)?;
-    *pos += 1;
-    let count = if first < 0xFF {
-        first as usize
-    } else {
-        let end = pos.checked_add(4)?;
-        let raw = u32::from_le_bytes(bytes.get(*pos..end)?.try_into().ok()?) as usize;
-        if raw < 0xFF {
-            return None;
-        }
-        *pos = end;
-        raw
-    };
-    let needed = count.checked_mul(item_bytes)?;
-    let rem = bytes.len().checked_sub(*pos)?;
-    if count > max_items || needed > rem {
-        return None;
-    }
-    Some(count)
-}
+pub use xcr_state::wal_codec::*;
 
 pub(crate) fn read_exact_or_torn(reader: &mut impl Read, mut dst: &mut [u8]) -> io::Result<bool> {
     while !dst.is_empty() {
@@ -104,43 +53,6 @@ pub(crate) fn read_exact_or_torn(reader: &mut impl Read, mut dst: &mut [u8]) -> 
         }
     }
     Ok(true)
-}
-
-pub(crate) fn record_mac_16(seq: u64, tag: u8, payload: &[u8]) -> [u8; 16] {
-    let h = domain_hash(
-        "XCR.STORAGE.WAL_MAC.V1",
-        &[&seq.to_le_bytes(), &[tag], payload],
-    );
-    let mut out = [0u8; 16];
-    out.copy_from_slice(&h.0[..16]);
-    out
-}
-
-pub(crate) const MAX_WAL_PAYLOAD_LEN: usize = 16 * 1024 * 1024;
-
-/// Whether WAL record `tag` belonged to a kind of record that has been removed. Its number stays
-/// reserved and is never given to a new record (`docs/UPGRADES.md` §8).
-#[must_use]
-pub const fn is_retired_wal_tag(tag: u8) -> bool {
-    tag == TAG_RETIRED_SHIELDED_POOL
-}
-
-/// Whether this build has a decoder for WAL record `tag`. Tags are assigned in sequence, so this
-/// is the range from the first tag to the newest one, less the retired ones; extend it when a tag
-/// is added.
-pub(crate) const fn is_known_wal_tag(tag: u8) -> bool {
-    (matches!(tag, TAG_UPSERT_POCKET..=TAG_RECORD_SPENT_NULLIFIERS) && !is_retired_wal_tag(tag))
-        || matches!(tag, 32..=34)
-        || tag == offline_allowances::TAG_UPSERT_OFFLINE_ALLOWANCE
-        || tag == TAG_UPSERT_CANCELLABLE_SEND
-        || tag == TAG_UPSERT_LEGACY_STATE
-        || tag == TAG_UPSERT_VAULT_STATE
-        || tag == TAG_KEEP_STEALTH_REMAINDER
-        || tag == TAG_UPSERT_TRADE_KEY
-        || tag == TAG_ARCHIVE
-        || tag == crate::cancel_copilots::TAG_UPSERT_COPILOT
-        || tag == crate::milestone_pledges::TAG_UPSERT_MILESTONE_PLEDGE
-        || tag == crate::wal_record::TAG_OPEN_SEAL
 }
 
 /// The error for a WAL frame whose MAC verifies but which this build cannot decode. Such a frame
@@ -183,4 +95,53 @@ pub(crate) fn write_buffered_frame<W: Write>(
     buf.clear();
     rec.encode_frame_into(seq, buf)?;
     writer.write_all(buf)
+}
+
+/// Writing a record as a log frame.
+pub trait WalFrame {
+    /// Appends the record's WAL frame (sequence number, length, tag, payload, MAC) to `buf`.
+    ///
+    /// A frame is only ever written if this build can read it back: the payload must be within
+    /// the size replay accepts and must decode to this same record. Otherwise nothing is
+    /// appended and the error names the record. Without this check a record with, say, a text
+    /// longer than its field allows would be written with a valid MAC and then stop the node at
+    /// its next start as an intact record that does not decode, and a payload over the size
+    /// limit would be taken for a torn tail and cut off together with everything after it.
+    fn encode_frame_into(&self, seq: u64, buf: &mut Vec<u8>) -> io::Result<()>;
+}
+
+impl WalFrame for WalRecord {
+    fn encode_frame_into(&self, seq: u64, buf: &mut Vec<u8>) -> io::Result<()> {
+        let frame_start = buf.len();
+        buf.reserve(29 + self.payload_size_hint());
+        buf.extend_from_slice(&seq.to_le_bytes());
+        buf.extend_from_slice(&[0u8; 5]); // placeholder: 4B payload_len + 1B tag
+        let payload_start = buf.len();
+        let tag = self.encode_payload_into(buf);
+        let payload = &buf[payload_start..];
+        let refusal = if payload.len() > MAX_WAL_PAYLOAD_LEN {
+            Some("its payload is larger than a WAL record may be")
+        } else if Self::decode(tag, payload).as_ref() != Some(self) {
+            Some("it holds a value its stored form has no room for, so it could not be read back")
+        } else {
+            None
+        };
+        if let Some(why) = refusal {
+            let payload_len = payload.len();
+            buf.truncate(frame_start);
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "refusing to write WAL record seq {seq} (tag {tag}, {payload_len} payload \
+                     bytes): {why}; nothing was written"
+                ),
+            ));
+        }
+        let payload_len = (buf.len() - payload_start) as u32; // <= MAX_WAL_PAYLOAD_LEN
+        buf[frame_start + 8..frame_start + 12].copy_from_slice(&payload_len.to_le_bytes());
+        buf[frame_start + 12] = tag;
+        let mac = record_mac_16(seq, tag, &buf[payload_start..]);
+        buf.extend_from_slice(&mac);
+        Ok(())
+    }
 }

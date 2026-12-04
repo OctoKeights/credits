@@ -47,10 +47,10 @@ use crate::wal_codec::{decode_var_count, encode_var_count, encoded_var_count_len
 use crate::wal_record::MAX_WAL_COLLECTION_ITEMS;
 
 /// No limit of its own: the field's width is the limit.
-pub(crate) const ANY: usize = usize::MAX;
+pub const ANY: usize = usize::MAX;
 
 /// A codec whose values all take the same number of bytes.
-pub(crate) trait Fixed {
+pub trait Fixed {
     const BYTES: usize;
 }
 
@@ -77,7 +77,7 @@ impl<A: Fixed, B: Fixed, C: Fixed> Fixed for (A, B, C) {
 /// below 255 items; from there on it is the byte 255 and a `u32`. A count is refused if it is
 /// written the long way when the short way would do, or if the bytes left cannot hold that
 /// many items.
-pub(crate) struct Many<C>(pub C);
+pub struct Many<C>(pub C);
 impl<T, C: Codec<T> + Fixed> Codec<Vec<T>> for Many<C> {
     fn put(&self, value: &Vec<T>, out: &mut Vec<u8>) {
         encode_var_count(out, value.len());
@@ -106,9 +106,9 @@ impl<T, C: Codec<T> + Fixed> Codec<Vec<T>> for Many<C> {
 }
 
 /// Balances a record sets: `(address, new balance)`.
-pub(crate) const POCKETS: Many<(Addr, Amt)> = Many((Addr, Amt));
+pub const POCKETS: Many<(Addr, Amt)> = Many((Addr, Amt));
 /// Token balances a record sets: `(owner, asset, units)`.
-pub(crate) const ASSETS: Many<(Addr, Hash, U64)> = Many((Addr, Hash, U64));
+pub const ASSETS: Many<(Addr, Hash, U64)> = Many((Addr, Hash, U64));
 
 /// How many items to sample for a counted list of at most `max`.
 fn sample_count(s: &mut Sampler, max: usize) -> usize {
@@ -121,7 +121,7 @@ fn sample_count(s: &mut Sampler, max: usize) -> usize {
 macro_rules! counted_list {
     ($(#[$doc:meta])* $name:ident, $count:ident, $int:ty) => {
         $(#[$doc])*
-        pub(crate) struct $name<C>(pub usize, pub C);
+        pub struct $name<C>(pub usize, pub C);
         impl<T, C: Codec<T>> Codec<Vec<T>> for $name<C> {
             fn put(&self, value: &Vec<T>, out: &mut Vec<u8>) {
                 $count.put(&<$int>::try_from(value.len()).unwrap_or(<$int>::MAX), out);
@@ -172,7 +172,7 @@ counted_list!(
 );
 
 /// UTF-8 text with a one-byte length, which must fall in the given range.
-pub(crate) struct Text8(pub RangeInclusive<usize>);
+pub struct Text8(pub RangeInclusive<usize>);
 impl Codec<String> for Text8 {
     fn put(&self, value: &String, out: &mut Vec<u8>) {
         out.push(u8::try_from(value.len()).unwrap_or(u8::MAX));
@@ -195,7 +195,7 @@ impl Codec<String> for Text8 {
 }
 
 /// UTF-8 text with a `u16` length, of at most the given number of bytes.
-pub(crate) struct Text16(pub usize);
+pub struct Text16(pub usize);
 impl Codec<String> for Text16 {
     fn put(&self, value: &String, out: &mut Vec<u8>) {
         U16.put(&u16::try_from(value.len()).unwrap_or(u16::MAX), out);
@@ -230,7 +230,7 @@ fn take_text(bytes: &[u8], pos: &mut usize, len: usize) -> Option<String> {
 }
 
 /// Bytes with a `u16` length, of at most the given length.
-pub(crate) struct Blob16(pub usize);
+pub struct Blob16(pub usize);
 impl Codec<Vec<u8>> for Blob16 {
     fn put(&self, value: &Vec<u8>, out: &mut Vec<u8>) {
         U16.put(&u16::try_from(value.len()).unwrap_or(u16::MAX), out);
@@ -253,7 +253,7 @@ impl Codec<Vec<u8>> for Blob16 {
 }
 
 /// A byte that may be at most the given value: a status, or a set of flags.
-pub(crate) struct AtMost(pub u8);
+pub struct AtMost(pub u8);
 impl Codec<u8> for AtMost {
     fn put(&self, value: &u8, out: &mut Vec<u8>) {
         out.push(*value);

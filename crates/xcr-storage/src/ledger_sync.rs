@@ -618,19 +618,19 @@ impl PersistentLedger {
         let anchor_tx = self
             .finalized_txs
             .iter()
-            .find(|tx| self.spent_nullifiers.contains(tx))
+            .find(|tx| self.state.spent_nullifiers.contains(tx))
             .copied()
-            .or_else(|| self.spent_nullifiers.iter().next().copied());
+            .or_else(|| self.state.spent_nullifiers.iter().next().copied());
         let tmp_path = self.wal_path.with_extension("wal.tmp");
         {
             let mut tmp = BufWriter::with_capacity(64 * 1024, File::create(&tmp_path)?);
             tmp.write_all(&WAL_MAGIC)?;
             let mut seq = 1u64;
 
-            if self.latest_epoch.0 > 0
-                || !self.circulating_supply.is_zero()
-                || !self.total_burned.is_zero()
-                || !self.miner_balances.is_empty()
+            if self.state.latest_epoch.0 > 0
+                || !self.state.circulating_supply.is_zero()
+                || !self.state.total_burned.is_zero()
+                || !self.state.miner_balances.is_empty()
             {
                 let payouts: Vec<(Address, Amount)> = self
                     .miner_balances
@@ -638,19 +638,22 @@ impl PersistentLedger {
                     .map(|(&a, &amt)| (a, amt))
                     .collect();
                 let rec = WalRecord::RecordEpochSettlement {
-                    epoch: self.latest_epoch,
-                    minted_emission: self.circulating_supply.saturating_add(self.total_burned),
+                    epoch: self.state.latest_epoch,
+                    minted_emission: self
+                        .state
+                        .circulating_supply
+                        .saturating_add(self.state.total_burned),
                     worker_fees: Amount::ZERO,
-                    burned_fees: self.total_burned,
+                    burned_fees: self.state.total_burned,
                     payouts,
                 };
                 write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
             }
 
-            let mut utxo_iter = self.stealth_utxos.iter().map(|(&a, &amt)| (a, amt));
-            let mut null_iter = self.spent_nullifiers.iter().copied();
-            let mut tx_iter = self.finalized_txs.iter().copied();
+            let mut utxo_iter = self.state.stealth_utxos.iter().map(|(&a, &amt)| (a, amt));
+            let mut null_iter = self.state.spent_nullifiers.iter().copied();
+            let mut tx_iter = self.state.finalized_txs.iter().copied();
             let mut synth_idx = 0u64;
             loop {
                 let next_utxo = utxo_iter.next();
@@ -693,7 +696,7 @@ impl PersistentLedger {
                 seq += 1;
             }
 
-            for (&address, stored) in &self.pockets {
+            for (&address, stored) in &self.state.pockets {
                 let rec = WalRecord::UpsertPocket {
                     address,
                     public_key: stored.public_key,
@@ -702,7 +705,7 @@ impl PersistentLedger {
                 write_buffered_frame(&mut tmp, &mut self.write_buf, seq, &rec)?;
                 seq += 1;
             }
-            for (&address, bundle) in &self.key_bundles {
+            for (&address, bundle) in &self.state.key_bundles {
                 let rec = WalRecord::PublishKeyBundle {
                     address,
                     bundle: bundle.clone(),

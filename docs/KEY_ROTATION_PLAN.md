@@ -11,7 +11,7 @@
 | Item | Where | State |
 | :--- | :--- | :--- |
 | A reserved slot on every Pocket, `PocketState::aux_commitment` | `crates/xcr-types/src/accounts.rs` | Reserved. It is `Hash32::ZERO` on every Pocket and no operation sets it. The write-ahead log, catch-up sync and the archive leaf already carry it, and a record that changes it counts as spending from the Pocket (`spenders_of`, `crates/xcr-storage/src/ledger.rs`). |
-| A Pocket leaf that commits to the slot | `pocket_leaf_hash`, `crates/xcr-storage/src/state_leaves.rs` | Reserved. Every Pocket hashes under `XCR.STATE.POCKET_LEAF.V4` (address, balance, nonce, daily limit, daily spend, current day, slot), with the slot all zeros while unset, so setting it changes only that Pocket's leaf. No operation sets it today. |
+| A Pocket leaf that commits to the slot | `pocket_leaf_hash`, `crates/xcr-state/src/state_leaves.rs` | Reserved. Every Pocket hashes under `XCR.STATE.POCKET_LEAF.V4` (address, balance, nonce, daily limit, daily spend, current day, slot), with the slot all zeros while unset, so setting it changes only that Pocket's leaf. No operation sets it today. |
 | The rotation rule: `KeyRecord`, `authorised_spend_key`, `verify_account_sig`, `check_key_rotation`, `check_escape_root_registration` | `crates/xcr-contracts/src/key_rotation.rs`, specified in [FORMAL_SPECIFICATION.md](FORMAL_SPECIFICATION.md) §8.5 | Written and unit-tested as pure functions. Nothing in `xcr-node` or `xcr-storage` calls them. `xcr-sdk` re-exports them and no wallet uses them. |
 | The certificate and the hash-only escape key: `KeyRotationCert`, `ForsStatelessKeypair` | `crates/xcr-crypto/src/hash_sig.rs` | Written and unit-tested. Used only by the rule above. |
 

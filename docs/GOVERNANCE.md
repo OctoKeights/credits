@@ -140,7 +140,7 @@ The pull request template in `.github/` asks for each of these.
 
 A change to a rules-layer crate (`xcr-types`, `xcr-codec`, `xcr-crypto`, `xcr-os-rng`,
 `xcr-ponc`, `xcr-zk`, `xcr-stark`, `xcr-consensus`, `xcr-contracts`, `xcr-wire`, `xcr-kernel`),
-to a vector file, to the state root (`xcr-storage`) or to how a node applies a seal
+to a vector file, to the state root (`xcr-state`) or to how a node applies a seal
 (`xcr-node`) also needs:
 
 - an accepted proposal, if it changes what nodes compute (§3);

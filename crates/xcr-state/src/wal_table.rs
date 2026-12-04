@@ -192,7 +192,7 @@ impl WalRecord {
 
     /// Reads the payload of a record with tag `tag`; `None` unless it is exactly one valid
     /// record.
-    pub(crate) fn decode(tag: u8, bytes: &[u8]) -> Option<Self> {
+    pub fn decode(tag: u8, bytes: &[u8]) -> Option<Self> {
         decode(tag, bytes)
     }
 }

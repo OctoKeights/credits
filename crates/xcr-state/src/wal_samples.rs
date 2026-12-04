@@ -50,23 +50,23 @@ mod extra;
 
 use accounts::*;
 use contracts::*;
-pub(crate) use extra::refused;
+pub use extra::refused;
 
-pub(crate) const MODES: [SampleMode; 3] = [
+pub const MODES: [SampleMode; 3] = [
     SampleMode::Smallest,
     SampleMode::Typical,
     SampleMode::Largest,
 ];
 
 /// A named record. `mode` is `smallest`, `typical`, `largest`, or `edge` for the extra cases.
-pub(crate) struct Sample {
+pub struct Sample {
     pub name: String,
     pub mode: &'static str,
     pub record: WalRecord,
 }
 
 /// Builds field values for one sample.
-pub(crate) struct Maker {
+pub struct Maker {
     s: Sampler,
     /// Which optional parts are present, one bit per call to [`Maker::opt`], in call order.
     present: u32,
@@ -74,7 +74,7 @@ pub(crate) struct Maker {
 }
 
 impl Maker {
-    pub(crate) fn new(seed: u64, mode: SampleMode) -> Self {
+    pub fn new(seed: u64, mode: SampleMode) -> Self {
         let present = if mode == SampleMode::Smallest {
             0
         } else {
@@ -174,18 +174,18 @@ impl Maker {
         (self.addr(), self.pubkey(), self.pocket_state())
     }
 
-    pub(crate) fn pockets(&mut self, n: usize) -> Vec<(Address, Amount)> {
+    pub fn pockets(&mut self, n: usize) -> Vec<(Address, Amount)> {
         (0..n).map(|_| (self.addr(), self.amt())).collect()
     }
 
-    pub(crate) fn assets(&mut self, n: usize) -> Vec<(Address, Hash32, u64)> {
+    pub fn assets(&mut self, n: usize) -> Vec<(Address, Hash32, u64)> {
         (0..n)
             .map(|_| (self.addr(), self.hash(), self.u64()))
             .collect()
     }
 
     /// Orders the decoder accepts: an open order has a price, and an open bid's cost fits.
-    pub(crate) fn orders(&mut self, n: usize) -> Vec<StoredOrder> {
+    pub fn orders(&mut self, n: usize) -> Vec<StoredOrder> {
         (0..n)
             .map(|_| StoredOrder {
                 order_id: self.hash(),
@@ -201,11 +201,11 @@ impl Maker {
             .collect()
     }
 
-    pub(crate) fn hashes(&mut self, n: usize) -> Vec<Hash32> {
+    pub fn hashes(&mut self, n: usize) -> Vec<Hash32> {
         (0..n).map(|_| self.hash()).collect()
     }
 
-    pub(crate) fn addrs(&mut self, n: usize) -> Vec<Address> {
+    pub fn addrs(&mut self, n: usize) -> Vec<Address> {
         (0..n).map(|_| self.addr()).collect()
     }
 
@@ -299,7 +299,7 @@ const KINDS: &[(&str, Build, &[&str])] = &[
 ];
 
 /// Every sample: each kind at each size, each optional part alone, and the extra cases.
-pub(crate) fn all() -> Vec<Sample> {
+pub fn all() -> Vec<Sample> {
     let mut out = Vec::new();
     for (index, (name, build, parts)) in KINDS.iter().enumerate() {
         let seed = 1_000 * (index as u64 + 1);

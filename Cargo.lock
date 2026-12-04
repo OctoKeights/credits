@@ -177,6 +177,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "xcr-state"
+version = "0.5.5"
+dependencies = [
+ "xcr-codec",
+ "xcr-contracts",
+ "xcr-crypto",
+ "xcr-types",
+]
+
+[[package]]
 name = "xcr-storage"
 version = "0.5.5"
 dependencies = [
@@ -184,6 +194,7 @@ dependencies = [
  "xcr-contracts",
  "xcr-crypto",
  "xcr-durable-fs",
+ "xcr-state",
  "xcr-types",
 ]
 

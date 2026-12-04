@@ -52,46 +52,46 @@ use crate::wal_fields::{ANY, Counted16, Fixed, Many, Text8, Text16};
 
 struct_codec! {
     /// A Pocket's balance, nonce, daily spending and spare commitment.
-    pub(crate) Pocket for PocketState {
+    pub Pocket for PocketState {
         balance: Amt, nonce: U64, daily_spent: Amt, daily_limit: Amt, current_day: U64,
         aux_commitment: ZeroIsUnset,
     }
 }
 
 struct_codec! {
-    pub(crate) Htlc for StoredHtlc {
+    pub Htlc for StoredHtlc {
         escrow_id: Hash, sender: Addr, recipient: Addr, amount: Amt, hashlock: Hash,
         expiry_unix: U64, status: U8, revealed_preimage: Opt(Raw),
     }
 }
 
 struct_codec! {
-    pub(crate) PayChan for StoredPayChannel {
+    pub PayChan for StoredPayChannel {
         channel_id: Hash, payer: Addr, payer_pubkey: Pubkey, payee: Addr, deposit: Amt,
         expiry_unix: U64, closed: Flag, settled_amount: Amt,
     }
 }
 
 struct_codec! {
-    pub(crate) ScriptVault for StoredScriptVault {
+    pub ScriptVault for StoredScriptVault {
         vault_id: Hash, depositor: Addr, script_hash: Hash, amount: Amt, spent: Flag,
     }
 }
 
 struct_codec! {
-    pub(crate) Session for StoredSessionState {
+    pub Session for StoredSessionState {
         session_id: Hash, cumulative_spent: Amt, revoked: Flag,
     }
 }
 
 struct_codec! {
-    pub(crate) Token for StoredToken {
+    pub Token for StoredToken {
         asset_id: Hash, issuer: Addr, ticker: Text8(1..=12), total_supply: U64, decimals: U8,
     }
 }
 
 struct_codec! {
-    pub(crate) Pledge for StoredGroupPledge {
+    pub Pledge for StoredGroupPledge {
         group_pledge_id: Hash, creator: Addr, beneficiary: Addr, title: Text8(1..=48),
         goal_amount: Amt, deadline_unix: U64, status: U8, pledges: Counted16(ANY, (Addr, Amt)),
     }
@@ -100,7 +100,7 @@ struct_codec! {
 struct_codec! {
     /// A limit order. Refused if it is open with units left and no price, or an open bid
     /// whose total cost does not fit in a `u64`.
-    pub(crate) Order for StoredOrder {
+    pub Order for StoredOrder {
         order_id: Hash, seq_priority: U64, maker: Addr, asset_id: Hash, is_sell_asset: Flag,
         remaining_units: U64, price_bits_per_unit: U64, escrowed_xcr: Amt, closed: Flag,
     } accept order_is_valid
@@ -123,57 +123,57 @@ fn order_is_valid(o: &StoredOrder) -> bool {
 }
 
 /// Orders a record adds or changes.
-pub(crate) const ORDERS: Many<Order> = Many(Order);
+pub const ORDERS: Many<Order> = Many(Order);
 
 struct_codec! {
-    pub(crate) Handle for StoredOnchainHandle {
+    pub Handle for StoredOnchainHandle {
         name: Text8(3..=24), owner: Addr, owner_pubkey: Pubkey,
         stealth_uri: Text16(STEALTH_URI_MAX_LEN), registered_epoch: U64,
     }
 }
 
 struct_codec! {
-    pub(crate) Deed for StoredDeed {
+    pub Deed for StoredDeed {
         deed_id: Hash, issuer: Addr, owner: Addr, collection: Text8(1..=24),
         title: Text8(1..=48), content_hash: Hash,
     }
 }
 
 struct_codec! {
-    pub(crate) Endorsement for StoredEndorsement {
+    pub Endorsement for StoredEndorsement {
         endorsement_id: Hash, endorser: Addr, subject: Addr, schema: Text8(1..=32),
         claim_commitment: Hash, expiry_unix: U64, revoked: Flag,
     }
 }
 
 struct_codec! {
-    pub(crate) Poll for StoredPoll {
+    pub Poll for StoredPoll {
         poll_id: Hash, proposer: Addr, title: Text8(1..=48), param_key: Text8(1..=40),
         param_value: U64, deadline_unix: U64, votes: Counted16(ANY, (Addr, U8)),
     }
 }
 
 struct_codec! {
-    pub(crate) DepositFilter for StoredDepositFilter {
+    pub DepositFilter for StoredDepositFilter {
         owner: Addr, min_deposit: Amt, strict_allowlist_only: Flag, allowlist: Many(Addr),
     }
 }
 
 struct_codec! {
-    pub(crate) LiquidityPool for StoredLiquidityPool {
+    pub LiquidityPool for StoredLiquidityPool {
         asset_id: Hash, reserve_xcr: Amt, reserve_asset: U64, total_lp_shares: U64,
     }
 }
 
 struct_codec! {
-    pub(crate) HeldPayment for StoredHeldPayment {
+    pub HeldPayment for StoredHeldPayment {
         claim_id: Hash, sender: Addr, recipient: Addr, amount: Amt, expiry_unix: U64,
         closed: Flag,
     }
 }
 
 struct_codec! {
-    pub(crate) DropEntry for StoredDrop {
+    pub DropEntry for StoredDrop {
         drop_id: Hash, creator: Addr, each_amount: Amt, remaining_claims: U16,
         claim_key_root: Hash, expiry_unix: U64, claimants: Counted16(ANY, Addr),
     }
@@ -181,14 +181,14 @@ struct_codec! {
 
 struct_codec! {
     /// A withdrawal waiting out a Savings Vault's time lock.
-    pub(crate) Pending for PendingWithdrawal {
+    pub Pending for PendingWithdrawal {
         id: U64, destination: Addr, amount: Amt, unlock_at_ms: U64,
     }
 }
 
 struct_codec! {
     /// A Savings Vault with its queued withdrawals.
-    pub(crate) Vault for VaultState {
+    pub Vault for VaultState {
         balance: Amt, timelock_ms: U64, guardian_threshold: U8, pq_guardian_root: Hash,
         next_withdrawal_id: U64, pending: Counted16(ANY, Pending),
     }

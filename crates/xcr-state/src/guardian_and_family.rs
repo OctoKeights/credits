@@ -51,11 +51,11 @@ use xcr_crypto::domain_hash;
 use xcr_types::{Address, Amount, Hash32};
 
 use super::radix_merkle::RadixMerkleSet;
-use super::{PersistentLedger, WalRecord};
+use crate::{LedgerState, WalRecord};
 
-pub(crate) const TAG_UPSERT_GUARDIAN_KEY: u8 = 32;
-pub(crate) const TAG_UPSERT_LIMITED_KEY_LIMITS: u8 = 33;
-pub(crate) const TAG_LIMITED_KEY_SPEND_NOTE: u8 = 34;
+pub const TAG_UPSERT_GUARDIAN_KEY: u8 = 32;
+pub const TAG_UPSERT_LIMITED_KEY_LIMITS: u8 = 33;
+pub const TAG_LIMITED_KEY_SPEND_NOTE: u8 = 34;
 
 /// Most payment notes kept per limited key; older ones are dropped.
 pub const MAX_SPENDS_KEPT_PER_KEY: usize = 32;
@@ -116,25 +116,25 @@ fn limits_leaf_hash(l: &StoredLimitedKeyLimits) -> Hash32 {
 }
 
 struct_codec! {
-    pub(crate) GuardianKey for StoredGuardianKey {
+    pub GuardianKey for StoredGuardianKey {
         owner: Addr, generation: U32, root: Hash, active_from_unix: U64, previous_root: Hash,
     }
 }
 
 struct_codec! {
-    pub(crate) KeyLimits for StoredLimitedKeyLimits {
+    pub KeyLimits for StoredLimitedKeyLimits {
         session_id: Hash, max_spend: Amt, expiry_unix: U64, version: U32,
     }
 }
 
 struct_codec! {
-    pub(crate) KeySpend for StoredLimitedKeySpend {
+    pub KeySpend for StoredLimitedKeySpend {
         session_id: Hash, spend_id: Hash, recipient: Addr, amount: Amt, fee: Amt, unix: U64,
     }
 }
 
-impl PersistentLedger {
-    pub(crate) fn apply_guardian_or_family(&mut self, record: WalRecord, update_acc: bool) {
+impl LedgerState {
+    pub fn apply_guardian_or_family(&mut self, record: WalRecord, update_acc: bool) {
         match record {
             WalRecord::UpsertGuardianKey { tx_id, key } => {
                 let old = self.guardian_keys.insert(key.owner, key);
@@ -169,7 +169,7 @@ impl PersistentLedger {
     }
 
     /// Adds the guardian key and limit records to a full recomputation of the state root.
-    pub(crate) fn add_guardian_and_family_leaves(&self, tree: &mut RadixMerkleSet) {
+    pub fn add_guardian_and_family_leaves(&self, tree: &mut RadixMerkleSet) {
         for g in self.guardian_keys.values() {
             tree.insert(guardian_leaf_hash(g));
         }
@@ -180,7 +180,7 @@ impl PersistentLedger {
 
     /// Snapshot records for compaction and catch-up sync. Registrations are anchored to the
     /// already-spent transaction `anchor`, like the other account settings.
-    pub(crate) fn push_guardian_and_family_snapshot(
+    pub fn push_guardian_and_family_snapshot(
         &self,
         anchor: Option<Hash32>,
         out: &mut Vec<WalRecord>,
@@ -221,117 +221,5 @@ impl PersistentLedger {
         session_id: &Hash32,
     ) -> Option<&VecDeque<StoredLimitedKeySpend>> {
         self.limited_key_spends.get(session_id)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp_wal(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "xcr-storage-guardian-family-{tag}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir.join("ledger.wal")
-    }
-
-    fn records() -> Vec<WalRecord> {
-        vec![
-            WalRecord::UpsertGuardianKey {
-                tx_id: Hash32([1; 32]),
-                key: StoredGuardianKey {
-                    owner: Address::from_bytes([2; 32]),
-                    generation: 1,
-                    root: Hash32([3; 32]),
-                    active_from_unix: 1_900_000_000,
-                    previous_root: Hash32::ZERO,
-                },
-            },
-            WalRecord::UpsertLimitedKeyLimits {
-                tx_id: Hash32([4; 32]),
-                limits: StoredLimitedKeyLimits {
-                    session_id: Hash32([5; 32]),
-                    max_spend: Amount::from_bits(30_000_000),
-                    expiry_unix: 1_900_100_000,
-                    version: 1,
-                },
-            },
-            WalRecord::LimitedKeySpendNote(StoredLimitedKeySpend {
-                session_id: Hash32([5; 32]),
-                spend_id: Hash32([6; 32]),
-                recipient: Address::from_bytes([7; 32]),
-                amount: Amount::from_bits(2_000_000),
-                fee: Amount::from_bits(500),
-                unix: 1_900_000_100,
-            }),
-        ]
-    }
-
-    #[test]
-    fn records_round_trip_and_survive_a_restart() {
-        for rec in records() {
-            let bytes = rec.to_tagged_bytes();
-            assert_eq!(WalRecord::from_tagged_bytes(&bytes), Some(rec.clone()));
-            assert!(WalRecord::from_tagged_bytes(&bytes[..bytes.len() - 1]).is_none());
-        }
-
-        let path = temp_wal("restart");
-        let root = {
-            let mut ledger = PersistentLedger::open(&path).unwrap();
-            let before = ledger.state_merkle_root();
-            for rec in records() {
-                ledger.append(rec).unwrap();
-            }
-            let after = ledger.state_merkle_root();
-            assert_ne!(
-                before, after,
-                "guardian keys and limits are part of the state"
-            );
-            assert_eq!(
-                ledger
-                    .guardian_key(&Address::from_bytes([2; 32]))
-                    .unwrap()
-                    .root,
-                Hash32([3; 32])
-            );
-            assert_eq!(
-                ledger
-                    .limited_key_recent_spends(&Hash32([5; 32]))
-                    .unwrap()
-                    .len(),
-                1
-            );
-            after
-        };
-        let reopened = PersistentLedger::open(&path).unwrap();
-        assert_eq!(reopened.state_merkle_root(), root);
-        assert_eq!(reopened.limited_key_limits.len(), 1);
-        assert_eq!(reopened.limited_key_spends.len(), 1);
-    }
-
-    #[test]
-    fn spend_notes_stay_out_of_the_state_root_and_are_bounded() {
-        let path = temp_wal("notes");
-        let mut ledger = PersistentLedger::open(&path).unwrap();
-        let root = ledger.state_merkle_root();
-        for i in 0..(MAX_SPENDS_KEPT_PER_KEY as u8 + 5) {
-            ledger
-                .append(WalRecord::LimitedKeySpendNote(StoredLimitedKeySpend {
-                    session_id: Hash32([9; 32]),
-                    spend_id: Hash32([i; 32]),
-                    recipient: Address::from_bytes([1; 32]),
-                    amount: Amount::from_bits(1),
-                    fee: Amount::ZERO,
-                    unix: u64::from(i),
-                }))
-                .unwrap();
-        }
-        assert_eq!(ledger.state_merkle_root(), root);
-        let notes = ledger.limited_key_recent_spends(&Hash32([9; 32])).unwrap();
-        assert_eq!(notes.len(), MAX_SPENDS_KEPT_PER_KEY);
-        assert_eq!(notes[0].unix, u64::from(MAX_SPENDS_KEPT_PER_KEY as u8 + 4));
     }
 }

@@ -46,7 +46,7 @@ use crate::wal_record::{MAX_NULLIFIERS_PER_RECORD, MAX_PQ_NOTE_BYTES, WalRecord}
 
 /// Lists just below, at and above 255 items, where the count grows from one byte to five;
 /// every flag combination of an offline allowance; every status of a cancellable send.
-pub(super) fn edge_cases() -> Vec<Sample> {
+pub fn edge_cases() -> Vec<Sample> {
     let mut out = Vec::new();
     let mut edge = |name: String, record: WalRecord| {
         out.push(Sample {
@@ -165,7 +165,7 @@ pub(super) fn edge_cases() -> Vec<Sample> {
 /// Records whose bytes are pinned but which the decoder refuses: text or lists too long for
 /// their length field (the encoder writes the largest length the field can hold, then every
 /// byte), and values the decoder checks.
-pub(crate) fn refused() -> Vec<Sample> {
+pub fn refused() -> Vec<Sample> {
     let mut out = Vec::new();
     let mut m = Maker::new(70_000, SampleMode::Typical);
     let mut push = |name: &str, record: WalRecord| {

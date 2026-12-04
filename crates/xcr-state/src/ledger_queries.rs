@@ -32,82 +32,89 @@
 //                            :::::::::::                                                         //
 // ============================================================================================== //
 
-//! How an archive record is stored: a kind byte, then the fields of that kind, one line each.
+//! Read-only questions about ledger state: supply, counts and admission checks.
 
-use xcr_codec::{struct_codec, wire_table};
-use xcr_contracts::wire::{Addr, Codec, Flag01, Hash, List32, Sampler, U32, U64};
+use xcr_crypto::{HybridKeyBundle, PublicKey, SignatureScheme};
+use xcr_types::{Address, Amount};
 
-use super::{
-    ArchiveRecord, ArchivedPocketLeaf, ArchivedPocketStub, MAX_ARCHIVE_BATCH, SNAPSHOT_CHUNK,
-};
+use crate::ledger_state::LedgerState;
+use crate::records::SupplyCheckReport;
 
-/// An archived pocket, in the bytes of [`ArchivedPocketLeaf::to_bytes`].
-struct Leaf;
-impl Codec<ArchivedPocketLeaf> for Leaf {
-    fn put(&self, value: &ArchivedPocketLeaf, out: &mut Vec<u8>) {
-        out.extend_from_slice(&value.to_bytes());
+impl LedgerState {
+    /// Returns the live count of unspent `CredScript` smart vaults in `O(1)`.
+    #[inline]
+    pub const fn open_script_vaults_count(&self) -> u32 {
+        self.open_script_vaults_count
     }
-    fn take(&self, bytes: &[u8], pos: &mut usize) -> Option<ArchivedPocketLeaf> {
-        let end = pos.checked_add(LEAF_BYTES)?;
-        let leaf = ArchivedPocketLeaf::from_bytes(bytes.get(*pos..end)?)?;
-        *pos = end;
-        Some(leaf)
+
+    /// Enforces a recipient's opt-in `DepositFilter` (`min_deposit` and sender allowlist).
+    pub fn check_deposit_filter_allowed(
+        &self,
+        sender: &Address,
+        recipient: &Address,
+        amount: Amount,
+    ) -> Result<(), &'static str> {
+        if sender == recipient {
+            return Ok(());
+        }
+        let Some(sh) = self.deposit_filters.get(recipient) else {
+            return Ok(());
+        };
+        if sh.allowlist.contains(sender) {
+            return Ok(());
+        }
+        if sh.strict_allowlist_only {
+            return Err(xcr_types::DEPOSIT_FILTER_NOT_APPROVED);
+        }
+        if amount < sh.min_deposit {
+            return Err(xcr_types::DEPOSIT_FILTER_BELOW_MINIMUM);
+        }
+        Ok(())
     }
-    fn len(&self, _: &ArchivedPocketLeaf) -> usize {
-        LEAF_BYTES
+
+    /// Computes exact 128-bit sum of all live user-held and contract-locked `XCR` bits for
+    /// Delta-conservation check across every transaction (`O(1)`).
+    #[inline]
+    pub const fn total_live_accounted_bits(&self) -> u128 {
+        self.pockets_total_bits
+            + self.stealth_utxos_total_bits
+            + self.locked_contracts_total_bits
+            + self.archived_total_bits
     }
-    fn sample(&self, s: &mut Sampler) -> ArchivedPocketLeaf {
-        use xcr_contracts::wire::{Amt, Epoch, Pubkey};
-        ArchivedPocketLeaf {
-            address: Addr.sample(s),
-            public_key: Pubkey.sample(s),
-            balance: Amt.sample(s),
-            nonce: U64.sample(s),
-            daily_limit: Amt.sample(s),
-            archived_at_epoch: Epoch.sample(s),
-            aux_commitment: match s.mode {
-                xcr_contracts::wire::SampleMode::Smallest => xcr_types::Hash32::ZERO,
-                _ => Hash.sample(s),
-            },
+
+    /// Produces a live supply check: supply and contract conservation breakdown (`O(1)`).
+    #[inline]
+    pub fn supply_check_report(&self) -> SupplyCheckReport {
+        SupplyCheckReport {
+            pockets_total: Amount::from_bits(self.pockets_total_bits.min(u64::MAX as u128) as u64),
+            stealth_utxos_total: Amount::from_bits(
+                self.stealth_utxos_total_bits.min(u64::MAX as u128) as u64,
+            ),
+            locked_contracts_total: Amount::from_bits(
+                self.locked_contracts_total_bits.min(u64::MAX as u128) as u64,
+            ),
+            archived_pockets_total: Amount::from_bits(
+                self.archived_total_bits.min(u64::MAX as u128) as u64,
+            ),
+            circulating_supply: self.circulating_supply,
+            total_burned: self.total_burned,
+            delta_conservation_verified: true,
         }
     }
+
+    /// `true` if `bundle` may be recorded for `address`: the account exists, is a hybrid account
+    /// whose commitment `bundle` hashes to, and has no bundle on record yet.
+    pub fn key_bundle_fits(&self, address: &Address, bundle: &HybridKeyBundle) -> bool {
+        !self.key_bundles.contains_key(address)
+            && self
+                .pockets
+                .get(address)
+                .is_some_and(|p| key_bundle_matches(&p.public_key, bundle))
+    }
 }
 
-const LEAF_BYTES: usize = super::ARCHIVED_POCKET_LEAF_BYTES;
-
-struct_codec! {
-    Stub for ArchivedPocketStub { nonce_floor: U64, outstanding: U32, archived_bits: U64 }
-}
-
-wire_table! {
-    ArchiveRecord, delegates(none, none, none);
-    0 => Archive {
-        archive_root: Hash, evict_key_bundles: Flag01,
-        addresses: List32(1..=MAX_ARCHIVE_BATCH, Addr),
-    },
-    1 => Revive { archive_root: Hash, leaf: Leaf },
-    2 => Snapshot {
-        roots: List32(0..=SNAPSHOT_CHUNK, (Hash, U32)),
-        stubs: List32(0..=SNAPSHOT_CHUNK, (Addr, Stub)),
-    },
-}
-
-/// An archive record as the whole of a log record's payload.
-pub(crate) struct ArchivePayload;
-impl Codec<ArchiveRecord> for ArchivePayload {
-    fn put(&self, value: &ArchiveRecord, out: &mut Vec<u8>) {
-        encode_into(value, out);
-    }
-    fn take(&self, bytes: &[u8], pos: &mut usize) -> Option<ArchiveRecord> {
-        let record = decode(bytes.get(*pos..)?)?;
-        *pos = bytes.len();
-        Some(record)
-    }
-    fn len(&self, value: &ArchiveRecord) -> usize {
-        size_hint(value)
-    }
-    fn sample(&self, s: &mut Sampler) -> ArchiveRecord {
-        let mut all = samples(s.mode);
-        all.swap_remove(s.next() as usize % all.len())
-    }
+/// `true` if `bundle` is the key material committed to by the hybrid account key `public_key`.
+pub fn key_bundle_matches(public_key: &PublicKey, bundle: &HybridKeyBundle) -> bool {
+    public_key.scheme == SignatureScheme::HybridSchnorr25519MlDsa65
+        && bundle.commitment() == public_key.merkle_root
 }

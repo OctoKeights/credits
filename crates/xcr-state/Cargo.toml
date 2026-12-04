@@ -1,0 +1,20 @@
+[package]
+name = "xcr-state"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The Credits (XCR) ledger state and the records that change it: every account and contract, how a record applies, and the state root."
+
+[dependencies]
+xcr-types = { path = "../xcr-types" }
+xcr-crypto = { path = "../xcr-crypto" }
+xcr-codec = { path = "../xcr-codec" }
+xcr-contracts = { path = "../xcr-contracts" }
+
+[features]
+# Sample records of every kind, for other crates' tests.
+samples = []
+
+[lints]
+workspace = true

@@ -1064,7 +1064,7 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
   - **Pool conservation in every build (E18, 2026-12-04):** the node's check that the new pool
     balance is exactly `old + deposit - withdrawal (or legacy sweep) - fee` was a
     `debug_assert`; it now refuses the transaction in release builds too. The ledger checks
-    the same rule on its own (`xcr-storage/src/pq_pool_check.rs`) for every `UpsertPqPool`
+    the same rule on its own (`xcr-state/src/pq_pool_check.rs`) for every `UpsertPqPool`
     record it appends and for every one it reads back from the WAL at start-up:
     `pool_after + Pockets_after + fee_burned <= pool_before + Pockets_before` over the Pockets
     the record updates. A record that would create money is refused on append and stops the

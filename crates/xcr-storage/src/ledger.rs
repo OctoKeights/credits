@@ -34,42 +34,54 @@
 
 //! The ledger store: opening and replaying the log, and appending records to it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::{fs, io};
 
-use xcr_crypto::{HybridKeyBundle, PublicKey};
-use xcr_types::{Address, Amount, EpochId, Hash32, VaultState};
+use xcr_types::Address;
 
-use crate::archival::ArchivedPocketStub;
-use crate::cancel_copilots::StoredCopilot;
-use crate::cancellable_sends::StoredCancellableSend;
-use crate::guardian_and_family::{
-    StoredGuardianKey, StoredLimitedKeyLimits, StoredLimitedKeySpend,
-};
-use crate::legacy_splits::StoredLegacyState;
-use crate::offline_allowances::StoredOfflineAllowance;
-use crate::radix_merkle::RadixMerkleSet;
-use crate::records::{
-    StoredDeed, StoredDepositFilter, StoredDrop, StoredEndorsement, StoredGroupPledge,
-    StoredHeldPayment, StoredHtlc, StoredLiquidityPool, StoredOnchainHandle, StoredOrder,
-    StoredPayChannel, StoredPocket, StoredPoll, StoredScriptVault, StoredSessionState, StoredToken,
-};
 use crate::wal_codec::{
-    MAX_WAL_PAYLOAD_LEN, read_exact_or_torn, record_mac_16, undecodable_wal_frame,
+    MAX_WAL_PAYLOAD_LEN, WalFrame, read_exact_or_torn, record_mac_16, undecodable_wal_frame,
 };
 use crate::wal_record::{WAL_MAGIC, WalRecord};
 use crate::wal_scrub;
+use xcr_state::LedgerState;
+use xcr_state::pocket_spending::DailyLimitExceeded;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct StateRootCacheKey {
-    pub(crate) latest_epoch: u64,
-    pub(crate) circulating_supply_bits: u64,
-    pub(crate) total_burned_bits: u64,
-    pub(crate) tree_root: Hash32,
+/// A record the ledger rules refused, as an input error.
+fn refused_input(refusal: impl std::error::Error + Send + Sync + 'static) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, refusal)
+}
+
+/// A record the ledger rules refused because it could only come from damage or a faulty
+/// build, as a data error.
+fn refused_data(refusal: impl std::error::Error + Send + Sync + 'static) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, refusal)
+}
+
+/// The Pocket an append was refused for because it would have gone over its daily limit, if
+/// `error` is such a refusal.
+pub fn over_daily_limit(error: &io::Error) -> Option<Address> {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<DailyLimitExceeded>())
+        .map(|refused| refused.address)
+}
+
+impl std::ops::Deref for PersistentLedger {
+    type Target = LedgerState;
+
+    fn deref(&self) -> &LedgerState {
+        &self.state
+    }
+}
+
+impl std::ops::DerefMut for PersistentLedger {
+    fn deref_mut(&mut self) -> &mut LedgerState {
+        &mut self.state
+    }
 }
 
 /// The error an append returns while [`PersistentLedger::check_only`] is running.
@@ -156,8 +168,10 @@ pub(crate) struct SpendGuard {
     spent: BTreeSet<Address>,
 }
 
-/// Crash-safe WAL-backed materialized state store for a Credits node.
+/// Crash-safe WAL-backed materialized state store for a Credits node: the ledger state
+/// ([`LedgerState`], which it dereferences to) and the log it is kept in.
 pub struct PersistentLedger {
+    pub(crate) state: LedgerState,
     pub(crate) wal_path: PathBuf,
     pub(crate) wal_file: File,
     pub(crate) write_buf: Vec<u8>,
@@ -172,86 +186,6 @@ pub struct PersistentLedger {
     pub(crate) pruned_at_unix: u64,
     /// Set while the Pockets that appended records spend from are watched or limited.
     pub(crate) spend_guard: Option<SpendGuard>,
-    /// The seal whose operations are being applied ([`WalRecord::OpenSeal`]): the day their
-    /// spends are charged to and the epoch they show their owners alive at
-    /// (`pocket_spending`). Not part of the state root: every seal sets it before it is used.
-    pub(crate) seal_clock: Option<crate::pocket_spending::SealClock>,
-    pub(crate) state_tree: RadixMerkleSet,
-    pub(crate) cached_state_root: OnceLock<(StateRootCacheKey, Hash32)>,
-    pub(crate) pockets_total_bits: u128,
-    pub(crate) stealth_utxos_total_bits: u128,
-    pub(crate) locked_contracts_total_bits: u128,
-    pub(crate) open_script_vaults_count: u32,
-    pub max_order_seq: u64,
-    pub latest_epoch: EpochId,
-    pub circulating_supply: Amount,
-    pub total_burned: Amount,
-    pub pockets: BTreeMap<Address, StoredPocket>,
-    /// Published hybrid key bundles (D4), keyed by account. Each one hashes to the commitment in
-    /// that account's `PublicKey`, so the state root already covers it.
-    pub key_bundles: BTreeMap<Address, HybridKeyBundle>,
-    pub stealth_utxos: BTreeMap<Address, Amount>,
-    pub miner_balances: BTreeMap<Address, Amount>,
-    pub vaults: BTreeMap<Address, VaultState>,
-    pub htlcs: BTreeMap<Hash32, StoredHtlc>,
-    pub pay_channels: BTreeMap<Hash32, StoredPayChannel>,
-    pub script_vaults: BTreeMap<Hash32, StoredScriptVault>,
-    pub session_states: BTreeMap<Hash32, StoredSessionState>,
-    pub tokens: BTreeMap<Hash32, StoredToken>,
-    pub asset_balances: BTreeMap<(Address, Hash32), u64>,
-    pub group_pledges: BTreeMap<Hash32, StoredGroupPledge>,
-    pub book_orders: BTreeMap<Hash32, StoredOrder>,
-    pub handles: BTreeMap<String, StoredOnchainHandle>,
-    pub lane_nonces: BTreeMap<(Address, u32), u64>,
-    pub deeds: BTreeMap<Hash32, StoredDeed>,
-    pub endorsements: BTreeMap<Hash32, StoredEndorsement>,
-    pub polls: BTreeMap<Hash32, StoredPoll>,
-    pub poll_delegations: BTreeMap<Address, Address>,
-    pub deposit_filters: BTreeMap<Address, StoredDepositFilter>,
-    /// Quantum-safe pool: encoded encrypted notes in tree order.
-    pub pq_pool_notes: Vec<Vec<u8>>,
-    /// Every note-tree root the pool has had (valid spend anchors).
-    pub pq_pool_roots: BTreeSet<Hash32>,
-    /// Total value held by the quantum-safe pool (the turnstile).
-    pub pq_pool_balance: Amount,
-    /// The note tree's current frontier (encoded `xcr_stark::pool::NoteFrontier`).
-    pub pq_pool_frontier: Vec<u8>,
-    pub liquidity_pools: BTreeMap<Hash32, StoredLiquidityPool>,
-    pub amm_lp_shares: BTreeMap<(Address, Hash32), u64>,
-    pub price_feeds: BTreeMap<String, BTreeMap<Address, (u64, u64)>>,
-    pub free_transfers_used_today: BTreeMap<(Address, u64), u8>,
-    pub held_payments: BTreeMap<Hash32, StoredHeldPayment>,
-    pub drops: BTreeMap<Hash32, StoredDrop>,
-    /// Offline allowances, open and recently closed (`offline_allowances`).
-    pub offline_allowances: BTreeMap<Hash32, StoredOfflineAllowance>,
-    /// Cancellable sends: pending ones, and closed ones until they are pruned.
-    pub cancellable_sends: BTreeMap<Hash32, StoredCancellableSend>,
-    /// Milestone pledges, by id (`milestone_pledges`).
-    pub milestone_pledges: BTreeMap<Hash32, crate::milestone_pledges::StoredMilestonePledge>,
-    /// Registered co-pilots for cancellable sends, by owner (`cancel_copilots`).
-    pub cancel_copilots: BTreeMap<Address, StoredCopilot>,
-    /// Protocol-native Heartbeat Legacy Split states, keyed by owner account.
-    pub legacy_states: BTreeMap<Address, StoredLegacyState>,
-    pub(crate) finalized_legacy_owners: BTreeSet<Address>,
-    /// Addresses with archived pockets not yet revived, each with its nonce floor (`archival`).
-    pub(crate) archived_stubs: BTreeMap<Address, ArchivedPocketStub>,
-    /// Archive roots that still have pockets to revive, with how many.
-    pub(crate) archive_roots: BTreeMap<Hash32, u32>,
-    pub(crate) archived_total_bits: u128,
-    /// Restricted keys in force, by `(owner, delegate)`: the key, its role and the id of the
-    /// bind that put it in force (its bind generation, which every use signs).
-    pub role_proxies: BTreeMap<(Address, Address), (PublicKey, u8, Hash32)>,
-    /// The limits and daily usage of each trade-only restricted key, by `(owner, delegate)`
-    /// (`trade_keys`).
-    pub trade_keys: BTreeMap<(Address, Address), crate::trade_keys::StoredTradeKey>,
-    /// Registered vault guardian keys, by account (`guardian_and_family`).
-    pub guardian_keys: BTreeMap<Address, StoredGuardianKey>,
-    /// Owners' changes to limited keys' caps and end dates, by key.
-    pub limited_key_limits: BTreeMap<Hash32, StoredLimitedKeyLimits>,
-    /// Each limited key's latest payments, newest first (a query index, not state).
-    pub limited_key_spends: BTreeMap<Hash32, std::collections::VecDeque<StoredLimitedKeySpend>>,
-    pub spent_nullifiers: BTreeSet<Hash32>,
-    pub finalized_txs: BTreeSet<Hash32>,
 }
 
 impl PersistentLedger {
@@ -296,63 +230,7 @@ impl PersistentLedger {
             group: None,
             pruned_at_unix: 0,
             spend_guard: None,
-            seal_clock: None,
-            state_tree: RadixMerkleSet::new(),
-            cached_state_root: OnceLock::new(),
-            pockets_total_bits: 0,
-            stealth_utxos_total_bits: 0,
-            locked_contracts_total_bits: 0,
-            open_script_vaults_count: 0,
-            max_order_seq: 0,
-            latest_epoch: EpochId(0),
-            circulating_supply: Amount::ZERO,
-            total_burned: Amount::ZERO,
-            pockets: BTreeMap::new(),
-            key_bundles: BTreeMap::new(),
-            stealth_utxos: BTreeMap::new(),
-            miner_balances: BTreeMap::new(),
-            vaults: BTreeMap::new(),
-            htlcs: BTreeMap::new(),
-            pay_channels: BTreeMap::new(),
-            script_vaults: BTreeMap::new(),
-            session_states: BTreeMap::new(),
-            tokens: BTreeMap::new(),
-            asset_balances: BTreeMap::new(),
-            group_pledges: BTreeMap::new(),
-            book_orders: BTreeMap::new(),
-            handles: BTreeMap::new(),
-            lane_nonces: BTreeMap::new(),
-            deeds: BTreeMap::new(),
-            endorsements: BTreeMap::new(),
-            polls: BTreeMap::new(),
-            poll_delegations: BTreeMap::new(),
-            deposit_filters: BTreeMap::new(),
-            pq_pool_notes: Vec::new(),
-            pq_pool_roots: BTreeSet::new(),
-            pq_pool_balance: Amount::ZERO,
-            pq_pool_frontier: Vec::new(),
-            liquidity_pools: BTreeMap::new(),
-            amm_lp_shares: BTreeMap::new(),
-            price_feeds: BTreeMap::new(),
-            free_transfers_used_today: BTreeMap::new(),
-            held_payments: BTreeMap::new(),
-            drops: BTreeMap::new(),
-            offline_allowances: BTreeMap::new(),
-            cancellable_sends: BTreeMap::new(),
-            milestone_pledges: BTreeMap::new(),
-            cancel_copilots: BTreeMap::new(),
-            legacy_states: BTreeMap::new(),
-            finalized_legacy_owners: BTreeSet::new(),
-            archived_stubs: BTreeMap::new(),
-            archive_roots: BTreeMap::new(),
-            archived_total_bits: 0,
-            role_proxies: BTreeMap::new(),
-            trade_keys: BTreeMap::new(),
-            guardian_keys: BTreeMap::new(),
-            limited_key_limits: BTreeMap::new(),
-            limited_key_spends: BTreeMap::new(),
-            spent_nullifiers: BTreeSet::new(),
-            finalized_txs: BTreeSet::new(),
+            state: LedgerState::new(),
         };
 
         if file_len == 0 {
@@ -634,9 +512,10 @@ impl PersistentLedger {
     /// materialized state.
     pub fn append(&mut self, record: WalRecord) -> io::Result<u64> {
         self.refuse_unknown_pockets(&record)?;
-        self.check_pq_pool_record(&record)?;
+        self.check_pq_pool_record(&record).map_err(refused_data)?;
         self.guard_spending(&record)?;
-        self.refuse_over_daily_limit(&record)?;
+        self.refuse_over_daily_limit(&record)
+            .map_err(refused_input)?;
         self.stop_if_check_only()?;
         let (seq, grouped) = self.stage_frame(&record)?;
         if !grouped {
@@ -653,9 +532,10 @@ impl PersistentLedger {
     /// immediately; pair with periodic `flush_wal()` for high-throughput group-commit `fsync`.
     pub fn append_nosync(&mut self, record: WalRecord) -> io::Result<u64> {
         self.refuse_unknown_pockets(&record)?;
-        self.check_pq_pool_record(&record)?;
+        self.check_pq_pool_record(&record).map_err(refused_data)?;
         self.guard_spending(&record)?;
-        self.refuse_over_daily_limit(&record)?;
+        self.refuse_over_daily_limit(&record)
+            .map_err(refused_input)?;
         self.stop_if_check_only()?;
         let (seq, grouped) = self.stage_frame(&record)?;
         if !grouped {
@@ -696,7 +576,7 @@ impl PersistentLedger {
             if let WalRecord::UpsertPocket { address, .. } = rec {
                 opened.insert(*address);
             }
-            self.refuse_over_daily_limit(rec)?;
+            self.refuse_over_daily_limit(rec).map_err(refused_input)?;
         }
         self.stop_if_check_only()?;
         self.write_buf.clear();

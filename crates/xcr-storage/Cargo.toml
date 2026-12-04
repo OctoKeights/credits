@@ -12,6 +12,10 @@ xcr-crypto = { path = "../xcr-crypto" }
 xcr-codec = { path = "../xcr-codec" }
 xcr-contracts = { path = "../xcr-contracts" }
 xcr-durable-fs = { path = "../xcr-durable-fs" }
+xcr-state = { path = "../xcr-state" }
+
+[dev-dependencies]
+xcr-state = { path = "../xcr-state", features = ["samples"] }
 
 [lints]
 workspace = true

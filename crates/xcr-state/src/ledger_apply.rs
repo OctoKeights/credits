@@ -39,7 +39,7 @@ use std::collections::btree_map::Entry;
 
 use xcr_types::{Address, Amount, Hash32, VaultState};
 
-use crate::ledger::PersistentLedger;
+use crate::ledger_state::LedgerState;
 use crate::records::{StoredOrder, StoredPocket};
 use crate::state_leaves::{
     amm_lp_leaf_hash, amm_pool_leaf_hash, asset_bal_leaf_hash, deed_leaf_hash, delegate_leaf_hash,
@@ -52,10 +52,10 @@ use crate::state_leaves::{
 };
 use crate::wal_record::WalRecord;
 
-impl PersistentLedger {
+impl LedgerState {
     /// Takes `address` out of hot `pockets`, keeping the totals and (with `update_acc`) the
     /// state tree in step. Only archiving removes a pocket ([`Self::archive_pockets`]).
-    pub(crate) fn remove_pocket_mem(
+    pub fn remove_pocket_mem(
         &mut self,
         address: &Address,
         update_acc: bool,
@@ -73,7 +73,7 @@ impl PersistentLedger {
     /// revival never gets a pocket below its archived nonce floor here, whoever creates it and
     /// for whatever reason (a payment in, a reward, a registration): starting it at `0` would
     /// let every payment its owner signed before the archive be replayed (`archival`).
-    pub(crate) fn upsert_pocket_mem(
+    pub fn upsert_pocket_mem(
         &mut self,
         address: Address,
         mut stored: StoredPocket,
@@ -106,7 +106,7 @@ impl PersistentLedger {
         self.upsert_vault_mem(owner, vault, true);
     }
 
-    pub(crate) fn upsert_vault_mem(&mut self, owner: Address, vault: VaultState, update_acc: bool) {
+    pub fn upsert_vault_mem(&mut self, owner: Address, vault: VaultState, update_acc: bool) {
         let new_locked = vault_locked_bits(&vault);
         let new_h = update_acc.then(|| vault_leaf_hash(&owner, &vault));
         let old = self.vaults.insert(owner, vault);
@@ -119,7 +119,7 @@ impl PersistentLedger {
         }
     }
 
-    pub(crate) fn add_stealth_utxo_mem(&mut self, addr: Address, delta: Amount, update_acc: bool) {
+    pub fn add_stealth_utxo_mem(&mut self, addr: Address, delta: Amount, update_acc: bool) {
         if delta.is_zero() {
             return;
         }
@@ -147,7 +147,7 @@ impl PersistentLedger {
         }
     }
 
-    pub(crate) fn remove_stealth_utxo_mem(&mut self, addr: &Address, update_acc: bool) {
+    pub fn remove_stealth_utxo_mem(&mut self, addr: &Address, update_acc: bool) {
         if let Some(old_amt) = self.stealth_utxos.remove(addr) {
             self.stealth_utxos_total_bits -= old_amt.bits() as u128;
             if update_acc && !old_amt.is_zero() {
@@ -156,13 +156,13 @@ impl PersistentLedger {
         }
     }
 
-    pub(crate) fn insert_nullifier_mem(&mut self, n: Hash32, update_acc: bool) {
+    pub fn insert_nullifier_mem(&mut self, n: Hash32, update_acc: bool) {
         if self.spent_nullifiers.insert(n) && update_acc {
             self.state_tree.insert(null_leaf_hash(&n));
         }
     }
 
-    pub(crate) fn apply_in_memory(&mut self, record: WalRecord, update_acc: bool) {
+    pub fn apply_in_memory(&mut self, record: WalRecord, update_acc: bool) {
         self.mark_state_dirty();
         let debits = crate::pocket_spending::contract_debits(&self.pockets, &record);
         self.apply_record_in_memory(record, update_acc);
@@ -945,7 +945,7 @@ impl PersistentLedger {
         }
     }
 
-    pub(crate) fn apply_dex_and_asset_updates(
+    pub fn apply_dex_and_asset_updates(
         &mut self,
         order_updates: Vec<StoredOrder>,
         asset_updates: Vec<(Address, Hash32, u64)>,
@@ -1001,7 +1001,7 @@ impl PersistentLedger {
         }
     }
 
-    pub(crate) fn apply_pocket_and_burn_updates(
+    pub fn apply_pocket_and_burn_updates(
         &mut self,
         pocket_updates: Vec<(Address, Amount)>,
         fee_burned: Amount,

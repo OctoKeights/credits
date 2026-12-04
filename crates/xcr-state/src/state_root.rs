@@ -38,7 +38,7 @@ use xcr_crypto::domain_hash;
 use xcr_types::Hash32;
 
 use crate::cancellable_sends;
-use crate::ledger::{PersistentLedger, StateRootCacheKey};
+use crate::ledger_state::LedgerState;
 use crate::radix_merkle::RadixMerkleSet;
 use crate::state_leaves::{
     amm_lp_leaf_hash, amm_pool_leaf_hash, asset_bal_leaf_hash, deed_leaf_hash, delegate_leaf_hash,
@@ -50,9 +50,18 @@ use crate::state_leaves::{
     utxo_leaf_hash, vault_leaf_hash, vault_locked_bits,
 };
 
-impl PersistentLedger {
+/// What the cached state root was computed from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StateRootCacheKey {
+    pub latest_epoch: u64,
+    pub circulating_supply_bits: u64,
+    pub total_burned_bits: u64,
+    pub tree_root: Hash32,
+}
+
+impl LedgerState {
     #[inline]
-    pub(crate) fn mark_state_dirty(&mut self) {
+    pub fn mark_state_dirty(&mut self) {
         self.cached_state_root.take();
     }
 
@@ -78,7 +87,7 @@ impl PersistentLedger {
     }
 
     #[inline]
-    pub(crate) fn compute_state_merkle_root(&self) -> Hash32 {
+    pub fn compute_state_merkle_root(&self) -> Hash32 {
         domain_hash(
             "XCR.STORAGE.STATE_ROOT.V3",
             &[
@@ -90,7 +99,7 @@ impl PersistentLedger {
         )
     }
 
-    pub(crate) fn recompute_state_tree(&mut self) {
+    pub fn recompute_state_tree(&mut self) {
         self.mark_state_dirty();
         let approx_leaves = self.pockets.len()
             + self.stealth_utxos.len()

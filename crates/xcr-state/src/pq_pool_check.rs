@@ -53,11 +53,9 @@
 //! move a Pocket's balance or burn anything.
 
 use std::collections::BTreeMap;
-use std::io;
-
 use xcr_types::{Address, Amount};
 
-use crate::ledger::PersistentLedger;
+use crate::ledger_state::LedgerState;
 use crate::wal_record::WalRecord;
 
 /// Why a shielded-pool record was refused.
@@ -83,10 +81,32 @@ impl std::fmt::Display for PqPoolNotConserved {
 
 impl std::error::Error for PqPoolNotConserved {}
 
-impl PersistentLedger {
+/// Why a shielded-pool record was refused ([`LedgerState::check_pq_pool_record`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PqPoolRecordRefused {
+    /// A record restated for a spent transaction moves Pocket balances or burns a fee.
+    RestatedWithChanges,
+    /// The record would create money.
+    NotConserved(PqPoolNotConserved),
+}
+
+impl std::fmt::Display for PqPoolRecordRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::RestatedWithChanges => {
+                f.write_str("a restated shielded pool record moves Pocket balances or burns a fee")
+            }
+            Self::NotConserved(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for PqPoolRecordRefused {}
+
+impl LedgerState {
     /// Refuses a shielded-pool record that would create money (see the module docs). Other
     /// records pass.
-    pub(crate) fn check_pq_pool_record(&self, record: &WalRecord) -> io::Result<()> {
+    pub fn check_pq_pool_record(&self, record: &WalRecord) -> Result<(), PqPoolRecordRefused> {
         let WalRecord::UpsertPqPool {
             tx_id,
             new_pool_balance,
@@ -101,10 +121,7 @@ impl PersistentLedger {
             if pocket_updates.is_empty() && fee_burned.is_zero() {
                 return Ok(());
             }
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "a restated shielded pool record moves Pocket balances or burns a fee",
-            ));
+            return Err(PqPoolRecordRefused::RestatedWithChanges);
         }
         // Updates to Pockets the ledger does not hold are not applied; the last update to a
         // Pocket is the one that stands.
@@ -122,14 +139,11 @@ impl PersistentLedger {
         let before_bits = u128::from(self.pq_pool_balance.bits()) + pockets_before;
         let after_bits = u128::from(new_pool_balance.bits()) + pockets_after;
         if after_bits + u128::from(fee_burned.bits()) > before_bits {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                PqPoolNotConserved {
-                    before_bits,
-                    after_bits,
-                    fee_burned: *fee_burned,
-                },
-            ));
+            return Err(PqPoolRecordRefused::NotConserved(PqPoolNotConserved {
+                before_bits,
+                after_bits,
+                fee_burned: *fee_burned,
+            }));
         }
         Ok(())
     }

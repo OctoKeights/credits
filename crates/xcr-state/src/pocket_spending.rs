@@ -54,11 +54,9 @@
 //! Instant payments are not contract records: each carries its own new daily spend, day and
 //! certified epoch ([`WalRecord::RecordFastFinality`]).
 
-use std::io;
-
 use xcr_types::{AccountError, Address, Amount, EpochId, PocketState};
 
-use crate::ledger::PersistentLedger;
+use crate::ledger_state::LedgerState;
 use crate::records::StoredPocket;
 use crate::state_leaves::pocket_leaf_hash;
 use crate::wal_record::WalRecord;
@@ -82,11 +80,11 @@ impl SealClock {
 
 /// The error an append returns when a record would take more from a Pocket than its daily
 /// limit still allows today.
-#[derive(Debug)]
-pub(crate) struct DailyLimitExceeded {
-    address: Address,
-    remaining_today: Amount,
-    requested: Amount,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DailyLimitExceeded {
+    pub address: Address,
+    pub remaining_today: Amount,
+    pub requested: Amount,
 }
 
 impl std::fmt::Display for DailyLimitExceeded {
@@ -103,18 +101,9 @@ impl std::fmt::Display for DailyLimitExceeded {
 
 impl std::error::Error for DailyLimitExceeded {}
 
-/// The Pocket an append was refused for because it would have gone over its daily limit, if
-/// `error` is such a refusal.
-pub fn over_daily_limit(error: &io::Error) -> Option<Address> {
-    error
-        .get_ref()
-        .and_then(|inner| inner.downcast_ref::<DailyLimitExceeded>())
-        .map(|refused| refused.address)
-}
-
 /// What `record` takes from each Pocket it spends from: every Pocket whose balance it lowers,
 /// with how much, except a Pocket moving money into its owner's own vault.
-pub(crate) fn contract_debits(
+pub fn contract_debits(
     pockets: &std::collections::BTreeMap<Address, StoredPocket>,
     record: &WalRecord,
 ) -> Vec<(Address, Amount)> {
@@ -135,25 +124,10 @@ pub(crate) fn contract_debits(
         .collect()
 }
 
-impl PersistentLedger {
+impl LedgerState {
     /// The seal whose operations are being applied, if any (see [`SealClock`]).
     pub const fn seal_clock(&self) -> Option<SealClock> {
         self.seal_clock
-    }
-
-    /// Runs `check` as if a seal of `epoch` at `time_unix` had been opened, without writing
-    /// anything: how a node asks what an operation would do at the next seal. The seal clock
-    /// is put back afterwards.
-    pub fn with_seal_clock<T>(
-        &mut self,
-        epoch: EpochId,
-        time_unix: u64,
-        check: impl FnOnce(&mut Self) -> T,
-    ) -> T {
-        let before = self.seal_clock.replace(SealClock::at(epoch, time_unix));
-        let out = check(self);
-        self.seal_clock = before;
-        out
     }
 
     /// The day a spend from `state` is charged to: the seal's, or the Pocket's own current day
@@ -183,21 +157,18 @@ impl PersistentLedger {
 
     /// Refuses `record` if it takes more from a Pocket than the Pocket's daily limit still
     /// allows on the seal's day.
-    pub(crate) fn refuse_over_daily_limit(&self, record: &WalRecord) -> io::Result<()> {
+    pub fn refuse_over_daily_limit(&self, record: &WalRecord) -> Result<(), DailyLimitExceeded> {
         for (address, taken) in contract_debits(&self.pockets, record) {
             if let Err(AccountError::DailyPocketLimitExceeded {
                 remaining_today,
                 requested,
             }) = self.contract_debit_preview(&address, taken)
             {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    DailyLimitExceeded {
-                        address,
-                        remaining_today,
-                        requested,
-                    },
-                ));
+                return Err(DailyLimitExceeded {
+                    address,
+                    remaining_today,
+                    requested,
+                });
             }
         }
         Ok(())
@@ -206,11 +177,7 @@ impl PersistentLedger {
     /// Charges what `record` takes from each Pocket to that Pocket's daily spend, after the
     /// record itself has set the new balances, and counts it as a sign of life at the seal's
     /// epoch. `debits` is [`contract_debits`] of the record, taken before it was applied.
-    pub(crate) fn charge_contract_debits(
-        &mut self,
-        debits: Vec<(Address, Amount)>,
-        update_acc: bool,
-    ) {
+    pub fn charge_contract_debits(&mut self, debits: Vec<(Address, Amount)>, update_acc: bool) {
         for (address, taken) in debits {
             let Some(pocket) = self.pockets.get(&address) else {
                 continue;

@@ -44,7 +44,7 @@ use crate::records::{
 };
 
 #[inline]
-pub(crate) fn script_vault_leaf_hash(sv: &StoredScriptVault) -> Hash32 {
+pub fn script_vault_leaf_hash(sv: &StoredScriptVault) -> Hash32 {
     domain_hash(
         "XCR.STATE.SCRIPT_VAULT.V1",
         &[
@@ -57,7 +57,7 @@ pub(crate) fn script_vault_leaf_hash(sv: &StoredScriptVault) -> Hash32 {
 }
 
 #[inline]
-pub(crate) fn session_state_leaf_hash(s: &StoredSessionState) -> Hash32 {
+pub fn session_state_leaf_hash(s: &StoredSessionState) -> Hash32 {
     domain_hash(
         "XCR.STATE.SESSION_STATE.V1",
         &[
@@ -69,7 +69,7 @@ pub(crate) fn session_state_leaf_hash(s: &StoredSessionState) -> Hash32 {
 }
 
 #[inline]
-pub(crate) fn token_leaf_hash(t: &StoredToken) -> Hash32 {
+pub fn token_leaf_hash(t: &StoredToken) -> Hash32 {
     let ticker_len = u32::try_from(t.ticker.len()).unwrap_or(u32::MAX);
     domain_hash(
         "XCR.STATE.TOKEN_DEF.V1",
@@ -85,14 +85,14 @@ pub(crate) fn token_leaf_hash(t: &StoredToken) -> Hash32 {
 }
 
 #[inline]
-pub(crate) fn asset_bal_leaf_hash(owner: &Address, asset_id: &Hash32, units: u64) -> Hash32 {
+pub fn asset_bal_leaf_hash(owner: &Address, asset_id: &Hash32, units: u64) -> Hash32 {
     domain_hash(
         "XCR.STATE.TOKEN_BAL.V1",
         &[owner.as_bytes(), asset_id.as_bytes(), &units.to_le_bytes()],
     )
 }
 
-pub(crate) fn group_pledge_leaf_hash(c: &StoredGroupPledge) -> Hash32 {
+pub fn group_pledge_leaf_hash(c: &StoredGroupPledge) -> Hash32 {
     let title_len = u32::try_from(c.title.len()).unwrap_or(u32::MAX);
     let pledge_count = u32::try_from(c.pledges.len()).unwrap_or(u32::MAX);
     let mut pledges_buf = Vec::with_capacity(4 + c.pledges.len() * 40);
@@ -117,7 +117,7 @@ pub(crate) fn group_pledge_leaf_hash(c: &StoredGroupPledge) -> Hash32 {
 }
 
 #[inline]
-pub(crate) fn order_leaf_hash(o: &StoredOrder) -> Hash32 {
+pub fn order_leaf_hash(o: &StoredOrder) -> Hash32 {
     domain_hash(
         "XCR.STATE.ORDER.V1",
         &[
@@ -134,7 +134,7 @@ pub(crate) fn order_leaf_hash(o: &StoredOrder) -> Hash32 {
 }
 
 #[inline]
-pub(crate) fn handle_leaf_hash(h: &StoredOnchainHandle) -> Hash32 {
+pub fn handle_leaf_hash(h: &StoredOnchainHandle) -> Hash32 {
     let name_len = u32::try_from(h.name.len()).unwrap_or(u32::MAX);
     let uri_len = u32::try_from(h.stealth_uri.len()).unwrap_or(u32::MAX);
     domain_hash(
@@ -153,7 +153,7 @@ pub(crate) fn handle_leaf_hash(h: &StoredOnchainHandle) -> Hash32 {
 }
 
 #[inline]
-pub(crate) fn lane_leaf_hash(owner: &Address, lane_id: u32, seq: u64) -> Hash32 {
+pub fn lane_leaf_hash(owner: &Address, lane_id: u32, seq: u64) -> Hash32 {
     domain_hash(
         "XCR.STATE.LANE.V1",
         &[owner.as_bytes(), &lane_id.to_le_bytes(), &seq.to_le_bytes()],
@@ -161,7 +161,7 @@ pub(crate) fn lane_leaf_hash(owner: &Address, lane_id: u32, seq: u64) -> Hash32 
 }
 
 #[inline]
-pub(crate) fn deed_leaf_hash(d: &StoredDeed) -> Hash32 {
+pub fn deed_leaf_hash(d: &StoredDeed) -> Hash32 {
     let col_len = u32::try_from(d.collection.len()).unwrap_or(u32::MAX);
     let title_len = u32::try_from(d.title.len()).unwrap_or(u32::MAX);
     domain_hash(
@@ -180,7 +180,7 @@ pub(crate) fn deed_leaf_hash(d: &StoredDeed) -> Hash32 {
 }
 
 #[inline]
-pub(crate) fn endorsement_leaf_hash(e: &StoredEndorsement) -> Hash32 {
+pub fn endorsement_leaf_hash(e: &StoredEndorsement) -> Hash32 {
     let schema_len = u32::try_from(e.schema.len()).unwrap_or(u32::MAX);
     domain_hash(
         "XCR.STATE.ENDORSEMENT.V1",
@@ -197,7 +197,7 @@ pub(crate) fn endorsement_leaf_hash(e: &StoredEndorsement) -> Hash32 {
     )
 }
 
-pub(crate) fn poll_leaf_hash(p: &StoredPoll) -> Hash32 {
+pub fn poll_leaf_hash(p: &StoredPoll) -> Hash32 {
     let title_len = u32::try_from(p.title.len()).unwrap_or(u32::MAX);
     let key_len = u32::try_from(p.param_key.len()).unwrap_or(u32::MAX);
     let vote_count = u32::try_from(p.votes.len()).unwrap_or(u32::MAX);
@@ -224,14 +224,14 @@ pub(crate) fn poll_leaf_hash(p: &StoredPoll) -> Hash32 {
 }
 
 #[inline]
-pub(crate) fn delegate_leaf_hash(delegator: &Address, delegate: &Address) -> Hash32 {
+pub fn delegate_leaf_hash(delegator: &Address, delegate: &Address) -> Hash32 {
     domain_hash(
         "XCR.STATE.POLL_DELEGATE.V1",
         &[delegator.as_bytes(), delegate.as_bytes()],
     )
 }
 
-pub(crate) fn shield_leaf_hash(sh: &StoredDepositFilter) -> Hash32 {
+pub fn shield_leaf_hash(sh: &StoredDepositFilter) -> Hash32 {
     let count = u32::try_from(sh.allowlist.len()).unwrap_or(u32::MAX);
     let mut allow_buf = Vec::with_capacity(4 + sh.allowlist.len() * 32);
     allow_buf.extend_from_slice(&count.to_le_bytes());
@@ -255,26 +255,26 @@ pub fn pq_nullifier_key(nf: &[u8; 32]) -> Hash32 {
     domain_hash("XCR.POOL.NULLIFIER.KEY.V1", &[nf])
 }
 
-pub(crate) fn pq_note_leaf_hash(idx: u64, note: &[u8]) -> Hash32 {
+pub fn pq_note_leaf_hash(idx: u64, note: &[u8]) -> Hash32 {
     domain_hash("XCR.STATE.PQ_NOTE.V2", &[&idx.to_le_bytes(), note])
 }
 
 #[inline]
-pub(crate) fn pq_root_leaf_hash(root: &Hash32) -> Hash32 {
+pub fn pq_root_leaf_hash(root: &Hash32) -> Hash32 {
     domain_hash("XCR.STATE.PQ_ROOT.V1", &[root.as_bytes()])
 }
 
 #[inline]
-pub(crate) fn pq_frontier_leaf_hash(frontier: &[u8]) -> Hash32 {
+pub fn pq_frontier_leaf_hash(frontier: &[u8]) -> Hash32 {
     domain_hash("XCR.STATE.PQ_FRONTIER.V1", &[frontier])
 }
 
-pub(crate) fn pq_bal_leaf_hash(bal: Amount) -> Hash32 {
+pub fn pq_bal_leaf_hash(bal: Amount) -> Hash32 {
     domain_hash("XCR.STATE.PQ_BAL.V1", &[&bal.bits().to_le_bytes()])
 }
 
 #[inline]
-pub(crate) fn amm_pool_leaf_hash(p: &StoredLiquidityPool) -> Hash32 {
+pub fn amm_pool_leaf_hash(p: &StoredLiquidityPool) -> Hash32 {
     domain_hash(
         "XCR.STATE.LIQUIDITY_POOL.V1",
         &[
@@ -287,7 +287,7 @@ pub(crate) fn amm_pool_leaf_hash(p: &StoredLiquidityPool) -> Hash32 {
 }
 
 #[inline]
-pub(crate) fn amm_lp_leaf_hash(owner: &Address, asset_id: &Hash32, shares: u64) -> Hash32 {
+pub fn amm_lp_leaf_hash(owner: &Address, asset_id: &Hash32, shares: u64) -> Hash32 {
     domain_hash(
         "XCR.STATE.POOL_LP.V1",
         &[owner.as_bytes(), asset_id.as_bytes(), &shares.to_le_bytes()],
@@ -295,7 +295,7 @@ pub(crate) fn amm_lp_leaf_hash(owner: &Address, asset_id: &Hash32, shares: u64) 
 }
 
 #[inline]
-pub(crate) fn price_feed_leaf_hash(feed: &str, reporter: &Address, price: u64, ts: u64) -> Hash32 {
+pub fn price_feed_leaf_hash(feed: &str, reporter: &Address, price: u64, ts: u64) -> Hash32 {
     domain_hash(
         "XCR.STATE.PRICE_FEED.V1",
         &[
@@ -308,7 +308,7 @@ pub(crate) fn price_feed_leaf_hash(feed: &str, reporter: &Address, price: u64, t
 }
 
 #[inline]
-pub(crate) fn held_payment_leaf_hash(cl: &StoredHeldPayment) -> Hash32 {
+pub fn held_payment_leaf_hash(cl: &StoredHeldPayment) -> Hash32 {
     domain_hash(
         "XCR.STATE.HELD_PAYMENT.V1",
         &[
@@ -321,7 +321,7 @@ pub(crate) fn held_payment_leaf_hash(cl: &StoredHeldPayment) -> Hash32 {
     )
 }
 
-pub(crate) fn drop_leaf_hash(rp: &StoredDrop) -> Hash32 {
+pub fn drop_leaf_hash(rp: &StoredDrop) -> Hash32 {
     let count = u32::try_from(rp.claimants.len()).unwrap_or(u32::MAX);
     let mut claimants_buf = Vec::with_capacity(4 + rp.claimants.len() * 32);
     claimants_buf.extend_from_slice(&count.to_le_bytes());
@@ -343,7 +343,7 @@ pub(crate) fn drop_leaf_hash(rp: &StoredDrop) -> Hash32 {
 }
 
 #[inline]
-pub(crate) fn restricted_key_leaf_hash(
+pub fn restricted_key_leaf_hash(
     owner: &Address,
     delegate: &Address,
     pk: &PublicKey,
@@ -364,7 +364,7 @@ pub(crate) fn restricted_key_leaf_hash(
 }
 
 #[inline]
-pub(crate) fn htlc_leaf_hash(h: &StoredHtlc) -> Hash32 {
+pub fn htlc_leaf_hash(h: &StoredHtlc) -> Hash32 {
     domain_hash(
         "XCR.STATE.HTLC_LEAF.V1",
         &[
@@ -379,7 +379,7 @@ pub(crate) fn htlc_leaf_hash(h: &StoredHtlc) -> Hash32 {
 }
 
 #[inline]
-pub(crate) fn paychan_leaf_hash(ch: &StoredPayChannel) -> Hash32 {
+pub fn paychan_leaf_hash(ch: &StoredPayChannel) -> Hash32 {
     domain_hash(
         "XCR.STATE.PAYCHAN_LEAF.V1",
         &[
@@ -404,7 +404,7 @@ pub(crate) fn paychan_leaf_hash(ch: &StoredPayChannel) -> Hash32 {
 /// The Pocket's public key is not in the leaf: the address is the hash of the key, so the
 /// address pins the key. Until accounts can rotate keys (the spare commitment is reserved for
 /// that), a leaf for an address is a leaf for exactly one key.
-pub(crate) fn pocket_leaf_hash(addr: &Address, state: &xcr_types::PocketState) -> Hash32 {
+pub fn pocket_leaf_hash(addr: &Address, state: &xcr_types::PocketState) -> Hash32 {
     domain_hash(
         "XCR.STATE.POCKET_LEAF.V4",
         &[
@@ -420,7 +420,7 @@ pub(crate) fn pocket_leaf_hash(addr: &Address, state: &xcr_types::PocketState) -
 }
 
 #[inline]
-pub(crate) fn utxo_leaf_hash(addr: &Address, amount: Amount) -> Hash32 {
+pub fn utxo_leaf_hash(addr: &Address, amount: Amount) -> Hash32 {
     domain_hash(
         "XCR.STATE.UTXO_LEAF.V2",
         &[addr.as_bytes(), &amount.bits().to_le_bytes()],
@@ -428,17 +428,17 @@ pub(crate) fn utxo_leaf_hash(addr: &Address, amount: Amount) -> Hash32 {
 }
 
 #[inline]
-pub(crate) fn null_leaf_hash(n: &Hash32) -> Hash32 {
+pub fn null_leaf_hash(n: &Hash32) -> Hash32 {
     domain_hash("XCR.STATE.NULL_LEAF.V2", &[n.as_bytes()])
 }
 
 #[inline]
-pub(crate) fn vault_locked_bits(v: &VaultState) -> u128 {
+pub fn vault_locked_bits(v: &VaultState) -> u128 {
     let pending_bits: u128 = v.pending.iter().map(|w| w.amount.bits() as u128).sum();
     (v.balance.bits() as u128) + pending_bits
 }
 
-pub(crate) fn vault_leaf_hash(owner: &Address, v: &VaultState) -> Hash32 {
+pub fn vault_leaf_hash(owner: &Address, v: &VaultState) -> Hash32 {
     let mut pending_buf = Vec::with_capacity(v.pending.len() * 56);
     for w in &v.pending {
         pending_buf.extend_from_slice(&w.id.to_le_bytes());

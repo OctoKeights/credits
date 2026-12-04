@@ -38,7 +38,9 @@
 use std::{env, fs, io};
 
 use crate::ledger::PersistentLedger;
-use crate::wal_samples;
+use xcr_state::wal_samples;
+
+use crate::wal_codec::WalFrame;
 
 fn fresh_wal(name: &str) -> std::path::PathBuf {
     let dir = env::temp_dir().join(format!("xcr_wal_writer_{name}_{}", std::process::id()));

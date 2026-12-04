@@ -66,6 +66,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("xcr-contracts", Layer::Rules),
     ("xcr-wire", Layer::Rules),
     ("xcr-kernel", Layer::Rules),
+    ("xcr-state", Layer::Rules),
     ("xcr-net", Layer::Node),
     ("xcr-durable-fs", Layer::Node),
     ("xcr-storage", Layer::Node),

@@ -35,8 +35,6 @@
 //! The write-ahead log record: every state change a node persists, with its tag numbers
 //! and its frame.
 
-use std::io;
-
 use xcr_crypto::{HybridKeyBundle, PublicKey};
 use xcr_types::{Address, Amount, EpochId, Hash32, PocketState, VaultState};
 
@@ -55,48 +53,47 @@ use crate::records::{
     StoredPayChannel, StoredPoll, StoredScriptVault, StoredSessionState, StoredToken,
 };
 use crate::trade_keys::StoredTradeKey;
-use crate::wal_codec::{MAX_WAL_PAYLOAD_LEN, record_mac_16};
 
 /// 8-byte binary header identifying a Credits v1 Write-Ahead Log.
 pub const WAL_MAGIC: [u8; 8] = *b"XCRWAL01";
 
-pub(crate) const TAG_UPSERT_POCKET: u8 = 1;
-pub(crate) const TAG_RECORD_FAST_FINALITY: u8 = 2;
-pub(crate) const TAG_RECORD_EPOCH_SETTLEMENT: u8 = 3;
-pub(crate) const TAG_UPSERT_VAULT: u8 = 4;
-pub(crate) const TAG_CLAIM_STEALTH_UTXO: u8 = 5;
-pub(crate) const TAG_UPSERT_HTLC: u8 = 6;
-pub(crate) const TAG_UPSERT_PAYCHAN: u8 = 7;
-pub(crate) const TAG_SETTLE_CHECK: u8 = 8;
-pub(crate) const TAG_UPSERT_SCRIPT_VAULT: u8 = 9;
-pub(crate) const TAG_UPSERT_SESSION_STATE: u8 = 10;
-pub(crate) const TAG_UPSERT_TOKEN: u8 = 11;
-pub(crate) const TAG_UPSERT_GROUP_PLEDGE: u8 = 12;
-pub(crate) const TAG_UPSERT_ORDER_BOOK: u8 = 13;
-pub(crate) const TAG_UPSERT_HANDLE: u8 = 14;
-pub(crate) const TAG_UPSERT_LANE_OR_BUNDLE: u8 = 15;
-pub(crate) const TAG_UPSERT_DEED_OR_ENDORSEMENT: u8 = 16;
-pub(crate) const TAG_UPSERT_GOV_OR_SHIELD: u8 = 17;
+pub const TAG_UPSERT_POCKET: u8 = 1;
+pub const TAG_RECORD_FAST_FINALITY: u8 = 2;
+pub const TAG_RECORD_EPOCH_SETTLEMENT: u8 = 3;
+pub const TAG_UPSERT_VAULT: u8 = 4;
+pub const TAG_CLAIM_STEALTH_UTXO: u8 = 5;
+pub const TAG_UPSERT_HTLC: u8 = 6;
+pub const TAG_UPSERT_PAYCHAN: u8 = 7;
+pub const TAG_SETTLE_CHECK: u8 = 8;
+pub const TAG_UPSERT_SCRIPT_VAULT: u8 = 9;
+pub const TAG_UPSERT_SESSION_STATE: u8 = 10;
+pub const TAG_UPSERT_TOKEN: u8 = 11;
+pub const TAG_UPSERT_GROUP_PLEDGE: u8 = 12;
+pub const TAG_UPSERT_ORDER_BOOK: u8 = 13;
+pub const TAG_UPSERT_HANDLE: u8 = 14;
+pub const TAG_UPSERT_LANE_OR_BUNDLE: u8 = 15;
+pub const TAG_UPSERT_DEED_OR_ENDORSEMENT: u8 = 16;
+pub const TAG_UPSERT_GOV_OR_SHIELD: u8 = 17;
 /// Retired: was `UpsertShieldedPool`, the original RingCT shielded pool, removed before mainnet
 /// genesis. Never reused (`docs/UPGRADES.md` §8); a WAL holding one is refused
 /// ([`is_retired_wal_tag`]).
-pub(crate) const TAG_RETIRED_SHIELDED_POOL: u8 = 18;
-pub(crate) const TAG_UPSERT_LIQUIDITY_POOL: u8 = 19;
-pub(crate) const TAG_UPSERT_PRICE_OR_FREE_TRANSFER: u8 = 20;
-pub(crate) const TAG_UPSERT_HELD_GIFT_OR_BURN: u8 = 21;
-pub(crate) const TAG_UPSERT_RESTRICTED_KEY: u8 = 22;
-pub(crate) const TAG_PUBLISH_KEY_BUNDLE: u8 = 23;
-pub(crate) const TAG_UPSERT_PQ_POOL: u8 = 24;
-pub(crate) const TAG_RECORD_SPENT_NULLIFIERS: u8 = 25;
+pub const TAG_RETIRED_SHIELDED_POOL: u8 = 18;
+pub const TAG_UPSERT_LIQUIDITY_POOL: u8 = 19;
+pub const TAG_UPSERT_PRICE_OR_FREE_TRANSFER: u8 = 20;
+pub const TAG_UPSERT_HELD_GIFT_OR_BURN: u8 = 21;
+pub const TAG_UPSERT_RESTRICTED_KEY: u8 = 22;
+pub const TAG_PUBLISH_KEY_BUNDLE: u8 = 23;
+pub const TAG_UPSERT_PQ_POOL: u8 = 24;
+pub const TAG_RECORD_SPENT_NULLIFIERS: u8 = 25;
 // Phase 2 features take tags from their own blocks, so branches never collide.
-pub(crate) const TAG_UPSERT_CANCELLABLE_SEND: u8 = 44;
+pub const TAG_UPSERT_CANCELLABLE_SEND: u8 = 44;
 /// WAL record tag for [`WalRecord::UpsertVaultState`] (full `VaultState` including `pending` withdrawals).
 pub const TAG_UPSERT_VAULT_STATE: u8 = 46;
-pub(crate) const TAG_KEEP_STEALTH_REMAINDER: u8 = 48;
+pub const TAG_KEEP_STEALTH_REMAINDER: u8 = 48;
 /// WAL record tag for [`WalRecord::UpsertTradeKey`] (`trade_keys`).
-pub(crate) const TAG_UPSERT_TRADE_KEY: u8 = 49;
+pub const TAG_UPSERT_TRADE_KEY: u8 = 49;
 /// WAL record tag for [`WalRecord::OpenSeal`].
-pub(crate) const TAG_OPEN_SEAL: u8 = 54;
+pub const TAG_OPEN_SEAL: u8 = 54;
 // A new tag goes after the last one; extend `is_known_wal_tag` to cover it.
 /// Most nullifiers in one `RecordSpentNullifiers` record (64 KiB).
 pub const MAX_NULLIFIERS_PER_RECORD: usize = 2_048;
@@ -382,48 +379,6 @@ pub enum WalRecord {
 }
 
 impl WalRecord {
-    /// Appends the record's WAL frame (sequence number, length, tag, payload, MAC) to `buf`.
-    ///
-    /// A frame is only ever written if this build can read it back: the payload must be within
-    /// the size replay accepts and must decode to this same record. Otherwise nothing is
-    /// appended and the error names the record. Without this check a record with, say, a text
-    /// longer than its field allows would be written with a valid MAC and then stop the node at
-    /// its next start as an intact record that does not decode, and a payload over the size
-    /// limit would be taken for a torn tail and cut off together with everything after it.
-    pub fn encode_frame_into(&self, seq: u64, buf: &mut Vec<u8>) -> io::Result<()> {
-        let frame_start = buf.len();
-        buf.reserve(29 + self.payload_size_hint());
-        buf.extend_from_slice(&seq.to_le_bytes());
-        buf.extend_from_slice(&[0u8; 5]); // placeholder: 4B payload_len + 1B tag
-        let payload_start = buf.len();
-        let tag = self.encode_payload_into(buf);
-        let payload = &buf[payload_start..];
-        let refusal = if payload.len() > MAX_WAL_PAYLOAD_LEN {
-            Some("its payload is larger than a WAL record may be")
-        } else if Self::decode(tag, payload).as_ref() != Some(self) {
-            Some("it holds a value its stored form has no room for, so it could not be read back")
-        } else {
-            None
-        };
-        if let Some(why) = refusal {
-            let payload_len = payload.len();
-            buf.truncate(frame_start);
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!(
-                    "refusing to write WAL record seq {seq} (tag {tag}, {payload_len} payload \
-                     bytes): {why}; nothing was written"
-                ),
-            ));
-        }
-        let payload_len = (buf.len() - payload_start) as u32; // <= MAX_WAL_PAYLOAD_LEN
-        buf[frame_start + 8..frame_start + 12].copy_from_slice(&payload_len.to_le_bytes());
-        buf[frame_start + 12] = tag;
-        let mac = record_mac_16(seq, tag, &buf[payload_start..]);
-        buf.extend_from_slice(&mac);
-        Ok(())
-    }
-
     /// `tag ‖ payload`, for carrying a record outside the WAL (catch-up sync).
     pub fn to_tagged_bytes(&self) -> Vec<u8> {
         let mut out = vec![0u8];
@@ -447,7 +402,7 @@ impl WalRecord {
 
 impl WalRecord {
     /// The Pocket balances this record sets outright, each as `(address, new balance)`.
-    pub(crate) fn pocket_updates(&self) -> &[(Address, Amount)] {
+    pub fn pocket_updates(&self) -> &[(Address, Amount)] {
         match self {
             Self::UpsertHtlc { pocket_updates, .. }
             | Self::UpsertPayChan { pocket_updates, .. }

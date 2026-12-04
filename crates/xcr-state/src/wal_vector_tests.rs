@@ -51,7 +51,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// `tag ‖ payload`, without the decode check `to_tagged_bytes` makes: for records the decoder
 /// refuses.
-pub(crate) fn tagged_unchecked(record: &WalRecord) -> Vec<u8> {
+pub fn tagged_unchecked(record: &WalRecord) -> Vec<u8> {
     let mut out = vec![0u8];
     out[0] = record.encode_payload_into(&mut out);
     out

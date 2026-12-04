@@ -866,7 +866,7 @@ as run 3.
 **Item 12 (done 2026-12-01):** a wallet restored from its 24 words registers a fresh guardian key.
 - **Registration (`RegisterGuardianKey`, RPC tag 120; ledger record tag 32):** names the account,
   a generation number, the new key's Merkle root and when it takes over, under
-  `XCR.GUARDIAN.REGISTER.V1`. Only the account's own hybrid (Schnorr + ML-DSA-65) key may sign
+  `XCR.GUARDIAN.REGISTER.V2`. Only the account's own hybrid (Schnorr + ML-DSA-65) key may sign
   it: a guardian (WOTS+) key, a Schnorr-only key or a multisig policy is refused, so **a stolen
   guardian key can't replace the guardian**. Generations only go up by one, so an old
   registration can't be replayed, and a key that was ever registered for the account can't come

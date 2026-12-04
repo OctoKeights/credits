@@ -143,7 +143,7 @@ cargo run --release -p xcr-node -- peer --mainnet --bind 0.0.0.0:9500 --data-dir
 
 Public validators in North America, Europe and Asia run the practice network, and Credits Desktop, Credits Mobile and `xcr-node peer --testnet` find them automatically. You can follow it live on [`xcr-credits.net`](https://xcr-credits.net/).
 
-A wallet has different keys and addresses on each network, all from the same 24 recovery words, so a payment made on the practice network can never be replayed on mainnet. Give `xcr-cli` the network with `--testnet` (or `--devnet` for a local test network); without one it uses mainnet's keys.
+A wallet has different keys and addresses on each network, all from the same 24 recovery words, and every signature names the network and the run it was made for, so a payment or any other signed operation made on the practice network can never be replayed on mainnet, nor on a later run of the practice network. Give `xcr-cli` the network with `--testnet` (or `--devnet` for a local test network); without one it uses mainnet's keys and signs for mainnet. Use the same network as the node you talk to: a node refuses what a wallet signed for another network.
 
 ```bash
 # Join the practice network and earn rewards into ./testnet-peer/miner.wallet

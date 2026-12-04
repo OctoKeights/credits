@@ -4,7 +4,7 @@
 
 Welcome to Credits. This guide walks you through installing Credits Desktop, setting up your wallet, sending and receiving, trading, protecting your savings, and earning by taking part in the network.
 
-Credits Desktop groups its screens in a sidebar: **Home**, **Activity**, **Pay**, **Trade**, **Grow**, **Other assets**, **Together**, **Ownership**, **Mining and proving**, **Node**, **Security and recovery**, **Settings** and **Advanced**. Credits Mobile has five tabs: **Home**, **Pay**, **Trade**, **Grow** and **You**. Some features are available only in the command-line wallet, `xcr-cli`; this guide says so where that is the case. Give `xcr-cli` the network with `--testnet` (or `--devnet` for a local development network); without one it uses mainnet's keys.
+Credits Desktop groups its screens in a sidebar: **Home**, **Activity**, **Pay**, **Trade**, **Grow**, **Other assets**, **Together**, **Ownership**, **Mining and proving**, **Node**, **Security and recovery**, **Settings** and **Advanced**. Credits Mobile has five tabs: **Home**, **Pay**, **Trade**, **Grow** and **You**. Some features are available only in the command-line wallet, `xcr-cli`; this guide says so where that is the case. Give `xcr-cli` the network with `--testnet` (or `--devnet` for a local development network); without one it uses mainnet's keys and signs for mainnet. Every signature names the network it was made for, so use the same network as the node you send to: a node refuses anything signed for another network.
 
 ---
 
@@ -57,7 +57,7 @@ The **Home** screen shows what you hold:
 - **Holdings**, which also lists other tokens issued on Credits and, under **Other assets**, coins on other chains held by the same recovery phrase.
 - **Hide balances**, in the top bar of Credits Desktop (Ctrl+Shift+H) and under **Settings** in both apps, masks every amount in the app. This is useful in public or when you share your screen.
 
-**One set of words, one address per network.** Your 24 recovery words give your wallet a different address on the practice network and on mainnet, so practice payments can never be replayed with real money. Switching networks switches the address the app shows; the words stay the same.
+**One set of words, one address per network.** Your 24 recovery words give your wallet a different address on the practice network and on mainnet, and every payment and signed request also names the network it was signed for, so practice payments can never be replayed with real money. Switching networks switches the address the app shows; the words stay the same.
 
 **Move to a new wallet.** Wallets made before 29 November 2026 got their key from the clock, so it could be worked out. If you see the **Move to a new wallet** card (on **Home** under **Needs you**, and under **Security and recovery**), follow its steps: make the new wallet, write down the 24 new words, and move your money. Your money goes to the new wallet in one private payment, which takes about a minute, and the old wallet file is kept in the app folder. Empty your Safety Vault first; the card tells you if anything is still in it. Until you move, the app does not use mainnet with the old wallet.
 

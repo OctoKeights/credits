@@ -4,9 +4,11 @@
 //! self-hosted wallet before sending to it (the travel rule; see `docs/FINANCIAL_REGULATION.md`).
 //!
 //! The exchange picks a challenge (its name and a fresh nonce, say). The wallet signs
-//! `XCR.ADDRESS_OWNERSHIP.V2 (network, genesis, address, challenge)` with its hybrid Schnorr + ML-DSA-65 pocket key
-//! and embeds the key bundle, so the proof checks from the address alone, offline, with no node.
-//! The domain tag keeps a proof from ever being valid as a transaction or any other signature.
+//! `XCR.ADDRESS_OWNERSHIP.V2 (network, genesis, address, challenge)` with its hybrid
+//! Schnorr + ML-DSA-65 pocket key and embeds the key bundle, so the proof checks from the
+//! address alone, offline, with no node. The domain tag keeps a proof from ever being valid
+//! as a transaction or any other signature, and the network and genesis keep a practice
+//! network proof from being valid on mainnet.
 //!
 //! A proof shows control of the key at signing time and nothing else: no balance, no history.
 

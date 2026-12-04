@@ -40,6 +40,16 @@ $$\text{domain\_hash}(D, [P_0, \dots, P_{n-1}]) = \text{SHA256}\Big( \text{LE}_{
 
 The length framing makes the encoding of $(D, [P_0, \dots, P_{n-1}])$ injective, so two different inputs give the same digest only if SHA-256 collides.
 
+**Signatures name their network (`chain_domain_hash`).** Every digest a key signs, and every id a signature covers, is hashed with the network it is meant for in front of its parts:
+
+$$\text{chain\_domain\_hash}(D, \text{chain}, [P_0, \dots, P_{n-1}]) = \text{domain\_hash}(D, [\text{chain\_id}, \text{genesis\_hash}, P_0, \dots, P_{n-1}])$$
+
+where $\text{chain} = (\text{chain\_id}, \text{genesis\_hash})$ is the network's `ChainDomain` (`NetworkProfile::chain_domain`) and
+
+$$\text{genesis\_hash} = \text{domain\_hash}(\texttt{"XCR.GENESIS.V1"}, [\text{chain\_id}, \text{LE}_{32}(\text{run}), \text{LE}_{64}(\text{launch\_unix}), \text{checkpoint}])$$
+
+with `launch_unix` the Mainnet genesis time (0 on the practice networks) and `checkpoint` the pinned Bitcoin block hash of Mainnet's genesis checkpoint (32 zero bytes when none is pinned, and on the practice networks). A signature made for the practice network never verifies on Mainnet, and one made for an earlier run of a network never verifies after it restarts with a new run number. The payment digest is $\text{chain\_domain\_hash}(\texttt{"XCR.TX.FAST\_TRANSFER.V3"}, \text{chain}, [\dots])$ (and `XCR.TX.VAULT_QUEUE.V3`, `XCR.TX.VAULT_CANCEL.V3`), and committee batch votes sign $\text{chain\_domain\_hash}(\texttt{"XCR.CONSENSUS.BATCH\_VOTE.V2"}, \text{chain}, [\text{LE}_{64}(\text{epoch}), \text{root}])$. There is no form without the network. Every formula below written with `chain_domain_hash` takes the network the node runs; `crates/xcr-sdk/tests/signing_digest_vectors.rs` checks that every signed digest differs between networks and between runs.
+
 ### 2.2 Goldilocks field and the `RPO-256` sponge (`xcr-stark`)
 - **Base field:** $\mathbb{F}_p$ with prime $p = 2^{64} - 2^{32} + 1 = 18{,}446{,}744{,}069{,}414{,}584{,}321$.
 - **Cubic extension:** $\mathbb{F}_{p^3} = \mathbb{F}_p[X] / (X^3 - X - 1)$ (challenges of about 192 bits).
@@ -151,9 +161,9 @@ The rules in this section are written and tested in `xcr-contracts` (and, for wa
 
 ### 8.1 Lane payments with an earliest time, and subscriptions (`xcr_contracts::lanes_and_bundles`)
 
-The first form of lane payment (`XCR.LANE.PAY.V1`) is valid as soon as its lane reaches its sequence number. The second form adds a time before which no node accepts it:
+The first form of lane payment (`XCR.LANE.PAY.V3`) is valid as soon as its lane reaches its sequence number. The second form adds a time before which no node accepts it:
 
-$$\text{id}_{\text{V2}} = \text{domain\_hash}(\texttt{"XCR.LANE.PAY.V2"}, [\text{sender}, \text{recipient}, \text{LE}_{32}(\text{lane}), \text{LE}_{64}(\text{seq}), \text{LE}_{64}(\text{amount}), \text{LE}_{64}(\text{fee}), \text{LE}_{64}(\text{not\_before})])$$
+$$\text{id}_{\text{V2}} = \text{chain\_domain\_hash}(\texttt{"XCR.LANE.PAY.V4"}, \text{chain}, [\text{sender}, \text{recipient}, \text{LE}_{32}(\text{lane}), \text{LE}_{64}(\text{seq}), \text{LE}_{64}(\text{amount}), \text{LE}_{64}(\text{fee}), \text{LE}_{64}(\text{not\_before})])$$
 
 - `check_lane_pay_not_before(not_before_unix, seal_time_unix)` accepts the payment iff $\text{seal\_time} \ge \text{not\_before}$, where `seal_time_unix` is the time carried by the seal that runs the payment.
 - $\text{not\_before} = 0$ is allowed and means "at once". It is still a different digest from the V1 payment with the same fields (different domain, one more part), so a signature for one form never verifies for the other.
@@ -172,17 +182,17 @@ $$\text{id}_{\text{V2}} = \text{domain\_hash}(\texttt{"XCR.LANE.PAY.V2"}, [\text
 
 **Moving a lane forward.** One operation cancels the rest of a schedule:
 
-$$\text{id}_{\text{advance}} = \text{domain\_hash}(\texttt{"XCR.LANE.ADVANCE.V1"}, [\text{sender}, \text{LE}_{32}(\text{lane}), \text{LE}_{64}(\text{new\_seq}), \text{LE}_{64}(\text{fee})])$$
+$$\text{id}_{\text{advance}} = \text{chain\_domain\_hash}(\texttt{"XCR.LANE.ADVANCE.V2"}, \text{chain}, [\text{sender}, \text{LE}_{32}(\text{lane}), \text{LE}_{64}(\text{new\_seq}), \text{LE}_{64}(\text{fee})])$$
 
 `check_lane_advance(lane_id, current_seq, new_seq)` accepts iff the lane is in `1..=10000` and $\text{current\_seq} < \text{new\_seq} \le 2^{62}$. The handler checks the sender's signature over the id and that the fee is at least the network minimum, stores `new_seq` as the lane's next number and charges the fee. Every payment signed on that lane below `new_seq` can then never be made, because a lane's number only goes up. A wallet cancels a subscription by moving the lane to one past the schedule's last number (`SubscriptionSchedule::cancel_seq`): one signature and one fee, whatever the number of payments left. The bound $2^{62}$ keeps `expected_seq + 1` in the payment handler from ever reaching $2^{64}$. A cancel and a due payment that reach the same seal run in the seal's order: whichever is listed first wins, on every node alike.
 
 ### 8.2 Trade-only keys with an owner-set price band (`xcr_contracts::restricted_keys`)
 
-A trade-only key places orders on the order book for its owner. Bound the first way (`XCR.RESTRICTED_KEY.BIND.V1`) it may place any order: any token, any price, any size, any fee. Whoever holds such a key can empty the owner's Pocket without ever making a transfer, by selling the owner's tokens to themselves for 1 bit each, by buying a token they issued themselves at any price, or by attaching the whole balance as the fee. The second form binds the key together with limits the owner chooses:
+A trade-only key places orders on the order book for its owner. Bound the first way (`XCR.RESTRICTED_KEY.BIND.V3`) it may place any order: any token, any price, any size, any fee. Whoever holds such a key can empty the owner's Pocket without ever making a transfer, by selling the owner's tokens to themselves for 1 bit each, by buying a token they issued themselves at any price, or by attaching the whole balance as the fee. The second form binds the key together with limits the owner chooses:
 
-$$\text{id}_{\text{bind2}} = \text{domain\_hash}(\texttt{"XCR.RESTRICTED\_KEY.BIND.V2"}, [\text{owner}, \text{scheme}, \text{key root}, \texttt{0x02}, \text{band}_{81}, \text{salt}_{16}])$$
+$$\text{id}_{\text{bind2}} = \text{chain\_domain\_hash}(\texttt{"XCR.RESTRICTED\_KEY.BIND.V4"}, \text{chain}, [\text{owner}, \text{scheme}, \text{key root}, \texttt{0x02}, \text{band}_{81}, \text{salt}_{16}])$$
 
-and the owner signs $\text{domain\_hash}(\texttt{"XCR.RESTRICTED\_KEY.FEE\_SIGN.V2"}, [\text{id}, \text{LE}_{64}(\text{fee})])$ as for the first form. The 81-byte band is: `asset_id` (32) ‖ $\text{LE}_{64}$(`min_sell_price_bits`) ‖ $\text{LE}_{64}$(`max_buy_price_bits`) ‖ flag byte and $\text{LE}_{64}$(`max_units_per_order`) (flag 0 and eight zero bytes when there is none) ‖ $\text{LE}_{64}$(`max_units_per_day`) ‖ $\text{LE}_{64}$(`max_fee_bits_per_order`) ‖ $\text{LE}_{64}$(`max_fee_bits_per_day`).
+and the owner signs $\text{chain\_domain\_hash}(\texttt{"XCR.RESTRICTED\_KEY.FEE\_SIGN.V3"}, \text{chain}, [\text{id}, \text{LE}_{64}(\text{fee})])$ as for the first form. The 81-byte band is: `asset_id` (32) ‖ $\text{LE}_{64}$(`min_sell_price_bits`) ‖ $\text{LE}_{64}$(`max_buy_price_bits`) ‖ flag byte and $\text{LE}_{64}$(`max_units_per_order`) (flag 0 and eight zero bytes when there is none) ‖ $\text{LE}_{64}$(`max_units_per_day`) ‖ $\text{LE}_{64}$(`max_fee_bits_per_order`) ‖ $\text{LE}_{64}$(`max_fee_bits_per_day`).
 
 Write $S$ for `min_sell_price_bits` and $B$ for `max_buy_price_bits`, both in bits per unit like an order's `price_bits`.
 
@@ -208,7 +218,7 @@ where $U$ is `max_units_per_day` and $F$ is `max_fee_bits_per_day`, and never mo
 
 A payer streams value over a channel by signing a growing running total. There are two kinds of voucher, each with its own digest:
 
-$$\text{tick} = \text{domain\_hash}(\texttt{"XCR.PAYCHAN.TICK.V1"}, [\text{channel}, \text{LE}_{64}(\text{bits})]) \qquad \text{subtick} = \text{domain\_hash}(\texttt{"XCR.PAYCHAN.SUBBIT\_TICK.V1"}, [\text{channel}, \text{LE}_{128}(\text{pico})])$$
+$$\text{tick} = \text{chain\_domain\_hash}(\texttt{"XCR.PAYCHAN.TICK.V2"}, \text{chain}, [\text{channel}, \text{LE}_{64}(\text{bits})]) \qquad \text{subtick} = \text{chain\_domain\_hash}(\texttt{"XCR.PAYCHAN.SUBBIT\_TICK.V2"}, \text{chain}, [\text{channel}, \text{LE}_{128}(\text{pico})])$$
 
 The domains differ and so do the lengths of the amount part (8 and 16 bytes), and `domain_hash` frames both (§2.1), so the two digests differ for every channel and every pair of amounts. A signature over a sub-bit total of 5,000,000 pico-XCR (5 bits) can therefore never be presented as a whole-bit voucher for 5,000,000 bits (5 XCR), nor the reverse. Both digests are pinned.
 
@@ -236,7 +246,7 @@ Before this, only the sender's own key could cancel a cancellable send. An owner
 
 **Registering.** The owner signs
 
-$$\text{id}_{\text{reg}} = \text{domain\_hash}(\texttt{"XCR.CANCELLABLE\_SEND.COPILOT\_REGISTER.V1"}, [\text{owner}, \text{change}_{34}, \text{LE}_{64}(\text{effective\_from}), \text{LE}_{64}(\text{fee}), \text{salt}_{16}])$$
+$$\text{id}_{\text{reg}} = \text{chain\_domain\_hash}(\texttt{"XCR.CANCELLABLE\_SEND.COPILOT\_REGISTER.V2"}, \text{chain}, [\text{owner}, \text{change}_{34}, \text{LE}_{64}(\text{effective\_from}), \text{LE}_{64}(\text{fee}), \text{salt}_{16}])$$
 
 where the change is a flag byte (1 = set, 0 = remove), the co-pilot key's scheme byte and its 32-byte root, all zero for a removal. The co-pilot key is named by its public key, as restricted keys are; it must be a hybrid account key and not the owner's own. A co-pilot gives the owner their key as `xcrcopilot1_<66 hex>`.
 
@@ -250,11 +260,11 @@ where the change is a flag byte (1 = set, 0 = remove), the co-pilot key's scheme
 
 **Cancelling.** The co-pilot signs
 
-$$\text{id}_{\text{cc}} = \text{domain\_hash}(\texttt{"XCR.CANCELLABLE\_SEND.COPILOT\_CANCEL.V1"}, [\text{send\_id}, \text{sender}, \text{co-pilot address}])$$
+$$\text{id}_{\text{cc}} = \text{chain\_domain\_hash}(\texttt{"XCR.CANCELLABLE\_SEND.COPILOT\_CANCEL.V2"}, \text{chain}, [\text{send\_id}, \text{sender}, \text{co-pilot address}])$$
 
 and `check_copilot_cancel` accepts iff the presented key equals the send's `copilot_at_creation`; the signature is that key's over $\text{id}_{\text{cc}}$; the send is still pending; and the seal is dated before `cancel_until_unix` (the same deadline as for the sender). It returns the one Pocket the amount may be paid to, the sender's, and the id to record the cancel under. Like the sender's cancel it carries no fee.
 
-**The co-pilot key is good for nothing else.** Its signature covers a digest under a domain no other operation hashes (`crates/xcr-contracts/tests/new_domains.rs` fails if a second use appears anywhere in the workspace), and that digest names the send, its sender and the co-pilot. It is not the sender's cancel id (`XCR.CANCELLABLE_SEND.CANCEL.V1`) for any send. Every other operation on the owner's Pocket requires a key that is the owner's own. The same key may of course be the co-pilot's ordinary account key for their own Pocket.
+**The co-pilot key is good for nothing else.** Its signature covers a digest under a domain no other operation hashes (`crates/xcr-contracts/tests/new_domains.rs` fails if a second use appears anywhere in the workspace), and that digest names the send, its sender and the co-pilot. It is not the sender's cancel id (`XCR.CANCELLABLE_SEND.CANCEL.V2`) for any send. Every other operation on the owner's Pocket requires a key that is the owner's own. The same key may of course be the co-pilot's ordinary account key for their own Pocket.
 
 **What a co-pilot can do against the owner's wishes** is cancel sends the owner meant. The owner can always pay without a cancel window, which no co-pilot can touch, and remove the co-pilot. A recipient is not worse off than today: a cancellable send was never theirs until its window ended.
 
@@ -272,7 +282,7 @@ and one predicate replaces the hash comparison in every handler:
 
 A rotation is a `KeyRotationCert` (`xcr-crypto`, §3.2) whose digest is
 
-$$\text{domain\_hash}(\texttt{"XCR.ACCOUNT.KEY\_ROTATION.V1"}, [\text{account}, \text{LE}_{32}(\text{generation}), \text{scheme}_{\text{old}}, \text{root}_{\text{old}}, \text{scheme}_{\text{new}}, \text{root}_{\text{new}}, \text{LE}_{64}(\text{effective\_epoch})])$$
+$$\text{chain\_domain\_hash}(\texttt{"XCR.ACCOUNT.KEY\_ROTATION.V2"}, \text{chain}, [\text{account}, \text{LE}_{32}(\text{generation}), \text{scheme}_{\text{old}}, \text{root}_{\text{old}}, \text{scheme}_{\text{new}}, \text{root}_{\text{new}}, \text{LE}_{64}(\text{effective\_epoch})])$$
 
 `check_key_rotation(account, current_key_record, cert, seal_epoch, limits)` returns the new record iff, in this order:
 
@@ -286,27 +296,27 @@ $$\text{domain\_hash}(\texttt{"XCR.ACCOUNT.KEY\_ROTATION.V1"}, [\text{account}, 
 
 The rotation takes effect in the seal that runs it; `effective_epoch` only bounds when that may be. **Replay is impossible** because accepting a certificate raises the stored generation, so the same certificate (and any other for that generation) is refused afterwards, including after the account rotates back to an earlier key. A certificate signed and never sent stops being usable `max_age_epochs` after the epoch it names. The limits come from the network's rule table; the handler passes them in.
 
-**Escape root.** `escape_root_register_digest` is $\text{domain\_hash}(\texttt{"XCR.ACCOUNT.ESCAPE\_ROOT\_REGISTER.V1"}, [\text{account}, \text{scheme}, \text{root}_{\text{active}}, \text{escape root}, \text{LE}_{64}(\text{fee})])$, signed by the active key. `check_escape_root_registration` accepts it once per account: the root is never replaced. An account that registers a root before it has ever rotated gets a record with generation 0.
+**Escape root.** `escape_root_register_digest` is $\text{chain\_domain\_hash}(\texttt{"XCR.ACCOUNT.ESCAPE\_ROOT\_REGISTER.V2"}, \text{chain}, [\text{account}, \text{scheme}, \text{root}_{\text{active}}, \text{escape root}, \text{LE}_{64}(\text{fee})])$, signed by the active key. `check_escape_root_registration` accepts it once per account: the root is never replaced. An account that registers a root before it has ever rotated gets a record with generation 0.
 
 [KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md) lists the node-side changes, the places that compare a key's hash with an address today, and the open design questions.
 
 ### 8.6 Metered cheques (`xcr_contracts::metered_checks`)
 
-A plain cheque (`xcrcheck1_`, `XCR.CHECK.ID.V1`) lets its payee take any amount up to its ceiling, once, before it expires. A metered cheque (`xcrmeter1_`) adds a second key, the **meter key**, made by the payer's device for this one cheque. The payee can take at most the latest running total that key has signed.
+A plain cheque (`xcrcheck1_`, `XCR.CHECK.ID.V2`) lets its payee take any amount up to its ceiling, once, before it expires. A metered cheque (`xcrmeter1_`) adds a second key, the **meter key**, made by the payer's device for this one cheque. The payee can take at most the latest running total that key has signed.
 
 **The cheque.** Its id covers every field, under its own domain:
 
-$$\text{id}_{\text{m}} = \text{domain\_hash}(\texttt{"XCR.CHECK.METERED.V1"}, [\text{drawer}, \text{scheme}_d, \text{root}_d, \text{payee}, \text{LE}_{64}(\text{max}), \text{LE}_{64}(\text{expiry}), \text{scheme}_m, \text{root}_m, \text{salt}_{16}])$$
+$$\text{id}_{\text{m}} = \text{chain\_domain\_hash}(\texttt{"XCR.CHECK.METERED.V2"}, \text{chain}, [\text{drawer}, \text{scheme}_d, \text{root}_d, \text{payee}, \text{LE}_{64}(\text{max}), \text{LE}_{64}(\text{expiry}), \text{scheme}_m, \text{root}_m, \text{salt}_{16}])$$
 
 where $(\text{scheme}_d, \text{root}_d)$ is the drawer's key and $(\text{scheme}_m, \text{root}_m)$ the meter key. The drawer signs $\text{id}_{\text{m}}$. The encoded cheque is a 194-byte body (id 32, drawer 32, drawer key 33, payee 32, max 8, expiry 8, meter key 33, salt 16) followed by the drawer's signature with its key bundle.
 
 **A reading** (`xcrreading1_`: id 32, total 8, signature) is the meter key's signature over
 
-$$\text{domain\_hash}(\texttt{"XCR.CHECK.METER\_READING.V1"}, [\text{id}_{\text{m}}, \text{LE}_{64}(\text{total})])$$
+$$\text{chain\_domain\_hash}(\texttt{"XCR.CHECK.METER\_READING.V2"}, \text{chain}, [\text{id}_{\text{m}}, \text{LE}_{64}(\text{total})])$$
 
 The total is cumulative: everything owed so far. The payee keeps the latest reading and may drop the others.
 
-**Cashing.** The payee signs $\text{domain\_hash}(\texttt{"XCR.CHECK.METERED\_CASH.V1"}, [\text{id}_{\text{m}}, \text{LE}_{64}(\text{amount}), \text{LE}_{64}(\text{total})])$, which names the amount taken and the reading relied on. `check_metered_cash(cash, seal_time)` returns the amount iff, in this order:
+**Cashing.** The payee signs $\text{chain\_domain\_hash}(\texttt{"XCR.CHECK.METERED\_CASH.V2"}, \text{chain}, [\text{id}_{\text{m}}, \text{LE}_{64}(\text{amount}), \text{LE}_{64}(\text{total})])$, which names the amount taken and the reading relied on. `check_metered_cash(cash, seal_time)` returns the amount iff, in this order:
 
 1. the cheque verifies: $\text{max} > 0$, the drawer's key hashes to the drawer, the id is the hash above, and the drawer signed it;
 2. $\text{seal\_time} \le \text{expiry}$ (the same boundary as the plain cheque);
@@ -316,7 +326,7 @@ The total is cumulative: everything owed so far. The payee keeps the latest read
 6. the meter key signed the reading;
 7. the payee signed the cash digest.
 
-A reading above the ceiling does not raise the ceiling. **Cancelling**: the drawer signs $\text{domain\_hash}(\texttt{"XCR.CHECK.METERED\_CANCEL.V1"}, [\text{id}_{\text{m}}])$; `check_metered_cancel` requires the cheque to verify and the drawer's key and signature. A cancel is allowed at any time.
+A reading above the ceiling does not raise the ceiling. **Cancelling**: the drawer signs $\text{chain\_domain\_hash}(\texttt{"XCR.CHECK.METERED\_CANCEL.V2"}, \text{chain}, [\text{id}_{\text{m}}])$; `check_metered_cancel` requires the cheque to verify and the drawer's key and signature. A cancel is allowed at any time.
 
 **Never a plain cheque, nor the reverse.** The two ids are hashed under different domains over a different number of parts, so the drawer's signature on one kind never verifies for the other, whatever the fields. The cash and cancel digests have their own domains too, so a payee's or drawer's signature for one kind is worthless for the other. Each of the four domains above, and `XCR.CHECK.METER_KEY.V1` (which derives the meter key from the device's secret), is hashed in exactly one place (`crates/xcr-contracts/tests/new_domains.rs`).
 
@@ -326,7 +336,7 @@ A reading above the ceiling does not raise the ceiling. **Cancelling**: the draw
 
 ### 8.7 Milestone pledges with a backer veto (`xcr_contracts::milestone_pledges`)
 
-A plain group pledge (`XCR.GROUP_PLEDGE.CREATE.V1`) pays its whole pot to the beneficiary when its goal is met. A milestone pledge releases the pot in $n$ scheduled **tranches**, $2 \le n \le 4$, and its backers can cancel the tranches not yet released. The plain pledge, its requests, its record (WAL tag 12) and its leaf are unchanged.
+A plain group pledge (`XCR.GROUP_PLEDGE.CREATE.V2`) pays its whole pot to the beneficiary when its goal is met. A milestone pledge releases the pot in $n$ scheduled **tranches**, $2 \le n \le 4$, and its backers can cancel the tranches not yet released. The plain pledge, its requests, its record (WAL tag 12) and its leaf are unchanged.
 
 **The schedule.** Tranche $i$ ($1 \le i \le n$) is a share $s_i$ in basis points and an unlock time $u_i$. `validate_schedule(tranches, deadline)` accepts it iff:
 
@@ -337,11 +347,11 @@ A plain group pledge (`XCR.GROUP_PLEDGE.CREATE.V1`) pays its whole pot to the be
 
 The pledge's id is the digest its creator signs, which binds the whole schedule:
 
-$$\text{id} = \text{domain\_hash}(\texttt{"XCR.GROUP\_PLEDGE.MILESTONE\_CREATE.V1"}, [\text{creator}, \text{beneficiary}, \text{LE}_{32}(|\text{title}|), \text{title}, \text{LE}_{64}(\text{goal}), \text{LE}_{64}(\text{deadline}), \text{schedule}, \text{salt}_{16}])$$
+$$\text{id} = \text{chain\_domain\_hash}(\texttt{"XCR.GROUP\_PLEDGE.MILESTONE\_CREATE.V2"}, \text{chain}, [\text{creator}, \text{beneficiary}, \text{LE}_{32}(|\text{title}|), \text{title}, \text{LE}_{64}(\text{goal}), \text{LE}_{64}(\text{deadline}), \text{schedule}, \text{salt}_{16}])$$
 
 where $\text{schedule}$ is one byte $n$ followed by $\text{LE}_{16}(s_i) \,\|\, \text{LE}_{64}(u_i)$ for each tranche.
 
-**Backers and the pot.** A backer joins with the plain pledge's join (`XCR.GROUP_PLEDGE.JOIN.V1`, request tag 32) at a seal whose time is before the deadline. The pledge keeps one entry a backer, the sum of their joins, in strictly increasing address order; it takes at most 500 backers. The join that brings the total to the goal or above **funds** the pledge: from then on it takes no more money, and the **pot** $P$ is the total pledged, fixed.
+**Backers and the pot.** A backer joins with the plain pledge's join (`XCR.GROUP_PLEDGE.JOIN.V2`, request tag 32) at a seal whose time is before the deadline. The pledge keeps one entry a backer, the sum of their joins, in strictly increasing address order; it takes at most 500 backers. The join that brings the total to the goal or above **funds** the pledge: from then on it takes no more money, and the **pot** $P$ is the total pledged, fixed.
 
 **Tranche amounts** (`tranche_amounts`). With integer division rounding down,
 
@@ -353,7 +363,7 @@ so $\sum_i a_i = P$ to the bit. At a seal of time $t$ a funded pledge's tranche 
 
 $$2 \cdot \sum_{b \in V} p_b > P$$
 
-computed in 128-bit integers. Exactly half does not pass; one bit more does. Heads are not counted. A veto is the backer's signature over $\text{domain\_hash}(\texttt{"XCR.GROUP\_PLEDGE.VETO.V1"}, [\text{id}, \text{backer}, \text{LE}_{64}(\text{fee}), \text{salt}_{16}])$; a withdrawal is the same parts under `XCR.GROUP_PLEDGE.VETO_WITHDRAW.V1`. Each signed digest is a spent id once accepted, so neither can be replayed, also after the pledge has been cleared away. A veto is accepted only on a funded pledge, from a backer with no veto standing; a withdrawal only from a backer whose veto stands. Once the threshold is crossed the pledge has ended and no veto can be withdrawn.
+computed in 128-bit integers. Exactly half does not pass; one bit more does. Heads are not counted. A veto is the backer's signature over $\text{chain\_domain\_hash}(\texttt{"XCR.GROUP\_PLEDGE.VETO.V2"}, \text{chain}, [\text{id}, \text{backer}, \text{LE}_{64}(\text{fee}), \text{salt}_{16}])$; a withdrawal is the same parts under `XCR.GROUP_PLEDGE.VETO_WITHDRAW.V2`. Each signed digest is a spent id once accepted, so neither can be replayed, also after the pledge has been cleared away. A veto is accepted only on a funded pledge, from a backer with no veto standing; a withdrawal only from a backer whose veto stands. Once the threshold is crossed the pledge has ended and no veto can be withdrawn.
 
 **The refund** (`pro_rata_refund`). Let $R$ be the number of tranches released when the veto passes and $U = P - \sum_{i \le R} a_i$ the unreleased money. Every tranche not yet released is cancelled, including one that was due and had not been paid. With the backers $b_1 < b_2 < \dots < b_m$ in increasing address order (addresses compared as 32-byte strings),
 

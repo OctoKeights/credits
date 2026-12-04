@@ -219,7 +219,7 @@ new messages as malformed.
 | WAL record | 36 | `UpsertOfflineAllowance` | The whole allowance after each change, with its balance changes |
 | Rule-table field | – | `max_offline_allowance_bits` | 100 XCR on every network at genesis; `0` turns the feature off |
 
-Domain-separation tags: `XCR.OFFLINE.ALLOWANCE.V1` (allowance id), `XCR.OFFLINE.PAYMENT.V1`
+Domain-separation tags: `XCR.OFFLINE.ALLOWANCE.V2` (allowance id), `XCR.OFFLINE.PAYMENT.V2`
 (payment id), `XCR.OFFLINE.CLOSE.V1` (close record id), `XCR.STATE.OFFLINE_ALLOWANCE.V1` (state
 leaf), `XCR.TEXT.PARTS.V1` (part ids).
 

@@ -32,7 +32,6 @@
 //                            :::::::::::                                                         //
 // ============================================================================================== //
 
-//! bgta pjqh rtmi gigd fvnw odpr ovlo frwo rsza ixow rlxl tjyw amfc zyx
 //! Pure safe Rust cryptographic foundation for Credits (`XCR`):
 //! - **RFC 6234 SHA-256** & domain-separated key derivation (`domain_hash`)
 //! - **RFC 9106 Argon2id** memory-hard password hashing over **RFC 7693 BLAKE2b** (`argon2`,

@@ -580,7 +580,8 @@ advance, and still favours those doing more work. Rewards stay with every miner.
    (`xcr-contracts/src/key_rotation.rs`), and `PocketState::aux_commitment` reserves a slot
    for it, but no node or ledger code applies the rule and no operation sets the slot
    ([KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md)). Until that lands, the remedy for a leaked
-   account key is to move funds to a new wallet. Guardian keys do rotate (item 12).
+   account key is to move funds to a new wallet ([GETTING_STARTED.md](GETTING_STARTED.md)
+   §6 says how, and what the move reveals). Guardian keys do rotate (item 12).
 
 ---
 

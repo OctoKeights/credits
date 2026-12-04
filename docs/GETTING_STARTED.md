@@ -67,7 +67,7 @@ The **Home** screen shows what you hold:
 
 **Tax report.** Under **Activity → Tax report** on the desktop, and **You → Advanced → Tax report** (or **Activity**) on the phone. It covers one calendar year (UTC) of XCR received, sent and paid in fees, valued in USD, EUR, AUD, GBP, NZD or CAD, with the gain or loss worked out by first in, first out or by average cost. It is worked out on your device and nothing is sent. The network keeps no price history, so the app records the price beside each payment only from this version on; you can price or correct any payment by hand. Moving money into or out of your own Safety Vault is not counted as income. You can save the report as a spreadsheet (CSV). It is a record to help you, not tax advice.
 
-**Move to a new wallet.** Wallets made before 29 November 2026 got their key from the clock, so it could be worked out. If you see the **Move to a new wallet** card (on **Home** under **Needs you**, and under **Security and recovery**), follow its steps: make the new wallet, write down the 24 new words, and move your money. Your money goes to the new wallet in one private payment, which takes about a minute, and the old wallet file is kept in the app folder. Empty your Safety Vault first; the card tells you if anything is still in it. Until you move, the app does not use mainnet with the old wallet.
+**Move to a new wallet.** (If you think someone else has seen your key, see [If your wallet's key may have been exposed](#if-your-wallets-key-may-have-been-exposed): keys can't be changed yet.) Wallets made before 29 November 2026 got their key from the clock, so it could be worked out. If you see the **Move to a new wallet** card (on **Home** under **Needs you**, and under **Security and recovery**), follow its steps: make the new wallet, write down the 24 new words, and move your money. Your money goes to the new wallet in one private payment, which takes about a minute, and the old wallet file is kept in the app folder. Empty your Safety Vault first; the card tells you if anything is still in it. Until you move, the app does not use mainnet with the old wallet.
 
 ---
 
@@ -105,6 +105,21 @@ We suggest keeping everyday spending money in your Pocket and moving larger savi
 - Every Vault withdrawal waits **24 hours**. It is listed under **Withdrawals on their way**, and on **Home** under **Needs you**.
 - Vault funds are never used for exchange orders or automated trading.
 - If a withdrawal you did not make ever appears, choose **Cancel withdrawal** within the 24 hours. The withdrawal is cancelled and your Vault balance is restored.
+
+### If your wallet's key may have been exposed
+
+> **Key rotation is reserved, not available.** A wallet's address is tied to the key it was made with. The protocol keeps room for changing that key while keeping the address, but no network accepts a key change yet. It will be switched on later through a signalled network upgrade ([KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md)). Until then, nobody can make an exposed key safe again, and the Safety Vault's 24-hour wait slows a thief down but does not stop one: whoever holds your key can queue Vault withdrawals, and cancel yours, just as you can.
+
+If your 24 words, your wallet file and its passphrase, or a device that held them may have been seen by someone else, **move your money to a new wallet now**:
+
+1. Make a new wallet on a device you trust and write down its 24 new words.
+2. Pay your Pocket balance to the new wallet's private address (`xcrstealth2_…`) as a private payment, which takes about a minute. Do this first.
+3. Queue a Safety Vault withdrawal for everything at once. Watch **Withdrawals on their way** for the 24 hours and cancel any withdrawal you did not make. When yours arrives, pay it on to the new wallet the same way.
+4. Register a new `@handle` from the new wallet, and tell the people who pay you to stop using the old one.
+
+**What moving tells other people.** The old Pocket emptying at that moment is public, and so is the Vault withdrawal. Anyone watching can see that you moved everything at once, which suggests something happened. A public payment would also show where the money went and how much. A private payment hides the new wallet and the amount, but the timing remains. If the new wallet then spends or publishes a similar amount soon after, an observer can link the two wallets. The same happens if you register the same `@handle` again.
+
+**How to reveal less.** Use private payments, never a public one. Leave the money in the new wallet for a while before spending it from a public Pocket, and spend it in amounts that don't match the old balance. Don't move several old wallets in the same minute. Choose a different `@handle` if linking the two wallets matters to you. Speed comes first, though: if the key is likely in someone else's hands, move at once and accept the link.
 
 ---
 

@@ -269,6 +269,8 @@ One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SU
 - launch: not required
 - proof: wiring
 - doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **4** | Post-lattice signatures |"
+- doc: docs/GETTING_STARTED.md | "**Key rotation is reserved, not available.**"
+- doc: docs/RELEASE_AND_OPERATIONS.md | "**Key rotation is reserved, not available on Mainnet at launch.**"
 
 ## CLAIM-SAFE-05: The base fee steps down to one bit when the network is quiet
 

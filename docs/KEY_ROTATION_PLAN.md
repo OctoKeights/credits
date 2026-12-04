@@ -6,6 +6,8 @@
 
 **Key rotation is not available.** No network accepts a rotation, no request or record performs one, and no wallet or command-line tool offers one. The decision taken is to reserve room for it in the ledger now and to activate it later, through a signalled upgrade ([UPGRADES.md](UPGRADES.md) §3).
 
+**Until it activates, an exposed key cannot be retired.** Mainnet launches without rotation. A user or operator whose key may have been seen by someone else must move the funds to a new wallet, which shows on the ledger that the old wallet was emptied at that moment. The steps, what the move reveals and how to reveal less are in [GETTING_STARTED.md](GETTING_STARTED.md) §6 (for users) and [RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) §4, item 5 (for node, gateway and release operators).
+
 **What exists in the code today**
 
 | Item | Where | State |

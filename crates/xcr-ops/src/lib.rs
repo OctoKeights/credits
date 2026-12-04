@@ -50,6 +50,7 @@
 #![forbid(unsafe_code)]
 
 pub mod htlc;
+pub mod script_vaults;
 pub mod tokens;
 
 use xcr_consensus::ProtocolRules;
@@ -96,6 +97,14 @@ pub const fn charge_split(supply_floor_bps: u16, fee: Amount) -> FeeSplit {
     } else {
         FeeSplit::charged_for_seal(fee)
     }
+}
+
+/// What stays on record once a payment channel or script vault has been opened under `id`.
+/// A closed channel and a spent vault are cleared away in time; without this the signed
+/// request that opened one could be sent again to open it, and take the money, a second time,
+/// and the voucher or witness that emptied it could then be sent again too.
+pub fn opened_marker(id: &Hash32) -> Hash32 {
+    xcr_crypto::domain_hash("XCR.CONTRACT.OPENED.V1", &[id.as_bytes()])
 }
 
 /// What an operation does.
@@ -204,6 +213,8 @@ pub fn execute(
         NodeRpcRequest::ClaimHtlc { .. } => htlc::claim(req, state, ctx),
         NodeRpcRequest::RefundHtlc { .. } => htlc::refund(req, state, ctx),
         NodeRpcRequest::GetHtlcs | NodeRpcRequest::GetHtlcById { .. } => htlc::list(req, state),
+        NodeRpcRequest::LockScriptVault { .. } => script_vaults::lock(chain, req, state, ctx),
+        NodeRpcRequest::SpendScriptVault { .. } => script_vaults::spend(chain, req, state, ctx),
         NodeRpcRequest::IssueToken { .. } => tokens::issue(chain, req, state, ctx),
         NodeRpcRequest::SendToken { .. } => tokens::send(chain, req, state, ctx),
         NodeRpcRequest::GetTokenBalances { .. } => tokens::balances(req, state),
@@ -213,5 +224,7 @@ pub fn execute(
 
 #[cfg(test)]
 mod htlc_tests;
+#[cfg(test)]
+mod script_vaults_tests;
 #[cfg(test)]
 mod tokens_tests;

@@ -537,3 +537,11 @@ fn cashing_a_cheque_opens_the_payees_pocket_in_the_same_record() {
     assert_eq!(ledger.pockets[&payee].state.balance, amount);
     let _ = fs::remove_dir_all(dir);
 }
+
+/// The opened marker the payment channels write is the one the sealed script vault
+/// operations (`xcr_ops::opened_marker`) write and check.
+#[test]
+fn payment_channels_and_script_vaults_share_one_opened_marker() {
+    let id = Hash32::from_bytes([0x5a; 32]);
+    assert_eq!(opened_marker(&id), xcr_ops::opened_marker(&id));
+}

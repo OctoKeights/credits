@@ -49,10 +49,6 @@ use xcr_consensus::ProtocolRules;
 use xcr_contracts::checks::{
     DigitalCheck, check_cancel_digest, check_cancelled_marker, check_cash_digest, check_status,
 };
-use xcr_contracts::credscript::{
-    CredEvalContext, CredScript, decode_witness_stack, script_vault_lock_digest,
-    script_vault_spend_digest,
-};
 use xcr_contracts::group_pledges::{
     group_pledge_create_digest, group_pledge_deadline_ok, group_pledge_join_digest,
     group_pledge_total,
@@ -68,8 +64,7 @@ use xcr_contracts::paychan::{
 use xcr_crypto::Signature;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_storage::{
-    PersistentLedger, StoredGroupPledge, StoredPayChannel, StoredScriptVault, StoredSessionState,
-    WalRecord,
+    PersistentLedger, StoredGroupPledge, StoredPayChannel, StoredSessionState, WalRecord,
 };
 #[cfg(test)]
 use xcr_types::MIN_BASE_FEE_BITS;
@@ -236,14 +231,6 @@ fn execute_contract_rpc_unchecked(
             Ok((NodeRpcResponse::SwapOfferList { offers }, false))
         }
 
-        req @ NodeRpcRequest::LockScriptVault { .. } => {
-            handle_lock_script_vault(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
-        }
-
-        req @ NodeRpcRequest::SpendScriptVault { .. } => {
-            handle_spend_script_vault(chain, req, ledger, swap_offers, unsettled_fee_bits, &ctx)
-        }
-
         req @ (NodeRpcRequest::RegisterGuardianKey(_)
         | NodeRpcRequest::GetGuardianKey { .. }
         | NodeRpcRequest::AdjustLimitedKey(_)
@@ -369,7 +356,6 @@ mod limited_keys;
 mod metered_checks;
 mod milestone_pledges;
 mod paychan;
-mod script_vaults;
 mod summary;
 
 use checks_and_swaps::*;
@@ -379,7 +365,6 @@ use metered_checks::*;
 pub use milestone_pledges::settle_milestone_pledges;
 use milestone_pledges::*;
 use paychan::*;
-use script_vaults::*;
 use summary::*;
 
 /// The context the sealed operations (`xcr-ops`) take.

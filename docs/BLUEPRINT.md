@@ -87,7 +87,7 @@ flowchart TD
 
 Credits is organised into seven repositories under [`github.com/xcr-org`](https://github.com/xcr-org) (see [Release and operations](RELEASE_AND_OPERATIONS.md) for the release order and update tiers):
 
-- **`xcr-core`** *(this repository)*: 19 Rust crates with **zero external dependencies**, protocol documentation, and node and CLI installers.
+- **`xcr-core`** *(this repository)*: 20 Rust crates with **zero external dependencies**, protocol documentation, and node and CLI installers.
 - **`xcr-gateway`**: Zero-dependency HTTP/JSON-RPC merchant POS, live browser wallet, explorer snapshotter, HTTP 402 / MCP agent payments, and `swaps/CreditAtomicSwap.sol`.
 - **`xcr-ui`**: Shared `#![forbid(unsafe_code)]` `egui` design system (`xcr-ui`) and platform-independent mobile wallet engine (`xcr-mobile`).
 - **`xcr-desktop`**: Credits Desktop for Windows, macOS, and Linux (`wgpu` prover, embedded background node, Safety Vault, built-in exchange, and signed auto-updater).
@@ -123,6 +123,7 @@ xcr-core/
 │   ├── xcr-kernel/                 Epoch sealing rules: seeds, difficulty, share admission, seal id and seal judgement
 │   │                               Node: how a node talks, stores and updates itself
 │   ├── xcr-net/                    XQ01 UDP transport, Kademlia DHT, NAT traversal, mesh handshake and RPC client
+│   ├── xcr-durable-fs/             Crash-safe file replacement (temporary file, fsync, rename, folder fsync)
 │   ├── xcr-storage/                Crash-safe write-ahead log, sparse Merkle state tree and dormant-account archiving
 │   ├── xcr-release/                Release manifests for nodes and apps, and who may sign them
 │   ├── xcr-secrets/                Master seed, per-network seed and the node's admin token

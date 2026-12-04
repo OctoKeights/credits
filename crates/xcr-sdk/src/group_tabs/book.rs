@@ -250,7 +250,7 @@ impl GroupTabBook {
         let mut tmp = path.as_os_str().to_owned();
         tmp.push(".tmp");
         let tmp = std::path::PathBuf::from(tmp);
-        fs::write(&tmp, self.seal(seed, xcr_crypto::os_random_32()))?;
-        fs::rename(&tmp, path)
+        xcr_durable_fs::write_synced(&tmp, &self.seal(seed, xcr_crypto::os_random_32()))?;
+        xcr_durable_fs::rename_durably(&tmp, path)
     }
 }

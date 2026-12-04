@@ -54,7 +54,7 @@ impl EncryptedActivityLog {
             fs::create_dir_all(parent)?;
         }
         let sealed = self.encrypt_bytes(master_seed, nonce);
-        fs::write(history_path, sealed)
+        xcr_durable_fs::replace_file_durably(history_path, &sealed)
     }
 
     pub fn record_now(

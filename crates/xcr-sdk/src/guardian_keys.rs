@@ -168,7 +168,7 @@ impl DeviceGuardianKey {
             )?;
             f.sync_all()?;
         }
-        fs::rename(&tmp, &path)
+        xcr_durable_fs::rename_durably(&tmp, &path)
     }
 
     /// Signs a vault recovery authorization with this key, reserving a one-time key in

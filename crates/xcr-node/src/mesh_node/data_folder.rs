@@ -65,6 +65,6 @@ pub fn set_aside_refused_data_folder(
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let aside = data_dir.with_file_name(format!("{name}-earlier-run-{stamp}"));
-    fs::rename(data_dir, &aside)?;
+    xcr_durable_fs::rename_durably(data_dir, &aside)?;
     Ok(Some(aside))
 }

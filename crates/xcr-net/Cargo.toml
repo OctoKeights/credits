@@ -10,6 +10,7 @@ description = "QUIC UDP transport, Kademlia DHT, NAT traversal, and encrypted P2
 xcr-types = { path = "../xcr-types" }
 xcr-crypto = { path = "../xcr-crypto" }
 xcr-wire = { path = "../xcr-wire" }
+xcr-durable-fs = { path = "../xcr-durable-fs" }
 
 [lints]
 workspace = true

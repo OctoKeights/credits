@@ -55,8 +55,8 @@ pub(super) fn save_last_seal_shares(
     out.extend_from_slice(&epoch.0.to_le_bytes());
     out.extend_from_slice(&contents.encode());
     let tmp = data_dir.join("last_seal_shares.bin.tmp");
-    if fs::write(&tmp, out).is_ok() {
-        let _ = fs::rename(&tmp, data_dir.join(LAST_SEAL_SHARES_FILE));
+    if xcr_durable_fs::write_synced(&tmp, &out).is_ok() {
+        let _ = xcr_durable_fs::rename_durably(&tmp, &data_dir.join(LAST_SEAL_SHARES_FILE));
     }
 }
 

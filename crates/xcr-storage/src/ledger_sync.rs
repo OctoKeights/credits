@@ -5,9 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
+use std::io;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::{fs, io};
 
 use xcr_crypto::{HybridKeyBundle, domain_hash};
 use xcr_types::{Address, Amount, EpochId, Hash32};
@@ -140,7 +140,7 @@ impl PersistentLedger {
             tmp.into_inner().map_err(|e| e.into_error())?.sync_all()?;
             self.next_seq = seq;
         }
-        fs::rename(&tmp_path, &self.wal_path)?;
+        xcr_durable_fs::rename_durably(&tmp_path, &self.wal_path)?;
         // Reload from the file just written, so memory holds exactly what the log holds. The
         // rewritten log has no reward tallies or contract records (the caller appends the
         // peer's), and keeping the old in-memory copies let them drift from the disk: a joiner
@@ -152,10 +152,15 @@ impl PersistentLedger {
         Ok(())
     }
 
-    /// Atomically replaces this ledger's WAL with a pre-verified staging WAL (`staged_path`) and
-    /// reloads in-memory state from it.
+    /// Atomically and durably replaces this ledger's WAL with a pre-verified staging WAL
+    /// (`staged_path`) and reloads in-memory state from it. The staged file is `fsync`ed before
+    /// the rename and its folder after it, whatever the caller already synced.
     pub fn adopt_staged_wal(&mut self, staged_path: &Path) -> io::Result<()> {
-        fs::rename(staged_path, &self.wal_path)?;
+        OpenOptions::new()
+            .write(true)
+            .open(staged_path)?
+            .sync_all()?;
+        xcr_durable_fs::rename_durably(staged_path, &self.wal_path)?;
         let wal_path = self.wal_path.clone();
         *self = Self::open(wal_path)?;
         Ok(())
@@ -679,7 +684,7 @@ impl PersistentLedger {
             tmp.into_inner().map_err(|e| e.into_error())?.sync_all()?;
             self.next_seq = seq;
         }
-        fs::rename(&tmp_path, &self.wal_path)?;
+        xcr_durable_fs::rename_durably(&tmp_path, &self.wal_path)?;
         let _ = wal_scrub::write_wal_parity_sidecar(&self.wal_path);
         self.wal_file = OpenOptions::new()
             .read(true)

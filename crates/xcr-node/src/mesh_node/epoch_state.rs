@@ -190,7 +190,7 @@ pub(super) fn save_epoch_state(data_dir: &Path, state: &EpochStateSnapshot) -> i
         f.write_all(&state.encode())?;
         f.sync_all()?;
     }
-    fs::rename(&tmp, &path)
+    xcr_durable_fs::rename_durably(&tmp, &path)
 }
 
 pub(super) fn load_epoch_state(data_dir: &Path) -> Option<EpochStateSnapshot> {

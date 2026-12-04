@@ -83,6 +83,7 @@ The workspace is kept in three layers. A crate may depend on the layers above it
 | `crates/xcr-kernel` | How an epoch is sealed: its seed and difficulty, which shares count and where their rewards go, the seal id, and when a validator may vote for a seal |
 | **Node: how a node talks, stores and updates itself** | |
 | `crates/xcr-net` | UDP transport, peer discovery, NAT traversal, the encrypted P2P mesh handshake, and the RPC client |
+| `crates/xcr-durable-fs` | Crash-safe file replacement: temporary file, `fsync`, rename, then `fsync` of the folder |
 | `crates/xcr-storage` | Crash-safe write-ahead log, sparse Merkle state root, recovery from torn writes, archiving of dormant accounts |
 | `crates/xcr-release` | Release manifests for nodes and apps: who may sign a release, and how a download is checked |
 | `crates/xcr-secrets` | Local secrets of a node or wallet: the master seed, its per-network seed and the node's admin token |

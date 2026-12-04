@@ -9,6 +9,7 @@ description = "Local secrets of a Credits (XCR) node or wallet: the master seed,
 [dependencies]
 xcr-crypto = { path = "../xcr-crypto" }
 xcr-consensus = { path = "../xcr-consensus" }
+xcr-durable-fs = { path = "../xcr-durable-fs" }
 
 [lints]
 workspace = true

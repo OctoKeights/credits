@@ -319,6 +319,9 @@ impl PersistentLedger {
         if file_len == 0 {
             ledger.wal_file.write_all(&WAL_MAGIC)?;
             ledger.wal_file.sync_data()?;
+            // A new log's folder entry must reach the disk too, or a power cut can lose the
+            // whole file along with every record later synced into it.
+            xcr_durable_fs::sync_parent_dir(&ledger.wal_path)?;
             return Ok(ledger);
         }
 

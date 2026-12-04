@@ -130,7 +130,7 @@ pub fn write_wal_parity_sidecar(wal_path: &Path) -> io::Result<()> {
         f.write_all(&out)?;
         f.sync_all()?;
     }
-    fs::rename(&tmp, &sidecar)
+    xcr_durable_fs::rename_durably(&tmp, &sidecar)
 }
 
 /// Scrubs `wal_path` against `<wal_path>.parity` (if present), healing up to 2 silently corrupted
@@ -329,7 +329,7 @@ pub fn verify_and_heal_wal_file(wal_path: &Path) -> io::Result<usize> {
             f.write_all(&wal_raw)?;
             f.sync_all()?;
         }
-        fs::rename(&tmp, wal_path)?;
+        xcr_durable_fs::rename_durably(&tmp, wal_path)?;
     }
     Ok(healed_total)
 }

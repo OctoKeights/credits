@@ -33,7 +33,7 @@ pub(crate) fn write_plain_wallet_seed(path: &Path, seed: &[u8; 32]) -> io::Resul
     let mut buf = Vec::with_capacity(40);
     buf.extend_from_slice(&WALLET_FILE_MAGIC);
     buf.extend_from_slice(seed);
-    fs::write(path, buf)
+    xcr_durable_fs::replace_file_durably(path, &buf)
 }
 
 /// Active CLI passphrase from `--password` or `XCR_WALLET_PASSWORD`, if non-empty.
@@ -55,7 +55,7 @@ pub fn save_wallet_seed(path: &Path, seed: &[u8; 32]) -> io::Result<()> {
         }
         let sealed = encrypt_wallet_seed(seed, &pw, xcr_crypto::os_random_16(), 1)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
-        return fs::write(path, sealed);
+        return xcr_durable_fs::replace_file_durably(path, &sealed);
     }
     write_plain_wallet_seed(path, seed)
 }
@@ -195,7 +195,7 @@ pub fn cli_encrypt_wallet_file(
     let z = load_wallet_seed_with_password(path, current_password)?;
     let sealed = encrypt_wallet_seed(z.as_bytes(), new_password, salt_entropy, 1)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
-    fs::write(path, sealed)
+    xcr_durable_fs::replace_file_durably(path, &sealed)
 }
 
 /// Decrypts an `XCRENC01` / `XCRENC03` wallet file back to plaintext `XCRSEED1` after verifying `password`.
@@ -303,7 +303,7 @@ pub fn cli_move_wallet(
             {
                 fs::create_dir_all(parent)?;
             }
-            fs::write(new_path, sealed)?;
+            xcr_durable_fs::replace_file_durably(new_path, &sealed)?;
         } else {
             save_wallet_seed(new_path, &seed)?;
         }

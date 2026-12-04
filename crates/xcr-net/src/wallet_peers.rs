@@ -315,8 +315,8 @@ impl PeerBook {
             })
             .collect();
         let tmp = file.with_extension("tmp");
-        if fs::write(&tmp, text).is_ok() {
-            let _ = fs::rename(&tmp, file);
+        if xcr_durable_fs::write_synced(&tmp, text.as_bytes()).is_ok() {
+            let _ = xcr_durable_fs::rename_durably(&tmp, file);
         }
     }
 

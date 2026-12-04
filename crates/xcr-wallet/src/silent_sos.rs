@@ -111,8 +111,8 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
         fs::create_dir_all(parent)?;
     }
     let tmp = path.with_extension("tmp");
-    fs::write(&tmp, bytes)?;
-    fs::rename(&tmp, path)
+    xcr_durable_fs::write_synced(&tmp, bytes)?;
+    xcr_durable_fs::rename_durably(&tmp, path)
 }
 
 // ---------------------------------------------------------------------------------------------

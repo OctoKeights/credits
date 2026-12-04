@@ -214,9 +214,8 @@ impl OfflineBook {
         {
             fs::create_dir_all(parent)?;
         }
-        let tmp = path.with_extension("dat.tmp");
-        log.save(&tmp, seed, now_unix ^ (self.sent.len() as u64) << 40)?;
-        fs::rename(&tmp, path)
+        // The log's own save is crash-safe: temporary file, fsync, rename, folder fsync.
+        log.save(path, seed, now_unix ^ (self.sent.len() as u64) << 40)
     }
 
     pub(super) fn sent_from(&self, id: &Hash32) -> impl Iterator<Item = &SentRecord> {

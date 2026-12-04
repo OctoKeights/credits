@@ -120,7 +120,7 @@ fn write_owner_only_file(path: &Path, contents: &[u8]) -> io::Result<()> {
         f.write_all(contents)?;
         f.sync_all()?;
         drop(f);
-        fs::rename(&tmp, path)
+        xcr_durable_fs::rename_durably(&tmp, path)
     })();
     if written.is_err() {
         let _ = fs::remove_file(&tmp);

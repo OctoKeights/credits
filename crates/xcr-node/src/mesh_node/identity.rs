@@ -34,7 +34,9 @@ pub(super) fn load_or_create_node_identity(data_dir: &Path) -> io::Result<PeerId
     let mut out = Vec::with_capacity(40);
     out.extend_from_slice(&NODE_KEY_MAGIC);
     out.extend_from_slice(&seed);
-    fs::write(&key_path, out)?;
+    // Crash-safe, and the folder is synced, so the move of an old key aside above is durable
+    // too: a power cut never leaves the node without a key file it already announced.
+    xcr_durable_fs::replace_file_durably(&key_path, &out)?;
     Ok(PeerIdentity::from_seed(seed))
 }
 

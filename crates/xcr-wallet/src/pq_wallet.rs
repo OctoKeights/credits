@@ -212,8 +212,8 @@ impl ScanCache {
         file.extend_from_slice(&body);
         file.extend_from_slice(&tag);
         let tmp = path.with_extension("poolcache.tmp");
-        fs::write(&tmp, file)?;
-        fs::rename(&tmp, path)
+        xcr_durable_fs::write_synced(&tmp, &file)?;
+        xcr_durable_fs::rename_durably(&tmp, path)
     }
 }
 

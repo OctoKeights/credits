@@ -63,7 +63,7 @@ impl SubscriptionBook {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(1);
-        fs::write(path, self.encrypt_bytes(master_seed, nonce))
+        xcr_durable_fs::replace_file_durably(path, &self.encrypt_bytes(master_seed, nonce))
     }
 
     pub fn add_mandate(

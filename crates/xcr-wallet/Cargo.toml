@@ -14,6 +14,7 @@ xcr-consensus = { path = "../xcr-consensus" }
 xcr-net = { path = "../xcr-net" }
 xcr-sdk = { path = "../xcr-sdk" }
 xcr-stark = { path = "../xcr-stark" }
+xcr-durable-fs = { path = "../xcr-durable-fs" }
 
 [lints]
 workspace = true

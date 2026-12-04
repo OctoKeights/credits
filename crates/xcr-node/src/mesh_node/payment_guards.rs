@@ -261,7 +261,7 @@ impl PaymentGuards {
         file.write_all(&self.encode())?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&tmp, &path)?;
+        xcr_durable_fs::rename_durably(&tmp, &path)?;
         self.journal = Some(fs::OpenOptions::new().append(true).open(&path)?);
         self.unsaved.clear();
         Ok(())

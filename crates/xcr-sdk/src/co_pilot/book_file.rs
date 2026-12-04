@@ -286,8 +286,8 @@ impl CoPilotBook {
             fs::create_dir_all(parent)?;
         }
         let tmp = path.with_extension("copilot-tmp");
-        fs::write(&tmp, self.seal(seed))?;
-        fs::rename(&tmp, path)
+        xcr_durable_fs::write_synced(&tmp, &self.seal(seed))?;
+        xcr_durable_fs::rename_durably(&tmp, path)
     }
 }
 

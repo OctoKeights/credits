@@ -163,7 +163,7 @@ fn save_seal_safety_state(data_dir: &Path, state: &SealSafetyState) -> io::Resul
     file.write_all(&state.encode())?;
     file.sync_all()?;
     drop(file);
-    fs::rename(&tmp, data_dir.join(SEAL_VOTES_FILE))
+    xcr_durable_fs::rename_durably(&tmp, &data_dir.join(SEAL_VOTES_FILE))
 }
 
 fn load_seal_safety_state(data_dir: &Path) -> Option<SealSafetyState> {

@@ -98,8 +98,8 @@ pub(super) fn save_peers(data_dir: &Path, peers: &[SocketAddr]) {
     }
     let text: String = peers.iter().map(|p| format!("{p}\n")).collect();
     let tmp = data_dir.join(format!("{PEERS_FILE}.tmp"));
-    if fs::write(&tmp, text).is_ok() {
-        let _ = fs::rename(&tmp, data_dir.join(PEERS_FILE));
+    if xcr_durable_fs::write_synced(&tmp, text.as_bytes()).is_ok() {
+        let _ = xcr_durable_fs::rename_durably(&tmp, &data_dir.join(PEERS_FILE));
     }
 }
 

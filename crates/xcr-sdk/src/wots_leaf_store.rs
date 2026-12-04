@@ -62,7 +62,7 @@ impl FileLeafStore {
             .open(&path)?;
         writeln!(file, "{LEAF_FILE_MAGIC} 0")?;
         file.sync_all()?;
-        sync_dir(&self.dir);
+        xcr_durable_fs::sync_dir(&self.dir)?;
         Ok(())
     }
 
@@ -88,8 +88,7 @@ impl FileLeafStore {
             writeln!(file, "{LEAF_FILE_MAGIC} {}", current + 1)?;
             file.sync_all()?;
         }
-        fs::rename(&tmp, &path)?;
-        sync_dir(&self.dir);
+        xcr_durable_fs::rename_durably(&tmp, &path)?;
         Ok(current)
     }
 }
@@ -130,17 +129,6 @@ fn read_counter(path: &Path) -> io::Result<u32> {
         return Err(malformed());
     }
     Ok(value)
-}
-
-/// Makes a rename durable on Unix by syncing the parent directory. Windows has no equivalent
-/// for directories; NTFS journals the rename itself.
-fn sync_dir(dir: &Path) {
-    #[cfg(unix)]
-    if let Ok(d) = File::open(dir) {
-        let _ = d.sync_all();
-    }
-    #[cfg(not(unix))]
-    let _ = dir;
 }
 
 #[cfg(test)]

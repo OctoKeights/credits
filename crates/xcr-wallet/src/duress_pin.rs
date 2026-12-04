@@ -18,8 +18,8 @@ use xcr_sdk::{
 /// Writes a wallet file through a temp file and a rename, so a crash never leaves half a file.
 pub fn write_wallet_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = path.with_extension("tmp");
-    fs::write(&tmp, bytes)?;
-    fs::rename(&tmp, path)
+    xcr_durable_fs::write_synced(&tmp, bytes)?;
+    xcr_durable_fs::rename_durably(&tmp, path)
 }
 
 /// Opens the wallet file at `path` with `passphrase`. A one-slot (`XCRENC01`) file is rewritten

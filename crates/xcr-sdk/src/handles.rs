@@ -57,7 +57,7 @@ impl LocalHandleBook {
             buf.push_str(uri);
             buf.push('\n');
         }
-        fs::write(path, buf)
+        xcr_durable_fs::replace_file_durably(path, buf.as_bytes())
     }
 
     pub fn upsert(&mut self, alias: &str, stealth_uri: &str) -> bool {

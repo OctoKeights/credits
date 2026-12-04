@@ -30,11 +30,10 @@
 //! Wallet logic lives in [`xcr_wallet`], which the apps and the gateway use directly; it is
 //! re-exported here whole, so `xcr_cli::payments` and every other earlier path still resolve.
 //! What this crate adds is only of use at a command line: release signing, node update
-//! announcements, the audit benchmark and phone mining.
+//! announcements and the audit benchmark.
 
 pub mod audit_bench;
 pub mod node_update_cli;
-pub mod phone_mining;
 pub mod release_cli;
 mod release_commands;
 

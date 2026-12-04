@@ -210,6 +210,25 @@ pub(crate) fn cmd_pool_status(opts: &CliOpts) {
     }
 }
 
+/// `xcr-cli pool-target [--amount <XCR>]`: the private balance auto-shield tops up to
+/// (`docs/ZK_COMPLIANCE.md` §2). Without `--amount` it shows the target; 0 turns auto-shield
+/// off.
+pub(crate) fn cmd_pool_target(opts: &CliOpts) {
+    use xcr_cli::private_default::{load_pool_target, save_pool_target};
+    let wallet_path = &opts.wallet_path;
+    if let Some(target) = opts.amount_override
+        && let Err(e) = save_pool_target(wallet_path, target)
+    {
+        fail(&format!("pool-target failed: {e}"));
+    }
+    match load_pool_target(wallet_path) {
+        Ok(Some(t)) if t.is_zero() => println!("Auto-shield: off (target 0)"),
+        Ok(Some(t)) => println!("Private balance target: {}", t.format_symbolic()),
+        Ok(None) => println!("Private balance target: your Pocket's daily limit (the default)"),
+        Err(e) => fail(&format!("pool-target failed: {e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

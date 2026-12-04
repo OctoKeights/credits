@@ -454,7 +454,7 @@ fn asks_to_resend(message: &str) -> bool {
 /// the committee has certified it (`docs/CONSENSUS_PONC.md` §4.3.1). One that the node asks to
 /// have sent again (it reached the committee while it was voting on a seal) is resent for up to
 /// [`POOL_RESEND_FOR`]; resending the same transaction can never pay twice.
-fn submit(node_addr: SocketAddr, tx: &PoolTx) -> io::Result<NodeRpcResponse> {
+pub(crate) fn submit(node_addr: SocketAddr, tx: &PoolTx) -> io::Result<NodeRpcResponse> {
     let started = Instant::now();
     loop {
         let answer = rpc_call(

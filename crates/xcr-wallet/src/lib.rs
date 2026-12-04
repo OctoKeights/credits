@@ -73,6 +73,7 @@ pub mod payouts_and_subscriptions;
 pub mod pools_and_prices;
 pub mod pq_wallet;
 pub mod presigned_and_restricted;
+pub mod private_default;
 pub mod safe_send;
 pub mod script_vaults_and_tokens;
 pub mod silent_sos;
@@ -107,6 +108,7 @@ pub const CLI_UI_MESSAGE_SOURCES: &[(&str, &str)] = &[
     ("merchant/reserves.rs", include_str!("merchant/reserves.rs")),
     ("group_tabs.rs", include_str!("group_tabs.rs")),
     ("silent_sos.rs", include_str!("silent_sos.rs")),
+    ("private_default.rs", include_str!("private_default.rs")),
     ("cold_signing.rs", include_str!("cold_signing.rs")),
     (
         "cold_signing/claims.rs",

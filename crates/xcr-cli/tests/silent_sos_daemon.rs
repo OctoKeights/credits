@@ -775,7 +775,14 @@ fn silent_sos_cancels_a_forced_withdrawal_and_leaves_no_trace() {
     assert_eq!(pending_ids(&vault, node), [3]);
 
     // --- A forced payment can't be taken back, but the guardians are told. ---
-    let out = sam.duress(&["pay", "--to", &thief.private_address(), "--amount", "1"]);
+    let out = sam.duress(&[
+        "pay",
+        "--public",
+        "--to",
+        &thief.private_address(),
+        "--amount",
+        "1",
+    ]);
     assert!(out.contains("Accepted          : true"), "{out}");
     says_nothing_of_sos(&out);
     let out = ana.cli(&["sos-watch"]);
@@ -875,7 +882,14 @@ fn silent_sos_cancels_a_forced_withdrawal_and_leaves_no_trace() {
     // --- The real wallet does all this without a word to anyone. ---
     let listed = ana.cli(&["sos-guard-list"]);
     let alerts_before = listed.matches("Alert").count();
-    sam.real(&["pay", "--to", &thief.private_address(), "--amount", "1"]);
+    sam.real(&[
+        "pay",
+        "--public",
+        "--to",
+        &thief.private_address(),
+        "--amount",
+        "1",
+    ]);
     assert!(ana.cli(&["sos-watch"]).contains("No SOS."));
     assert_eq!(
         ana.cli(&["sos-guard-list"]).matches("Alert").count(),
@@ -940,7 +954,14 @@ fn silent_sos_cancels_a_forced_withdrawal_and_leaves_no_trace() {
     // left the wallet, so nobody is told.
     let (ok, _, why) = sam.try_as(
         PIN,
-        &["pay", "--to", &ana.private_address(), "--amount", "0.01"],
+        &[
+            "pay",
+            "--public",
+            "--to",
+            &ana.private_address(),
+            "--amount",
+            "0.01",
+        ],
     );
     assert!(!ok && why.contains("new-recipient shield"), "{why}");
     assert!(ana.cli(&["sos-watch"]).contains("No SOS."));
@@ -949,7 +970,14 @@ fn silent_sos_cancels_a_forced_withdrawal_and_leaves_no_trace() {
     // it: the SOS went past the shield, paid by the decoy.
     let known = alerts();
     let decoy_before = balance(sam.decoy_address(), node);
-    let out = sam.duress(&["pay", "--to", &hex(dora.address()), "--amount", "1"]);
+    let out = sam.duress(&[
+        "pay",
+        "--public",
+        "--to",
+        &hex(dora.address()),
+        "--amount",
+        "1",
+    ]);
     says_nothing_of_sos(&out);
     assert_eq!(shield_book().shielded.len(), 1, "{out}");
     let spent = decoy_before.bits() - balance(sam.decoy_address(), node).bits();
@@ -986,7 +1014,14 @@ fn silent_sos_cancels_a_forced_withdrawal_and_leaves_no_trace() {
     // Forced again, with the co-pilot in place: the notes and the SOS leave the same pocket in
     // the same run. The guardians hear of it once, and the co-pilot gets its notes (one may
     // have had to wait for the next look).
-    let out = sam.duress(&["pay", "--to", &hex(erin.address()), "--amount", "1"]);
+    let out = sam.duress(&[
+        "pay",
+        "--public",
+        "--to",
+        &hex(erin.address()),
+        "--amount",
+        "1",
+    ]);
     says_nothing_of_sos(&out);
     let heard = ana.cli(&["sos-watch"]);
     assert!(heard.contains("SOS from Sam: forced payment"), "{heard}");

@@ -139,6 +139,8 @@ struct CliOpts {
     param_value: u64,
     vote_choice: String,
     strict_shield: bool,
+    /// `--public`: pay a public address publicly, an explicit choice (`docs/ZK_COMPLIANCE.md` §2).
+    public_payment: bool,
     allowlist_csv: String,
     proof_arg: String,
     feed_id: String,
@@ -329,6 +331,7 @@ fn main() {
     let mut param_value: u64 = 500;
     let mut vote_choice = String::from("yes");
     let mut strict_shield = false;
+    let mut public_payment = false;
     let mut allowlist_csv = String::new();
     let mut proof_arg = String::new();
     let mut feed_id = String::from("USD/XCR");
@@ -715,6 +718,10 @@ fn main() {
                 strict_shield = true;
                 i += 1;
             }
+            "--public" => {
+                public_payment = true;
+                i += 1;
+            }
             "--allowlist" if i + 1 < args.len() => {
                 allowlist_csv = args[i + 1].clone();
                 i += 2;
@@ -1004,6 +1011,7 @@ fn main() {
         param_value,
         vote_choice: vote_choice.clone(),
         strict_shield,
+        public_payment,
         allowlist_csv: allowlist_csv.clone(),
         proof_arg: proof_arg.clone(),
         feed_id: feed_id.clone(),
@@ -1131,6 +1139,7 @@ fn main() {
         "pool-balance" | "pool-audit" => cmd_pool_balance(&opts),
         "pool-shield" | "pool-send" | "pool-unshield" => cmd_pool_shield(&opts),
         "pool-status" => cmd_pool_status(&opts),
+        "pool-target" => cmd_pool_target(&opts),
         "balance" => cmd_balance(&opts),
         "pay" => cmd_pay(&opts),
         "invoice" => cmd_invoice(&opts),

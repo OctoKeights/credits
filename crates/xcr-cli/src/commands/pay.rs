@@ -36,9 +36,9 @@
 
 use std::process;
 
+use xcr_cli::private_default::{AutoShield, PayChoice, PayRoute, cli_auto_shield, cli_pay};
 use xcr_cli::{
     cli_claim_bearer_voucher, cli_create_bearer_voucher, cli_create_invoice_qr, cli_get_balance,
-    cli_send_bulletproof_payment_with_memo,
 };
 use xcr_crypto::domain_hash;
 use xcr_net::NodeRpcResponse;
@@ -53,6 +53,16 @@ pub(crate) fn cmd_balance(opts: &CliOpts) {
         wallet_path,
         ..
     } = opts.clone();
+    // Each balance check tops the private balance up to its target while the pool takes
+    // deposits (`docs/ZK_COMPLIANCE.md` §2).
+    match cli_auto_shield(&wallet_path, Amount::from_bits(500), node_addr) {
+        Ok(done) => {
+            if let Some(line) = done.line() {
+                println!("{line}");
+            }
+        }
+        Err(e) => println!("Auto-shield skipped: {e}"),
+    }
     match cli_get_balance(&wallet_path, node_addr) {
         Ok((
             addr,
@@ -95,40 +105,48 @@ pub(crate) fn cmd_pay(opts: &CliOpts) {
             return;
         }
         let fee = Amount::from_bits(500);
-        // A shielded address is paid privately, through the pool (`docs/ZK_COMPLIANCE.md` §2).
-        if recipient.starts_with(xcr_stark::pool_tx::SHIELDED_ADDRESS_PREFIX) {
-            match xcr_cli::pq_wallet::cli_pool_send(
-                &wallet_path,
-                &recipient,
-                amount,
-                &memo,
-                fee,
-                node_addr,
-            ) {
-                Ok(NodeRpcResponse::ContractReceipt {
-                    accepted: true,
-                    contract_id,
-                    message,
-                    ..
-                }) => {
-                    println!("Accepted : true ({message})");
-                    println!("Tx ID    : {contract_id}");
-                    println!("Private  : sender, recipient and amount are hidden");
-                }
-                Ok(other) => fail(&format!("private payment refused: {other:?}")),
-                Err(e) => fail(&format!("private payment failed: {e}")),
-            }
-            return;
-        }
-        match cli_send_bulletproof_payment_with_memo(
+        // Private by default where the pool takes deposits; public only by `--public`, or, with
+        // a line saying why, while it does not (`docs/ZK_COMPLIANCE.md` §2).
+        let choice = if opts.public_payment {
+            PayChoice::Public
+        } else {
+            PayChoice::Default
+        };
+        let sent = match cli_pay(
             &wallet_path,
-            recipient.as_bytes(),
+            &recipient,
             amount,
-            fee,
             &memo,
+            fee,
             node_addr,
+            choice,
         ) {
-            Ok(NodeRpcResponse::FastPayReceipt {
+            Ok(sent) => sent,
+            Err(e) => fail(&format!("pay: {e}")),
+        };
+        if let Some(line) = sent.shield.as_ref().and_then(AutoShield::line) {
+            println!("{line}");
+        }
+        if let PayRoute::Public { why: Some(why) } = sent.route {
+            println!("{why}");
+        }
+        match sent.answer {
+            NodeRpcResponse::ContractReceipt {
+                accepted: true,
+                contract_id,
+                message,
+                ..
+            } => {
+                println!("Accepted : true ({message})");
+                println!("Tx ID    : {contract_id}");
+                println!("Final in : {} ms", sent.confirmed_in.as_millis());
+                println!("Private  : sender, recipient and amount are hidden");
+                println!("The recipient checks it with `xcr-cli pool-status --to {contract_id}`.");
+            }
+            NodeRpcResponse::ContractReceipt { message, .. } => {
+                fail(&format!("private payment refused: {message}"))
+            }
+            NodeRpcResponse::FastPayReceipt {
                 accepted,
                 tx_id,
                 finality_latency_ms,
@@ -136,18 +154,18 @@ pub(crate) fn cmd_pay(opts: &CliOpts) {
                 fee_burned,
                 new_state_root,
                 message,
-            }) => {
+            } => {
                 println!("Accepted          : {accepted} ({message})");
                 println!("Tx ID             : {tx_id}");
                 println!("1-RTT WAN Latency : {finality_latency_ms} ms (672B Bulletproof)");
                 println!("Fee Split         : worker={fee_worker} | burned={fee_burned}");
                 println!("New WAL State Root: {new_state_root}");
+                println!("Public   : the sender and amount are visible");
                 if !accepted {
                     process::exit(1);
                 }
             }
-            Ok(other) => println!("Unexpected reply: {other:?}"),
-            Err(e) => fail(&format!("pay failed: {e}")),
+            other => println!("Unexpected reply: {other:?}"),
         }
     }
 }

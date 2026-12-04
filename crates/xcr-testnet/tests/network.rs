@@ -40,8 +40,12 @@
 use std::time::Duration;
 
 use xcr_net::NodeRpcResponse;
-use xcr_testnet::{Config, LinkConditions, Testnet, recipient};
+use xcr_testnet::{Config, LinkConditions, Testnet, recipient, wait_for};
 use xcr_types::Amount;
+use xcr_wallet::pq_wallet::{
+    cli_pool_audit, cli_pool_keys, cli_pool_received, wait_pool_spend_settled,
+};
+use xcr_wallet::private_default::{AutoShield, PayChoice, PayRoute, cli_pay};
 
 /// Long enough for a debug build on a busy runner; the waits end as soon as their condition
 /// holds.
@@ -241,6 +245,152 @@ fn a_partition_heals_into_one_network() {
     let healed = net.wait_for_agreement(&all, WAIT);
     net.wait_for_epoch(&all, healed.epoch.0 + 2, WAIT);
     net.wait_for_agreement(&all, WAIT);
+}
+
+/// Proves CLAIM-PRIV-01: on a network whose pool takes deposits, an ordinary payment between
+/// two wallets is private by default. Alice's wallet tops her private balance up from her
+/// Pocket (auto-shield) and pays Bob's private address with a pool spend that is final in one
+/// round trip, well inside one epoch. No Pocket moves for it and the pool's public total moves
+/// only by the fees, so sender, recipient and amount stay hidden; Bob's viewing key opens what
+/// he was paid and anyone else's opens nothing. Paying a public address is refused unless the
+/// payer chooses it (`--public`), and then it goes publicly.
+#[test]
+fn an_ordinary_payment_is_private_by_default_and_final_in_one_round_trip() {
+    let mut config = Config::new("private-by-default", 7);
+    config.epoch_ms = 5_000;
+    let epoch = Duration::from_millis(config.epoch_ms);
+    let net = Testnet::start(config);
+    let all = net.all();
+    net.wait_for_agreement(&all, WAIT);
+    let fee = Amount::from_bits(500);
+    let node = net.addr(3);
+
+    let (alice, alice_addr) = net.new_wallet("alice", [0x5a; 32], 1);
+    let (bob, bob_addr) = net.new_wallet("bob", [0x5b; 32], 2);
+    let (carol, _) = net.new_wallet("carol", [0x5c; 32], 4);
+    net.wait_for_balance(&alice_addr, xcr(20), &all, WAIT);
+    net.wait_for_balance(&bob_addr, xcr(20), &all, WAIT);
+    let (bob_private, bob_ivk, _) = cli_pool_keys(&bob).unwrap();
+    let (_, carol_ivk, _) = cli_pool_keys(&carol).unwrap();
+
+    // Refused: a public address is not paid publicly unless Alice chooses it. Nothing moves.
+    let refused = cli_pay(
+        &alice,
+        &recipient("shop"),
+        xcr(1),
+        "",
+        fee,
+        node,
+        PayChoice::Default,
+    )
+    .expect_err("a public address was paid without --public");
+    assert!(
+        refused.to_string().contains("private by default"),
+        "{refused}"
+    );
+    assert_eq!(net.balance(&alice_addr, 3), Some(xcr(20)));
+
+    // Allowed: Alice pays Bob's private address, by default. Her wallet shields her Pocket
+    // first (below the default target, her daily limit), then spends from the pool.
+    let sent = cli_pay(
+        &alice,
+        &bob_private,
+        xcr(5),
+        "rent",
+        fee,
+        node,
+        PayChoice::Default,
+    )
+    .expect("the private payment is sent");
+    assert_eq!(sent.route, PayRoute::Private);
+    let Some(AutoShield::Shielded {
+        amount: shielded, ..
+    }) = sent.shield.clone()
+    else {
+        panic!("the wallet did not shield first: {:?}", sent.shield);
+    };
+    assert_eq!(shielded, xcr(20));
+    let NodeRpcResponse::ContractReceipt {
+        accepted: true,
+        contract_id: tx_id,
+        ..
+    } = sent.answer
+    else {
+        panic!("the private payment was refused: {:?}", sent.answer);
+    };
+    // Final when the node answers: the committee certified it in one round trip, sooner than
+    // any seal could have confirmed it.
+    assert!(
+        sent.confirmed_in < epoch,
+        "the payment took {:?} to be final",
+        sent.confirmed_in
+    );
+    let (status, paid) = cli_pool_received(&bob, tx_id, net.addr(3)).unwrap();
+    assert!(
+        matches!(
+            status.state,
+            xcr_net::POOL_SPEND_FINAL | xcr_net::POOL_SPEND_SETTLED
+        ),
+        "{status:?}"
+    );
+    assert_eq!(paid, Some(xcr(5).bits()));
+
+    // Every node settles it at the seal, and Bob sees it through any of them.
+    for i in all.clone() {
+        wait_pool_spend_settled(tx_id, net.addr(i), WAIT).unwrap();
+        assert_eq!(
+            cli_pool_received(&bob, tx_id, net.addr(i)).unwrap().1,
+            Some(xcr(5).bits()),
+            "node {i}"
+        );
+    }
+    let agreed = net.wait_for_agreement(&all, WAIT);
+
+    // Hidden: neither Pocket moved for the payment, and the pool's public total moved only by
+    // the two fees (the deposit's and the spend's), never by the amount.
+    for i in all.clone() {
+        assert_eq!(net.balance(&alice_addr, i), Some(Amount::ZERO), "node {i}");
+        assert_eq!(net.balance(&bob_addr, i), Some(xcr(20)), "node {i}");
+    }
+    let bobs_view = cli_pool_audit(&bob_ivk, node).unwrap();
+    assert_eq!(
+        bobs_view.pool_balance,
+        Amount::from_bits(xcr(20).bits() - 2 * fee.bits())
+    );
+    // Only Bob's viewing key opens what he was paid; Carol's opens nothing.
+    assert_eq!(bobs_view.received_value(), xcr(5).bits());
+    assert_eq!(
+        cli_pool_audit(&carol_ivk, node).unwrap().received_value(),
+        0
+    );
+
+    // A public payment is still there as an explicit choice, and it goes publicly.
+    let public = cli_pay(
+        &bob,
+        &recipient("shop"),
+        xcr(1),
+        "",
+        fee,
+        node,
+        PayChoice::Public,
+    )
+    .expect("the public payment is sent");
+    assert_eq!(public.route, PayRoute::Public { why: None });
+    assert!(
+        matches!(
+            public.answer,
+            NodeRpcResponse::FastPayReceipt { accepted: true, .. }
+        ),
+        "{:?}",
+        public.answer
+    );
+    let left = Amount::from_bits(xcr(19).bits() - fee.bits());
+    net.wait_for_balance(&bob_addr, left, &all, WAIT);
+    let after = net.wait_for_agreement(&all, WAIT);
+    assert!(after.finalized_tx_count > agreed.finalized_tx_count);
+    wait_for("the nodes keep sealing", WAIT, || {
+        (net.epoch(0)? > after.epoch.0).then_some(())
+    });
 }
 
 /// Twenty nodes over slow, lossy links, with crashes and payments, for a few minutes: run

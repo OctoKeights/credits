@@ -273,7 +273,14 @@ fn the_same_through_the_xcr_cli_binary(dir: &Path, node: SocketAddr, carol_w: &P
     let (ok, _, err) = try_cli(
         &erin_w,
         node,
-        &["pay", "--to", &stealth_uri(&frank_seed), "--amount", "6"],
+        &[
+            "pay",
+            "--public",
+            "--to",
+            &stealth_uri(&frank_seed),
+            "--amount",
+            "6",
+        ],
     );
     assert!(!ok && err.contains("can't take one"), "{err}");
     let batch = format!("{}:6", stealth_uri(&frank_seed));

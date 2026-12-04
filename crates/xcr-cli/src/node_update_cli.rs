@@ -325,6 +325,102 @@ pub fn cli_node_release_seed(
     ))
 }
 
+/// The node identity file a node keeps in its data folder: `XCRNKEY1` and a 32-byte seed.
+const NODE_IDENTITY_FILE: &str = "node_identity.bin";
+const NODE_KEY_MAGIC: &[u8; 8] = b"XCRNKEY1";
+
+/// Signs a build signal for the release at `manifest_path` with the key this node's shares are
+/// authored with: the validator key of the node whose data folder is `node_data_dir`. The
+/// miner states that it rebuilt the release from `source_tree_root` with `toolchain_digest`
+/// and got exactly the manifest's binaries. Once the release keys retire, a release installs
+/// only when miners holding 85% of the last 30 days' compute have signalled for it
+/// (`docs/UPGRADES.md` §11). Returns the signal and the share author it speaks for.
+pub fn cli_node_release_signal(
+    node_data_dir: &Path,
+    manifest_path: &Path,
+    source_tree_root_hex: &str,
+    toolchain_digest_hex: &str,
+) -> io::Result<(xcr_sdk::ReleaseBuildSignal, xcr_types::Address)> {
+    let invalid = |m: String| io::Error::new(io::ErrorKind::InvalidInput, m);
+    let manifest_text = fs::read_to_string(manifest_path)?;
+    let manifest = NodeReleaseManifest::from_manifest_text(&manifest_text).ok_or_else(|| {
+        invalid(format!(
+            "invalid XCR_NODE_RELEASE_V1 manifest at {}",
+            manifest_path.display()
+        ))
+    })?;
+    let hash = |name: &str, hex: &str| {
+        xcr_sdk::decode_hex_32(hex.trim())
+            .map(xcr_types::Hash32)
+            .ok_or_else(|| invalid(format!("{name} must be 64 hex characters")))
+    };
+    let source_tree_root = hash("--source-tree-root", source_tree_root_hex)?;
+    let toolchain_digest = hash("--toolchain-digest", toolchain_digest_hex)?;
+    let key_path = node_data_dir.join(NODE_IDENTITY_FILE);
+    let raw = fs::read(&key_path)?;
+    if raw.len() != 40 || &raw[..8] != NODE_KEY_MAGIC {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not a node identity file", key_path.display()),
+        ));
+    }
+    let mut seed = [0u8; 32];
+    seed.copy_from_slice(&raw[8..40]);
+    let identity = xcr_crypto::PeerIdentity::from_seed(seed);
+    seed.fill(0);
+    let mut key = identity.validator_keypair_clone();
+    let signal = xcr_sdk::ReleaseBuildSignal::sign(
+        &mut key,
+        manifest.reproducible_build_hash(),
+        source_tree_root,
+        toolchain_digest,
+    )
+    .ok_or_else(|| io::Error::other("the node key is not a hybrid key"))?;
+    Ok((signal, identity.address()))
+}
+
+/// Hands a replacement release policy or a build signal to the node at `node_addr`, which
+/// checks it and passes it on to its peers. Returns the node's answer.
+pub fn cli_release_document_seed(document_text: &str, node_addr: SocketAddr) -> io::Result<String> {
+    let first = document_text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'))
+        .unwrap_or_default();
+    let format = first.strip_prefix("format=").unwrap_or_default();
+    if format != xcr_sdk::RELEASE_SIGNAL_FORMAT && format != xcr_sdk::RELEASE_POLICY_ROTATION_FORMAT
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a build signal or a replacement release policy",
+        ));
+    }
+    let wire = SeedNodeReleaseChunkWire {
+        manifest_text: document_text.to_owned(),
+        target: String::new(),
+        chunk_index: 0,
+        total_chunks: 0,
+        chunk_bytes: Vec::new(),
+        merkle_proof: Vec::new(),
+    };
+    let req = xcr_wallet::wrap_admin_rpc(node_addr, NodeRpcRequest::SeedNodeReleaseChunk(wire))?;
+    match rpc_call(node_addr, &req, SEED_RPC_TIMEOUT)? {
+        NodeRpcResponse::ContractReceipt {
+            accepted: true,
+            message,
+            ..
+        } => Ok(message),
+        NodeRpcResponse::ContractReceipt {
+            accepted: false,
+            message,
+            ..
+        } => Err(io::Error::new(io::ErrorKind::PermissionDenied, message)),
+        other => Err(io::Error::other(format!(
+            "unexpected RPC response: {other:?}"
+        ))),
+    }
+}
+
 /// Queries `GetNodeUpdateStatus` on `node_addr`.
 pub fn cli_node_update_status(node_addr: SocketAddr) -> io::Result<NodeUpdateStatusWire> {
     match rpc_call(

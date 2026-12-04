@@ -369,6 +369,9 @@ pub use wallet_notebook::{
 };
 pub use wots_leaf_store::FileLeafStore;
 pub use xcr_crypto::{OneTimeLeafStore, OneTimeSignError, WOTS_MAX_SIGNATURES};
+/// A miner's signal for a reproducible build, which releases need once the release keys retire
+/// (`docs/UPGRADES.md` §11).
+pub use xcr_release::{RELEASE_SIGNAL_FORMAT, ReleaseBuildSignal};
 /// Versioned key-file headers: refusing a newer version, migrating an older one with a backup.
 pub use xcr_secrets::key_file;
 /// Files and folders only the current OS user can open (owner-only on Unix and Windows), for

@@ -313,6 +313,7 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 - test: crates/xcr-node/src/mesh_node/reward_binding_tests.rs::a_seal_records_its_compute_for_the_release_handover
 - test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::the_handover_comes_from_the_ledger_even_for_a_node_that_joined_from_a_snapshot
 - test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace_period
+- test: crates/xcr-cli/tests/release_authority.rs::a_miner_signals_a_build_with_its_node_key
 - note: Decided by Sam Keightley on 2026-12-04, replacing 500 autonomous systems and deep liquidity, which nothing on chain can measure. Recorded from genesis on Mainnet and the local development network (`records_release_handover`); the practice network does not record it.
 
 ## CLAIM-REL-03: Desktop updates are signed for every desktop platform, and the app installs one only when its user chooses to

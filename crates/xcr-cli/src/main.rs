@@ -104,6 +104,11 @@ struct CliOpts {
     multisig_policy_uri: String,
     /// `release-policy --replaces <classical>:<authority>`: the release authority to replace.
     replaces_authority: String,
+    /// `node-release-signal --data-dir`: the data folder of the node whose key signs.
+    node_data_dir: Option<PathBuf>,
+    /// `node-release-signal --source-tree-root` and `--toolchain-digest` (64 hex each).
+    source_tree_root_hex: String,
+    toolchain_digest_hex: String,
     multisig_members_csv: String,
     multisig_signatures_csv: String,
     hashlock_hex: String,
@@ -291,6 +296,9 @@ fn main() {
     let mut bench_streams: usize = 24;
     let mut multisig_policy_uri = String::new();
     let mut replaces_authority = String::new();
+    let mut node_data_dir: Option<PathBuf> = None;
+    let mut source_tree_root_hex = String::new();
+    let mut toolchain_digest_hex = String::new();
     let mut multisig_members_csv = String::new();
     let mut multisig_signatures_csv = String::new();
     let mut hashlock_hex = String::new();
@@ -549,6 +557,18 @@ fn main() {
             }
             "--replaces" if i + 1 < args.len() => {
                 replaces_authority = args[i + 1].clone();
+                i += 2;
+            }
+            "--data-dir" if i + 1 < args.len() => {
+                node_data_dir = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--source-tree-root" if i + 1 < args.len() => {
+                source_tree_root_hex = args[i + 1].clone();
+                i += 2;
+            }
+            "--toolchain-digest" if i + 1 < args.len() => {
+                toolchain_digest_hex = args[i + 1].clone();
                 i += 2;
             }
             "--members" if i + 1 < args.len() => {
@@ -951,6 +971,9 @@ fn main() {
         sub_id,
         multisig_policy_uri: multisig_policy_uri.clone(),
         replaces_authority: replaces_authority.clone(),
+        node_data_dir: node_data_dir.clone(),
+        source_tree_root_hex: source_tree_root_hex.clone(),
+        toolchain_digest_hex: toolchain_digest_hex.clone(),
         multisig_members_csv: multisig_members_csv.clone(),
         multisig_signatures_csv: multisig_signatures_csv.clone(),
         hashlock_hex: hashlock_hex.clone(),
@@ -1063,6 +1086,7 @@ fn main() {
                 | "estate-seal-combine"
                 | "estate-seal-claim"
                 | "node-release-seed"
+                | "node-release-signal"
                 | "node-update-status"
         )
         && let Ok(chk) = xcr_cli::cli_check_seed(&wallet)
@@ -1331,6 +1355,7 @@ fn main() {
         "unlock-genesis-headers" => cmd_unlock_genesis_headers(&opts),
         "node-release-sign" => cmd_node_release_sign(&opts),
         "node-release-seed" => cmd_node_release_seed(&opts),
+        "node-release-signal" => cmd_node_release_signal(&opts),
         "node-update-status" => cmd_node_update_status(&opts),
         "agent-key" => cmd_agent_key(&opts),
         _ => {
@@ -1345,7 +1370,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-archives-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|export-view-key|cold-prepare|cold-sign|cold-broadcast|cold-claim-prepare|cold-claim-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-cancel-claim|legacy-status|legacy-export-executor-card|legacy-sweep-pool|pool-pay-clean|pool-accept-clean|pool-carry-forward|legacy-scan|estate-seal-split|estate-seal-inspect|estate-seal-combine|estate-seal-claim|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle|shield-set|shield-off|shield-keep|shield-status|shield-trust|shield-untrust|copilot-set|copilot-clear|copilot-watch|copilot-check|copilot-ask-undo|copilot-undo-code|copilot-undo|copilot-key|copilot-register|copilot-unregister|copilot-status|copilot-cancel|sos-enrol|sos-fund|sos-sweep|sos-status|sos-threshold|sos-remove|sos-drill|sos-guard-add|sos-guard-list|sos-guard-remove|sos-watch|metered-check-issue|metered-check-reading|metered-check-cash|metered-check-cancel|milestone-pledge-create|milestone-pledge-show|milestone-pledge-list|milestone-pledge-veto|milestone-pledge-unveto> [options]"
+        "Usage: xcr-cli <status|release-keygen|release-authority|release-sign|release-archives-sign|release-policy|release-cosign|release-combine|release-verify|node-release-verify|agent-key|node-update-status|node-release-sign|node-release-seed|node-release-signal|init-wallet|encrypt-wallet|decrypt-wallet|split-backup|combine-backup|export-pubkey|export-view-key|cold-prepare|cold-sign|cold-broadcast|cold-claim-prepare|cold-claim-broadcast|pay|pay-multi|split-bill|sub-add|sub-list|sub-cancel|sub-run|balance|history|tax-export|prove-address|check-seed|move-wallet|verify-address-proof|watch|inspect|stealth-address|invoice|scan|claim-stealth|voucher-create|voucher-claim|backup|recover|alias-set|resolve|light-verify|vault-deposit|vault-withdraw|vault-cancel|vault-status|legacy-set|legacy-clear|legacy-ping|legacy-cancel-claim|legacy-status|legacy-export-executor-card|legacy-sweep-pool|pool-pay-clean|pool-accept-clean|pool-carry-forward|legacy-scan|estate-seal-split|estate-seal-inspect|estate-seal-combine|estate-seal-claim|unlock-genesis-headers|bench|attack-audit|shutdown|reserves-build|reserves-verify|pay-with-receipt|receipt-accept|receipts|refund|send-cancellable|cancel-send|pending-sends|cash-link-create|cash-link-show|cash-link-claim|cash-link-list|cash-link-take-back|group-tab-create|group-tab-join|group-tab-invite|group-tab-list|group-tab-add|group-tab-sign|group-tab-import|group-tab-export|group-tab-balances|group-tab-settle|shield-set|shield-off|shield-keep|shield-status|shield-trust|shield-untrust|copilot-set|copilot-clear|copilot-watch|copilot-check|copilot-ask-undo|copilot-undo-code|copilot-undo|copilot-key|copilot-register|copilot-unregister|copilot-status|copilot-cancel|sos-enrol|sos-fund|sos-sweep|sos-status|sos-threshold|sos-remove|sos-drill|sos-guard-add|sos-guard-list|sos-guard-remove|sos-watch|metered-check-issue|metered-check-reading|metered-check-cash|metered-check-cancel|milestone-pledge-create|milestone-pledge-show|milestone-pledge-list|milestone-pledge-veto|milestone-pledge-unveto> [options]"
     );
 }
 

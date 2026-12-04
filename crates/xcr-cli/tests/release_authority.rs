@@ -706,3 +706,56 @@ fn release_policies_hand_over_through_the_command_line() {
     assert_eq!(chain.rotations().len(), 2);
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Proves CLAIM-REL-02 (the miner's side).
+/// `node-release-signal` signs a build signal with the key a node's shares are authored with:
+/// the signal names the manifest's reproducible build, verifies, and speaks for that node's
+/// share author. A data folder without a node key, or a hash that isn't 64 hex, is refused.
+#[test]
+fn a_miner_signals_a_build_with_its_node_key() {
+    use xcr_cli::node_update_cli::cli_node_release_signal;
+    let dir = test_dir("signal");
+    let wallet = release_wallet(&dir, "release.wallet");
+    let node_bin = dir.join("xcr-node");
+    fs::write(&node_bin, vec![0xA5u8; 70_000]).unwrap();
+    let summary = cli_node_release_sign(
+        &WalletFile::new(&wallet),
+        &node_bin,
+        "linux-x86_64",
+        "0.7.0.abc1234",
+        700,
+        2,
+        None,
+        60,
+        "",
+        "notes",
+    )
+    .unwrap();
+    let manifest = dir.join("node-release.manifest");
+    fs::write(&manifest, &summary.manifest_text).unwrap();
+
+    let node_dir = dir.join("node");
+    fs::create_dir_all(&node_dir).unwrap();
+    let seed = [0x3Cu8; 32];
+    let mut key_file = b"XCRNKEY1".to_vec();
+    key_file.extend_from_slice(&seed);
+    fs::write(node_dir.join("node_identity.bin"), &key_file).unwrap();
+    let author = xcr_crypto::PeerIdentity::from_seed(seed).address();
+
+    let (root, toolchain) = ("11".repeat(32), "22".repeat(32));
+    let (signal, signer) =
+        cli_node_release_signal(&node_dir, &manifest, &root, &toolchain).unwrap();
+    assert_eq!(signer, author);
+    assert_eq!(signal.signer_address(), author);
+    assert_eq!(
+        signal.build_hash,
+        summary.manifest.reproducible_build_hash()
+    );
+    assert!(signal.verify());
+    let parsed = xcr_sdk::ReleaseBuildSignal::from_text(&signal.to_text()).unwrap();
+    assert_eq!(parsed, signal);
+
+    assert!(cli_node_release_signal(&dir, &manifest, &root, &toolchain).is_err());
+    assert!(cli_node_release_signal(&node_dir, &manifest, "abc", &toolchain).is_err());
+    let _ = fs::remove_dir_all(&dir);
+}

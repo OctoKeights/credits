@@ -327,13 +327,36 @@ pub(crate) fn cmd_node_release_seed(opts: &CliOpts) {
         ..
     } = opts.clone();
     let Some(mpath) = manifest_path else {
-        fail("pass `--manifest <XCR_NODE_RELEASE_V1 file>` and `--bundle <xcr-node binary>`");
+        fail(
+            "pass `--manifest <XCR_NODE_RELEASE_V1 file>` and `--bundle <xcr-node binary>`, or `--manifest` with a build signal or a replacement release policy alone",
+        );
     };
     let targets: Vec<SocketAddr> = if node_list.is_empty() {
         vec![node_addr]
     } else {
         node_list.to_vec()
     };
+    // A build signal or a replacement release policy goes on its own, without a binary.
+    if let Ok(text) = std::fs::read_to_string(&mpath)
+        && let first = text
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty() && !l.starts_with('#'))
+        && (first == Some(&format!("format={}", xcr_sdk::RELEASE_SIGNAL_FORMAT))
+            || first
+                == Some(&format!(
+                    "format={}",
+                    xcr_sdk::RELEASE_POLICY_ROTATION_FORMAT
+                )))
+    {
+        for peer in targets {
+            match xcr_cli::node_update_cli::cli_release_document_seed(&text, peer) {
+                Ok(msg) => println!("Handed {} to {peer}: {msg}", mpath.display()),
+                Err(e) => fail(&format!("node-release-seed to {peer} failed: {e}")),
+            }
+        }
+        return;
+    }
     for peer in targets {
         match xcr_cli::node_update_cli::cli_node_release_seed(
             &mpath,
@@ -348,6 +371,45 @@ pub(crate) fn cmd_node_release_seed(opts: &CliOpts) {
             }
             Err(e) => fail(&format!("node-release-seed to {peer} failed: {e}")),
         }
+    }
+}
+
+/// `node-release-signal --data-dir <node folder> --manifest <XCR_NODE_RELEASE_V1 file>
+/// --source-tree-root <hex> --toolchain-digest <hex> [--out <file>]`: a miner's signal that it
+/// rebuilt this release from that source with that toolchain and got the same binaries, signed
+/// with the key its node's shares are authored with. Once the release keys have retired, a
+/// release installs only when miners holding 85% of the last 30 days' compute have signalled
+/// for it (`docs/UPGRADES.md` §11). Hand the signal to your node with `node-release-seed
+/// --manifest <signal file>`; it passes it on to its peers.
+pub(crate) fn cmd_node_release_signal(opts: &CliOpts) {
+    let (Some(data_dir), Some(mpath)) = (&opts.node_data_dir, &opts.manifest_path) else {
+        fail(
+            "pass `--data-dir <node data folder>`, `--manifest <XCR_NODE_RELEASE_V1 file>`, `--source-tree-root <64 hex>` and `--toolchain-digest <64 hex>`",
+        );
+    };
+    match xcr_cli::node_update_cli::cli_node_release_signal(
+        data_dir,
+        mpath,
+        &opts.source_tree_root_hex,
+        &opts.toolchain_digest_hex,
+    ) {
+        Ok((signal, author)) => {
+            let text = signal.to_text();
+            match &opts.out_path {
+                Some(out) => {
+                    if let Err(e) = std::fs::write(out, &text) {
+                        fail(&format!("could not write {}: {e}", out.display()));
+                    }
+                    println!(
+                        "Signalled build {} for share author {author}: written to {}",
+                        signal.build_hash.to_hex(),
+                        out.display()
+                    );
+                }
+                None => print!("{text}"),
+            }
+        }
+        Err(e) => fail(&format!("node-release-signal failed: {e}")),
     }
 }
 

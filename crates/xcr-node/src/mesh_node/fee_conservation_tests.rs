@@ -178,7 +178,7 @@ fn every_fee_is_burned_once_and_the_rest_paid_out_by_the_seal_to_the_bit() {
     // not), one settled to Bob after it. Each charge is a fee step; the cancel and the
     // settlement move money and create none.
     let rules = crate::test_genesis_rules();
-    let mut run = |l: &mut PersistentLedger, fees: &mut i64, req: &NodeRpcRequest| {
+    let run = |l: &mut PersistentLedger, fees: &mut i64, req: &NodeRpcRequest| {
         let (_, mutated, _) = run_contract_request(
             &crate::test_chain(),
             req,

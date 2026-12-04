@@ -177,6 +177,7 @@ The script starts a validator if none is running and, run as root on a machine w
 | [Upgrades](docs/UPGRADES.md) | How the rules change after launch: 85% compute signalling, P2P Merkle-swarm self-updates, emergency fixes, immutable rules, and the three workspace layers |
 | [Key rotation plan](docs/KEY_ROTATION_PLAN.md) | The reserved key-rotation rule and what the node must change before it can be switched on. Key rotation is not yet available. |
 | [Release and operations](docs/RELEASE_AND_OPERATIONS.md) | Seven-repository release DAG, update tiers, CI invariants, `admin.cookie` IPC, and rapid-response security runbook |
+| [Testing](docs/TESTING.md) | How the project proves the code does what the documents say: claims ledger, wiring, network, attack and long-horizon tests |
 | [Long-term sustainability](docs/LONG_TERM_SUSTAINABILITY.md) | The long-horizon risks a currency faces over 50 to 1,000 years, the safeguard for each, and whether it is active, library only or reserved |
 | [Formal specification](docs/FORMAL_SPECIFICATION.md) | Language-independent mathematical Yellowpaper and pinned golden test vectors for future client re-implementations |
 | [Offline payments](docs/OFFLINE.md) | In-person offline payments, pre-funded allowances, and mesh relay |

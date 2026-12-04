@@ -60,6 +60,7 @@ pub mod htlc;
 pub mod lanes_and_bundles;
 pub mod limited_keys;
 pub mod metered_checks;
+pub mod milestone_pledges;
 pub mod orders;
 pub mod paychan;
 pub mod polls;
@@ -270,18 +271,29 @@ pub fn execute(
         NodeRpcRequest::ReclaimPayChannel { .. } => paychan::reclaim(chain, req, state, ctx),
         NodeRpcRequest::GetPayChannels => paychan::list(state),
         NodeRpcRequest::CreateGroupPledge { .. } => group_pledges::create(chain, req, state, ctx),
-        // A milestone pledge takes the plain pledge's join and finalize requests too; those
-        // still run in the node.
+        // A milestone pledge takes the plain pledge's join and finalize requests too.
         NodeRpcRequest::JoinGroupPledge {
             group_pledge_id, ..
-        } if !state.milestone_pledges.contains_key(group_pledge_id) => {
-            group_pledges::join(chain, req, state, ctx)
+        } => {
+            if state.milestone_pledges.contains_key(group_pledge_id) {
+                milestone_pledges::join(chain, req, state, ctx)
+            } else {
+                group_pledges::join(chain, req, state, ctx)
+            }
         }
-        NodeRpcRequest::FinalizeGroupPledge { group_pledge_id }
-            if !state.milestone_pledges.contains_key(group_pledge_id) =>
-        {
-            group_pledges::finalize(req, state, ctx)
+        NodeRpcRequest::FinalizeGroupPledge { group_pledge_id } => {
+            if state.milestone_pledges.contains_key(group_pledge_id) {
+                milestone_pledges::finalize(req, state)
+            } else {
+                group_pledges::finalize(req, state, ctx)
+            }
         }
+        NodeRpcRequest::CreateMilestonePledge { .. } => {
+            milestone_pledges::create(chain, req, state, ctx)
+        }
+        NodeRpcRequest::VetoGroupPledge { .. } => milestone_pledges::veto(chain, req, state, ctx),
+        NodeRpcRequest::GetMilestonePledge { .. } => milestone_pledges::status(req, state),
+        NodeRpcRequest::ListMilestonePledges { .. } => milestone_pledges::list(req, state),
         NodeRpcRequest::CashOrCancelCheck { .. } => checks::cash_or_cancel(chain, req, state, ctx),
         NodeRpcRequest::CashOrCancelMeteredCheck { .. } => {
             metered_checks::cash_or_cancel(chain, req, state, ctx)
@@ -350,6 +362,8 @@ mod lanes_and_bundles_tests;
 mod limited_keys_tests;
 #[cfg(test)]
 mod metered_checks_tests;
+#[cfg(test)]
+mod milestone_pledges_tests;
 #[cfg(test)]
 mod orders_tests;
 #[cfg(test)]

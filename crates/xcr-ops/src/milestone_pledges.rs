@@ -38,60 +38,61 @@
 //! Three operations change a milestone pledge, each one WAL record that lowers at most the
 //! one Pocket that pays for it:
 //!
-//! 1. **Create** ([`NodeRpcRequest::CreateMilestonePledge`]): the creator signs the terms and
+//! 1. **Create** (`CreateMilestonePledge`): the creator signs the terms and
 //!    the tranche schedule. Free, like a plain pledge.
-//! 2. **Join** ([`NodeRpcRequest::JoinGroupPledge`], the plain pledge's request): a backer
+//! 2. **Join** (`JoinGroupPledge`, the plain pledge's request): a backer
 //!    pays in before the deadline. The join that brings the total to the goal marks the
 //!    pledge funded, and it takes no more.
-//! 3. **Veto** ([`NodeRpcRequest::VetoGroupPledge`]): a backer of a funded pledge casts a
+//! 3. **Veto** (`VetoGroupPledge`): a backer of a funded pledge casts a
 //!    veto or withdraws theirs, for the minimum fee. When the backers who vetoed have pledged
 //!    strictly more than half of the pot, the pledge ends as vetoed and the unreleased part
 //!    is split among all backers pro rata. The record only decides the refunds; it pays
 //!    nobody.
 //!
-//! Money leaves a milestone pledge in one place only, [`settle_milestone_pledges`], which
+//! Money leaves a milestone pledge in one place only, [`settle`], which
 //! every node runs at each seal after the seal's operations, at the seal's time. It credits
 //! and never debits: tranches that have fallen due go to the beneficiary, refunds that are
 //! owed go to the backers, and a pledge that reached its deadline below its goal is refunded.
 //! A credit whose Pocket does not exist (it may have been archived) is not made: the money
 //! stays held by the pledge and is tried again at every later seal.
 
-use super::*;
+use std::collections::BTreeMap;
+
+use xcr_contracts::group_pledges::group_pledge_join_digest;
 use xcr_contracts::milestone_pledges::{
     Tranche, add_pledge, milestone_pledge_create_digest, pledged_by, pro_rata_refund,
     tranche_amounts, tranches_due, validate_deadline, validate_schedule, veto_action_digest,
     veto_passes, vetoed_weight,
 };
-use xcr_storage::{
-    MILESTONE_COMPLETED, MILESTONE_FUNDED, MILESTONE_OPEN, MILESTONE_REFUNDED, MILESTONE_VETOED,
-    StoredMilestonePledge,
+use xcr_crypto::Signature;
+use xcr_state::{
+    LedgerState, MILESTONE_COMPLETED, MILESTONE_FUNDED, MILESTONE_OPEN, MILESTONE_REFUNDED,
+    MILESTONE_VETOED, StoredMilestonePledge, WalRecord,
 };
-use xcr_types::Address;
-use xcr_types::ChainDomain;
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
+use xcr_wire::rpc::{MAX_MILESTONE_PLEDGE_LIST, NodeRpcRequest, NodeRpcResponse};
 
-fn receipt(
-    ledger: &PersistentLedger,
-    accepted: bool,
-    id: Hash32,
-    amount: Amount,
-    message: String,
-) -> NodeRpcResponse {
-    NodeRpcResponse::ContractReceipt {
-        accepted,
+use crate::{Change, Ctx, Outcome, charge_split, reject, unchanged};
+
+/// A receipt that is not accepted and not prefixed "rejected:" (a repeated request).
+fn refused(state: &LedgerState, id: Hash32, amount: Amount, message: &str) -> Outcome {
+    Outcome::Answer(NodeRpcResponse::ContractReceipt {
+        accepted: false,
         contract_id: id,
         amount,
-        new_state_root: ledger.state_merkle_root(),
-        message,
-    }
+        new_state_root: state.state_merkle_root(),
+        message: message.to_owned(),
+    })
 }
 
-pub(super) fn handle_create_milestone_pledge(
+/// `CreateMilestonePledge`: records the pledge and its tranche schedule; the creator pays the
+/// fee.
+pub fn create(
     chain: &ChainDomain,
     req: &NodeRpcRequest,
-    ledger: &mut PersistentLedger,
-    unsettled_fee_bits: &mut i64,
-    ctx: &HandlerCtx,
-) -> io::Result<(NodeRpcResponse, bool)> {
+    state: &LedgerState,
+    ctx: &Ctx,
+) -> Outcome {
     let NodeRpcRequest::CreateMilestonePledge {
         group_pledge_id,
         creator,
@@ -109,29 +110,17 @@ pub(super) fn handle_create_milestone_pledge(
         unreachable!("dispatched by request type")
     };
     let id = *group_pledge_id;
-    if ledger.milestone_pledges.contains_key(&id) {
-        return Ok((
-            receipt(
-                ledger,
-                true,
-                id,
-                *goal_amount,
-                "milestone pledge already created".to_owned(),
-            ),
-            false,
-        ));
+    if state.milestone_pledges.contains_key(&id) {
+        return unchanged(state, id, *goal_amount, "milestone pledge already created");
     }
     // A finished pledge is cleared away in time; its id stays recorded so the signed request
     // that created it cannot create it again.
-    if ledger.spent_nullifiers.contains(&id) {
-        return Ok((
-            reject(
-                ledger,
-                id,
-                "this milestone pledge was created before and has since finished",
-            ),
-            false,
-        ));
+    if state.spent_nullifiers.contains(&id) {
+        return reject(
+            state,
+            id,
+            "this milestone pledge was created before and has since finished",
+        );
     }
     let schedule: Vec<Tranche> = tranches
         .iter()
@@ -159,84 +148,66 @@ pub(super) fn handle_create_milestone_pledge(
         || goal_amount.is_zero()
         || title.is_empty()
         || title.len() > 48
-        || !ledger.pockets.contains_key(beneficiary)
+        || !state.pockets.contains_key(beneficiary)
     {
-        return Ok((
-            reject(
-                ledger,
-                id,
-                "invalid milestone pledge signature or beneficiary",
-            ),
-            false,
-        ));
+        return reject(
+            state,
+            id,
+            "invalid milestone pledge signature or beneficiary",
+        );
     }
     if let Err(e) = validate_schedule(&schedule, *deadline_unix) {
-        return Ok((reject(ledger, id, &e.to_string()), false));
+        return reject(state, id, &e.to_string());
     }
     if let Err(e) = validate_deadline(*deadline_unix, ctx.now_unix) {
-        return Ok((reject(ledger, id, &e.to_string()), false));
+        return reject(state, id, &e.to_string());
     }
     if *fee < ctx.min_fee {
-        return Ok((reject(ledger, id, "fee below the network minimum"), false));
+        return reject(state, id, "fee below the network minimum");
     }
-    let Some(new_balance) = ledger
+    let Some(new_balance) = state
         .pockets
         .get(creator)
         .and_then(|p| p.state.balance.checked_sub(*fee))
     else {
-        return Ok((
-            reject(ledger, id, "creator Pocket missing or short of the fee"),
-            false,
-        ));
+        return reject(state, id, "creator Pocket missing or short of the fee");
     };
-    let split = crate::charge_split(ctx.supply_floor_bps, *fee);
-    crate::add_unsettled_fee(unsettled_fee_bits, &split);
+    let split = charge_split(ctx.supply_floor_bps, *fee);
     // This one record takes the fee from the creator and stores the pledge.
-    ledger.append_nosync(WalRecord::UpsertMilestonePledge {
-        tx_id: id,
-        pledge: StoredMilestonePledge {
-            group_pledge_id: id,
-            creator: *creator,
-            beneficiary: *beneficiary,
-            title: title.clone(),
-            goal_amount: *goal_amount,
-            deadline_unix: *deadline_unix,
-            status: MILESTONE_OPEN,
-            tranches: schedule,
-            released_tranches: 0,
-            pledges: Vec::new(),
-            vetoes: Vec::new(),
-            owed: Vec::new(),
-            closed_unix: 0,
-        },
-        pocket_updates: vec![(*creator, new_balance)],
-        fee_burned: split.burned,
-    })?;
-    ledger.flush_wal()?;
-    Ok((
-        receipt(
-            ledger,
-            true,
-            id,
-            *goal_amount,
-            format!(
-                "created milestone pledge `{title}` (goal {}, {} tranches)",
-                goal_amount.format_symbolic(),
-                tranches.len()
-            ),
+    Change::receipt(
+        vec![WalRecord::UpsertMilestonePledge {
+            tx_id: id,
+            pledge: StoredMilestonePledge {
+                group_pledge_id: id,
+                creator: *creator,
+                beneficiary: *beneficiary,
+                title: title.clone(),
+                goal_amount: *goal_amount,
+                deadline_unix: *deadline_unix,
+                status: MILESTONE_OPEN,
+                tranches: schedule,
+                released_tranches: 0,
+                pledges: Vec::new(),
+                vetoes: Vec::new(),
+                owed: Vec::new(),
+                closed_unix: 0,
+            },
+            pocket_updates: vec![(*creator, new_balance)],
+            fee_burned: split.burned,
+        }],
+        Some(split),
+        id,
+        *goal_amount,
+        format!(
+            "created milestone pledge `{title}` (goal {}, {} tranches)",
+            goal_amount.format_symbolic(),
+            tranches.len()
         ),
-        true,
-    ))
+    )
 }
 
-/// A [`NodeRpcRequest::JoinGroupPledge`] whose pledge is a milestone pledge.
-pub(super) fn handle_join_milestone_pledge(
-    chain: &ChainDomain,
-    req: &NodeRpcRequest,
-    ledger: &mut PersistentLedger,
-    unsettled_fee_bits: &mut i64,
-    ctx: &HandlerCtx,
-) -> io::Result<(NodeRpcResponse, bool)> {
+/// A `JoinGroupPledge` whose pledge is a milestone pledge.
+pub fn join(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState, ctx: &Ctx) -> Outcome {
     let NodeRpcRequest::JoinGroupPledge {
         pledge_id,
         group_pledge_id,
@@ -250,23 +221,11 @@ pub(super) fn handle_join_milestone_pledge(
     else {
         unreachable!("dispatched by request type")
     };
-    if ledger.spent_nullifiers.contains(pledge_id) {
-        return Ok((
-            receipt(
-                ledger,
-                false,
-                *pledge_id,
-                *amount,
-                "pledge already recorded".to_owned(),
-            ),
-            false,
-        ));
+    if state.spent_nullifiers.contains(pledge_id) {
+        return refused(state, *pledge_id, *amount, "pledge already recorded");
     }
-    let Some(mut pledge) = ledger.milestone_pledges.get(group_pledge_id).cloned() else {
-        return Ok((
-            reject(ledger, *group_pledge_id, "group pledge not found"),
-            false,
-        ));
+    let Some(pledge) = state.milestone_pledges.get(group_pledge_id) else {
+        return reject(state, *group_pledge_id, "group pledge not found");
     };
     let expected = group_pledge_join_digest(chain, group_pledge_id, backer, *amount, *fee, salt);
     let sig_ok =
@@ -277,41 +236,30 @@ pub(super) fn handle_join_milestone_pledge(
         || amount.is_zero()
         || *fee < ctx.min_fee
     {
-        return Ok((
-            reject(ledger, *pledge_id, "invalid contribution to a group pledge"),
-            false,
-        ));
+        return reject(state, *pledge_id, "invalid contribution to a group pledge");
     }
     if pledge.status != MILESTONE_OPEN {
-        return Ok((
-            reject(
-                ledger,
-                *pledge_id,
-                "this pledge is no longer taking contributions",
-            ),
-            false,
-        ));
+        return reject(
+            state,
+            *pledge_id,
+            "this pledge is no longer taking contributions",
+        );
     }
     if ctx.now_unix >= pledge.deadline_unix {
-        return Ok((
-            reject(ledger, *pledge_id, "the pledge's deadline has passed"),
-            false,
-        ));
+        return reject(state, *pledge_id, "the pledge's deadline has passed");
     }
     let Some(total_cost) = amount.checked_add(*fee) else {
-        return Ok((reject(ledger, *pledge_id, "overflow"), false));
+        return reject(state, *pledge_id, "overflow");
     };
-    let Some(balance) = ledger.pockets.get(backer).map(|p| p.state.balance) else {
-        return Ok((reject(ledger, *pledge_id, "backer Pocket not found"), false));
+    let Some(balance) = state.pockets.get(backer).map(|p| p.state.balance) else {
+        return reject(state, *pledge_id, "backer Pocket not found");
     };
     let Some(new_balance) = balance.checked_sub(total_cost) else {
-        return Ok((
-            reject(ledger, *pledge_id, "insufficient backer balance"),
-            false,
-        ));
+        return reject(state, *pledge_id, "insufficient backer balance");
     };
+    let mut pledge = pledge.clone();
     if let Err(e) = add_pledge(&mut pledge.pledges, *backer, *amount) {
-        return Ok((reject(ledger, *pledge_id, &e.to_string()), false));
+        return reject(state, *pledge_id, &e.to_string());
     }
     let total_now = pledge.total_pledged();
     // The join that reaches the goal funds the pledge. From here on the pot is fixed: no more
@@ -332,29 +280,38 @@ pub(super) fn handle_join_milestone_pledge(
             ""
         }
     );
-    let split = crate::charge_split(ctx.supply_floor_bps, *fee);
-    crate::add_unsettled_fee(unsettled_fee_bits, &split);
+    let split = charge_split(ctx.supply_floor_bps, *fee);
     // This one record takes the pledge and the fee from the backer and stores the pledge.
-    ledger.append_nosync(WalRecord::UpsertMilestonePledge {
-        tx_id: *pledge_id,
-        pledge,
-        pocket_updates: vec![(*backer, new_balance)],
-        fee_burned: split.burned,
-    })?;
-    ledger.flush_wal()?;
-    Ok((
-        receipt(ledger, true, *group_pledge_id, total_now, message),
-        true,
-    ))
+    Change::receipt(
+        vec![WalRecord::UpsertMilestonePledge {
+            tx_id: *pledge_id,
+            pledge,
+            pocket_updates: vec![(*backer, new_balance)],
+            fee_burned: split.burned,
+        }],
+        Some(split),
+        *group_pledge_id,
+        total_now,
+        message,
+    )
 }
 
-pub(super) fn handle_veto_group_pledge(
-    chain: &ChainDomain,
-    req: &NodeRpcRequest,
-    ledger: &mut PersistentLedger,
-    unsettled_fee_bits: &mut i64,
-    ctx: &HandlerCtx,
-) -> io::Result<(NodeRpcResponse, bool)> {
+/// A `FinalizeGroupPledge` whose pledge is a milestone pledge: refused, because a milestone
+/// pledge settles by itself at each seal ([`settle`]).
+pub fn finalize(req: &NodeRpcRequest, state: &LedgerState) -> Outcome {
+    let NodeRpcRequest::FinalizeGroupPledge { group_pledge_id } = req else {
+        unreachable!("dispatched by request type")
+    };
+    reject(
+        state,
+        *group_pledge_id,
+        "a milestone pledge settles by itself at each seal",
+    )
+}
+
+/// `VetoGroupPledge`: a backer of a funded milestone pledge casts or withdraws a veto, for the
+/// minimum fee. A veto that passes decides the refunds, which [`settle`] pays.
+pub fn veto(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState, ctx: &Ctx) -> Outcome {
     let NodeRpcRequest::VetoGroupPledge {
         veto_id,
         group_pledge_id,
@@ -370,86 +327,63 @@ pub(super) fn handle_veto_group_pledge(
     };
     let id = *veto_id;
     // Each signed veto or withdrawal counts once, also after the pledge has been cleared away.
-    if ledger.spent_nullifiers.contains(&id) {
-        return Ok((
-            receipt(
-                ledger,
-                false,
-                id,
-                Amount::ZERO,
-                "veto already recorded".to_owned(),
-            ),
-            false,
-        ));
+    if state.spent_nullifiers.contains(&id) {
+        return refused(state, id, Amount::ZERO, "veto already recorded");
     }
-    let Some(mut pledge) = ledger.milestone_pledges.get(group_pledge_id).cloned() else {
-        let reason = if ledger.group_pledges.contains_key(group_pledge_id) {
+    let Some(pledge) = state.milestone_pledges.get(group_pledge_id) else {
+        let reason = if state.group_pledges.contains_key(group_pledge_id) {
             "a plain group pledge has no veto"
         } else {
             "milestone pledge not found"
         };
-        return Ok((reject(ledger, id, reason), false));
+        return reject(state, id, reason);
     };
     let expected = veto_action_digest(chain, group_pledge_id, backer, *withdraw, *fee, salt);
     let sig_ok =
         Signature::from_bytes(sig65).is_some_and(|s| backer_pubkey.verify(expected.as_bytes(), &s));
     if backer_pubkey.to_address() != *backer || expected != id || !sig_ok {
-        return Ok((reject(ledger, id, "invalid veto signature"), false));
+        return reject(state, id, "invalid veto signature");
     }
     if *fee < ctx.min_fee {
-        return Ok((reject(ledger, id, "fee below the network minimum"), false));
+        return reject(state, id, "fee below the network minimum");
     }
     match pledge.status {
         MILESTONE_FUNDED => {}
         MILESTONE_OPEN => {
-            return Ok((
-                reject(ledger, id, "the pledge is not funded yet: nothing to veto"),
-                false,
-            ));
+            return reject(state, id, "the pledge is not funded yet: nothing to veto");
         }
         _ => {
-            return Ok((
-                reject(
-                    ledger,
-                    id,
-                    "the pledge has ended: there is nothing left to veto",
-                ),
-                false,
-            ));
+            return reject(
+                state,
+                id,
+                "the pledge has ended: there is nothing left to veto",
+            );
         }
     }
     if pledged_by(&pledge.pledges, backer).is_none() {
-        return Ok((
-            reject(ledger, id, "only a backer of this pledge may veto it"),
-            false,
-        ));
+        return reject(state, id, "only a backer of this pledge may veto it");
     }
+    let mut pledge = pledge.clone();
     let standing = pledge
         .vetoes
         .binary_search_by(|v| v.as_bytes().cmp(backer.as_bytes()));
     match (standing, *withdraw) {
         (Ok(_), false) => {
-            return Ok((
-                reject(ledger, id, "you have already vetoed this pledge"),
-                false,
-            ));
+            return reject(state, id, "you have already vetoed this pledge");
         }
         (Err(_), true) => {
-            return Ok((reject(ledger, id, "you have no veto to withdraw"), false));
+            return reject(state, id, "you have no veto to withdraw");
         }
         (Ok(at), true) => {
             pledge.vetoes.remove(at);
         }
         (Err(at), false) => pledge.vetoes.insert(at, *backer),
     }
-    let Some(balance) = ledger.pockets.get(backer).map(|p| p.state.balance) else {
-        return Ok((reject(ledger, id, "backer Pocket not found"), false));
+    let Some(balance) = state.pockets.get(backer).map(|p| p.state.balance) else {
+        return reject(state, id, "backer Pocket not found");
     };
     let Some(new_balance) = balance.checked_sub(*fee) else {
-        return Ok((
-            reject(ledger, id, "insufficient balance for the fee"),
-            false,
-        ));
+        return reject(state, id, "insufficient balance for the fee");
     };
     let pot = pledge.total_pledged();
     let weight = vetoed_weight(&pledge.pledges, &pledge.vetoes);
@@ -461,7 +395,7 @@ pub(super) fn handle_veto_group_pledge(
         // settlement that follows this seal's operations.
         let refunds = match pro_rata_refund(unreleased, &pledge.pledges) {
             Ok(refunds) => refunds,
-            Err(e) => return Ok((reject(ledger, id, &e.to_string()), false)),
+            Err(e) => return reject(state, id, &e.to_string()),
         };
         pledge.status = MILESTONE_VETOED;
         pledge.owed = refunds.into_iter().filter(|(_, a)| !a.is_zero()).collect();
@@ -481,30 +415,45 @@ pub(super) fn handle_veto_group_pledge(
             pot.format_symbolic()
         )
     };
-    let split = crate::charge_split(ctx.supply_floor_bps, *fee);
-    crate::add_unsettled_fee(unsettled_fee_bits, &split);
-    // This one record takes the fee from the backer and stores the veto. It credits nobody.
-    ledger.append_nosync(WalRecord::UpsertMilestonePledge {
-        tx_id: id,
-        pledge,
-        pocket_updates: vec![(*backer, new_balance)],
-        fee_burned: split.burned,
-    })?;
-    ledger.flush_wal()?;
+    let split = charge_split(ctx.supply_floor_bps, *fee);
     let refunded = if passes { unreleased } else { Amount::ZERO };
-    Ok((
-        receipt(ledger, true, *group_pledge_id, refunded, message),
-        true,
+    // This one record takes the fee from the backer and stores the veto. It credits nobody.
+    Change::receipt(
+        vec![WalRecord::UpsertMilestonePledge {
+            tx_id: id,
+            pledge,
+            pocket_updates: vec![(*backer, new_balance)],
+            fee_burned: split.burned,
+        }],
+        Some(split),
+        *group_pledge_id,
+        refunded,
+        message,
+    )
+}
+
+/// `GetMilestonePledge`: a pledge's terms and state, and `backer`'s part in it.
+pub fn status(req: &NodeRpcRequest, state: &LedgerState) -> Outcome {
+    let NodeRpcRequest::GetMilestonePledge {
+        group_pledge_id,
+        backer,
+    } = req
+    else {
+        unreachable!("dispatched by request type")
+    };
+    Outcome::Answer(milestone_pledge_status(
+        state,
+        group_pledge_id,
+        backer.as_ref(),
     ))
 }
 
-/// The reply to [`NodeRpcRequest::GetMilestonePledge`].
-pub(super) fn milestone_pledge_status(
-    ledger: &PersistentLedger,
+fn milestone_pledge_status(
+    state: &LedgerState,
     group_pledge_id: &Hash32,
     backer: Option<&Address>,
 ) -> NodeRpcResponse {
-    let Some(p) = ledger.milestone_pledges.get(group_pledge_id) else {
+    let Some(p) = state.milestone_pledges.get(group_pledge_id) else {
         return NodeRpcResponse::MilestonePledgeStatus {
             found: false,
             title: String::new(),
@@ -580,9 +529,42 @@ pub(super) fn milestone_pledge_status(
     }
 }
 
-/// Pays out of every milestone pledge what has fallen due by `time_unix`, and returns how
-/// many pledges changed. `time_unix` is a seal's time, and this runs after the operations the
-/// seal lists, so every node pays the same things at the same point in the order.
+/// `ListMilestonePledges`: every milestone pledge that `address` created, receives or backs,
+/// open and funded ones first, at most [`MAX_MILESTONE_PLEDGE_LIST`].
+pub fn list(req: &NodeRpcRequest, state: &LedgerState) -> Outcome {
+    let NodeRpcRequest::ListMilestonePledges { address } = req else {
+        unreachable!("dispatched by request type")
+    };
+    let mut found: Vec<(Hash32, String, u8, u8)> = state
+        .milestone_pledges
+        .values()
+        .filter_map(|p| {
+            let relation = u8::from(p.creator == *address)
+                | (u8::from(p.beneficiary == *address) << 1)
+                | (u8::from(p.pledges.iter().any(|(b, _)| b == address)) << 2);
+            (relation != 0).then(|| (p.group_pledge_id, p.title.clone(), p.status, relation))
+        })
+        .collect();
+    // Live first (open, then funded), then the ones that ended; by id within each.
+    found.sort_by_key(|(id, _, status, _)| {
+        (
+            !matches!(*status, MILESTONE_OPEN | MILESTONE_FUNDED),
+            *status,
+            *id,
+        )
+    });
+    let truncated = found.len() > MAX_MILESTONE_PLEDGE_LIST;
+    found.truncate(MAX_MILESTONE_PLEDGE_LIST);
+    Outcome::Answer(NodeRpcResponse::MilestonePledgeList {
+        pledges: found,
+        truncated,
+    })
+}
+
+/// What every milestone pledge pays out at a seal at `time_unix`: the records to write, in
+/// order, one for each pledge that changed. `time_unix` is the seal's time, and the node runs
+/// this after the operations the seal lists, so every node pays the same things at the same
+/// point in the order.
 ///
 /// - An open pledge whose deadline has come is refunded: each backer is owed their pledge.
 /// - A funded pledge's due tranches go to the beneficiary: the first at once, each later one
@@ -594,21 +576,23 @@ pub(super) fn milestone_pledge_status(
 /// money stays held by the pledge, and the next seal tries again. One backer without a Pocket
 /// therefore never holds up the others. Settlement records are written under the pledge's own
 /// id, which is already spent, so they add no nullifier.
-pub fn settle_milestone_pledges(
-    ledger: &mut PersistentLedger,
-    time_unix: u64,
-) -> io::Result<usize> {
-    let live: Vec<Hash32> = ledger
-        .milestone_pledges
-        .values()
-        .filter(|p| p.is_live())
-        .map(|p| p.group_pledge_id)
-        .collect();
-    let mut changed = 0;
-    for id in live {
-        let Some(mut pledge) = ledger.milestone_pledges.get(&id).cloned() else {
-            continue;
-        };
+///
+/// Each pledge's credits are worked out on the balances as the records before it leave them
+/// (a Pocket paid by two pledges at one seal is credited twice), exactly as if each record
+/// were written before the next pledge is looked at.
+pub fn settle(state: &LedgerState, time_unix: u64) -> Vec<WalRecord> {
+    // Balances the records already returned set, over the state's own.
+    let mut written: BTreeMap<Address, Amount> = BTreeMap::new();
+    let balance = |written: &BTreeMap<Address, Amount>, addr: &Address| {
+        state
+            .pockets
+            .get(addr)
+            .map(|p| written.get(addr).copied().unwrap_or(p.state.balance))
+    };
+    let mut records = Vec::new();
+    for pledge in state.milestone_pledges.values().filter(|p| p.is_live()) {
+        let id = pledge.group_pledge_id;
+        let mut pledge = pledge.clone();
         let mut credits: Vec<(Address, Amount)> = Vec::new();
         let mut dirty = false;
         if pledge.status == MILESTONE_OPEN && time_unix >= pledge.deadline_unix {
@@ -628,10 +612,8 @@ pub fn settle_milestone_pledges(
                         .iter()
                         .map(|a| a.bits())
                         .sum();
-                    let credited = ledger
-                        .pockets
-                        .get(&pledge.beneficiary)
-                        .and_then(|p| p.state.balance.checked_add(Amount::from_bits(pay)));
+                    let credited = balance(&written, &pledge.beneficiary)
+                        .and_then(|b| b.checked_add(Amount::from_bits(pay)));
                     if let Some(new_balance) = credited {
                         credits.push((pledge.beneficiary, new_balance));
                         pledge.released_tranches = due as u8;
@@ -645,10 +627,7 @@ pub fn settle_milestone_pledges(
             MILESTONE_REFUNDED | MILESTONE_VETOED => {
                 let mut still_owed = Vec::new();
                 for (backer, amount) in std::mem::take(&mut pledge.owed) {
-                    let credited = ledger
-                        .pockets
-                        .get(&backer)
-                        .and_then(|p| p.state.balance.checked_add(amount));
+                    let credited = balance(&written, &backer).and_then(|b| b.checked_add(amount));
                     match credited {
                         Some(new_balance) => {
                             credits.push((backer, new_balance));
@@ -667,49 +646,16 @@ pub fn settle_milestone_pledges(
         if !pledge.is_live() {
             pledge.closed_unix = time_unix;
         }
-        ledger.append_nosync(WalRecord::UpsertMilestonePledge {
+        // Writing the record sets these balances, in this order.
+        for (addr, new_balance) in &credits {
+            written.insert(*addr, *new_balance);
+        }
+        records.push(WalRecord::UpsertMilestonePledge {
             tx_id: id,
             pledge,
             pocket_updates: credits,
             fee_burned: Amount::ZERO,
-        })?;
-        changed += 1;
+        });
     }
-    if changed > 0 {
-        ledger.flush_wal()?;
-    }
-    Ok(changed)
-}
-
-/// The reply to [`NodeRpcRequest::ListMilestonePledges`]: every milestone pledge the node
-/// holds that `address` created, receives or backs, open and funded ones first, at most
-/// [`xcr_net::MAX_MILESTONE_PLEDGE_LIST`].
-pub(super) fn milestone_pledge_list(
-    ledger: &PersistentLedger,
-    address: &Address,
-) -> NodeRpcResponse {
-    let mut found: Vec<(Hash32, String, u8, u8)> = ledger
-        .milestone_pledges
-        .values()
-        .filter_map(|p| {
-            let relation = u8::from(p.creator == *address)
-                | (u8::from(p.beneficiary == *address) << 1)
-                | (u8::from(p.pledges.iter().any(|(b, _)| b == address)) << 2);
-            (relation != 0).then(|| (p.group_pledge_id, p.title.clone(), p.status, relation))
-        })
-        .collect();
-    // Live first (open, then funded), then the ones that ended; by id within each.
-    found.sort_by_key(|(id, _, status, _)| {
-        (
-            !matches!(*status, MILESTONE_OPEN | MILESTONE_FUNDED),
-            *status,
-            *id,
-        )
-    });
-    let truncated = found.len() > xcr_net::MAX_MILESTONE_PLEDGE_LIST;
-    found.truncate(xcr_net::MAX_MILESTONE_PLEDGE_LIST);
-    NodeRpcResponse::MilestonePledgeList {
-        pledges: found,
-        truncated,
-    }
+    records
 }

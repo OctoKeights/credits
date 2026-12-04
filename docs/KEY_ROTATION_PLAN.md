@@ -54,7 +54,7 @@ Each of these is `pubkey.to_address() == actor && pubkey.verify(digest, sig)`. T
 | `xcr-contracts/src/restricted_keys.rs` | `verify_restricted_key_sig`, `verify_trade_key_bind` |
 | `xcr-contracts/src/cancel_copilot.rs` | `SignedCopilotRegistration::verify` |
 
-### 2.2 Contract operations: `xcr-ops/src/`, and `xcr-node/src/contracts/` for those not yet moved
+### 2.2 Contract operations: `xcr-ops/src/` (and the node's swap offer book)
 
 | File | Function | What is compared |
 | :--- | :--- | :--- |
@@ -62,7 +62,7 @@ Each of these is `pubkey.to_address() == actor && pubkey.verify(digest, sig)`. T
 | `xcr-ops/src/paychan.rs` | `paychan::open` | `payer_pubkey.to_address() != *payer`; the key is then stored on the channel (§3) |
 | `xcr-ops/src/paychan.rs` | `paychan::close`, `paychan::close_sub_bit` | voucher signature against the stored `ch.payer_pubkey` (no hash comparison; §3) |
 | `xcr-ops/src/checks.rs` | `checks::cash_or_cancel` | `DigitalCheck::from_bytes` (drawer key hashes to drawer); cancel: `actor_pubkey.to_address() != chk.drawer`; cash: `actor_pubkey.to_address() != chk.payee` |
-| `checks_and_swaps.rs` | `handle_post_swap_offer` | `AtomicSwapOffer::from_bytes` (maker key hashes to maker) |
+| `xcr-node/src/contracts/checks_and_swaps.rs` | `handle_post_swap_offer` | `AtomicSwapOffer::from_bytes` (maker key hashes to maker) |
 | `xcr-ops/src/metered_checks.rs` | `metered_checks::cash_or_cancel` | `check_metered_cash`, `check_metered_cancel` (§2.1) |
 | `xcr-ops/src/script_vaults.rs` | `script_vaults::lock` | `depositor_pubkey.to_address() != *depositor` |
 | `xcr-ops/src/limited_keys.rs` | `limited_keys::execute` | `LimitedKeyGrant::from_bytes` (owner key hashes to owner, and the owner key is inside the grant id); revoke: `actor_pubkey.to_address() != grant.owner`; fee sponsor: `sp_pk.to_address() != *sp_addr`. The spend itself compares `*actor_pubkey != grant.session_pubkey`, a delegated key that rotation does not affect |
@@ -70,8 +70,8 @@ Each of these is `pubkey.to_address() == actor && pubkey.verify(digest, sig)`. T
 | `xcr-ops/src/tokens.rs` | `tokens::send` | `sender_pubkey.to_address() != *sender` |
 | `xcr-ops/src/group_pledges.rs` | `group_pledges::create` | `creator_pubkey.to_address() != *creator` |
 | `xcr-ops/src/group_pledges.rs` | `group_pledges::join` | `backer_pubkey.to_address() != *backer` |
-| `milestone_pledges.rs` | `handle_create_milestone_pledge` | `creator_pubkey.to_address() != *creator` |
-| `milestone_pledges.rs` | `handle_join_milestone_pledge`, `handle_veto_group_pledge` | `backer_pubkey.to_address() != *backer` |
+| `xcr-ops/src/milestone_pledges.rs` | `milestone_pledges::create` | `creator_pubkey.to_address() != *creator` |
+| `xcr-ops/src/milestone_pledges.rs` | `milestone_pledges::join`, `milestone_pledges::veto` | `backer_pubkey.to_address() != *backer` |
 
 No account key is checked by `htlc::claim`, `htlc::refund` (a preimage or the expiry decides), `script_vaults::spend` (the script's witness decides) or `group_pledges::finalize`.
 

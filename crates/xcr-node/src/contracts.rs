@@ -48,13 +48,13 @@ use xcr_types::ChainDomain;
 use xcr_consensus::ProtocolRules;
 #[cfg(test)]
 use xcr_contracts::checks::DigitalCheck;
-use xcr_contracts::group_pledges::group_pledge_join_digest;
 use xcr_contracts::htlc_offers::AtomicSwapOffer;
 #[cfg(test)]
 use xcr_contracts::paychan::{PayChanVoucher, SubBitPayChanVoucher};
-use xcr_crypto::Signature;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
-use xcr_storage::{PersistentLedger, WalRecord};
+use xcr_storage::PersistentLedger;
+#[cfg(test)]
+use xcr_storage::WalRecord;
 use xcr_types::{Amount, Hash32};
 #[cfg(test)]
 use xcr_types::{MIN_BASE_FEE_BITS, PocketState};
@@ -62,11 +62,7 @@ use xcr_types::{MIN_BASE_FEE_BITS, PocketState};
 /// Values each request handler may need, computed once per request.
 #[derive(Clone, Copy)]
 struct HandlerCtx {
-    /// The supply floor in force ([`ProtocolRules::supply_floor_bps`]), which decides how a fee
-    /// is split when it is charged ([`crate::charge_split`]).
-    supply_floor_bps: u16,
     now_unix: u64,
-    min_fee: Amount,
 }
 
 /// [`execute_contract_rpc_with_rules`] under the local devnet's genesis rules, for tests.
@@ -145,13 +141,7 @@ fn execute_contract_rpc_unchecked(
     rules: &ProtocolRules,
     now_unix: u64,
 ) -> io::Result<(NodeRpcResponse, bool)> {
-    let min_fee = Amount::from_bits(rules.min_base_fee_bits);
-
-    let ctx = HandlerCtx {
-        supply_floor_bps: rules.supply_floor_bps,
-        now_unix,
-        min_fee,
-    };
+    let ctx = HandlerCtx { now_unix };
     if let Some(outcome) = xcr_ops::execute(chain, req, ledger, &xcr_ops::Ctx::new(rules, now_unix))
     {
         return write_outcome(ledger, unsettled_fee_bits, outcome);
@@ -169,46 +159,6 @@ fn execute_contract_rpc_unchecked(
                 .map(|(_, raw)| raw.clone())
                 .collect();
             Ok((NodeRpcResponse::SwapOfferList { offers }, false))
-        }
-
-        req @ NodeRpcRequest::CreateMilestonePledge { .. } => {
-            handle_create_milestone_pledge(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
-
-        // The plain pledge's join request also joins a milestone pledge.
-        req @ NodeRpcRequest::JoinGroupPledge {
-            group_pledge_id, ..
-        } if ledger.milestone_pledges.contains_key(group_pledge_id) => {
-            handle_join_milestone_pledge(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
-
-        NodeRpcRequest::FinalizeGroupPledge { group_pledge_id }
-            if ledger.milestone_pledges.contains_key(group_pledge_id) =>
-        {
-            Ok((
-                reject(
-                    ledger,
-                    *group_pledge_id,
-                    "a milestone pledge settles by itself at each seal",
-                ),
-                false,
-            ))
-        }
-
-        req @ NodeRpcRequest::VetoGroupPledge { .. } => {
-            handle_veto_group_pledge(chain, req, ledger, unsettled_fee_bits, &ctx)
-        }
-
-        NodeRpcRequest::GetMilestonePledge {
-            group_pledge_id,
-            backer,
-        } => Ok((
-            milestone_pledge_status(ledger, group_pledge_id, backer.as_ref()),
-            false,
-        )),
-
-        NodeRpcRequest::ListMilestonePledges { address } => {
-            Ok((milestone_pledge_list(ledger, address), false))
         }
 
         req @ (NodeRpcRequest::OpenOfflineAllowance { .. }
@@ -254,12 +204,27 @@ fn execute_contract_rpc_unchecked(
 }
 
 mod checks_and_swaps;
-mod milestone_pledges;
 
 use checks_and_swaps::*;
-pub use milestone_pledges::settle_milestone_pledges;
-use milestone_pledges::*;
 pub use xcr_ops::limited_keys::limited_key_states;
+
+/// Pays out of every milestone pledge what has fallen due by `time_unix`, a seal's time, after
+/// the operations that seal lists (`xcr_ops::milestone_pledges::settle` decides), and returns
+/// how many pledges changed.
+pub fn settle_milestone_pledges(
+    ledger: &mut PersistentLedger,
+    time_unix: u64,
+) -> io::Result<usize> {
+    let records = xcr_ops::milestone_pledges::settle(ledger, time_unix);
+    let changed = records.len();
+    for record in records {
+        ledger.append_nosync(record)?;
+    }
+    if changed > 0 {
+        ledger.flush_wal()?;
+    }
+    Ok(changed)
+}
 
 /// Carries out what a sealed operation decided: writes its records to the log (which applies
 /// them), holds its unburned fees until the seal, and replies with the state root after the

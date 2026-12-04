@@ -1,17 +1,19 @@
 <p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
 
-# Credits (`XCR`) Consensus Specification
+# Credits (`XCR`) consensus specification
 
-**Version:** 0.4 (November 2026) · **Crates:** `xcr-ponc`, `xcr-consensus`
+**Applies to:** `core-0.5.5` (December 2026) · **Crates:** `xcr-ponc`, `xcr-consensus`, `xcr-node`
 
 This specification covers Proof of Network Compute (PoNC), the Epoch Share-DAG that pays participants, the committees that confirm payments, and how new XCR is issued.
+
+The rules differ between networks in a few places. Where they do, this document names the value for Mainnet and for the practice network (`TestnetBeta`); both come from the rule tables in `crates/xcr-consensus/src/rules.rs`.
 
 ---
 
 ## 1. Goals
 
 1. **A fair launch.** Supply starts at zero. Every unit is earned through verifiable participation, with no pre-allocated stake.
-2. **Open, useful participation.** Ordinary CPUs earn steady rewards without joining pools. GPUs and servers earn for proving and relaying as transaction volume grows.
+2. **Open, useful participation.** Ordinary CPUs earn steady rewards without joining pools. The share format also has a class for proving work on GPUs and servers (§2.2).
 3. **Sub-second finality (about 150–250 ms).** Payment confirmation doesn't wait for 60-second epoch boundaries.
 4. **Low, balanced fees.** Fees stay low (after three free transfers a day per account), while 30% of every fee is an immediate cost that discourages spam, and a reserve smooths security funding over years.
 
@@ -19,23 +21,33 @@ This specification covers Proof of Network Compute (PoNC), the Epoch Share-DAG t
 
 ## 2. Layer A: Proof of Network Compute
 
-PoNC separates **Sybil-resistant participation** from **real-time transaction ordering**. In each 60-second epoch $E_k$, participants submit verifiable work in three tiers, plus earn-only CPU work for phones (§2.4).
+PoNC separates **Sybil-resistant participation** from **real-time transaction ordering**. In each 60-second epoch $E_k$, participants submit verifiable work. The share format defines four classes of work. Which of them a network accepts is set by its rule table:
+
+| Work class | Mainnet at genesis | Practice network |
+| :--- | :--- | :--- |
+| CPU work (`CpuVm`, §2.1) | Accepted | Accepted |
+| Proving (`RecursiveZkState`, §2.2) | Not accepted (`recursive_zk_fold_enabled: false`) | Accepted |
+| Relaying (`EdgeRelay`, §2.3) | Not accepted | Not accepted |
+| Earn-only CPU work (`EarnOnlyCpu`, §2.4) | Not accepted (`earn_only_cpu_enabled: false`) | Accepted |
+
+A class that Mainnet does not accept at genesis can be switched on only by a signalled upgrade ([UPGRADES.md](UPGRADES.md) §3).
 
 ### 2.1 CPU work (`CpuVm`)
 - **Hardware:** laptops, desktops and standard servers.
-- **Scratchpad:** from the epoch seed $S_k \in \{0,1\}^{256}$ and the participant's worker address $A$ (its own address, or one derived from it and its reward address; see §3, item 5), the VM fills an array $M[0..W-1]$ of 64-bit words, sized for L2/L3 cache, by domain-separated SHA-256 expansion (`XCR.PONC.SCRATCH.V1`).
+- **Scratchpad:** from the epoch seed $S_k \in \{0,1\}^{256}$ and the participant's worker address $A$ (its own address, or one derived from it and its reward address; see §3, item 5), the VM fills an array $M[0..W-1]$ of 64-bit words, sized for L2/L3 cache. A domain-separated SHA-256 hash (`XCR.PONC.SCRATCH.V2`) seeds the fill, and a multiply, rotate and XOR recurrence expands it. Mainnet uses 262,144 words (2 MiB) and 4,096 rounds; the practice network uses 4,096 words and 256 rounds ([FORMAL_SPECIFICATION.md](FORMAL_SPECIFICATION.md) §4.1).
 - **Loop:** $R$ data-dependent rounds of 64-bit multiplication, rotate-and-XOR mixing, and pseudo-random read-modify-write access to the scratchpad. This suits general-purpose CPU caches and integer units.
 
 ### 2.2 Proving (`RecursiveZkState`)
 - **Headless Linux servers** (`xcr-gpu-sys`, used by `xcr-node`): probes `libOpenCL.so.1` at run time (NVIDIA, AMD and Intel drivers, with no display server needed), behind a safe interface. Without a GPU, it falls back to the CPU. `xcr-node` itself forbids `unsafe` code.
 - **Desktops** (`wgpu` in Credits Desktop): a WGSL compute shader on DirectX 12, Metal or Vulkan.
-- **Only when needed:** the proof, an 8-round SHA-256 state fold (`execute_zk_fold_from_context`, `MIN_ZK_ZERO_BITS = 6`), runs only when the epoch has verified transactions (`verified_tx_count > 0`). Its weight (`canonical_zk_share_weight`) is proportional to verified throughput, and any CPU can check it in under 0.05 ms.
+- **Only when needed:** the proof, an 8-round SHA-256 state fold (`execute_zk_fold_from_context`, `MIN_ZK_ZERO_BITS = 6`), runs only when the epoch has verified transactions (`verified_tx_count > 0`). Its weight (`canonical_zk_share_weight`) grows with the number of verified transactions, counted up to 10,000, and checking it costs eight SHA-256 compressions on any CPU.
+- **Where it is accepted:** the practice network. Mainnet's genesis rules refuse this class (§2).
 
 ### 2.3 Relaying (`EdgeRelay`)
-- **Hardware:** well-connected nodes in different regions that relay authenticated packets. Their work is confirmed by the co-signatures of the committees they serve.
+- **Status:** reserved. The share format has an `EdgeRelay` class for nodes that relay authenticated packets, but no network accepts it: a relay share carries no work that a node can verify, so every node refuses it (`ShareError::EdgeRelayDisabled`, `crates/xcr-ponc/src/epoch_dag.rs`). Relaying earns nothing today.
 
 ### 2.4 Earn-only CPU work (`EarnOnlyCpu`)
-- **Hardware:** phones and other devices that can't stay online as a node.
+- **Hardware:** phones and other devices that can't stay online as a node. The practice network accepts this class; Mainnet's genesis rules do not.
 - **Same work, same pay:** the CPU VM of §2.1 with the network's profile, weighted by the same formula, so a phone earns exactly what a computer earns per hash.
 - **Never votes:** an author whose only work in an epoch is earn-only is paid in settlement, but is never a committee candidate (§4.1), never takes part in sealing (§4.2) and doesn't count toward the number of authors Epoch 0 needs. A phone that was drawn couldn't vote, and enough of them could stop payments from finalising.
 - **Can't be relabelled:** the digest is computed for a worker address derived from the author (`XCR.PONC.EARN_ONLY_WORKER.V1`), so CPU work can't be passed off as earn-only, or the other way round.
@@ -48,16 +60,18 @@ PoNC separates **Sybil-resistant participation** from **real-time transaction or
 
 In protocols with one winner per block, rare rewards push solo miners into custodial pools. Credits instead records shares on-chain, in an **Epoch Share-DAG**, so everyone earns smoothly in proportion to their work.
 
-1. **Continuous difficulty weighting** (`canonical_cpu_share_weight`). A share $s$ counts if its `execute_ponc_vm` digest $H(s)$ has at least $z \ge 3$ leading zero bits. Its weight uses $z$ and the next eight bits as a mantissa $d \in [256, 511]$:
+1. **Continuous difficulty weighting** (`canonical_cpu_share_weight`). A share $s$ counts if its `execute_ponc_vm` digest $H(s)$ has at least the network's minimum number of leading zero bits (`min_cpu_zero_bits`: 10 on Mainnet, 3 on the practice network; §6 describes how Mainnet raises it under load). Its weight uses the leading-zero count $z$ and the next eight bits as a mantissa $d \in [256, 511]$:
 
 $$w(s) = \left\lfloor \frac{100 \cdot 256 \cdot 2^{\min(z, 36)}}{d} \right\rfloor$$
 
+   This form holds while the minimum is at most 10 bits. Above that, $z$ is counted from a moving baseline ([FORMAL_SPECIFICATION.md](FORMAL_SPECIFICATION.md) §4.2).
+
 2. **Many cores, two shares each** (`upsert_best_cpu_share`). Background threads (`--threads N`, or Eco, Balanced or Max in Credits Desktop) run continuously without delaying payments. The DAG keeps each worker's two highest-weight shares per epoch (`MAX_CPU_SHARES_PER_WORKER = 2`), which reduces variance and keeps epoch seals small.
-3. **Proportional payouts.** When epoch $E_k$ closes, issuance $M(E_k)$, the workers' 70% of fees $F_{\text{worker}}(E_k)$ and the Security Endurance Pool's release $D_{\text{endurance}}(E_k) = \lfloor P_{\text{pool}} / 525{,}600 \rfloor$ are shared out:
+3. **Proportional payouts.** When epoch $E_k$ closes, issuance $M(E_k)$, the workers' 70% of fees $F_{\text{worker}}(E_k)$ and the Security Endurance Pool's release $D_{\text{endurance}}(E_k) = \max(\lfloor P_{\text{pool}} / 525{,}600 \rfloor, 1\text{ bit})$ (zero when the pool is empty) are shared out:
 
 $$R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) \right) \cdot \frac{\sum_{s \in S_i} w(s)}{\sum_{s \in S_{\text{all}}} w(s)}$$
 
-4. **Solo-friendly and split-neutral.** A single laptop thread finds a $z \ge 3$ share within milliseconds, so it is paid every epoch without a pool. More cores earn proportionally more, and splitting one machine across several identities earns nothing extra.
+4. **Solo-friendly and split-neutral.** The minimum difficulty is low enough for one laptop thread to find a share in every epoch, so a solo miner is paid every epoch without a pool. More cores earn proportionally more, and splitting one machine across several identities earns nothing extra.
 5. **Rewards go where the miner chose** (rule `reward_bound_shares`, in force from genesis on every network). A share travels with two keys: its author's node key and the key whose Spending Pocket is paid. Desktop miners keep these apart, paying into `miner.wallet` or their Credits Desktop wallet rather than the node key. Since any peer that relays a share, and the coordinator that seals the epoch, passes the reward key on, the work itself fixes it:
    - A share may name a **reward address** $P$ (`ComputeShare::reward`). Its `CpuVm` or `RecursiveZkState` work is then computed for the worker address $A = H(\texttt{XCR.PONC.REWARD\_BOUND\_WORKER.V1} \,\|\, A_{\text{author}} \,\|\, P)$ instead of the author's own, so naming another reward address means redoing the work. The address travels with the share under work tags 6 (`CpuVm`) and 7 (`RecursiveZkState`). `EdgeRelay` work can't commit to one, and an `EdgeRelay` share that names one is refused.
    - Validators pay a share that names $P$ only to a key whose address is $P$, and a share that names none only to its author's own key.
@@ -81,12 +95,12 @@ $$W_{\text{quorum}} = \left\lfloor \frac{2 W_{\text{total}}}{3} \right\rfloor + 
 ### 4.2 Sealing an epoch
 An epoch closes when its **seal** is applied. The seal carries the time the epoch closes, the contract operations it runs, the fees it settles and every share it pays; applying it runs those operations, pays the rewards, elects the next committee (§4.1) and derives the next epoch's seed. Every node applies exactly the same seal, so every node reaches the same state.
 
-**Every epoch after the first is sealed only by its committee** (`xcr-consensus/src/seal_bft.rs`, `xcr-node/src/mesh_node/seal_agreement.rs`):
+**Every epoch after the first is sealed only by its committee** (`crates/xcr-consensus/src/seal_bft.rs` and `seal_bft/`, `crates/xcr-node/src/mesh_node/seal_agreement.rs` and `seal_agreement/`):
 
 1. **Propose.** When the epoch's time is up, one committee member (its turn fixed by the epoch seed) builds a seal from the shares it holds and signs a proposal for it.
 2. **Prevote.** Each member checks the proposal and prevotes for it, or prevotes nil if it fails a check or doesn't arrive in time. A member votes for a seal only if:
    - every share in it verifies for this epoch and pays the key its miner chose (§3, item 5), with no more shares per author than a node keeps;
-   - its time is not earlier than the previous seal's and is close to the member's own clock;
+   - its time is not earlier than the previous seal's and is close to the member's own clock (at most 30 seconds behind it or 10 seconds ahead);
    - it credits every miner the member has itself known of for a short while (up to two seconds) with at least the work the member knows of. A miner may be left out only when the seal is full, and then only the lightest. So a proposer cannot drop miners to tilt the rewards or the next committee;
    - it settles no more fees than the member has itself seen paid;
    - the member holds every contract operation it lists (§4.2.1).
@@ -102,7 +116,7 @@ If a round fails (the proposer is offline, or the votes split), the next member 
 A node that falls behind asks its peers for the seals it missed and checks each certificate itself against the committee it already knows.
 
 #### 4.2.1 Contract operations run in the seal's order, at the seal's time
-A **contract operation** is any request that changes contract state: an HTLC, a payment channel, a pool swap, an order, a handle, a vault withdrawal, a cancellable send and so on. Opening a Pocket and claiming a stealth output into a Pocket are contract operations too, so every node creates the same Pockets in the same order. The result of one often depends on what ran before it (two swaps on one pool, two claims on one drop) and on the time (an expiry, a deadline). If each node ran operations as they reached it, on its own clock, two nodes could end with different ledgers. So **no node runs a contract operation when it arrives** (`xcr-node/src/contract_ops.rs`):
+A **contract operation** is any request that changes contract state: an HTLC, a payment channel, a pool swap, an order, a handle, a vault withdrawal, a cancellable send and so on. Opening a Pocket and claiming a stealth output into a Pocket are contract operations too, so every node creates the same Pockets in the same order. The result of one often depends on what ran before it (two swaps on one pool, two claims on one drop) and on the time (an expiry, a deadline). If each node ran operations as they reached it, on its own clock, two nodes could end with different ledgers. So **no node runs a contract operation when it arrives** (`crates/xcr-node/src/mesh_node/contract_ops.rs`):
 
 1. **Submit.** A wallet sends the operation to any node. The node checks what it would do against the ledger as it stands, without changing anything. One that would change nothing (a bad signature, an expired lock, something already done) is answered at once with the reason. Any other is held, passed on to the other nodes, and the wallet is told it is pending.
 2. **List.** The member that proposes the epoch's seal checks each operation it holds once more, in the order they reached it, and lists by id those that would still change something (at most 256 a seal; the rest wait for the next). With them it lists what the seal **reserves** for them (§4.2.2). The list, its order and the reserves are part of what the committee votes on, so there is exactly one list for an epoch. A member votes for a seal only if it holds every operation listed, which means a decided seal's operations can always be fetched from the members that voted for it.
@@ -112,7 +126,7 @@ A **contract operation** is any request that changes contract state: an HTLC, a 
 An operation therefore confirms when the epoch it was sent in is sealed: within a minute on the public networks, and within a second on a development node (`xcr-node daemon`). A new Pocket exists, and a claimed stealth output is in its Pocket, from that seal on. Payments (§4.3) stay final in a fraction of a second. Epoch 0's seal lists no operations, because no committee exists yet to order them.
 
 #### 4.2.2 An operation and an instant payment never take the same money
-Payments (§4.3) are not ordered by seals. A payment is final the moment a quorum has voted for it, and each node applies it when it hears so. Without more care a Pocket's owner could spend one balance twice: a payment to a shop and, at the same moment, an operation that locks the same money, each affordable alone. Some nodes would apply the payment first and some the operation, and they would end with different ledgers. Three things prevent it (`xcr-node/src/payment_guards.rs`, `xcr-storage/src/ledger.rs`).
+Payments (§4.3) are not ordered by seals. A payment is final the moment a quorum has voted for it, and each node applies it when it hears so. Without more care a Pocket's owner could spend one balance twice: a payment to a shop and, at the same moment, an operation that locks the same money, each affordable alone. Some nodes would apply the payment first and some the operation, and they would end with different ledgers. Three things prevent it (`crates/xcr-node/src/mesh_node/payment_guards.rs`, `crates/xcr-storage/src/ledger.rs`).
 
 1. **A seal reserves what its operations spend.** For each operation the proposer notes which Pockets it would take money from, and the seal lists each of those Pockets with the number of payments it had made (at most 192 Pockets a seal). For a stealth claim it lists the output and the amount it held (at most 64 outputs). A node runs the seal's operations only once each reserved Pocket stands at exactly that number of payments, and each reserved output holds at least that amount; until then it waits and asks its peers for the payments it lacks. While the operations run, the ledger refuses any record that would take money from a Pocket the seal did not reserve, or change how such a Pocket may spend. An operation that tries is refused whole, on every node alike, and its wallet is told to send it again. Paying *into* any Pocket is always allowed: the order of a credit and a payment does not change the result. A claim takes exactly the reserved amount; anything paid into the output later stays there for a later claim.
 2. **A payment vote binds the seal vote.** While a validator has voted for a payment it has not yet seen applied, it accepts no seal that reserves the payer's Pocket at or before that payment's number. The payment may already be final without the validator knowing. A proposer leaves such an operation for a later seal. So that an unfinished payment cannot hold a Pocket's operations back for long, the validator takes the payment up itself and asks the committee for the votes its sender never collected.
@@ -133,18 +147,20 @@ A single-owner payment changes only the sender's own state, so it needs protecti
 
 A final payment is never dropped. A node that cannot apply one yet (an earlier payment of the sender, or the seal that opens the sender's Pocket, has not reached it) keeps it and applies it as soon as it can. The day a payment counts against the sender's daily limit is the day its epoch opened, by the time of the seal that opened it, so every node fills and resets a daily limit alike whatever its own clock says. Nodes tell each other which payments they have applied, the newest and in turn the older ones they still keep, and a node asks for any it lacks.
 
-### 4.4 Path 2: the three-round BFT DAG (about 450 ms)
-Operations on shared, multi-party state, such as Savings Vault recovery or Phase 2 Reserve Vault positions, are ordered by an uncertified pipelined BFT DAG (`BftDagEngine`). They reach deterministic finality in **three message rounds**.
+### 4.4 Path 2 (library only): the three-round BFT DAG
+`BftDagEngine` (`crates/xcr-consensus/src/bft_dag.rs`) is an uncertified, pipelined BFT DAG designed to order operations on shared, multi-party state, such as Phase 2 Reserve Vault positions, with deterministic finality in three message rounds (about 450 ms in the design).
+
+**Status: library only.** The engine is implemented in `xcr-consensus` and covered by unit tests, the fuzz suite (`xcr-bench-fuzz`) and the genesis simulation example (`crates/xcr-node/examples/genesis_simulation.rs`). The same applies to the sharded fast-path cluster (`ShardedFastPathCluster`, `crates/xcr-consensus/src/sharding.rs`) and the epoch lifecycle engine (`EpochLifecycleEngine`, `crates/xcr-consensus/src/lifecycle.rs`). The node does not call any of them, and no settlement runs through them today. Every contract operation, Savings Vault operations included, is ordered and executed by the epoch seal (§4.2.1 and §4.2.2), and single-owner payments use the path in §4.3.
 
 ---
 
 ## 5. Issuance, the Security Endurance Pool and burning
 
-- **At launch:** supply is exactly zero. Mainnet waits until 1 January 2027, 00:00 UTC (`MAINNET_GENESIS_UNIX = 1,798,761,600`), and takes its Epoch 0 seed from the first Bitcoin block of 2027. Every node works that block out for itself from Bitcoin headers and must reach the same answer, whichever peer supplied them (`crates/xcr-consensus/src/btc_genesis.rs`):
-  - **Anchored chain.** Each release pins one deeply buried Bitcoin block, the checkpoint (`MAINNET_BTC_GENESIS_CHECKPOINT`). A proof is every 80-byte header after it, in order, each naming the one before it as its parent.
+- **At launch:** supply is exactly zero. Mainnet stays locked until its **genesis time** (`MAINNET_GENESIS_UNIX`) and takes its Epoch 0 seed from the first Bitcoin block dated at or after that time. Mainnet launches when the network is ready, not on a fixed date. The constant currently in the code is `1,798,761,600` (`2027-01-01T00:00:00Z`); the launch release sets it to the actual launch moment. Every node works the Bitcoin block out for itself from Bitcoin headers and must reach the same answer, whichever peer supplied them (`crates/xcr-consensus/src/btc_genesis.rs`):
+  - **Anchored chain.** The launch release pins one deeply buried Bitcoin block, the checkpoint (`MAINNET_BTC_GENESIS_CHECKPOINT`). A proof is every 80-byte header after it, in order, each naming the one before it as its parent. The checkpoint is not pinned yet: the constant is `None`, so no build can unlock Mainnet today, and the test `mainnet_bitcoin_genesis_checkpoint_is_pinned` fails on purpose until it is set ([RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) §5).
   - **Real difficulty.** Every header must carry exactly the `nBits` target Bitcoin's rules require at its height, including the 2,016-block retarget if the proof crosses one, and must meet it. A header mined at a target its author chose is refused.
-  - **One crossing block.** The seed comes from the lowest-height block after the checkpoint whose time is at or after 00:00 UTC. Bitcoin block times are not sorted, so "a block before midnight followed by one after" can occur more than once on the same chain; "the lowest height" occurs once.
-  - **Six confirmations.** At least six valid headers must follow the crossing block (`GENESIS_CROSSING_CONFIRMATIONS`). A block that lost a race at that height never collects them. Epoch 0 therefore starts about an hour after midnight.
+  - **One crossing block.** The seed comes from the lowest-height block after the checkpoint whose time is at or after the genesis time. Bitcoin block times are not sorted, so "a block before the genesis time followed by one after" can occur more than once on the same chain; "the lowest height" occurs once.
+  - **Six confirmations.** At least six valid headers must follow the crossing block (`GENESIS_CROSSING_CONFIRMATIONS`). A block that lost a race at that height never collects them. Epoch 0 therefore starts about an hour after the genesis time.
   - **Same answer from any proof.** A longer chain, or one with a different tip, selects the same block. Changing the answer would take a competing branch of seven blocks at Bitcoin's full difficulty. A node that has started Epoch 0 ignores any later proof.
   - Nodes fetch the headers themselves from public Bitcoin peers and pass the proof to each other (`AnnounceGenesisProof`). An operator can also supply it with `xcr-cli unlock-genesis-headers`. A bare block hash unlocks nothing.
 - **Phase 1 issuance** (`phase1_epoch_emission`):
@@ -154,10 +170,17 @@ Operations on shared, multi-party state, such as Savings Vault recovery or Phase
 - **The 70 / 15 / 15 fee split:**
   - **70% to workers,** paid to the epoch's Share-DAG contributors.
   - **15% to the `SecurityEndurancePool`,** an on-chain reserve that releases 1/525,600 of its balance per one-minute epoch, supporting quiet periods.
-  - **15% burned,** removed from circulating supply (`burned = fee - worker - endurance`), or routed into `SecurityEndurancePool` when active circulating supply is below a configured supply floor (`FeeSplit::compute_with_supply_guard`; see [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md)).
+  - **15% burned,** removed from circulating supply (`burned = fee - worker - endurance`). `FeeSplit::compute_with_supply_guard` can route this part into the `SecurityEndurancePool` instead when circulating supply is below a floor. Epoch settlement does not call it today (it uses `FeeSplit::compute`), and no network configures a floor; see [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md), item 16.
 
 ---
 
-## 6. Autonomous difficulty scaling & century resilience
+## 6. Autonomous difficulty scaling
 
-On networks with `ProtocolRules::dynamic_ponc_difficulty` enabled (active from Epoch 0 on Mainnet), admission difficulty scales autonomously in fractional `Q8.8` (`1/256`-bit) steps (`DynamicDifficultyController`) targeting `192` sealed shares per 60-second epoch, lifts the absolute 36-bit share-weight ceiling via baseline-relative weighting (`canonical_cpu_share_weight_at_q8`), caps `RecursiveZkState` committee weight at `max_zk_work_share_bps` (`<= 30%`) when CPU miners are present, and relaxes difficulty by `-1.0 bit` per silent interval if global hashpower ever collapses (`effective_difficulty_after_silence`). Full multi-century analysis is in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md).
+On networks whose rules set `dynamic_ponc_difficulty` (Mainnet, from Epoch 0; not the practice network), the minimum share difficulty moves with demand. Difficulty is measured in `Q8.8` units: 256 units are one leading zero bit.
+
+- **Raising it.** Each epoch's minimum is derived from the shares of the previous seal (`derive_epoch_difficulty_q8`, `crates/xcr-node/src/mesh_node/epoch_shares.rs`). While that seal held at most 192 CPU shares (`DEFAULT_TARGET_EPOCH_SHARES`), the minimum is the floor, `min_cpu_zero_bits`. When it held more, the minimum moves half-way from the floor to the difficulty of the 192nd-best share. The value depends only on the previous seal, so a node that catches up computes the same one.
+- **Share weight above 36 bits.** `canonical_cpu_share_weight_at_q8` counts leading zero bits from a baseline ten bits below the minimum, so weights keep their resolution however high the minimum rises.
+- **Lowering it after silence.** While an epoch holds shares from fewer voting authors than the node's quorum setting (`min_quorum_peers`) and has run past its normal length, the node lowers the minimum by one bit for each further interval that passes, down to an emergency floor of three bits (`crates/xcr-node/src/mesh_node/mine_and_vote.rs`). The remaining miners can then still produce shares.
+- **Proving-work cap.** `max_zk_work_share_bps` limits the part of an epoch's settlement and committee weight that `RecursiveZkState` shares may claim while CPU miners are present: 30% on Mainnet (`3_000`), no limit on the practice network. Mainnet does not accept `RecursiveZkState` shares at genesis (§2), so the cap has no effect there until that class is switched on.
+
+`xcr-ponc` also contains `DynamicDifficultyController` (`crates/xcr-ponc/src/difficulty.rs`), a stateful controller with the same target. The node uses the stateless derivation above, not the controller. [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md) covers the long-term analysis.

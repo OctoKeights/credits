@@ -1,67 +1,72 @@
 <p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
 
-# Credits (`XCR`) Formal Mathematical Specification ("Millennial Yellowpaper")
+# Credits (`XCR`) formal mathematical specification
 
-**Version:** 1.0 (`v0.5.2`) · **Chain ID:** `xcr-mainnet-2027` · **Genesis:** `2027-01-01T00:00:00Z` (`1,798,761,600`)
+**Version:** 1.0 (`core-0.5.5`, December 2026) · **Chain ID:** `xcr-mainnet-2027` · **Genesis time in the code:** `2027-01-01T00:00:00Z` (`MAINNET_GENESIS_UNIX = 1,798,761,600`)
 
-This self-contained specification defines the exact mathematical equations, byte layouts, finite fields, domain-separated hashes, and pinned golden test vectors required to re-implement a **100% consensus-identical Credits (`XCR`) client from scratch in any future century's programming paradigm** — even after `rustc`, LLVM, POSIX/Win32, x86-64, and ARM64 cease to exist ([LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md) #15).
+This specification defines the equations, byte layouts, finite fields, domain-separated hashes and pinned test vectors that a second implementation of a Credits (`XCR`) client needs in order to agree with this one. It does not depend on Rust or on any toolchain ([LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md), item 15). It is not yet complete: it covers the primitives in §1 to §7 and the contract rules in §8, and where it is silent the source code is the reference.
+
+Mainnet launches when the network is ready, not on a fixed date. The genesis time above is the value currently in the code; the launch release sets it to the actual launch moment ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §5).
 
 ---
 
-## 1. Byte Order, Units, and Monetary Conservation
+## 1. Byte order, units and issuance
 
-1. **Integer Endianness:** Unless explicitly stated otherwise (notably big-endian leading-zero counting on 32-byte digests), multi-byte integers are serialized in **unsigned two's-complement little-endian**:
+1. **Integer endianness.** Unless explicitly stated otherwise (notably big-endian leading-zero counting on 32-byte digests), multi-byte integers are serialized in **unsigned two's-complement little-endian**:
    - $\text{LE}_{16}(x)$, $\text{LE}_{32}(x)$, $\text{LE}_{64}(x)$, $\text{LE}_{128}(x)$ denote 2-, 4-, 8-, and 16-byte little-endian encodings.
-2. **Base Monetary Unit (`Amount`):**
+2. **Base monetary unit (`Amount`).**
    - $1\text{ XCR} = 100\text{ Chips} = 1{,}000{,}000\text{ bits}$ ($u \in [0, 2^{64}-1]$).
    - Off-chain `SubBitPayChanVoucher` precision: $1\text{ bit} = 1{,}000{,}000\text{ pico-XCR}$ ($10^{-12}\text{ XCR}$).
-3. **Phase-1 Epoch Issuance ($E_k$, 60-second cadence):**
+3. **Phase 1 epoch issuance ($E_k$, nominally one epoch every 60 seconds).**
    Let $I_0 = 100{,}000{,}000\text{ bits}$ (`100 XCR`) and $I_{\text{tail}} = 5{,}000{,}000\text{ bits}$ (`5 XCR`). With $h = \min(\lfloor k / 525{,}600 \rfloor, 63)$:
 
 $$M(E_k) = I_{\text{tail}} + \left\lfloor \frac{I_0 - I_{\text{tail}}}{2^h} \right\rfloor$$
 
-4. **70 / 15 / 15 Fee Decomposition (`FeeSplit`):**
+4. **The 70 / 15 / 15 fee split (`FeeSplit`).**
    For total fee $f \in \mathbb{N}_0$:
    - $f_{\text{worker}} = \lfloor 7{,}000 f / 10{,}000 \rfloor$
    - $f_{\text{endurance}} = \lfloor 1{,}500 f / 10{,}000 \rfloor$
-   - $f_{\text{burn}} = f - f_{\text{worker}} - f_{\text{endurance}}$ (or routed to $f_{\text{endurance}}$ if $S_{\text{circ}} < S_{\text{floor}}$).
-   - Per-epoch Endurance release: $D(P) = \max(\lfloor P / 525{,}600 \rfloor, 1)$ when $P > 0$, else $0$.
+   - $f_{\text{burn}} = f - f_{\text{worker}} - f_{\text{endurance}}$. (`FeeSplit::compute_with_supply_guard` adds this part to $f_{\text{endurance}}$ instead when $S_{\text{circ}} < S_{\text{floor}}$. Epoch settlement does not call it today, and no network sets a floor.)
+   - Endurance pool release per epoch: $D(P) = \max(\lfloor P / 525{,}600 \rfloor, 1)$ when $P > 0$, else $0$.
 
 ---
 
-## 2. Cryptographic Hash Primitives & Finite Fields
+## 2. Hash primitives and finite fields
 
-### 2.1 Canonical Domain-Separated `SHA-256` (`domain_hash`)
+### 2.1 Domain-separated `SHA-256` (`domain_hash`)
 Given an ASCII domain string $D$ of $|D|$ bytes and an ordered tuple of $n$ byte slices $(P_0, \dots, P_{n-1})$, `domain_hash` feeds RFC 6234 `SHA-256` the exact byte stream:
 
 $$\text{domain\_hash}(D, [P_0, \dots, P_{n-1}]) = \text{SHA256}\Big( \text{LE}_{32}(|D|) \,\|\, D \,\|\, \text{LE}_{32}(n) \,\|\, \text{LE}_{64}(|P_0|) \,\|\, P_0 \,\|\, \cdots \,\|\, \text{LE}_{64}(|P_{n-1}|) \,\|\, P_{n-1} \Big)$$
 
-The bijective length framing ensures $(D, [P_0, \dots, P_{n-1}])$ is prefix-free and collision-free across all domains and part boundaries.
+The length framing makes the encoding of $(D, [P_0, \dots, P_{n-1}])$ injective, so two different inputs give the same digest only if SHA-256 collides.
 
-### 2.2 Goldilocks Field & `RPO-256` Algebraic Sponge (`xcr-stark`)
+### 2.2 Goldilocks field and the `RPO-256` sponge (`xcr-stark`)
 - **Base field:** $\mathbb{F}_p$ with prime $p = 2^{64} - 2^{32} + 1 = 18{,}446{,}744{,}069{,}414{,}584{,}321$.
-- **Cubic extension:** $\mathbb{F}_{p^3} = \mathbb{F}_p[X] / (X^3 - X - 1)$ (192-bit soundness challenges).
+- **Cubic extension:** $\mathbb{F}_{p^3} = \mathbb{F}_p[X] / (X^3 - X - 1)$ (challenges of about 192 bits).
 - **RPO-256 permutation:** 12-element state ($8$ rate + $4$ capacity), $7$ rounds of $(\text{MDS} \to +\text{ARK}_1 \to x^7 \to \text{MDS} \to +\text{ARK}_2 \to x^{1/7})$ with $7 \cdot \text{INV\_ALPHA} \equiv 1 \pmod{p-1}$.
 
 ---
 
-## 3. Hybrid Post-Quantum & Pure-Hash Escape Signatures
+## 3. Hybrid and hash-only signatures
 
-### 3.1 Hybrid Account Keys (`SignatureScheme = 4`)
+### 3.1 Hybrid account keys (`SignatureScheme = 4`)
 From a 32-byte master seed $S$ (carrying the V2 version mark $\text{domain\_hash}(\texttt{"XCR.SEED.VERSION\_MARK.V2"}, [S])[0..2] = \texttt{5e ed}$):
-1. **Classical half (`Edwards25519` Schnorr):**
+1. **Classical half (`Edwards25519` Schnorr).**
    - Curve $E(\mathbb{F}_{2^{255}-19}): -x^2 + y^2 = 1 + d x^2 y^2$, prime subgroup order $\ell = 2^{252} + 27742317777372353535851937790883648493$.
    - Verifiers reject any point $P$ failing $[8]P \neq \mathcal{O} \land [\ell]P = \mathcal{O}$ (`is_prime_order()`).
    - Verification equation over $m' = C_{\text{bundle}} \,\|\, m$: $[s]B - [e]\text{PK}_{\text{schnorr}} = R$ where $e = H_{\ell}(\texttt{"XCR.SCHNORR.CHAL.V1"}, [R, \text{PK}_{\text{schnorr}}, m'])$.
-2. **Post-Quantum half (`FIPS 204 ML-DSA-65`):**
-   - Module-LWE parameters $(k, \ell) = (6, 5)$ over $\mathbb{Z}_q[X]/(X^{256}+1)$, $q = 8{,}380{,}417$, context $\texttt{"XCR.HYBRID.SIG.V1"}$.
-3. **Bundle Commitment & Account Address:**
+2. **Post-quantum half (`FIPS 204 ML-DSA-65`).**
+   - Module-LWE parameters $(k, \ell) = (6, 5)$ over $\mathbb{Z}_q[X]/(X^{256}+1)$, $q = 8{,}380{,}417$, context string $\texttt{"XCR.HYBRID.ACCOUNT.V1"}$, over the same $m'$.
+3. **Bundle commitment and account address.**
    - $\text{bundle} = \text{PK}_{\text{schnorr}}\,(32\text{ B}) \,\|\, \text{PK}_{\text{mldsa65}}\,(1{,}952\text{ B})$ (`1,984` bytes).
    - $C_{\text{bundle}} = \text{domain\_hash}(\texttt{"XCR.HYBRID.KEY\_BUNDLE.V1"}, [\text{PK}_{\text{schnorr}}, \text{PK}_{\text{mldsa65}}]).$
-   - $\text{Address} = \text{domain\_hash}(\texttt{"XCR.ADDRESS.V1"}, [[\text{scheme}], C_{\text{bundle}}]).$
+   - $\text{Address} = \text{domain\_hash}(\texttt{"XCR.ACCOUNT.ADDR.V1"}, [[\text{scheme}], C_{\text{bundle}}])$, where $[\text{scheme}]$ is the one-byte scheme number (`0x04`).
    - A spend is valid **if and only if both** the Schnorr signature and the `ML-DSA-65` signature verify over $m'$.
 
-### 3.2 Pure-Hash Post-Lattice Escape Hatch (`FORS-SHA256-32x8`)
+### 3.2 Hash-only escape key (`FORS-SHA256-32x8`)
+
+This key signs a key rotation when the account's ordinary signature algorithms can no longer be trusted (§8.5). Key rotation is not active on any network, so no node verifies a signature of this kind today.
+
 - $K = 32$ binary Merkle trees of height $A = 8$ ($256$ leaves/tree).
 - Public seed $P_s = \text{domain\_hash}(\texttt{"XCR.FORS.PUB\_SEED.V1"}, [S])$.
 - Leaf secret $s_{t,i} = \text{domain\_hash}(\texttt{"XCR.FORS.SK\_LEAF.V1"}, [S, P_s, [t, i]])$, leaf digest $L_{t,i} = \text{domain\_hash}(\texttt{"XCR.FORS.LEAF.V1"}, [P_s, [t, i], s_{t,i}])$.
@@ -69,10 +74,10 @@ From a 32-byte master seed $S$ (carrying the V2 version mark $\text{domain\_hash
 
 ---
 
-## 4. Proof of Network Compute (`PoNC`) & `Q8.8` Share-DAG
+## 4. Proof of Network Compute (`PoNC`) and `Q8.8` share weight
 
-### 4.1 CPU Scratchpad Recurrence (`execute_ponc_vm_core`)
-Given epoch seed $E \in \{0,1\}^{256}$, worker address $W \in \{0,1\}^{256}$, nonce $\nu \in [0, 2^{64}-1]$, signal bits $\sigma \in [0, 2^{32}-1]$, word count $M = 2^m$ (`262,144` words = `2 MiB` on Mainnet; `4,096` words on devnet), and round count $R$ (`4,096` on Mainnet; `256` on devnet):
+### 4.1 CPU scratchpad recurrence (`execute_ponc_vm_core`)
+Given epoch seed $E \in \{0,1\}^{256}$, worker address $W \in \{0,1\}^{256}$, nonce $\nu \in [0, 2^{64}-1]$, signal bits $\sigma \in [0, 2^{32}-1]$, word count $M = 2^m$ (`262,144` words = `2 MiB` on Mainnet; `4,096` words on the practice network and on a local devnet), and round count $R$ (`4,096` on Mainnet; `256` on the other two):
 1. $I = \text{domain\_hash}(\texttt{"XCR.PONC.SCRATCH.V2"}, [E, W, \text{LE}_{64}(\nu), \text{LE}_{32}(\sigma)])$.
 2. $(s_0, s_1, s_2, s_3) = (\text{LE}_{64}^{-1}(I_{0..8}),\; \text{LE}_{64}^{-1}(I_{8..16}) \mid 1,\; \text{LE}_{64}^{-1}(I_{16..24}),\; \text{LE}_{64}^{-1}(I_{24..32}) \mid 1)$.
 3. For $j = 0 \dots M-1$ (modulo $2^{64}$):
@@ -89,21 +94,21 @@ Given epoch seed $E \in \{0,1\}^{256}$, worker address $W \in \{0,1\}^{256}$, no
    - $b \leftarrow (b + m_b) \oplus a$; $\text{pad}[i_b] \leftarrow m_b + a$; $\text{pad}[i_a] \leftarrow m_a \oplus b$
 5. Output digest $D = \text{domain\_hash}(\texttt{"XCR.PONC.FINAL.V2"}, [E, W, \text{LE}_{64}(\nu), \text{LE}_{32}(\sigma), \text{LE}_{64}(a), \text{LE}_{64}(b), \text{LE}_{64}(\text{pad}[a \bmod M]), \text{LE}_{64}(\text{pad}[b \bmod M])])$.
 
-### 4.2 `Q8.8` Fractional Difficulty & Baseline-Relative Share Weight
+### 4.2 `Q8.8` fractional difficulty and baseline-relative share weight
 Let $z \in [0, 256]$ be the count of big-endian leading zero bits of $D$, and $f_8 \in [0, 255]$ be the 8 bits immediately following the first `1` bit at index $z$ (zero-padded beyond bit 255):
-- **Gapless `Q8.8` score:** $Q_8(D) = 256 z + (255 - f_8)$.
+- **`Q8.8` score:** $Q_8(D) = 256 z + (255 - f_8)$.
 - **Baseline-relative weight ($Q_8(D) \ge Q_{\min}$):** With $z_{\text{base}} = \max(\lfloor Q_{\min} / 256 \rfloor - 10, 0)$ and $z_{\text{rel}} = \min(z - z_{\text{base}}, 36)$:
 
 $$w(D, Q_{\min}) = \max\left( \left\lfloor \frac{25{,}600 \cdot 2^{z_{\text{rel}}}}{256 + f_8} \right\rfloor,\; 1 \right)$$
 
 ---
 
-## 5. Ledger Framing (`XCRWAL01`) & Compressed Radix Merkle State Root
+## 5. Ledger framing (`XCRWAL01`) and the compressed radix Merkle state root
 
-1. **Write-Ahead Log (`XCRWAL01`):**
+1. **Write-ahead log (`XCRWAL01`).**
    - File header: 8 ASCII bytes `XCRWAL01`.
-   - Record frame: $\text{LE}_{64}(\text{seq}) \,\|\, \text{LE}_{32}(|\text{payload}|) \,\|\, [\text{tag}] \,\|\, \text{payload} \,\|\, \text{MAC}_{16}$, where $\text{MAC}_{16}$ is the first 16 bytes of $\text{domain\_hash}(\texttt{"XCR.STORAGE.WAL.MAC.V1"}, [\text{LE}_{64}(\text{seq}), [\text{tag}], \text{payload}])$.
-2. **Compressed Binary Radix Merkle Set (`RadixMerkleSet`):**
+   - Record frame: $\text{LE}_{64}(\text{seq}) \,\|\, \text{LE}_{32}(|\text{payload}|) \,\|\, [\text{tag}] \,\|\, \text{payload} \,\|\, \text{MAC}_{16}$, where $\text{MAC}_{16}$ is the first 16 bytes of $\text{domain\_hash}(\texttt{"XCR.STORAGE.WAL\_MAC.V1"}, [\text{LE}_{64}(\text{seq}), [\text{tag}], \text{payload}])$.
+2. **Compressed binary radix Merkle set (`RadixMerkleSet`).**
    For finite leaf digest set $S \subset \{0,1\}^{256}$:
    - $\text{Root}(\emptyset) = 0^{256}$.
    - $\text{Root}(\{k\}) = \text{domain\_hash}(\texttt{"XCR.SMT.LEAF.V1"}, [k])$.
@@ -113,21 +118,21 @@ $$\text{Root}(S) = \text{domain\_hash}\big(\texttt{"XCR.SMT.BRANCH.V1"},\; [[b],
 
 ---
 
-## 6. `GF(256)` Reed–Solomon `RS(44, 36)` Century Backup Equations
+## 6. `GF(256)` Reed–Solomon `RS(44, 36)` backup equations
 
 - **Field:** $\mathbb{F}_{2^8} = \mathbb{F}_2[x] / (x^8 + x^4 + x^3 + x^2 + 1)$ (`0x11D`), primitive element $g = 2$.
-- **Systematic Payload ($36$ bytes):** $D_{0..32} = \text{seed}_{32}$, $D_{32..36} = \text{domain\_hash}(\texttt{"XCR.CENTURY.BACKUP.V1"}, [\text{seed}_{32}])[0..4]$.
+- **Systematic payload ($36$ bytes):** $D_{0..32} = \text{seed}_{32}$, $D_{32..36} = \text{domain\_hash}(\texttt{"XCR.CENTURY.BACKUP.V1"}, [\text{seed}_{32}])[0..4]$.
 - **Evaluation points:** $x_i = i + 1 \in \mathbb{F}_{2^8}^\times$ for $i \in \{0, \dots, 43\}$.
 - Let $P(x)$ of degree $< 36$ satisfy $P(x_i) = D_i$ for $0 \le i < 36$; parity bytes are $C_i = P(x_i)$ for $36 \le i < 44$.
-- **Welch–Berlekamp Recovery ($2e + s \le 8$):** Given $M = 44 - s \ge 36$ readable pairs $(x_j, y_j)$, solve $Q(x_j) + y_j E(x_j) = 0$ over $\mathbb{F}_{2^8}$ for $\deg(Q) < 36 + t$ and monic $\deg(E) = t \le \lfloor (M - 36)/2 \rfloor$, recover $P(x) = Q(x) / E(x)$, and verify $D_{32..36}$.
+- **Welch–Berlekamp recovery ($2e + s \le 8$, for $e$ wrong bytes and $s$ unreadable ones):** Given $M = 44 - s \ge 36$ readable pairs $(x_j, y_j)$, solve $Q(x_j) + y_j E(x_j) = 0$ over $\mathbb{F}_{2^8}$ for $\deg(Q) < 36 + t$ and monic $\deg(E) = t \le \lfloor (M - 36)/2 \rfloor$, recover $P(x) = Q(x) / E(x)$, and verify $D_{32..36}$.
 
 ---
 
-## 7. Pinned Canonical Golden Test Vectors
+## 7. Pinned test vectors
 
-Verified automatically in [`crates/xcr-cli/tests/canonical_century_vectors.rs`](../crates/xcr-cli/tests/canonical_century_vectors.rs) using canonical seed `S = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f`:
+The test [`crates/xcr-cli/tests/canonical_century_vectors.rs`](../crates/xcr-cli/tests/canonical_century_vectors.rs) checks every row below, using the seed `S = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f`:
 
-| Primitive | Input Summary | Exact Expected Output (Hex / Integer) |
+| Primitive | Input | Expected output (hex or integer) |
 | :--- | :--- | :--- |
 | `domain_hash` | `("XCR.SPEC.VECTOR.V1", ["alpha", "beta"])` | `813ad590f63edef9d9278bad3c34fe620665313d67c353e8b0e7abe8547f13d7` |
 | `HybridKeyBundle` root | `HybridSchnorr25519MlDsa65` from `S` | `a1d9b3e27bcd9381f13aae9b1cd658f50e3af6b8d78f9966b1abd5155d54ee39` |
@@ -142,11 +147,11 @@ Verified automatically in [`crates/xcr-cli/tests/canonical_century_vectors.rs`](
 
 ## 8. Contract rules added before genesis
 
-The rules in this section are written and tested in `xcr-contracts` (and, for wallet helpers, `xcr-sdk`), and their digests are pinned in `crates/xcr-sdk/tests/vectors/signing_digests.txt`. The node enforces all of them except key rotation (§8.5), which no handler calls yet. Each is a pure function of plain inputs: a handler passes it what the ledger holds and the time or epoch of the seal that runs the operation (`CONSENSUS_PONC.md` §4.2.1), never a node's own clock.
+The rules in this section are written and tested in `xcr-contracts` (and, for wallet helpers, `xcr-sdk`), and their digests are pinned in `crates/xcr-sdk/tests/vectors/signing_digests.txt`. The node enforces all of them except key rotation (§8.5): no handler calls that rule, and no network has it. Each is a pure function of plain inputs: a handler passes it what the ledger holds and the time or epoch of the seal that runs the operation (`CONSENSUS_PONC.md` §4.2.1), never a node's own clock.
 
 ### 8.1 Lane payments with an earliest time, and subscriptions (`xcr_contracts::lanes_and_bundles`)
 
-A lane payment today (`XCR.LANE.PAY.V1`) is valid as soon as its lane reaches its sequence number. The second form adds a time before which no node accepts it:
+The first form of lane payment (`XCR.LANE.PAY.V1`) is valid as soon as its lane reaches its sequence number. The second form adds a time before which no node accepts it:
 
 $$\text{id}_{\text{V2}} = \text{domain\_hash}(\texttt{"XCR.LANE.PAY.V2"}, [\text{sender}, \text{recipient}, \text{LE}_{32}(\text{lane}), \text{LE}_{64}(\text{seq}), \text{LE}_{64}(\text{amount}), \text{LE}_{64}(\text{fee}), \text{LE}_{64}(\text{not\_before})])$$
 
@@ -157,17 +162,19 @@ $$\text{id}_{\text{V2}} = \text{domain\_hash}(\texttt{"XCR.LANE.PAY.V2"}, [\text
 
 **Subscriptions.** `xcr_sdk::presign_subscription_schedule` signs $N \le 120$ V2 payments to one recipient on one lane used for nothing else, with sequence numbers $s, s+1, \dots, s+N-1$ and earliest times $t, t+\Delta, \dots, t+(N-1)\Delta$. The recipient holds the signed codes and sends each when its time has come. Because a lane takes its payments strictly in order and each waits for its time, the recipient can never take a payment early, out of order, twice, or more than $N$ of them. A payment the recipient did not send when it fell due does not expire: it can be sent later, followed at once by every later payment whose time has also come. A payer who wants an end date signs fewer payments.
 
-**Cancelling, under the rules a node enforces today.** A lane's next sequence number changes in exactly one place: the lane payment handler stores `expected_seq + 1` after a payment (`xcr-node/src/exchange_and_polls.rs`, `handle_parallel_lane_pay`; applied by `WalRecord::UpsertLaneOrBundle` in `xcr-storage/src/ledger_apply.rs`). There is no operation that closes a lane or moves it forward by more than one. So today:
+**In the node.** `ParallelLanePayV2` (request tag 194) carries a V2 payment and `LaneAdvance` (request tag 195) moves a lane forward. Both are contract operations and are handled in `crates/xcr-node/src/exchange_and_polls/lanes_and_bundles.rs`. A lane's next sequence number is stored by `WalRecord::UpsertLaneOrBundle` (`crates/xcr-storage/src/ledger_apply.rs`).
 
-- The payer can void the *next* scheduled payment by making any other payment at its sequence number (for example 1 bit to themselves, plus the fee). That payment's number is then used and the signed one is refused for ever.
-- But the lane then expects the following number, which is exactly the number of the following scheduled payment. That one stays valid. **To cancel a schedule with $k$ payments left the payer must make $k$ payments, one for each remaining number, each with its own fee.** One transaction cannot do it.
+**Why a payment alone cannot cancel a schedule.** The lane payment handler (`handle_parallel_lane_pay`) stores `expected_seq + 1` after a payment and moves the lane in no other way:
+
+- The payer can void the *next* scheduled payment by making any other payment at its sequence number (for example 1 bit to themselves, plus the fee). That number is then used, and the signed payment is refused from then on.
+- The lane then expects the following number, which is the number of the following scheduled payment. That payment stays valid. To cancel a schedule with $k$ payments left this way, the payer must make $k$ payments, one for each remaining number, each with its own fee.
 - Emptying the Pocket only delays the payments: they are refused while the balance is short and accepted again once it is not.
 
-**What is missing, and the rule for it.** A handler for one new operation, *move a lane forward*:
+**Moving a lane forward.** One operation cancels the rest of a schedule:
 
 $$\text{id}_{\text{advance}} = \text{domain\_hash}(\texttt{"XCR.LANE.ADVANCE.V1"}, [\text{sender}, \text{LE}_{32}(\text{lane}), \text{LE}_{64}(\text{new\_seq}), \text{LE}_{64}(\text{fee})])$$
 
-`check_lane_advance(lane_id, current_seq, new_seq)` accepts iff the lane is in `1..=10000` and $\text{current\_seq} < \text{new\_seq} \le 2^{62}$; the handler then stores `new_seq` as the lane's next number and charges the fee. Every payment signed on that lane below `new_seq` can then never be made, because a lane's number only goes up. A wallet cancels a subscription by moving the lane to one past the schedule's last number (`SubscriptionSchedule::cancel_seq`): one signature, one fee, whatever the number of payments left. The bound $2^{62}$ keeps `expected_seq + 1` in the payment handler from ever reaching $2^{64}$. A cancel and a due payment that reach the same seal run in the seal's order: whichever is listed first wins, on every node alike.
+`check_lane_advance(lane_id, current_seq, new_seq)` accepts iff the lane is in `1..=10000` and $\text{current\_seq} < \text{new\_seq} \le 2^{62}$. The handler checks the sender's signature over the id and that the fee is at least the network minimum, stores `new_seq` as the lane's next number and charges the fee. Every payment signed on that lane below `new_seq` can then never be made, because a lane's number only goes up. A wallet cancels a subscription by moving the lane to one past the schedule's last number (`SubscriptionSchedule::cancel_seq`): one signature and one fee, whatever the number of payments left. The bound $2^{62}$ keeps `expected_seq + 1` in the payment handler from ever reaching $2^{64}$. A cancel and a due payment that reach the same seal run in the seal's order: whichever is listed first wins, on every node alike.
 
 ### 8.2 Trade-only keys with an owner-set price band (`xcr_contracts::restricted_keys`)
 
@@ -195,7 +202,7 @@ $$U \cdot \max(p - S,\; B - p,\; 0) + F$$
 where $U$ is `max_units_per_day` and $F$ is `max_fee_bits_per_day`, and never more than the Pocket holds. Days are cut at 00:00 UTC, so up to $2U$ units can be placed within a few minutes around midnight.
 - **What the band does not do.** It does not know $p$. If the market leaves the band ($p$ well above $S$, or well below $B$), every unit the caps allow can be traded at the stale edge, by a thief or by anyone who fills the key's own honest orders. The caps are then the only limit; the owner must move the band or revoke the key. A thief can also tie up the owner's money in orders that never fill (up to $U$ units a day on the sell side, $U \cdot B$ bits a day on the buy side) until the owner cancels them, and spend $F$ a day in fees.
 
-**For the node.** A network that enforces bands must refuse first-form binds of role 2, and orders from keys bound that way, or the limits can be sidestepped by the owner's signature on an older, unlimited bind for the same key that was never sent.
+**In the node.** `BindTradeKey` (request tag 196) binds a trade-only key with its band (`crates/xcr-node/src/pools_and_onboarding/restricted_keys.rs`). The node refuses a first-form bind for the trade-only role, and a trade-only key with no band on record can place no order. Otherwise the limits could be sidestepped with the owner's signature on an older, unlimited bind for the same key that was never sent.
 
 ### 8.3 Closing a payment channel with a sub-bit voucher (`xcr_contracts::paychan`)
 
@@ -205,19 +212,19 @@ $$\text{tick} = \text{domain\_hash}(\texttt{"XCR.PAYCHAN.TICK.V1"}, [\text{chann
 
 The domains differ and so do the lengths of the amount part (8 and 16 bytes), and `domain_hash` frames both (§2.1), so the two digests differ for every channel and every pair of amounts. A signature over a sub-bit total of 5,000,000 pico-XCR (5 bits) can therefore never be presented as a whole-bit voucher for 5,000,000 bits (5 XCR), nor the reverse. Both digests are pinned.
 
-**What a close checks today** (`xcr-node/src/contracts.rs`, `handle_close_pay_channel`): the request carries a channel id, a whole-bit total and a signature. The node refuses a total above what the channel ever held (`deposit + settled_amount`); requires the channel's expiry to have passed for a total of zero (and then checks no signature); otherwise checks the signature of the payer key stored on the channel over the whole-bit digest, and that the total is above what is already settled (or equal to it once expired). It pays the payee the difference, and closes the channel and refunds the payer when the channel has expired, is used up, or pays its own payer. Anyone may send the request. **A sub-bit voucher cannot close a channel today**: the handler only builds the whole-bit digest.
+**What the whole-bit close checks** (`handle_close_pay_channel` in `crates/xcr-node/src/contracts/paychan.rs`): the request carries a channel id, a whole-bit total and a signature. The node refuses a total above what the channel ever held (`deposit + settled_amount`); requires the channel's expiry to have passed for a total of zero (and then checks no signature); otherwise checks the signature of the payer key stored on the channel over the whole-bit digest, and that the total is above what is already settled (or equal to it once expired). It pays the payee the difference, and closes the channel and refunds the payer when the channel has expired, is used up, or pays its own payer. Anyone may send the request. This handler builds only the whole-bit digest, so a sub-bit voucher closes a channel through its own operation, described below.
 
 **The rule for either kind** is `ChannelCloseProof::{WholeBit, SubBit}` with one function, `settle_amount_bits(channel_id, payer_pubkey, deposit, already_settled, expired)`, which returns the channel's new settled total in bits:
 
 1. The voucher names this channel, or it is refused.
 2. $C = \text{deposit} + \text{already\_settled}$ is everything the channel ever held (refused if it does not fit 64 bits).
-3. A whole-bit voucher for more than $C$ is refused, as today. A sub-bit voucher is worth $\min(\lfloor \text{pico} / 10^6 \rfloor, C)$ bits: the fraction of a bit is never paid and stays with the payer, and a total above $C$ pays the payee everything the channel held and no more.
+3. A whole-bit voucher for more than $C$ is refused, as in the whole-bit close. A sub-bit voucher is worth $\min(\lfloor \text{pico} / 10^6 \rfloor, C)$ bits: the fraction of a bit is never paid and stays with the payer, and a total above $C$ pays the payee everything the channel held and no more.
 4. The signature is the stored payer key's, over the digest of the voucher's own kind.
 5. A voucher worth zero bits is refused before expiry. A voucher worth less than `already_settled` is always refused; one equal to it is refused before expiry and, after it, closes the channel without paying more.
 
 **In the node.** A node runs this rule for sub-bit vouchers: the contract operation `ClosePayChannelSubBit` (request tag 201) calls `settle_amount_bits` and then pays out exactly as the whole-bit close does. The whole-bit close (`ClosePayChannel`) keeps its own checks.
 
-The handler pays the payee the result minus `already_settled`, and decides closing and refund as it does today. For whole-bit vouchers the rule gives the handler's present answers in every case (tested against the handler's conditions), with one exception that only makes it stricter: a signed voucher for zero on a channel that has already paid is stale. A close with no voucher at all, after expiry, stays the handler's own case.
+The handler pays the payee the result minus `already_settled`, and decides closing and refund as the whole-bit close does. For whole-bit vouchers the rule gives the whole-bit handler's answers in every case (tested against the handler's conditions), with one exception that only makes it stricter: a signed voucher for zero on a channel that has already paid is stale. A close with no voucher at all, after expiry, stays the handler's own case.
 
 Both kinds state the same running total. A payer who signs both must count them as one total, and a payee may close with whichever voucher is worth more.
 
@@ -253,11 +260,13 @@ and `check_copilot_cancel` accepts iff the presented key equals the send's `copi
 
 ### 8.5 Changing an account's key (`xcr_contracts::key_rotation`)
 
-An address is the hash of the key the account was opened with (`XCR.ACCOUNT.ADDR.V1`). A rotation keeps the address and changes the key, so "this key hashes to this address" stops being the test of who may act. The ledger keeps, for an account that has rotated or registered an escape root,
+**Status: specified, not active.** The rule below is written and tested, but no node enforces it and no request, record or wallet command performs a rotation. The ledger reserves one field for it, `PocketState::aux_commitment`, which no operation sets. Activation needs the node changes listed in [KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md) and a signalled upgrade ([UPGRADES.md](UPGRADES.md) §3). The rest of this section describes the rule as designed.
+
+An address is the hash of the key the account was opened with (`XCR.ACCOUNT.ADDR.V1`). A rotation keeps the address and changes the key, so "this key hashes to this address" stops being the test of who may act. Under the rule the ledger keeps, for an account that has rotated or registered an escape root,
 
 `KeyRecord { generation: u32, active_pubkey: PublicKey (33 bytes), escape_root: Option<Hash32> }`
 
-and one predicate replaces the hash comparison everywhere:
+and one predicate replaces the hash comparison in every handler:
 
 `authorised_spend_key(account, key_record, presented_pubkey)` is true iff there is no record and the key hashes to the account, or there is a record and the key is its `active_pubkey`. Once a record exists, the key that hashes to the address no longer counts (unless it is the active key again).
 
@@ -279,7 +288,7 @@ The rotation takes effect in the seal that runs it; `effective_epoch` only bound
 
 **Escape root.** `escape_root_register_digest` is $\text{domain\_hash}(\texttt{"XCR.ACCOUNT.ESCAPE\_ROOT\_REGISTER.V1"}, [\text{account}, \text{scheme}, \text{root}_{\text{active}}, \text{escape root}, \text{LE}_{64}(\text{fee})])$, signed by the active key. `check_escape_root_registration` accepts it once per account: the root is never replaced. An account that registers a root before it has ever rotated gets a record with generation 0.
 
-The node-side change, the full list of places that compare a key's hash with an address today, and the open design questions are in [KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md).
+[KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md) lists the node-side changes, the places that compare a key's hash with an address today, and the open design questions.
 
 ### 8.6 Metered cheques (`xcr_contracts::metered_checks`)
 

@@ -2,12 +2,20 @@
 
 # Upgrades
 
-**Status:** Phase A, Phase B (`85%` compute-signalled `RuleSchedule`), and the zero-CDN P2P Merkle-Swarm Self-Updater (`1% -> 10% -> 100%` Canary Waves) are all built, verified, and live in `v0.5.1` ahead of genesis (see §9 and §10) · **Last updated:** 3 December 2026
-· **Mainnet launch:** 1 January 2027
+**Applies to:** `core-0.5.5` · **Last updated:** 4 December 2026
+
+**Status.** The rule schedule, compute signalling and the peer-to-peer node updater are
+implemented and tested. No release defines a signalled deployment yet, and two things must be
+finished before one can: the release authority key must be pinned (§7), and the signalling tally
+must survive a restart (§9). §9 says exactly what works today.
+
+**Mainnet launch.** Mainnet launches when the network is ready, not on a fixed date. Where this
+document shows calendar dates, they are worked examples computed from the genesis time currently
+in the code (`2027-01-01T00:00:00Z`); the launch release sets that constant to the actual launch
+moment, and every date below moves with it.
 
 This document explains how the rules of Credits (`XCR`) change after launch, who decides, which
-rules can never change, and what node operators and upgrade authors need to do. Parts of it
-describe software that is still being built. §9 says exactly which parts exist today.
+rules can never change, and what node operators and upgrade authors need to do.
 
 **In brief.**
 - Nobody holds an upgrade key. A rule changes only when a release defines it **and** at least
@@ -45,8 +53,10 @@ describe software that is still being built. §9 says exactly which parts exist 
 
 ## 2. Epochs and dates
 
-Mainnet epoch *N* starts *N* minutes after 00:00 UTC on 1 January 2027
-(`MAINNET_GENESIS_UNIX + 60 × N`). So:
+An epoch lasts 60 seconds when its seal arrives on time. An epoch closes only when its committee
+seals it ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §4.2), so a late seal makes every later epoch
+late by the same amount. Epoch 0 starts when the Mainnet genesis proof verifies, about an hour
+after the genesis time. Epoch *N* therefore starts no earlier than *N* minutes after Epoch 0.
 
 | Span | Epochs |
 | :--- | ---: |
@@ -54,7 +64,10 @@ Mainnet epoch *N* starts *N* minutes after 00:00 UTC on 1 January 2027
 | 30 days (one signalling window or one grace period) | 43,200 |
 | 1 year (365 days) | 525,600 |
 
-| Epoch | Starts (UTC) |
+The examples in this document count epochs from the genesis time currently in the code
+(`MAINNET_GENESIS_UNIX`, `2027-01-01T00:00:00Z`) and assume that every epoch seals on time:
+
+| Epoch | Earliest start (UTC), with the genesis time in the code |
 | ---: | :--- |
 | 0 | 1 January 2027, 00:00 |
 | 84,960 | 1 March 2027, 00:00 |
@@ -88,10 +101,13 @@ Mainnet epoch *N* starts *N* minutes after 00:00 UTC on 1 January 2027
    that users can read the change before it applies to them. Nodes that are behind warn during
    this period (§7).
 5. **Activation.** From the first epoch after the grace period, the new rules apply. Every
-   upgraded node switches at exactly that epoch, because they all compute the same tally from
-   the same Share-DAG.
+   upgraded node is meant to switch at exactly that epoch, because each computes the tally from
+   the same sealed shares. §9 lists what is still missing for that to hold for a node that
+   restarts or joins during a window.
 
 ### A worked example
+
+The dates assume the genesis time currently in the code and on-time seals (§2).
 
 | Stage | Epochs | Dates (UTC) |
 | :--- | :--- | :--- |
@@ -155,11 +171,13 @@ fixed in an ordinary release, with no activation epoch at all.
 - **The signed desktop update manifest** carries the protocol version and a **required-by
   epoch**, so Credits Desktop can tell its user that the update must be installed before that
   epoch.
-- **Node warnings.** Peers tell each other which protocol version they run. A node behind a
-  version that becomes required at a scheduled epoch warns: "upgrade required before epoch *N*".
+- **Node warnings.** Peers tell each other which protocol version they run. When a third or
+  more of a node's peers know a newer protocol version than it does, the node logs
+  `[upgrade] UPGRADE REQUIRED` with the versions and build numbers, at most every ten minutes.
 
 The activation epoch gives operators as much time as the danger allows. For example, a fix
-released on 10 June 2027 might activate at epoch 241,920 (18 June 2027, 00:00 UTC).
+released at epoch 230,400 might activate at epoch 241,920, which is 11,520 epochs (eight days)
+later.
 
 ---
 
@@ -168,7 +186,7 @@ released on 10 June 2027 might activate at epoch 241,920 (18 June 2027, 00:00 UT
 These are constitutional. Neither a signalled deployment nor an emergency fix may change them:
 
 1. **The emission schedule.** 100 XCR per epoch at launch; the part above a 5 XCR tail halves
-   every year; after that the tail adds 2.628 M XCR a year ([WHITEPAPER.md](WHITEPAPER.md) §5.3).
+   every 525,600 epochs (about a year); after that the tail adds 2.628 M XCR a year ([WHITEPAPER.md](WHITEPAPER.md) §5.3).
    No upgrade may raise, lower, redirect or add to it.
 2. **No premine.** Every coin is earned through Proof of Network Compute. No upgrade may allocate
    coins to anyone: not the project, a foundation, developers or early holders.
@@ -179,7 +197,7 @@ These are constitutional. Neither a signalled deployment nor an emergency fix ma
 What this section means is: no Credits release will ever define a deployment that changes these
 rules, the rule schedule has no place for one, and a chain that changes them is not Credits.
 Holders and nodes running Credits software keep the original rules. The software already refuses
-polls about them (`check_poll_parameter` in `xcr-sdk`).
+polls about them (`check_poll_parameter` in `xcr-contracts`).
 
 ---
 
@@ -190,7 +208,7 @@ relay fee, vote in proportion to balance, or delegate their vote (`poll-create`,
 `poll-delegate`, `poll-list`). A poll records opinion. **Its result is never applied**, on any
 network.
 
-**Mainnet has no polls. The practice network keeps them** for experiments. On every network,
+**Mainnet has no polls** (`polls_enabled: false`). **The practice network keeps them** for experiments. On every network,
 parameters such as the minimum relay fee, the CredScript operation limit and the dormancy
 threshold change only through a signalled deployment in a release (§3).
 
@@ -217,54 +235,74 @@ threshold change only through a signalled deployment in a release (§3).
 
 - **Release notes** on GitHub list every deployment, with its signal bit, start epoch and
   specification, and every emergency fix, with its activation epoch.
-- **Credits Desktop** offers signed updates; the manifest says when an update is required by a
-  given epoch.
-- **Your node's log and RPC** warn when peers run a newer protocol version that becomes required at a
-  scheduled epoch ("upgrade required before epoch *N*") and report live status via
-  `xcr-cli node-update-status --node <ip:port>`. Convert *N* to a date with §2.
-- **Signalling is public and live (Phase B connected):** `RuleSchedule` tallies every PoNC share's
-  `signal_bits` weighted by verified compute work (`>= 85%` lock-in -> grace period -> activation)
-  and reports each deployment's live progress in `node-update-status`.
+- **Credits Desktop** offers signed updates. The manifest says when an update is required by a
+  given epoch, and the app then shows "Required before epoch *N*".
+- **Your node's log** warns when a third or more of its peers know a newer protocol version
+  (`[upgrade] UPGRADE REQUIRED`).
+- **`xcr-cli node-update-status --node <ip:port>`** reports the node's build and protocol
+  version, the newest release it has seen, its update mode and rollout wave, how many peers are
+  ahead, and the progress of each signalled deployment. Convert an epoch to a date with §2.
+- **Signalling is public.** `RuleSchedule` adds up the `signal_bits` of every sealed share,
+  weighted by verified work, and locks a deployment in at 85% or more (§3).
 
-### How to update (100,000-node P2P swarm self-updater & sovereign controls)
+### How to update
 
-1. **Automatic P2P Merkle-Swarm Self-Updates (`--auto-update=canary`, default on `xcr-node peer`):**
-   - Nodes gossip post-quantum signed multi-platform release manifests (`XCR_NODE_RELEASE_V1`,
-     verified with both Curve25519 Schnorr and `HybridSchnorr25519MlDsa65` / optional `k`-of-`n`
-     `HybridMultisig`).
-   - Instead of relying on GitHub or any central CDN, peers download `32 KiB` binary chunks in
-     parallel over encrypted QUIC-UDP (`RequestReleaseChunk` / `ReleaseChunkData`), verifying each
-     chunk's `O(log2 N)` Merkle proof before writing or relaying it, with HTTPS as an optional
-     last-resort fallback.
-   - Every downloaded binary must pass `<staged_bin> --self-check` in an isolated subprocess
-     (verifying ML-DSA-65 + Schnorr25519, CPU PoNC share execution, and a 64-bit Bulletproof)
-     before it can be staged.
-   - **Canary Health Waves (`1% -> 10% -> 100%`):** deterministic per-node slots derived from
-     `H(node_id || build_number)` roll out to `1%` of nodes immediately, wait for epochs to keep
-     sealing cleanly before unlocking the next `9%`, and stagger the remaining `90%` smoothly so
-     at most `~1%` of the network restarts in any minute.
-   - **Boot Watchdog Rollback:** the previous binary is preserved as `xcr-node.prev`; if a new
-     build crashes twice before sealing an epoch, the startup watchdog automatically restores
-     `xcr-node.prev` and quarantines the broken build number.
-   - **Sovereign Operator Modes (`--auto-update=<mode>` or `XCR_AUTO_UPDATE`):**
-     - `canary` (default): automatic `1% -> 10% -> 100%` canary rollout.
-     - `locked-in`: stages and verifies updates over P2P, and installs Consensus Rule upgrades only
-       after the `>= 85%` compute-weight supermajority has locked in on-chain.
-     - `stage`: downloads, Merkle-verifies, `--self-check`s, and seeds chunks to peers, waiting for
-       the operator to restart manually.
-     - `eager`: installs immediately once pre-flight `--self-check` passes.
-     - `off`: disables binary downloads while keeping protocol version warnings active.
-     - A value that is none of these stops the node at start with an error, in the flag and in
-       the variable alike, so a mistyped `off` never leaves a node on `canary`.
-     - A staged binary is installed only if its `--self-check` reports the build number its
-       signed manifest names.
-2. **Credits Desktop** updates itself against the pinned classical + post-quantum V3 release keys
-   and SHA-256 hash before installing.
-3. **Manual / Scripted Installs:** operators who prefer `--auto-update=off` or `stage` can still
-   update via `scripts/install.sh`, `scripts/install.ps1`, or `scripts/redeploy-testnet-node.sh`.
-4. Keep your data directory. Upgrading never needs a fresh sync (and on the practice network, a
-   newer `PRACTICE_NETWORK_RUN` in a signed release automatically archives the old run's ledger
-   while preserving `node_identity.bin` and `miner.wallet`).
+**Before any update can install.** Every updater, in the node and in Credits Desktop, accepts
+only a release signed under the release authority compiled into it: a classical key and a
+quantum-safe key (`crates/xcr-release/src/release_authority.rs`). The quantum-safe key,
+`OFFICIAL_RELEASE_AUTHORITY_KEY_HEX`, is still a placeholder. Until it is pinned, no release
+verifies under the official authority, so the node updater installs nothing on the public
+networks, and the readiness test `official_release_authority_is_pinned` fails
+([RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) §5). A private network can name its own
+authority in `XCR_RELEASE_AUTHORITY`. Until the key is pinned, operators update with the scripts
+in item 3.
+
+1. **The node updates itself over the peer-to-peer network** (`--auto-update=canary`, the
+   default for `xcr-node peer`).
+   - **Manifests.** Nodes pass on signed release manifests for every platform
+     (`XCR_NODE_RELEASE_V1`). A manifest needs both a classical Curve25519 Schnorr signature and
+     a quantum-safe signature under the pinned key: one `HybridSchnorr25519MlDsa65` key, or a
+     `k`-of-`n` `HybridMultisig` policy.
+   - **Download.** Peers fetch the binary in `32 KiB` chunks over the encrypted transport
+     (`RequestReleaseChunk`, `ReleaseChunkData`) and check each chunk's Merkle proof before
+     writing it or passing it on. If no peer answers and the manifest names an HTTPS address,
+     the node tries that once; the result is checked the same way.
+   - **Self-check.** A downloaded binary must pass `<staged_bin> --self-check` in a separate
+     process before it is staged. The check verifies an ML-DSA-65 and Schnorr signature, runs a
+     CPU PoNC share and verifies a 64-bit Bulletproof. The binary is installed only if its
+     self-check reports the build number that its signed manifest names.
+   - **Rollout waves.** Each node derives a slot from its address and the build number. Nodes
+     in the first 1% install at once; the next 9% install after a quarter of the rollout window
+     that the manifest sets; the remaining 90% are spread over the rest of it. A node outside
+     the first 1% installs only after at least one epoch has sealed since it first saw the
+     release.
+   - **Rollback.** The previous binary is kept as `xcr-node.prev`. If the new build fails to
+     start twice before it reaches its normal running loop, the next start restores
+     `xcr-node.prev` and sets the failed binary aside (`update_boot_guard.txt` in the data
+     directory keeps the count).
+   - **Modes** (`--auto-update=<mode>` or `XCR_AUTO_UPDATE`):
+     - `canary` (default): the waves above.
+     - `locked-in`: as `canary`, but a release with a newer protocol version installs only once
+       its deployment has locked in, the manifest sets a required-by epoch, or a third of the
+       node's peers already know that version.
+     - `stage`: downloads, verifies, self-checks and passes chunks on, then waits for the
+       operator to restart.
+     - `eager`: installs as soon as the self-check passes.
+     - `off`: never downloads or replaces the binary. Protocol version warnings stay on.
+     - Any other value stops the node at start with an error, in the flag and in the variable
+       alike, so a mistyped `off` never leaves a node on `canary`.
+2. **Credits Desktop** checks for an update a few seconds after launch and every 30 minutes. It
+   installs one only if the manifest (`XCR_UPDATE_V1`) verifies under both pinned release keys
+   and the download matches the SHA-256 in the manifest. Desktop binaries are published as
+   GitHub Releases with build-provenance attestations
+   ([RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) §1).
+3. **Manual or scripted installs.** `scripts/install.sh` and `scripts/install.ps1` install
+   `xcr-node` and `xcr-cli` from a GitHub release, and `scripts/redeploy-testnet-node.sh` updates
+   a running practice-network validator. Each checks the download against the SHA-256 file
+   published in the same release. That catches a damaged download; it is not a signature.
+4. **Keep your data directory.** Upgrading never needs a fresh sync. On the practice network, a
+   node that receives a signed release with a newer `PRACTICE_NETWORK_RUN` sets the old run's
+   ledger aside and keeps `node_identity.bin` and `miner.wallet`.
 5. **Install during the grace period, not on the last day.** Thirty days is there so that nobody
    has to rush.
 
@@ -285,13 +323,13 @@ release doesn't understand. The older release refuses to open it rather than ski
 
 Mainnet is never restarted: after genesis every change is additive (§8) and activates as above.
 The practice network can instead start again from epoch 0 when a release changes too much to
-upgrade it in place, as the release with Phase A did (run 2) and the release that removed the
-original RingCT shielded pool did (run 3), the release in which epochs are sealed only by
-committee certificate did (run 4), and the release in which contract operations run only in
-the order a seal lists them, on Pockets the seal reserves, did (run 5). A restart leaves the old chain and its test coins
-behind.
+upgrade it in place. It has done so four times: for the release that introduced the rule
+schedule (run 2), the release that removed the original RingCT shielded pool (run 3), the
+release in which epochs are sealed only by committee certificate (run 4), and the release in
+which contract operations run only in the order a seal lists them, on Pockets the seal reserves
+(run 5, the current run). A restart leaves the old chain and its test coins behind.
 
-- **Runs.** `PRACTICE_NETWORK_RUN` (`xcr-consensus/src/lifecycle.rs`) names the current run. A
+- **Runs.** `PRACTICE_NETWORK_RUN` (`crates/xcr-consensus/src/lifecycle.rs`) names the current run. A
   node writes its network and run into `network.txt` in its data directory, and refuses a data
   directory from another network or an earlier run, before reading or changing anything in it.
 - **Validators** run `XCR_RESET=1 scripts/redeploy-testnet-node.sh`. It backs up the data
@@ -352,28 +390,32 @@ ones.
 
 ## 9. Status
 
-What exists today, what is being built, and what comes later. Planned parts are described above
-as they will work; this table is the authority on what works now.
+This table is the authority on what works now.
 
 | Part | Status |
 | :--- | :--- |
-| 85% / 30-day / 30-day tally (`RuleSchedule` + `UpgradeGovernanceEngine`, `xcr-consensus/src/{rules,governance}.rs`) | **Built, connected, and tested.** `RuleSchedule` tallies verified PoNC share `signal_bits` at every epoch seal, locks in at `>= 8,500 bps` (`85.00%`), activates after `grace_epochs`, and reports status over `GetNodeUpdateStatus`. |
-| Advisory polls (`poll-create`, `poll-delegate`, `poll-vote`, `poll-list`) | **Testnet and devnet only.** Mainnet's rules (`polls_enabled: false`) refuse polls, votes, delegation and votes by restricted key, with a message pointing here. Results are never applied on any network. |
+| Per-network rule schedule (`RuleSchedule`, `crates/xcr-consensus/src/rules.rs`) | **Built and enforced.** Every check reads the rules of the epoch it concerns. Each network's table holds one entry today, its genesis rules. |
+| Fixed-epoch activation (§4) | **Built and tested** with local test schedules. No release has used one. |
+| Signalled activation: 85% over 30 days, then 30 days of grace (§3) | **Built and tested; not ready for a real deployment.** Miners set `signal_bits` in their shares, and the node adds them up at every seal (`record_epoch_share_signals`), locks in at 8,500 basis points and activates after `grace_epochs`. The tally is kept in memory only: it is not written to disk and is not rebuilt from history, so a node that restarts or joins during a window holds an incomplete tally. This must be fixed before a release defines the first signalled deployment. No release defines one today. |
+| Stale-version weighting (`UpgradeGovernanceEngine`, `effective_governance_weight`, `crates/xcr-consensus/src/governance.rs`) | **Library code with tests.** The node does not use it. |
+| Update status (`GetNodeUpdateStatus`, request tag 192; `NodeUpdateStatus`, reply tag 113) and peer version tracking in the `Hello` message | **Built.** |
+| Advisory polls (`poll-create`, `poll-delegate`, `poll-vote`, `poll-list`) | **Practice network and local devnet only.** Mainnet's rules (`polls_enabled: false`) refuse polls, votes, delegation and votes by restricted key, with a message pointing here. Results are never applied on any network. |
 | Check on poll parameters (`check_poll_parameter`) | **Built and enforced.** Refuses polls about changing emission, adding a premine, or adding freeze or clawback powers. |
-| Signed desktop & node update manifests (`XCR_UPDATE_V1` V3 + `XCR_NODE_RELEASE_V1`) | **Built and post-quantum hardened.** Both Desktop and Node manifests verify classical Curve25519 Schnorr plus mandatory V3 post-quantum `HybridSchnorr25519MlDsa65` (`5,359`-byte self-contained signature) and optional `k`-of-`n` `HybridMultisig`. |
-| **Phase A + Phase B: built and verified** | Per-network epoch rule schedule; fixed-epoch and `85%` compute-signalled activations; real PoNC mining carrying active `signal_bits`; `Hello` protocol-version & build tracking; `GetNodeUpdateStatus` (`tag 192`) / `NodeUpdateStatus` (`tag 113`); framed catch-up sync items; WAL forward-version safety; and zero-CDN P2P Merkle-swarm self-updating (`AnnounceNodeRelease` `tag 31`, `RequestReleaseChunk` `tag 32`, `ReleaseChunkData` `tag 33`, `SeedNodeReleaseChunk` `tag 191`) with `1% -> 10% -> 100%` canary waves, `--self-check`, and `.prev` watchdog rollback. |
+| Signed update manifests (`XCR_UPDATE_V1` for Credits Desktop, `XCR_NODE_RELEASE_V1` for the node) | **Built; waiting for the release key.** Both need a classical Curve25519 Schnorr signature and a quantum-safe signature (`HybridSchnorr25519MlDsa65`, or a `k`-of-`n` `HybridMultisig` of at most 6 signatures) under the pinned authority. `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX` is a placeholder until the key is pinned (§7). |
+| Peer-to-peer node updater (`AnnounceNodeRelease`, P2P tag 31; `RequestReleaseChunk`, tag 32; `ReleaseChunkData`, tag 33; `SeedNodeReleaseChunk`, request tag 191) | **Built and tested** (`crates/xcr-node/src/self_update.rs` and `self_update/`; end-to-end test `crates/xcr-cli/tests/p2p_self_update_swarm.rs`), with rollout waves, `--self-check` and rollback to `.prev`. It installs nothing under the official authority until the release key is pinned. |
+| Forward-version safety: framed catch-up sync items, and a write-ahead log that refuses records it doesn't know | **Built and tested.** |
 
 ---
 
 ## 10. Multi-repository update tiers and rapid security fixes
 
-Because Credits is separated into seven repositories ([RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md)), most updates and security patches ship **without** any chain reset or 60-day consensus signalling cycle:
+Credits is split into seven repositories ([RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md)), so most updates and security patches ship without a chain reset and without the 60-day signalling cycle:
 
-| Tier | Repositories / Scope | Network Coordination Needed |
+| Tier | Repositories and scope | Network coordination needed |
 | :--- | :--- | :--- |
-| **Tier 1 — Client, Web & Merchant Edge** | `xcr-web`, `xcr-ios`, `xcr-android`, `xcr-ui`, `xcr-gateway` | **None.** Publish or redeploy independently at any time; zero node restarts. |
-| **Tier 2 — Rolling Node & Desktop Patches** | `xcr-desktop`, plus non-consensus `xcr-core` updates (P2P/RPC DoS guards, catch-up validation, performance, CLI/SDK helpers, additive client RPC tags) | **None.** Existing and patched nodes share identical state roots; `xcr-node` rolls forward via P2P `1% -> 10% -> 100%` Canary Waves keeping `.xcr-data` intact. |
-| **Tier 3 — Consensus / Wire Rule Additions** | `xcr-core` changes to `state_merkle_root()`, PoNC share validity, ZK/STARK verifiers, or WAL record meanings | **Epoch-gated via `RuleSchedule`** (§3 `85%` compute signalling for features; §4 fixed-epoch `required_by_epoch` for consensus bug fixes). Mainnet never resets. |
+| **Tier 1: clients, websites and the merchant gateway** | `xcr-web`, `xcr-ios`, `xcr-android`, `xcr-ui`, `xcr-gateway` | **None.** Publish or redeploy at any time. No node restarts. |
+| **Tier 2: rolling node and desktop patches** | `xcr-desktop`, and `xcr-core` changes outside consensus (P2P and RPC denial-of-service guards, catch-up validation, performance, CLI and SDK helpers, added client RPC tags) | **None.** Patched and unpatched nodes compute the same state roots. `xcr-node` is updated in place, by the node updater (§7) or by script, and keeps its data directory. |
+| **Tier 3: consensus and wire rule additions** | `xcr-core` changes to `state_merkle_root()`, PoNC share validity, what a contract operation does, ZK or STARK verifiers, or the meaning of a WAL record | **Gated by epoch in `RuleSchedule`:** §3 signalling for features, §4 fixed epoch for consensus bug fixes. Mainnet never resets. |
 
 ### Where each tier's code lives in `xcr-core`
 
@@ -387,11 +429,11 @@ The workspace is kept in three layers. A crate may use the layers above it in th
 
 Every byte that nodes exchange or store is written as one table line per message or record and pinned by a file of examples: signing digests (`crates/xcr-sdk/tests/vectors/signing_digests.txt`), node requests and replies (`crates/xcr-net/tests/vectors/rpc_wire.txt`), peer messages (`p2p_wire.txt` beside it) log records (`crates/xcr-storage/tests/vectors/wal_records.txt`) and the state leaves they produce (`wal_leaf_hashes.txt` beside it). A change that leaves these files untouched cannot have changed a format. A change that needs one re-written (`XCR_BLESS_VECTORS=1`) is a format change, and the diff of the file shows exactly which messages it touches: an added line is a new message or record, and a changed line alters one that nodes already exchange or store, which is always Tier 3.
 
-### Four rapid-response lanes for security flaws between wider upgrades
+### Four ways to ship a security fix between wider upgrades
 
-1. **Wallet, UI, or Gateway fixes (`Tier 1` / `xcr-desktop`):** Tag a point release and publish a V3 hybrid-signed `XCR_UPDATE_V1` desktop manifest (checked on launch and every 30 minutes) or mobile store update.
-2. **Node P2P, RPC, or DoS fixes (`Tier 2`):** Sign an `XCR_NODE_RELEASE_V1` manifest and seed chunks into any node via `xcr-cli node-release-seed`. Peers verify `32 KiB` Merkle proofs, run `<staged_bin> --self-check`, roll out across `1% -> 10% -> 100%` Canary Health Waves without any central CDN, and auto-revert to `xcr-node.prev` if a binary fails boot health checks.
-3. **BFT Quorum Containment (`> 1/3` validator shield):** Because validators verify transaction and contract validity before signing votes (`on_contract_vote_request` / `FastTransfer`), a patch that rejects malformed exploit inputs blocks `2/3` `QuorumCertificate` formation across the **entire** network as soon as `> 1/3` of committee weight updates.
-4. **Consensus-splitting or inflation bugs (§4 fixed-epoch emergency fix):** Gate the minimal rule repair at a near-term `required_by_epoch = N` in `RuleSchedule`, distribute via `XCR_NODE_RELEASE_V1` + `XCR_UPDATE_V1` (withholding exploit specifics until after epoch `N`), and activate synchronously across all upgraded nodes at epoch `N`.
+1. **Wallet, interface or gateway fixes (Tier 1 and `xcr-desktop`).** Tag a point release. For Credits Desktop, publish a signed `XCR_UPDATE_V1` manifest, which installed apps check on launch and every 30 minutes; for the mobile apps, publish a store update.
+2. **Node P2P, RPC or denial-of-service fixes (Tier 2).** Sign an `XCR_NODE_RELEASE_V1` manifest (`xcr-cli node-release-sign`) and hand the binary to any node with `xcr-cli node-release-seed`. Peers verify each `32 KiB` chunk's Merkle proof, run `<staged_bin> --self-check`, install in waves and restore `xcr-node.prev` if the new binary fails to start twice (§7). This path needs the release key to be pinned.
+3. **Payment checks contained by the quorum.** Each validator checks a payment before it votes for it (`validate_fast_transfer_state`, `check_fast_transfer_signature`), and a payment is final only with votes from more than two thirds of the committee's weight. A patch that makes validators refuse a malformed payment therefore stops such payments from becoming final as soon as members holding more than one third of the weight run it. This does not extend to contract operations: every node runs the operations a seal lists ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §4.2.1), so a fix that changes what an operation does is a consensus change and takes lane 4.
+4. **Bugs that split consensus or create coins (§4, fixed epoch).** Gate the smallest rule repair at an epoch *N* in `RuleSchedule`, set `required_by_epoch = N` in the `XCR_NODE_RELEASE_V1` and `XCR_UPDATE_V1` manifests, and withhold the details of the exploit until after epoch *N*. All upgraded nodes switch at epoch *N*.
 
-For the 50- to 1,000-year autonomous resilience architecture (all 27 safeguards, including zombie-compute signalling horizons and founderless reproducible builds), see [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md).
+[LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SUSTAINABILITY.md) covers the long-horizon risks, including miners that never upgrade and releases after the founding signers are gone.

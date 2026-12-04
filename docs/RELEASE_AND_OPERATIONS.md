@@ -1,111 +1,139 @@
 <p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
 
-# Multi-Repository Release, Operations & Security Runbook
+# Multi-repository release, operations and security runbook
 
-**Version:** 0.5.1 (December 2026) · **Mainnet Genesis:** Friday 1 January 2027, `00:00:00 UTC` (`MAINNET_GENESIS_UNIX = 1,798,761,600`)
+**Applies to:** `core-0.5.5` (December 2026) · **Mainnet launch:** when the network is ready; no date is fixed
 
-This runbook documents how the seven **`xcr-org`** repositories fit together, which repositories can be updated without network-wide coordination, the exact release-tagging order and CI invariants, how security patches roll out between wider upgrades, and the operational checklist leading into Mainnet Genesis.
+This runbook describes how the seven `xcr-org` repositories fit together, which of them can be updated without network-wide coordination, the order in which a release is tagged, the invariants CI enforces, how security patches roll out between wider upgrades, and the steps that remain before Mainnet can launch.
+
+**Two values are not pinned yet, on purpose.** `MAINNET_BTC_GENESIS_CHECKPOINT` (`crates/xcr-consensus/src/btc_genesis.rs`) is `None`, and `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX` (`crates/xcr-release/src/release_authority.rs`) is a placeholder. The tests `mainnet_bitcoin_genesis_checkpoint_is_pinned` and `official_release_authority_is_pinned` are Mainnet readiness gates: they are marked `#[ignore]`, so an everyday `cargo test --workspace` passes, while CI runs them on every push and shows a "Not ready for Mainnet" warning until both values are set (`.github/workflows/ci.yml`). §5 explains how to pin each.
 
 ---
 
-## 1. Seven-Repository Dependency DAG
+## 1. Seven-repository dependency graph
 
-Credits is split into seven focused repositories so validator and gateway binaries stay **100% zero-dependency Rust**, shared UI code is written once, and iOS/Android OS bindings stay strictly isolated from each other and from desktop code:
+Credits is split into seven repositories. The node and the gateway build without third-party Rust crates, shared interface code is written once, and the iOS and Android bindings are kept apart from each other and from the desktop code:
 
 ```text
-xcr-org/xcr-core  (tag: core-X.Y.Z — 14 crates, 0 external crates in Cargo.lock)
- ├──► xcr-org/xcr-gateway  (0 external crates + swaps/CreditAtomicSwap.sol)
- ├──► xcr-org/xcr-ui       (tag: ui-X.Y.Z — shared xcr-ui + xcr-mobile)
- │     ├──► xcr-org/xcr-desktop  (pins BOTH core-X.Y.Z and ui-X.Y.Z)
+xcr-org/xcr-core  (tag: core-X.Y.Z; 19 crates, no external crates in Cargo.lock)
+ ├──► xcr-org/xcr-gateway  (pins core-X.Y.Z; no crates.io crates; swaps/CreditAtomicSwap.sol)
+ ├──► xcr-org/xcr-ui       (pins core-X.Y.Z; tag: ui-X.Y.Z; xcr-ui, xcr-mobile, xcr-multichain)
+ │     ├──► xcr-org/xcr-desktop  (pins both core-X.Y.Z and ui-X.Y.Z; tag: desktop-X.Y.N)
  │     ├──► xcr-org/xcr-ios      (pins ui-X.Y.Z)
  │     └──► xcr-org/xcr-android  (pins ui-X.Y.Z)
- └──► xcr-org/xcr-web      (verifies CLI, RPC, HTTP & SDK reference drift against xcr-core + xcr-gateway)
+ └──► xcr-org/xcr-web      (checks its CLI, RPC, HTTP and SDK reference against xcr-core and xcr-gateway)
 ```
 
-### Release Tagging & Push Order
+**How a repository pins another.** A downstream `Cargo.toml` names each upstream crate by Git tag, for example `xcr-sdk = { git = "https://github.com/xcr-org/xcr-core.git", tag = "core-0.5.5" }`. A downstream repository therefore moves to a new core or UI release only when its own `Cargo.toml` is edited. At the time of writing `xcr-gateway`, `xcr-ui` and `xcr-desktop` pin `core-0.5.5`; `xcr-desktop`, `xcr-ios` and `xcr-android` pin `ui-0.5.4`.
 
-Whenever cutting a cross-stack release (`X.Y.Z`, e.g. `0.5.1`):
+### Release tagging and push order
 
-1. **`xcr-core` (`d:\- Development\credit`):**
-   - Bump `[workspace.package] version = "X.Y.Z"` in `Cargo.toml` and increment sequential `BUILD_NUMBER`.
-   - Verify `Cargo.lock` contains **zero** `source =` entries (`0` external crates).
-   - Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace`.
-   - Commit, push `main`, and push tag **`core-X.Y.Z`**.
-2. **`xcr-gateway` & `xcr-ui` (parallel once `core-X.Y.Z` is on GitHub):**
-   - **`xcr-gateway`:** Bump `Cargo.toml` version and `crates/xcr-gateway/Cargo.toml` git tags to `core-X.Y.Z`. Run `cargo update`, verify `Cargo.lock` contains **zero** `registry+` entries, test, commit, and push `main`.
-   - **`xcr-ui`:** Bump `Cargo.toml` version and **both** `crates/xcr-ui/Cargo.toml` and `crates/xcr-mobile/Cargo.toml` git tags to `core-X.Y.Z`. Run `cargo fetch` (not `cargo update`, see §2.2), run `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `cargo test --workspace`, commit, push `main`, and push tag **`ui-X.Y.Z`**.
-3. **`xcr-desktop`, `xcr-ios`, & `xcr-android` (parallel once `ui-X.Y.Z` is on GitHub):**
-   - **`xcr-desktop`:** Bump `BUILD_NUMBER`, `Cargo.toml`, and `crates/xcr-desktop/Cargo.toml` (`core-X.Y.Z` + `ui-X.Y.Z`). Run `cargo fetch`, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace`, then commit and push `main`.
-   - **`xcr-ios` & `xcr-android`:** Bump `Cargo.toml` and `crates/*/Cargo.toml` (`ui-X.Y.Z`). Run `cargo fetch`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace`, then commit and push `main`.
-4. **`xcr-web`:**
-   - Rebuild `web/dev/` reference blocks (`scripts/dev-site.rs`) and, if `xcr-core/docs/*.md` changed, rebuild `web/org/` (`web/org/tools/build.rs`):
-     ```bash
-     rustc --edition 2024 -O scripts/dev-site.rs -o target/dev-site
-     ./target/dev-site build
-     ./target/dev-site check
-     rustc --edition 2021 -O web/org/tools/build.rs -o target/org-build
-     ./target/org-build
-     bash scripts/build-sites.sh
-     ```
-   - Commit any regenerated HTML/JSON files and push `main`.
+Follow these steps for a release `X.Y.Z` that crosses repositories.
+
+1. **`xcr-core`**
+   1. Set `[workspace.package] version = "X.Y.Z"` in `Cargo.toml` and add one to `BUILD_NUMBER`.
+   2. Confirm that `Cargo.lock` contains no `source =` line (no external crate).
+   3. Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`. Until the two values above are pinned, expect exactly those two tests to fail.
+   4. Commit, push `main`, and push the tag `core-X.Y.Z`. Downstream repositories pin this tag.
+   5. To publish node and CLI binaries, also push a tag that starts with `v`. `.github/workflows/release.yml` runs only on `v*` tags. It publishes `credits-<tag>-<platform>.tar.gz` (with `xcr-node` and `xcr-cli`) and `xcr-node-linux-<arch>.tar.gz` to a GitHub Release, each with a `.sha256` file. Its packaging job runs the workspace's library tests first, so it fails until both values are pinned.
+2. **`xcr-gateway` and `xcr-ui`** (in parallel, once `core-X.Y.Z` is on GitHub)
+   - **`xcr-gateway`:** set the version in `Cargo.toml` and the tags in `crates/xcr-gateway/Cargo.toml` to `core-X.Y.Z`. Run `cargo update`, confirm that `Cargo.lock` contains no `registry+` entry, run the tests, commit and push `main`.
+   - **`xcr-ui`:** set the version in `Cargo.toml` and the tags in `crates/xcr-ui/Cargo.toml`, `crates/xcr-mobile/Cargo.toml` and `crates/xcr-multichain/Cargo.toml` to `core-X.Y.Z`. Run `cargo fetch` (not `cargo update`; see §2, item 2), then `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `cargo test --workspace`. Commit, push `main`, and push the tag `ui-X.Y.Z`.
+3. **`xcr-desktop`, `xcr-ios` and `xcr-android`** (in parallel, once `ui-X.Y.Z` is on GitHub)
+   - **`xcr-desktop`:** add one to `BUILD_NUMBER`, set the version in `Cargo.toml`, and set the tags in `crates/xcr-desktop/Cargo.toml` (`core-X.Y.Z` and `ui-X.Y.Z`). Run `cargo fetch`, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`, then commit and push `main`. Publish the app as described under "Publishing Credits Desktop" below.
+   - **`xcr-ios` and `xcr-android`:** set the version in `Cargo.toml` and the tags in `crates/*/Cargo.toml` to `ui-X.Y.Z`. Run `cargo fetch`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`, then commit and push `main`.
+4. **`xcr-web`**
+   1. Rebuild the reference blocks in `web/dev/` (`scripts/dev-site.rs`) and, if `xcr-core/docs/*.md` changed, rebuild `web/org/` (`web/org/tools/build.rs`):
+      ```bash
+      rustc --edition 2024 -O scripts/dev-site.rs -o target/dev-site
+      ./target/dev-site build
+      ./target/dev-site check
+      rustc --edition 2021 -O web/org/tools/build.rs -o target/org-build
+      ./target/org-build
+      bash scripts/build-sites.sh
+      ```
+   2. Commit the regenerated HTML and JSON files and push `main`.
+
+### Publishing Credits Desktop
+
+Desktop binaries are built by CI and published as a GitHub Release. No signing key is ever in CI. The procedure is in `xcr-desktop` (`.github/workflows/release.yml`, `scripts/publish-desktop-release.ps1`):
+
+1. Add one to `BUILD_NUMBER`, commit, and push the tag `desktop-<major>.<minor>.<BUILD_NUMBER>` (for example `desktop-0.5.204`).
+2. The release workflow checks that the tag matches `Cargo.toml` and `BUILD_NUMBER`, that the build number is higher than that of the newest published release, and that the app pins the real release authority. It builds the tag with `--locked` for Windows, macOS (Apple silicon and Intel) and Linux, records a build-provenance attestation for each binary, and stages a **draft** release with the binaries, `SHA256SUMS.txt` and the installers. A draft is not offered to anyone.
+3. On the machine that holds the offline release keys, run `scripts/publish-desktop-release.ps1 -ReleaseTag desktop-X.Y.N`. The script downloads the draft's files, checks them against `SHA256SUMS.txt` and against their attestations, signs `desktop-update.manifest` (`XCR_UPDATE_V1`), verifies it with `xcr-cli release-verify`, attaches it and publishes the release. It then commits the manifest to the `desktop-binaries` branch, which installed apps also read.
+
+**What each check proves.** The installers `install-desktop.sh` and `install-desktop.ps1` install a binary only if its SHA-256 matches `SHA256SUMS.txt` from the same release, and they check the build-provenance attestation where the GitHub CLI is signed in (`XCR_REQUIRE_ATTESTATION=1` for `install-desktop.sh`, or `-RequireAttestation` for `install-desktop.ps1`, makes that check mandatory). The checksum catches a damaged or swapped download. The attestation shows that the release workflow of `xcr-org/xcr-desktop` built the file. An installed app then accepts an update only if its manifest is signed under the release keys compiled into the app.
+
+### Installing and updating a node by script
+
+`scripts/install.sh` (Linux and macOS) and `scripts/install.ps1` (Windows) install `xcr-node` and `xcr-cli` from a GitHub release of `xcr-core`: the latest, or the tag named in `XCR_VERSION`. `scripts/redeploy-testnet-node.sh` updates a running practice-network validator: it finds the node, downloads the prebuilt `xcr-node` (or builds from source), backs up the data directory and restarts the node the way it was running.
+
+All three check the archive against the `.sha256` file published in the same release. That catches a damaged download. It is not a signature: anyone who can change the release can change both files. Node archives carry no build attestation today. The signed route for node binaries is the release manifest (`XCR_NODE_RELEASE_V1`, §4), which needs the release key to be pinned.
 
 ---
 
-## 2. Critical Repository & CI Invariants
+## 2. Repository and CI invariants
 
-1. **Zero External Crates on Nodes & Gateways:**
-   - `xcr-core/Cargo.lock` and `xcr-gateway/Cargo.lock` must contain **zero** crates.io dependencies. CI fails immediately if any third-party crate enters either lockfile.
-   - All protocol, node, SDK, CLI, gateway, UI, and desktop crates enforce `#![forbid(unsafe_code)]`. Scoped OS FFI exists only in `xcr-os-rng` (`BCryptGenRandom` / `/dev/urandom`), `xcr-gpu-sys` (optional Linux OpenCL `dlopen`), `xcr-ios` (UIKit/Keychain/AVFoundation), and `xcr-android` (JNI/Keystore/NDK Camera2).
-2. **Bundled Open-Source Licence Manifests (`cargo fetch` vs `cargo update`):**
-   - `xcr-mobile`, `xcr-ios`, and `xcr-android` run `tests/licence_notices.rs` (`bundled_notices_match_*`) on every `cargo test`, verifying `assets/licences.txt` against `Cargo.lock`.
-   - When bumping `core-X.Y.Z` or `ui-X.Y.Z`, run **`cargo fetch`** rather than `cargo update` so third-party UI/graphics crate versions remain pinned. Only run `cargo update` when intentionally updating third-party dependencies and regenerating `assets/licences.txt`.
-3. **Version Format Test (`xcr-types`):**
-   - `xcr-types/build.rs` embeds `SEMVER_VERSION` (`MAJOR.MINOR`, e.g. `"0.5"`), sequential `BUILD_NUMBER`, and 7-char `GIT_SHORT_SHA` (`0.5.203.2d8bafc`). If bumping `MAJOR.MINOR` (e.g. `0.5` -> `0.6`), update `build_number_and_short_git_hash_version_format` in `crates/xcr-types/src/tests.rs`.
-4. **Source-Generated Developer Docs (`xcr-web/scripts/dev-site.rs`):**
-   - `xcr-web` CI checks out `xcr-core` and `xcr-gateway` and fails on any undocumented public surface:
-     - Adding a `pub mod <name>;` in `crates/xcr-sdk/src/lib.rs` requires a summary entry in `SDK_MODULES` in `scripts/dev-site.rs`.
-     - Adding a CLI subcommand or flag variable in `crates/xcr-cli/src/main.rs` requires an entry in `CLI_DOCS` / `value_hint` in `scripts/dev-site.rs`.
-     - Adding a JSON-RPC method (`jsonrpc.rs`) or HTTP route (`live_wallet.rs` / `lib.rs`) in `xcr-gateway` requires an entry in `JSONRPC_DOCS` / `HTTP_DOCS` in `scripts/dev-site.rs`.
-     - Adding a `NodeRpcRequest` or `NodeRpcResponse` variant in `crates/xcr-net/src/rpc.rs` is picked up automatically (with its wire opcode parsed from `out.push(<tag>)` inside `encode_into`).
+1. **No external crates in the node or the gateway.**
+   - `xcr-core/Cargo.lock` must contain no `source =` line, and `xcr-gateway/Cargo.lock` no `registry+` entry (its only sources are the `xcr-core` Git tag). No CI step checks this today; it is a release step (§1) and can be checked by hand (`rg "source =" Cargo.lock`).
+   - `xcr-core` sets `unsafe_code = "forbid"` for the whole workspace (`[workspace.lints.rust]` in `Cargo.toml`). Two crates opt out to call the operating system: `xcr-os-rng` (`BCryptGenRandom` on Windows, `/dev/urandom` on Unix) and `xcr-gpu-sys` (optional OpenCL through `dlopen` on Linux). Platform bindings also live in `xcr-ios` (UIKit, Keychain, AVFoundation) and `xcr-android` (JNI, Keystore, NDK Camera2).
+2. **Bundled open-source licence notices (`cargo fetch`, not `cargo update`).**
+   - `xcr-mobile`, `xcr-ios` and `xcr-android` each have `tests/licence_notices.rs` (`bundled_notices_match_*`), which checks `assets/licences.txt` against `Cargo.lock` on every `cargo test`.
+   - When moving to a new `core-X.Y.Z` or `ui-X.Y.Z`, run `cargo fetch` so that third-party interface and graphics crates keep their versions. Run `cargo update` only when you mean to update third-party dependencies, and regenerate `assets/licences.txt` in the same change.
+3. **Version format test (`xcr-types`).**
+   - `crates/xcr-types/build.rs` embeds the version series (`MAJOR.MINOR`, for example `0.5`), the sequential `BUILD_NUMBER` and the seven-character Git hash (for example `0.5.203.2d8bafc`). When `MAJOR.MINOR` changes, update `build_number_and_short_git_hash_version_format` in `crates/xcr-types/src/tests.rs`.
+4. **Developer reference generated from source (`xcr-web/scripts/dev-site.rs`).** The `xcr-web` CI checks out `xcr-core` and `xcr-gateway` and fails if a public surface is undocumented:
+   - A new `pub mod <name>;` in `crates/xcr-sdk/src/lib.rs` needs an entry in `SDK_MODULES`.
+   - A new CLI subcommand or flag in `crates/xcr-cli/src/main.rs` needs an entry in `CLI_DOCS` and, for a flag that takes a value, in `value_hint`.
+   - A new JSON-RPC method (`jsonrpc.rs`) or HTTP route (`live_wallet.rs`) in `xcr-gateway` needs an entry in `JSONRPC_DOCS` or `HTTP_DOCS`.
+   - A new `NodeRpcRequest` or `NodeRpcResponse` variant is picked up automatically, with its tag read from `crates/xcr-net/src/rpc/request_table.rs` or `response_table.rs`.
+5. **Layers and pinned formats (`xcr-core`).** `crates/xcr-contracts/tests/layers.rs` fails if a crate depends on a lower layer or has no layer, and the vector files under `crates/*/tests/vectors/` pin every wire and storage format ([UPGRADES.md](UPGRADES.md) §10).
 
 ---
 
-## 3. Update Tiers (What Can Ship Without Network Upgrades)
+## 3. Update tiers (what can ship without a network upgrade)
 
-**Mainnet never resets after 1 January 2027.** Updates fall into three operational tiers:
+**Mainnet never resets after it launches.** Updates fall into three tiers:
 
-| Tier | Scope | Coordination Required |
+| Tier | Scope | Coordination required |
 | :--- | :--- | :--- |
-| **Tier 1 — Client, Web & Merchant Edge** | `xcr-web`, `xcr-ios`, `xcr-android`, `xcr-ui`, `xcr-gateway` | **Zero.** Ship anytime; zero node restarts or protocol impact. |
-| **Tier 2 — Rolling Node & Desktop Releases** | `xcr-desktop`, plus non-consensus `xcr-core` changes (P2P/RPC DoS guards, sync checks, performance, CLI/SDK features, additive client RPC tags) | **Zero chain coordination.** Nodes roll forward in place via P2P Canary Waves keeping `.xcr-data` intact. |
-| **Tier 3 — Consensus / Wire Rule Additions** | `xcr-core` changes to `state_merkle_root()`, PoNC share rules, ZK/STARK verifiers, or WAL meanings | **Epoch-gated via `RuleSchedule`** (`>= 85%` compute signalling over 30d + 30d grace for features; fixed-epoch `required_by_epoch` only for consensus bug fixes). Additive tags only — never redefine existing wire or WAL tags. |
+| **Tier 1: clients, websites and the merchant gateway** | `xcr-web`, `xcr-ios`, `xcr-android`, `xcr-ui`, `xcr-gateway` | **None.** Ship at any time. No node restarts and no effect on the protocol. |
+| **Tier 2: rolling node and desktop releases** | `xcr-desktop`, and `xcr-core` changes outside consensus (P2P and RPC denial-of-service guards, sync checks, performance, CLI and SDK features, added client RPC tags) | **No chain coordination.** Nodes are updated in place, by the node updater or by script, and keep their data directory. |
+| **Tier 3: consensus and wire rule additions** | `xcr-core` changes to `state_merkle_root()`, PoNC share rules, what a contract operation does, ZK or STARK verifiers, or the meaning of a WAL record | **Gated by epoch in `RuleSchedule`:** 85% compute signalling over 30 days and 30 days of grace for features, or a fixed epoch for a consensus bug fix only. New tags only; an existing wire or WAL tag is never redefined ([UPGRADES.md](UPGRADES.md)). |
 
 ---
 
-## 4. Rapid-Response Security Playbook (Between Wider Upgrades)
+## 4. Security playbook (between wider upgrades)
 
-1. **Client, Wallet, or Gateway Vulnerability:**
-   - Patch the affected repo (`xcr-desktop`, `xcr-ios`, `xcr-android`, `xcr-gateway`, or `xcr-sdk`), tag a point release, and publish a V3 hybrid-signed `XCR_UPDATE_V1` desktop manifest.
-2. **Node DoS, P2P, Memory, or RPC Vulnerability (Zero-CDN Swarm Rollout):**
-   - Build cross-platform `xcr-node` binaries, sign an `XCR_NODE_RELEASE_V1` manifest (`xcr-cli node-release-sign`), and seed chunks into any local loopback node (`xcr-cli node-release-seed --admin-cookie <dir>/admin.cookie`).
-   - `xcr-node peer` (`--auto-update=canary` default) distributes `32 KiB` Merkle-verified chunks over encrypted QUIC-UDP, runs `<staged_bin> --self-check` in an isolated subprocess, rolls out across **`1% -> 10% -> 100%` Canary Health Waves**, and auto-reverts to `xcr-node.prev` via `update_boot_guard.txt` if a build ever crashes twice before sealing an epoch.
-3. **BFT Quorum Containment (`> 1/3` Validator Shield):**
-   - Because `on_contract_vote_request` and `FastTransfer` validators verify state validity before signing votes, a patch that rejects malformed/exploit inputs neutralizes the exploit network-wide **as soon as `> 1/3` of committee weight updates**, preventing any `2/3` `QuorumCertificate` from forming even while remaining nodes finish rolling out.
-4. **Consensus-Splitting or Inflation Bug (`required_by_epoch` Emergency Fix):**
-   - Add a minimal epoch-gated rule fix in `RuleSchedule` at `required_by_epoch = N` (see [UPGRADES.md §4](UPGRADES.md)), withhold exploit details until after epoch `N`, and seed via `XCR_NODE_RELEASE_V1` + `XCR_UPDATE_V1`. All upgraded nodes switch synchronously at epoch `N` with zero history rewrite.
+1. **Client, wallet or gateway vulnerability.**
+   - Patch the affected repository (`xcr-desktop`, `xcr-ios`, `xcr-android`, `xcr-gateway`, or the `xcr-sdk` crate in `xcr-core`) and tag a point release. For Credits Desktop, publish a signed `XCR_UPDATE_V1` manifest (§1).
+2. **Node denial-of-service, P2P, memory or RPC vulnerability.**
+   1. Build `xcr-node` for each platform.
+   2. Sign an `XCR_NODE_RELEASE_V1` manifest with `xcr-cli node-release-sign`.
+   3. Hand the chunks to a node on the same machine with `xcr-cli node-release-seed --admin-cookie <dir>/admin.cookie`.
+   - Nodes in `--auto-update=canary` mode (the default for `xcr-node peer`) fetch `32 KiB` chunks from each other, verify each chunk's Merkle proof, run `<staged_bin> --self-check` in a separate process, and install in waves (1%, then 9%, then the remaining 90%). If the new build fails to start twice before it reaches its normal running loop, the next start restores `xcr-node.prev` (`update_boot_guard.txt` keeps the count).
+   - This path works only once the release key is pinned (§5). Until then, update nodes with the scripts in §1.
+3. **Payments contained by the quorum.**
+   - A validator checks a payment before it votes (`validate_fast_transfer_state`, `check_fast_transfer_signature`), and a payment needs votes from more than two thirds of the committee's weight. A patch that makes validators refuse a malformed payment therefore stops such payments from becoming final once members holding more than one third of the weight run it, while the other nodes are still updating.
+   - This does not cover contract operations. Every node runs the operations a seal lists ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §4.2.1), so a fix that changes what an operation does is a consensus change: use item 4.
+4. **Bug that splits consensus or creates coins (fixed-epoch fix).**
+   - Add the smallest rule fix to `RuleSchedule` at a fixed epoch *N* ([UPGRADES.md](UPGRADES.md) §4), set `required_by_epoch = N` in the `XCR_NODE_RELEASE_V1` and `XCR_UPDATE_V1` manifests, and withhold the details of the exploit until after epoch *N*. All upgraded nodes switch at epoch *N*. History is not rewritten.
 
 ---
 
-## 5. Local Operator Administration & Pre-Mainnet Checklist
+## 5. Local operator administration and pre-Mainnet checklist
 
-### Authenticated Loopback IPC (`admin.cookie`)
-Every running `xcr-node` generates a 256-bit random `<data_dir>/admin.cookie` (`0600` owner-only permissions) on startup and requires `NodeRpcRequest::WithAdminToken` (`tag 193`) from `127.0.0.1` / `::1` for `ShutdownDaemon`, `UnlockMainnetGenesis`, `UnlockGenesisWithHeaders`, and `SeedNodeReleaseChunk`:
+### Authenticated loopback IPC (`admin.cookie`)
+
+A running `xcr-node` keeps a 256-bit random token in `<data_dir>/admin.cookie` (`crates/xcr-secrets/src/admin_cookie.rs`). It creates the file at first start and replaces it if other users could read it. `ShutdownDaemon`, `UnlockMainnetGenesis`, `UnlockGenesisWithHeaders` and `SeedNodeReleaseChunk` are accepted only from `127.0.0.1` or `::1` and only inside `NodeRpcRequest::WithAdminToken` (tag 193) with that token.
+
+On Linux and macOS the file is created owner-only (`0600`). On Windows no access-control list is set, so the file is as private as the folder it is in; keep the data directory inside the user's profile ([SECURITY.md](SECURITY.md) §2).
 
 ```bash
-# Same OS user on the host (auto-discovers runtime port cookie or .xcr-data/admin.cookie):
+# Same OS user on the host (finds the per-user runtime cookie or .xcr-data/admin.cookie):
 xcr-cli shutdown --node 127.0.0.1:9500
 
-# Custom service account / systemd data directory:
+# A service account or a systemd data directory:
 xcr-cli shutdown --node 127.0.0.1:9500 --admin-cookie /var/lib/xcr/admin.cookie
 
 # Hand a Mainnet standby node the Bitcoin genesis header chain yourself. Only needed when the node
@@ -113,28 +141,34 @@ xcr-cli shutdown --node 127.0.0.1:9500 --admin-cookie /var/lib/xcr/admin.cookie
 xcr-cli unlock-genesis-headers --node 127.0.0.1:9500 --headers-file genesis_headers.hex --admin-cookie /var/lib/xcr/admin.cookie
 ```
 
+### The Mainnet genesis time
+
+Mainnet launches when the network is ready, not on a fixed date. The code carries a **genesis time** before which no Mainnet node mines or accepts anything: `MAINNET_GENESIS_UNIX = 1,798,761,600` (`MAINNET_GENESIS_ISO8601 = "2027-01-01T00:00:00Z"`, `crates/xcr-consensus/src/lifecycle.rs`). That is the value currently in the code, not a commitment. The launch release sets both constants to the actual launch moment. The chain ID stays `xcr-mainnet-2027`.
+
+The genesis time and the Bitcoin checkpoint must be set **in the same release**. The checkpoint has to be dated 12 to 72 hours before the genesis time, and the test `mainnet_bitcoin_genesis_checkpoint_is_pinned` checks the two against each other. Below, *G* means the genesis time in the release an operator runs.
+
 ### Mainnet genesis unlock (Bitcoin header chain)
 
-Mainnet's Epoch 0 seed is the hash of the first Bitcoin block of 2027. Every node has to pick the same block, so a node accepts only one kind of proof ([CONSENSUS_PONC.md](CONSENSUS_PONC.md), `crates/xcr-consensus/src/btc_genesis.rs`):
+Mainnet's Epoch 0 seed is the hash of the first Bitcoin block dated at or after *G*. Every node has to pick the same block, so a node accepts only one kind of proof ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §5, `crates/xcr-consensus/src/btc_genesis.rs`):
 
 - every 80-byte Bitcoin header after the **checkpoint pinned in the release**, in order and without gaps;
 - each header at exactly the difficulty Bitcoin requires at its height;
-- reaching at least **six blocks past** the lowest-height block dated at or after `2027-01-01T00:00:00Z`.
+- reaching at least **six blocks past** the lowest-height block dated at or after *G*.
 
-A proof holds 7 to 576 headers (at most 46,080 bytes). The old two-header proof (`--headers <320 hex>`, `--parent-header`, `--child-header`) and the block-hash beacon (`xcr-node --genesis-beacon`, `xcr-cli unlock-genesis`) no longer unlock anything.
+A proof holds 7 to 576 headers (at most 46,080 bytes). The earlier two-header proof (`--headers <320 hex>`, `--parent-header`, `--child-header`) and the block-hash beacon (`xcr-node --genesis-beacon`, `xcr-cli unlock-genesis`) no longer unlock anything.
 
-**What happens by itself.** From 00:00 UTC a standby node asks public Bitcoin peers (`:8333`) for the headers after the checkpoint every 30 seconds. About an hour later, when the first block of 2027 has six blocks on top of it, the node verifies the chain, starts Epoch 0, saves the proof as `<data_dir>/genesis_headers.bin` and sends it to its peers. Nodes still in standby also ask their peers for it. Most operators do nothing.
+**What happens without operator action.** From *G* a standby node asks public Bitcoin peers (`:8333`) for the headers after the checkpoint. About an hour later, when the first block dated at or after *G* has six blocks on top of it, the node verifies the chain, starts Epoch 0, saves the proof as `<data_dir>/genesis_headers.bin` and sends it to its peers. Nodes still in standby also ask their peers for it. Most operators do nothing.
 
 **Launch-day steps for an operator.**
 
-1. Before 31 December, install the final readiness release and run `xcr-node genesis-status`. It must print `Bitcoin Checkpoint : height <N> (<hash>)`. If it prints `NOT PINNED`, the build is too old and can never unlock Mainnet.
-2. Keep the node's clock right (NTP). A node refuses headers dated more than two hours ahead of its own clock, and refuses everything before the genesis time.
-3. After 00:00 UTC, wait about an hour. When the proof verifies, the node logs `[GENESIS] Mainnet Epoch 0 unlocked: ...` with the Bitcoin block and the seed, writes `<data_dir>/genesis_headers.bin`, and `xcr-cli status` starts showing epochs. Every node logs the same block hash and seed.
+1. Before *G*, install the launch release and run `xcr-node genesis-status`. It must print `Bitcoin Checkpoint : height <N> (<hash>)`. If it prints `NOT PINNED`, the build cannot unlock Mainnet.
+2. Keep the node's clock right (NTP). A node refuses headers dated more than two hours ahead of its own clock, and refuses every proof before *G*.
+3. After *G*, wait about an hour. When the proof verifies, the node logs `[GENESIS] Mainnet Epoch 0 unlocked: ...` with the Bitcoin block and the seed, writes `<data_dir>/genesis_headers.bin`, and `xcr-cli status` starts showing epochs. Every node logs the same block hash and seed.
 4. Only if the node has no route to Bitcoin peers and no peer that has unlocked: build the header file on any machine with a Bitcoin full node and submit it.
 
    ```bash
    CHECKPOINT=<height printed by xcr-node genesis-status>
-   TIP=$(bitcoin-cli getblockcount)        # must be at least 6 above the first block of 2027
+   TIP=$(bitcoin-cli getblockcount)        # must be at least 6 above the first block dated at or after G
    LAST=$(( TIP < CHECKPOINT + 576 ? TIP : CHECKPOINT + 576 ))   # a proof holds at most 576 headers
    : > genesis_headers.hex
    for H in $(seq $((CHECKPOINT + 1)) $LAST); do
@@ -147,9 +181,9 @@ A proof holds 7 to 576 headers (at most 46,080 bytes). The old two-header proof 
 
 A node that has started Epoch 0 never changes its seed: a later proof is checked and reported, nothing more.
 
-### Pinning the Bitcoin genesis checkpoint (final readiness release, about 2026-12-30)
+### Pinning the Bitcoin genesis checkpoint (launch release)
 
-`MAINNET_BTC_GENESIS_CHECKPOINT` in `crates/xcr-consensus/src/btc_genesis.rs` is `None` until this is done. While it is `None`, Mainnet cannot be unlocked by anyone and the readiness test `mainnet_bitcoin_genesis_checkpoint_is_pinned` fails. There is no flag, file or environment variable that stands in for it.
+`MAINNET_BTC_GENESIS_CHECKPOINT` in `crates/xcr-consensus/src/btc_genesis.rs` is `None` until this is done. While it is `None`, nobody can unlock Mainnet and the readiness test `mainnet_bitcoin_genesis_checkpoint_is_pinned` fails. No flag, file or environment variable stands in for it.
 
 That test and `official_release_authority_is_pinned` are Mainnet readiness gates, marked `#[ignore]` so everyday `cargo test` stays meaningful. CI runs them on every push and shows a "Not ready for Mainnet" warning while they fail. `release.yml` runs them with `--ignored` before packaging any release whose tag does not contain `testnet`, so a Mainnet release cannot be published until both are pinned. Run them yourself with:
 
@@ -159,10 +193,10 @@ cargo test -p xcr-consensus -p xcr-release --lib -- --ignored --exact \
   release_authority::tests::official_release_authority_is_pinned
 ```
 
-Choose a block that is:
+Pin the checkpoint in the release that sets the genesis time, one to two days before *G*. Choose a block that is:
 
 - on Bitcoin's main chain and **at least 100 blocks deep** when the release is cut;
-- dated **24 to 48 hours before** `2027-01-01T00:00:00Z` (the test accepts 12 to 72 hours).
+- dated **24 to 48 hours before** *G* (the test accepts 12 to 72 hours).
 
 On a fully synced Bitcoin node:
 
@@ -190,6 +224,7 @@ The period start time is needed because Bitcoin changes its difficulty every 2,0
 
 Before tagging:
 
+- [ ] `MAINNET_GENESIS_UNIX` and `MAINNET_GENESIS_ISO8601` hold the launch moment, in this same release.
 - [ ] Repeat the commands on a second, independent Bitcoin node and compare with two block explorers.
 - [ ] `cargo test --offline -p xcr-consensus btc_genesis` passes, including `mainnet_bitcoin_genesis_checkpoint_is_pinned`. It checks the header's own proof of work, so a mistyped header fails.
 - [ ] `xcr-node genesis-status` prints the height and hash you chose.
@@ -199,9 +234,13 @@ A wrong height or period start time cannot make nodes accept a wrong block: at w
 
 **After launch.** Six confirmations make a second answer cost seven Bitcoin blocks of work, which is enough on launch day when the whole network unlocks within the hour. A node that joins much later has nothing to compare against if someone hands it a branch mined privately afterwards. So the first release after launch should record the block the network started from, in `MAINNET_BTC_GENESIS_CROSSING` (same file): `Some(bitcoin_block_hash_from_hex("<block hash from the [GENESIS] log line>"))`. From that release on, a proof is accepted only if it selects that block.
 
-### Final Operational Steps Before `2027-01-01T00:00:00Z`
-- [ ] **Bitcoin Genesis Checkpoint (`crates/xcr-consensus/src/btc_genesis.rs`):** Pin `MAINNET_BTC_GENESIS_CHECKPOINT` in the final readiness release around 2026-12-30 (see "Pinning the Bitcoin genesis checkpoint" above). Until it is pinned no build can unlock Mainnet.
-- [ ] **8 Regional Introducer VPS Nodes (`crates/xcr-consensus/src/lifecycle.rs`):** Run `scripts/redeploy-testnet-node.sh` across all 8 regions (`:9501` Practice Testnet active + `:9500` Mainnet Standby armed) and soak under multi-region WAN traffic through December 2026.
-- [ ] **Air-Gapped Quantum-Safe Release Key Handover:** Every updater (desktop and node) refuses a release without a valid signature under the pinned quantum-safe release key, so the key must be pinned before a release can ship. Either run `xcr-cli release-keygen --wallet <offline release wallet>` for a single signer, or have each signer run it on their own offline wallet and run `xcr-cli release-policy --threshold <k> --members <key,key,...>` for a `k`-of-`n` policy (at most 6 signatures per release). Pin the printed key in `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX` (`crates/xcr-release/src/release_authority.rs`), the one place the desktop app, the node and the CLI read it from. The `official_release_authority_is_pinned` test fails until this is done. For a `k`-of-`n` policy each release is signed with `release-sign --policy` (or `node-release-sign`), then `release-cosign` by `k` members, then `release-combine`.
-- [ ] **Platform Code Signing:** Sign Windows Authenticode + macOS Developer ID notarized builds (`xcr-desktop`), TestFlight/App Store bundle (`xcr-ios`), and Play Store AAB/APK (`xcr-android`).
-- [ ] **Cloudflare Static Workers (`xcr-web`):** Confirm `xcr-credits.{com,org,dev,net}` Workers Builds (or `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` repository secrets).
+### Steps that remain before Mainnet can launch
+
+- [ ] **Release authority key (`crates/xcr-release/src/release_authority.rs`).** Every updater, in the desktop app and in the node, refuses a release without a valid signature under the pinned quantum-safe release key, so the key must be pinned before any signed release can ship. `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX` is a placeholder today, and the test `official_release_authority_is_pinned` fails until it is replaced.
+  1. For a single signer, run `xcr-cli release-keygen --wallet <offline release wallet>`. For a `k`-of-`n` policy, have each signer run it on their own offline wallet, then run `xcr-cli release-policy --threshold <k> --members <key,key,...>` (at most 6 signatures per release).
+  2. Pin the printed key in `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX`. The desktop app, the node and the CLI all read it from this one place.
+  3. For a `k`-of-`n` policy, sign each release with `release-sign --policy` (or `node-release-sign`), have `k` members run `release-cosign`, then run `release-combine`.
+- [ ] **Genesis time and Bitcoin checkpoint (`crates/xcr-consensus`).** Set the genesis time and pin `MAINNET_BTC_GENESIS_CHECKPOINT` in the launch release (see the two sections above). Until the checkpoint is pinned no build can unlock Mainnet.
+- [ ] **Introducer nodes (`crates/xcr-consensus/src/lifecycle.rs`).** Run `scripts/redeploy-testnet-node.sh` on each introducer listed in `TESTNET_SEED_NODES` and `MAINNET_SEED_NODES` (five addresses today; port `9501` for the practice network, `9500` for Mainnet standby) and let them run under multi-region traffic before launch.
+- [ ] **Platform code signing.** Sign the Windows (Authenticode) and macOS (Developer ID, notarised) builds of `xcr-desktop`, the TestFlight or App Store bundle of `xcr-ios`, and the Play Store AAB or APK of `xcr-android`.
+- [ ] **Websites (`xcr-web`).** Confirm that `xcr-credits.{com,org,dev,net}` publish, either through Cloudflare Workers Builds or with the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets.

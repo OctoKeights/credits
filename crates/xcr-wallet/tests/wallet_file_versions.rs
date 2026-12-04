@@ -221,3 +221,27 @@ fn the_plain_wallet_format_has_not_changed() {
     assert!(is_owner_only(&path));
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Proves CLAIM-WAL-01: making a wallet (`init-wallet`, `recover`, `combine-backup`, ...) never
+/// writes over a wallet file that is already there, encrypted or not; the old file stays
+/// byte for byte.
+#[test]
+fn making_a_wallet_never_writes_over_an_existing_one() {
+    let dir = temp("no-overwrite");
+    for (name, pass) in [("plain.wallet", None), ("sealed.wallet", Some(PASS))] {
+        let path = dir.join(name);
+        let first = match pass {
+            Some(_) => with_pass(&path),
+            None => WalletFile::new(&path),
+        };
+        save_wallet_seed(&first, &SEED).unwrap();
+        let before = fs::read(&path).unwrap();
+        for wallet in [with_pass(&path), WalletFile::new(&path)] {
+            let e = save_wallet_seed(&wallet, &[0x42; 32]).unwrap_err();
+            assert_eq!(e.kind(), io::ErrorKind::AlreadyExists, "{e}");
+            assert!(e.to_string().contains("left as it is"), "{e}");
+        }
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -268,10 +268,29 @@ pub fn new_wallet_file_bytes(seed: &[u8; 32], passphrase: Option<&str>) -> io::R
     }
 }
 
-/// Saves `seed` as the wallet file `wallet`: sealed in the two-slot `XCRENC06` format when a
-/// passphrase was given for it ([`WalletFile::new_file_passphrase`]), so the seed never touches
-/// the disk in the clear; a plain `XCRSEED1` file otherwise.
+/// Saves `seed` as the new wallet file `wallet`: sealed in the two-slot `XCRENC06` format when
+/// a passphrase was given for it ([`WalletFile::new_file_passphrase`]), so the seed never
+/// touches the disk in the clear; a plain `XCRSEED1` file otherwise.
+///
+/// It never replaces a file that is already there (`init-wallet`, `recover`, `century-recover`,
+/// `combine-backup` and every other command that makes a wallet). That file may hold the only
+/// copy of a seed whose recovery words were never written down, and writing over it would
+/// lose those funds for good. A file from a newer version of Credits gets that refusal
+/// instead ([`read_wallet_file`]).
 pub fn save_wallet_seed(wallet: &WalletFile, seed: &[u8; 32]) -> io::Result<()> {
+    let path = wallet.path();
+    if fs::symlink_metadata(path).is_ok() {
+        if let Ok(raw) = fs::read(path) {
+            crate::duress_pin::refuse_newer_wallet(path, &raw)?;
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "{} already exists and may hold a wallet; it was left as it is. Choose another file name, or move the old file somewhere safe first (keep it until its recovery words are written down and checked)",
+                path.display()
+            ),
+        ));
+    }
     write_wallet_bytes(
         wallet.path(),
         &new_wallet_file_bytes(seed, wallet.new_file_passphrase())?,

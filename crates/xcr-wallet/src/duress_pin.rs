@@ -50,7 +50,7 @@ use xcr_sdk::{
 
 /// The error for a wallet file a newer version of Credits wrote, if `raw` (read from `path`) is
 /// one ([`newer_wallet_format`]).
-fn refuse_newer_wallet(path: &Path, raw: &[u8]) -> io::Result<()> {
+pub(crate) fn refuse_newer_wallet(path: &Path, raw: &[u8]) -> io::Result<()> {
     match newer_wallet_format(raw) {
         Some(magic) => Err(key_file::newer_format_error(
             path,

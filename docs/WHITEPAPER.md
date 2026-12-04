@@ -125,7 +125,7 @@ Every fee is divided by `FeeSplit` and `SecurityEndurancePool`:
 
 - **70% to workers,** paid to that epoch's Share-DAG contributors.
 - **15% to the Security Endurance Pool,** an on-chain reserve that releases 1/525,600 of its balance each minute (a one-year time constant), smoothing rewards through quiet periods.
-- **15% burned,** removed from circulating supply. Together with the endurance share, this makes 30% of every fee an immediate cost, which discourages circular spam.
+- **15% burned,** removed from circulating supply. Together with the endurance share, this makes 30% of every fee an immediate cost, which discourages circular spam. While supply is below a floor (proposed: half of all XCR ever issued), the burn share goes to the Security Endurance Pool instead, so fees can never shrink supply towards zero ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §5).
 
 ### 5.2 Archiving and governance
 - **Dormant accounts.** Accounts inactive for at least two years (1,051,200 epochs) are never taxed or forfeited. They move out of validators' memory into a 32-byte `ArchiveRoot`, and revive in one round trip with an inclusion proof of under 256 bytes.

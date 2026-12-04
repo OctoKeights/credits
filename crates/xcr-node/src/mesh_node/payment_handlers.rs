@@ -211,6 +211,7 @@ impl NodeState {
                 &mut self.unsettled_fee_bits,
                 &mut self.endpoint,
                 &mut self.sessions,
+                &self.rules,
             )?;
         }
         Ok(Flow::Continue)
@@ -310,11 +311,13 @@ impl NodeState {
                 &self.committee,
                 &self.committee_history,
                 &mut self.vote_cache,
+                &self.rules,
             ) && self.commit_tracker.apply_or_defer(
                 &commit,
                 &mut self.ledger,
                 &mut self.non_equivocation_locks,
                 &mut self.unsettled_fee_bits,
+                &self.rules,
             )? {
                 broadcast_encrypted(
                     &mut self.endpoint,

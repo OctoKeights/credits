@@ -39,6 +39,7 @@
 
 use super::*;
 use std::fs;
+use xcr_types::FeeSplit;
 
 use xcr_contracts::onchain_names::sign_handle_register;
 
@@ -130,7 +131,8 @@ fn every_fee_is_burned_once_and_the_rest_paid_out_by_the_seal_to_the_bit() {
     let fee = Amount::from_bits(xcr_types::MIN_BASE_FEE_BITS * 3 + 7);
     let tx = bob_payment(fee);
     assert!(
-        apply_finalized_tx_to_wal(&tx, EpochId(0), 20_000, &mut l, &mut BTreeMap::new()).unwrap()
+        apply_finalized_tx_to_wal(&tx, EpochId(0), 20_000, 0, &mut l, &mut BTreeMap::new())
+            .unwrap()
     );
     crate::add_unsettled_fee(&mut fees, &FeeSplit::compute(tx.fee()));
     let after_payment = books(&l, fees, &pool);

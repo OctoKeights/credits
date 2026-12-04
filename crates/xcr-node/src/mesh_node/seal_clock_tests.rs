@@ -120,7 +120,7 @@ fn bob_payment() -> Transaction {
 fn apply_bob_payment(ledger: &mut PersistentLedger) {
     let tx = bob_payment();
     assert!(
-        apply_finalized_tx_to_wal(&tx, EpochId(5), DAY, ledger, &mut BTreeMap::new(),).unwrap()
+        apply_finalized_tx_to_wal(&tx, EpochId(5), DAY, 0, ledger, &mut BTreeMap::new(),).unwrap()
     );
 }
 

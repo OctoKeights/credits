@@ -139,7 +139,7 @@ pub(super) fn handle_cash_or_cancel_metered_check(
                 false,
             ));
         };
-        let split = FeeSplit::compute(min_fee);
+        let split = crate::charge_split(ctx.supply_floor_bps, min_fee);
         crate::add_unsettled_fee(unsettled_fee_bits, &split);
         ledger.append_nosync(WalRecord::SettleCheck {
             check_id: id,
@@ -251,7 +251,7 @@ pub(super) fn handle_cash_or_cancel_metered_check(
         updates.push((chk.drawer, drawer_after));
         updates.push((chk.payee, payee_after));
     }
-    let split = FeeSplit::compute(min_fee);
+    let split = crate::charge_split(ctx.supply_floor_bps, min_fee);
     crate::add_unsettled_fee(unsettled_fee_bits, &split);
     ledger.append_nosync(WalRecord::SettleCheck {
         check_id: id,

@@ -33,6 +33,7 @@
 // ============================================================================================== //
 
 use super::*;
+use xcr_types::FeeSplit;
 
 const CHAIN: &ChainDomain = &ChainDomain::new("xcr-vote-test", Hash32([0x5a; 32]));
 
@@ -100,20 +101,35 @@ fn commits_apply_only_with_a_valid_certificate_for_their_exact_content() {
     let tx = transfer(0);
     let good = certified(&tx, &comm, &mut kps[..3]);
     assert!(verify_certified_commit(
-        &good, CHAIN, &current, &history, &mut cache
+        &good,
+        CHAIN,
+        &current,
+        &history,
+        &mut cache,
+        &RuleSchedule::for_network(NetworkProfile::LocalDevnet)
     ));
 
     // A peer's word alone (no votes) is not finality.
     let mut bare = good.clone();
     bare.certificate.votes.clear();
     assert!(!verify_certified_commit(
-        &bare, CHAIN, &current, &history, &mut cache
+        &bare,
+        CHAIN,
+        &current,
+        &history,
+        &mut cache,
+        &RuleSchedule::for_network(NetworkProfile::LocalDevnet)
     ));
     // Below quorum.
     let mut weak = good.clone();
     weak.certificate.votes.truncate(2);
     assert!(!verify_certified_commit(
-        &weak, CHAIN, &current, &history, &mut cache
+        &weak,
+        CHAIN,
+        &current,
+        &history,
+        &mut cache,
+        &RuleSchedule::for_network(NetworkProfile::LocalDevnet)
     ));
     // Same id and votes, different content (e.g. a bigger amount): rejected.
     let mut altered = good.clone();
@@ -121,13 +137,23 @@ fn commits_apply_only_with_a_valid_certificate_for_their_exact_content() {
         *amount = Amount::from_credits(1_000).unwrap();
     }
     assert!(!verify_certified_commit(
-        &altered, CHAIN, &current, &history, &mut cache
+        &altered,
+        CHAIN,
+        &current,
+        &history,
+        &mut cache,
+        &RuleSchedule::for_network(NetworkProfile::LocalDevnet)
     ));
     // Fees that aren't the canonical split: rejected.
     let mut fees = good.clone();
     fees.fee_burned = Amount::ZERO;
     assert!(!verify_certified_commit(
-        &fees, CHAIN, &current, &history, &mut cache
+        &fees,
+        CHAIN,
+        &current,
+        &history,
+        &mut cache,
+        &RuleSchedule::for_network(NetworkProfile::LocalDevnet)
     ));
     // A certificate for another transaction doesn't carry over. Checked with a fresh cache:
     // the shared one already holds these validators' verified signatures over `tx`'s own
@@ -136,7 +162,12 @@ fn commits_apply_only_with_a_valid_certificate_for_their_exact_content() {
     swapped.tx = tx.clone();
     let mut fresh = VerifiedVoteCache::default();
     assert!(!verify_certified_commit(
-        &swapped, CHAIN, &current, &history, &mut fresh
+        &swapped,
+        CHAIN,
+        &current,
+        &history,
+        &mut fresh,
+        &RuleSchedule::for_network(NetworkProfile::LocalDevnet)
     ));
 }
 
@@ -152,11 +183,17 @@ fn certificates_from_a_recent_epoch_verify_against_history() {
         CHAIN,
         &current,
         &VecDeque::new(),
-        &mut cache
+        &mut cache,
+        &RuleSchedule::for_network(NetworkProfile::LocalDevnet)
     ));
     let history = VecDeque::from([old]);
     assert!(verify_certified_commit(
-        &commit, CHAIN, &current, &history, &mut cache
+        &commit,
+        CHAIN,
+        &current,
+        &history,
+        &mut cache,
+        &RuleSchedule::for_network(NetworkProfile::LocalDevnet)
     ));
 }
 
@@ -227,7 +264,8 @@ fn a_commit_certified_for_another_genesis_does_not_apply() {
         CHAIN,
         &current,
         &VecDeque::new(),
-        &mut cache
+        &mut cache,
+        &RuleSchedule::for_network(NetworkProfile::LocalDevnet)
     ));
     // Same chain id, another run: neither the payment id nor the votes carry over.
     let restarted = ChainDomain::new(CHAIN.chain_id, Hash32([0x5b; 32]));
@@ -236,7 +274,8 @@ fn a_commit_certified_for_another_genesis_does_not_apply() {
         &restarted,
         &current,
         &VecDeque::new(),
-        &mut VerifiedVoteCache::default()
+        &mut VerifiedVoteCache::default(),
+        &RuleSchedule::for_network(NetworkProfile::LocalDevnet)
     ));
 }
 

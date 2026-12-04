@@ -80,7 +80,7 @@ use xcr_storage::{
     CANCELLABLE_CANCELLED, CANCELLABLE_PENDING, CANCELLABLE_SETTLED, PersistentLedger,
     StoredCancellableSend, WalRecord,
 };
-use xcr_types::{Address, Amount, FeeSplit, Hash32};
+use xcr_types::{Address, Amount, Hash32};
 
 /// Seconds since 1970 by this node's clock.
 pub fn unix_now_secs() -> u64 {
@@ -241,7 +241,7 @@ fn create(
     // away.
     let copilot_at_creation = effective_copilot(ledger.copilot_record(sender).as_ref(), now_unix);
 
-    let split = FeeSplit::compute(*fee);
+    let split = crate::charge_split(rules.supply_floor_bps, *fee);
     crate::add_unsettled_fee(unsettled_fee_bits, &split);
     ledger.append_nosync(WalRecord::UpsertCancellableSend {
         tx_id: id,

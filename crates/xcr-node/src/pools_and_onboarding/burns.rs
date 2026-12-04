@@ -87,7 +87,7 @@ pub(super) fn handle_burn_with_receipt(
         let Some(b_cur) = ledger.pockets.get(burner).map(|p| p.state.balance) else {
             return Ok((reject(ledger, *burn_id, "burner Pocket not found"), false));
         };
-        let fs = FeeSplit::compute(*fee);
+        let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
 
         if let Some(aid) = asset_id {
             let Some(na) = ledger.tokens.get(aid) else {

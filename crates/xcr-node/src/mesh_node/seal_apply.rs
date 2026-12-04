@@ -37,7 +37,16 @@
 use super::*;
 
 pub(crate) use xcr_kernel::seal::VerifiedSeal;
-use xcr_kernel::seal::{SealOutcome, seal_outcome};
+use xcr_kernel::seal::{SealOutcome, SupplyBeforeSeal, seal_outcome};
+
+/// The money supply `ledger` holds, as the next seal finds it before its operations run
+/// ([`SupplyBeforeSeal`]).
+pub(crate) fn supply_before_seal(ledger: &PersistentLedger) -> SupplyBeforeSeal {
+    SupplyBeforeSeal {
+        circulating: ledger.circulating_supply,
+        burned: ledger.total_burned,
+    }
+}
 
 /// Checks every share of a seal for `sealing_epoch` (`xcr_kernel::seal::verify_seal_shares`).
 /// Changes nothing.
@@ -89,10 +98,12 @@ pub(super) fn apply_epoch_seal(
         last_seal_shares,
         sealed_shares,
     )?;
+    let supply = supply_before_seal(ledger);
     apply_verified_seal(
         rules,
         sealing_epoch,
         settled_fees,
+        supply,
         seal_time_unix,
         sealed_shares,
         &verified,
@@ -134,6 +145,7 @@ pub(crate) fn apply_verified_seal(
     rules: &RuleSchedule,
     sealing_epoch: EpochId,
     settled_fees: Amount,
+    supply: SupplyBeforeSeal,
     seal_time_unix: u64,
     sealed_shares: &[(ComputeShare, PublicKey, PublicKey)],
     verified: &VerifiedSeal,
@@ -163,6 +175,7 @@ pub(crate) fn apply_verified_seal(
         sealing_epoch,
         active_epoch_seed,
         settled_fees,
+        supply,
         verified,
         *endurance_pool,
     );
@@ -176,13 +189,15 @@ pub(crate) fn apply_verified_seal(
         .iter()
         .map(|&(a, amt, _)| (a, amt))
         .collect();
-    // Every fee's burn was taken when the ledger charged it; `settled_fees` is what the fees left
-    // unburned, which the payouts and the Endurance Pool receive in full. Nothing more burns.
+    // Without a supply floor every fee's burn was taken when the ledger charged it, and
+    // `settled_fees` is what the fees left unburned: the payouts and the Endurance Pool receive
+    // it in full and nothing more burns. With one, the seal takes the burn here, unless supply
+    // was below the floor (`seal_outcome`).
     batch_records.push(WalRecord::RecordEpochSettlement {
         epoch: sealing_epoch,
         minted_emission: settlement.minted_emission,
         worker_fees: settlement.worker_fee_pool,
-        burned_fees: Amount::ZERO,
+        burned_fees: settlement.burned_fees,
         payouts: payouts_vec,
     });
 

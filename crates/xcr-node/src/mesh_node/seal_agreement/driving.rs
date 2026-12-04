@@ -175,12 +175,15 @@ impl NodeState {
     ) -> io::Result<()> {
         let elects = link.header.next_committee_root;
         self.seal_chain.append(link, &self.validator_bundles)?;
+        // The supply the seal's outcome was computed with: before its own operations.
+        let supply = supply_before_seal(&self.ledger);
         self.ledger.begin_group();
         self.run_sealed_contract_ops(epoch, time_unix, ops, reserves)?;
         apply_verified_seal(
             &self.rules,
             epoch,
             settled_fees,
+            supply,
             time_unix,
             shares,
             verified,
@@ -232,6 +235,7 @@ impl NodeState {
             &mut self.ledger,
             &mut self.non_equivocation_locks,
             &mut self.unsettled_fee_bits,
+            &self.rules,
         )?;
         // The epoch this validator's seal votes froze Pockets in is over, and payments it voted
         // for may have been applied.

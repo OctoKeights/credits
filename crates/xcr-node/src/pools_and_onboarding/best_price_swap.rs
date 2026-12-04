@@ -133,7 +133,7 @@ pub(super) fn handle_best_price_swap(
                 let Some(new_xcr) = trader_xcr.checked_sub(tot_xcr_needed) else {
                     return Ok((reject(ledger, *tx_id, "insufficient XCR"), false));
                 };
-                let fs = FeeSplit::compute(*fee);
+                let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
                 crate::add_unsettled_fee(unsettled_fee_bits, &fs);
                 ledger.append_nosync(WalRecord::UpsertLiquidityPool {
                     tx_id: *tx_id,
@@ -181,7 +181,7 @@ pub(super) fn handle_best_price_swap(
                     };
                     p_map.insert(maker, base.saturating_add(Amount::from_bits(credit_bits)));
                 }
-                let fs = FeeSplit::compute(*fee);
+                let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
                 crate::add_unsettled_fee(unsettled_fee_bits, &fs);
                 ledger.append_nosync(WalRecord::UpsertLiquidityPool {
                     tx_id: *tx_id,
@@ -259,7 +259,7 @@ pub(super) fn handle_best_price_swap(
                     .checked_add(Amount::from_bits(amm_out_bits))
                     .and_then(|v| v.checked_sub(*fee))
                     .ok_or_else(|| io::Error::other("XCR overflow"))?;
-                let fs = FeeSplit::compute(*fee);
+                let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
                 crate::add_unsettled_fee(unsettled_fee_bits, &fs);
                 ledger.append_nosync(WalRecord::UpsertLiquidityPool {
                     tx_id: *tx_id,
@@ -301,7 +301,7 @@ pub(super) fn handle_best_price_swap(
                 else {
                     return Ok((reject(ledger, *tx_id, "insufficient XCR for fee"), false));
                 };
-                let fs = FeeSplit::compute(*fee);
+                let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
                 crate::add_unsettled_fee(unsettled_fee_bits, &fs);
                 ledger.append_nosync(WalRecord::UpsertLiquidityPool {
                     tx_id: *tx_id,

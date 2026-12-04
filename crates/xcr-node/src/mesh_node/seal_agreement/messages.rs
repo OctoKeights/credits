@@ -240,6 +240,7 @@ impl NodeState {
                         epoch_seed: self.active_epoch_seed,
                         prev_seal_id,
                         endurance: self.endurance_pool,
+                        supply: supply_before_seal(&self.ledger),
                     };
                     let (header, next_committee) = header_of(
                         &place,

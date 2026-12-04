@@ -299,6 +299,7 @@ impl CommitTracker {
         ledger: &mut PersistentLedger,
         locks: &mut BTreeMap<(Address, u64), Hash32>,
         unsettled_fee_bits: &mut i64,
+        rules: &RuleSchedule,
     ) -> io::Result<bool> {
         let tx = &commit.tx;
         if ledger.finalized_txs.contains(&tx.id) {
@@ -319,7 +320,7 @@ impl CommitTracker {
         // the Pocket, or the seal that opens its epoch has not arrived), it waits.
         self.deferred.insert((sender, tx_nonce), commit.clone());
         let before = ledger.finalized_txs.len();
-        self.drain_deferred_for_sender(sender, ledger, locks, unsettled_fee_bits)?;
+        self.drain_deferred_for_sender(sender, ledger, locks, unsettled_fee_bits, rules)?;
         Ok(ledger.finalized_txs.len() > before && ledger.finalized_txs.contains(&tx.id))
     }
 
@@ -330,6 +331,7 @@ impl CommitTracker {
         ledger: &mut PersistentLedger,
         locks: &mut BTreeMap<(Address, u64), Hash32>,
         unsettled_fee_bits: &mut i64,
+        rules: &RuleSchedule,
     ) -> io::Result<()> {
         // A payment whose number the Pocket has passed can never apply: another payment with
         // that number was certified and applied, which only a dishonest committee allows.
@@ -341,7 +343,7 @@ impl CommitTracker {
         });
         let senders: BTreeSet<Address> = self.deferred.keys().map(|&(sender, _)| sender).collect();
         for sender in senders {
-            self.drain_deferred_for_sender(sender, ledger, locks, unsettled_fee_bits)?;
+            self.drain_deferred_for_sender(sender, ledger, locks, unsettled_fee_bits, rules)?;
         }
         Ok(())
     }
@@ -352,6 +354,7 @@ impl CommitTracker {
         ledger: &mut PersistentLedger,
         locks: &mut BTreeMap<(Address, u64), Hash32>,
         unsettled_fee_bits: &mut i64,
+        rules: &RuleSchedule,
     ) -> io::Result<()> {
         while let Some(expected_nonce) = ledger.pockets.get(&sender).map(|sp| sp.state.nonce) {
             let key = (sender, expected_nonce);
@@ -365,14 +368,25 @@ impl CommitTracker {
             let Some(day) = self.payment_day(queued.certificate.epoch) else {
                 break;
             };
-            if !apply_finalized_tx_to_wal(&queued.tx, queued.certificate.epoch, day, ledger, locks)?
-            {
+            // The payment is charged by the rules of the epoch it was certified in.
+            let supply_floor_bps = rules.rules_at(queued.certificate.epoch).supply_floor_bps;
+            if !apply_finalized_tx_to_wal(
+                &queued.tx,
+                queued.certificate.epoch,
+                day,
+                supply_floor_bps,
+                ledger,
+                locks,
+            )? {
                 // Not yet: it stays, and is tried again after the next seal.
                 break;
             }
             let applied = self.deferred.remove(&key).expect("looked up above");
             // The payment's record burned the fee's burned share; the seal settles the rest.
-            crate::add_unsettled_fee(unsettled_fee_bits, &FeeSplit::compute(applied.tx.fee()));
+            crate::add_unsettled_fee(
+                unsettled_fee_bits,
+                &crate::charge_split(supply_floor_bps, applied.tx.fee()),
+            );
             self.record_committed(&applied);
         }
         Ok(())

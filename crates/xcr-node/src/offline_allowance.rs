@@ -67,7 +67,7 @@ use xcr_storage::offline_allowances::{
     CLAIM_HELD, CLAIM_PAID, CLAIM_SETTLED_AT_CLOSE, MAX_STORED_OFFLINE_CLAIMS,
 };
 use xcr_storage::{PersistentLedger, StoredOfflineAllowance, StoredOfflineClaim, WalRecord};
-use xcr_types::{Address, Amount, FeeSplit, Hash32, PocketState};
+use xcr_types::{Address, Amount, Hash32, PocketState};
 
 /// Daily limit of an account the network opens for a recipient with none yet (as for held
 /// payments).
@@ -226,7 +226,7 @@ fn open(
             "insufficient balance for the allowance and its fee",
         );
     };
-    let fs = FeeSplit::compute(*fee);
+    let fs = crate::charge_split(rules.supply_floor_bps, *fee);
     crate::add_unsettled_fee(unsettled_fee_bits, &fs);
     let allowance = StoredOfflineAllowance {
         allowance_id: *allowance_id,

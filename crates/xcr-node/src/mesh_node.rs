@@ -92,7 +92,7 @@ use xcr_ponc::{
 };
 use xcr_storage::{PersistentLedger, StoredPocket, WalRecord};
 use xcr_types::{
-    AccountError, Address, Amount, ChainDomain, EpochId, FeeSplit, Hash32, PocketState,
+    AccountError, Address, Amount, ChainDomain, EpochId, Hash32, PocketState,
     SecurityEndurancePool, Transaction, TransactionKind,
 };
 use xcr_zk::{BulletproofRange64, PedersenCommitment};
@@ -327,6 +327,8 @@ mod share_work_tests;
 mod stale_limit_rescue_tests;
 #[cfg(test)]
 mod stealth_page_tests;
+#[cfg(test)]
+mod supply_floor_tests;
 #[cfg(test)]
 mod sync_snapshot_tests;
 #[cfg(test)]

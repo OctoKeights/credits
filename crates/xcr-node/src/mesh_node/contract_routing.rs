@@ -84,7 +84,7 @@ pub(super) fn run_contract_request(
         stealth_announcements,
         data_dir,
         unsettled_fee_bits,
-        rules_now.min_base_fee_bits,
+        rules_now,
     )? {
         return Ok(outcome);
     }

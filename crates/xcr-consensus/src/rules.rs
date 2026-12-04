@@ -110,6 +110,13 @@ pub struct ProtocolRules {
     /// Maximum basis-point share (`0..=10_000`) of epoch settlement & committee weight that
     /// `RecursiveZkState` proofs may claim when CPU miners participate (`3_000` = `30%` on Mainnet).
     pub max_zk_work_share_bps: u16,
+    /// The supply floor (`docs/LONG_TERM_SUSTAINABILITY.md` #16), in basis points of everything
+    /// ever issued. When non-zero, fees burn at the seal instead of when they are charged: each
+    /// seal splits the fees it settles with `FeeSplit::compute_with_supply_guard`, and while
+    /// supply (everything issued less everything burned) is below this share of everything
+    /// issued, the `15%` burn goes to the Security Endurance Pool instead. `0`: no floor, and
+    /// each fee's burn is taken when it is charged.
+    pub supply_floor_bps: u16,
 }
 
 /// Allowed inactivity and live-cancel grace epoch bounds for multi-recipient `LegacySplitPolicy`.
@@ -260,7 +267,17 @@ const V1_BASE: ProtocolRules = ProtocolRules {
     recursive_zk_fold_enabled: true,
     dynamic_ponc_difficulty: false,
     max_zk_work_share_bps: 10_000,
+    supply_floor_bps: 0,
 };
+
+/// The supply floor Mainnet launches with and the practice network takes at
+/// [`PRACTICE_SUPPLY_FLOOR_EPOCH`]: fees never burn supply below half of everything ever issued
+/// (`docs/CONSENSUS_PONC.md` §5, proposed).
+pub const SUPPLY_FLOOR_BPS: u16 = 5_000;
+
+/// The epoch from which the practice network's seals take the fee burn and keep the supply
+/// floor (its rule version 2). Every practice node must run a release that knows it by then.
+pub const PRACTICE_SUPPLY_FLOOR_EPOCH: EpochId = EpochId(1_000_000);
 
 /// The offline allowance cap every network launches with: 100 XCR.
 pub const MAX_OFFLINE_ALLOWANCE_AT_GENESIS_BITS: u64 = 100 * BITS_PER_CREDIT;
@@ -277,14 +294,28 @@ static MAINNET_TABLE: &[RuleEntry] = &[RuleEntry {
         recursive_zk_fold_enabled: false,
         dynamic_ponc_difficulty: true,
         max_zk_work_share_bps: 3_000,
+        supply_floor_bps: SUPPLY_FLOOR_BPS,
         ..V1_BASE
     },
 }];
 
-static TESTNET_TABLE: &[RuleEntry] = &[RuleEntry {
-    activation: Activation::Genesis,
-    rules: V1_BASE,
-}];
+static TESTNET_TABLE: &[RuleEntry] = &[
+    RuleEntry {
+        activation: Activation::Genesis,
+        rules: V1_BASE,
+    },
+    RuleEntry {
+        activation: Activation::Fixed {
+            epoch: PRACTICE_SUPPLY_FLOOR_EPOCH,
+            reason: "practice network: fees burn at the seal, above a supply floor, as on Mainnet",
+        },
+        rules: ProtocolRules {
+            version: 2,
+            supply_floor_bps: SUPPLY_FLOOR_BPS,
+            ..V1_BASE
+        },
+    },
+];
 
 static DEVNET_TABLE: &[RuleEntry] = &[RuleEntry {
     activation: Activation::Genesis,
@@ -651,6 +682,13 @@ impl RuleSchedule {
         {
             return Err("max_zk_work_share_bps must be at most 10_000");
         }
+        if self
+            .entries
+            .iter()
+            .any(|e| e.rules.supply_floor_bps > 10_000)
+        {
+            return Err("supply_floor_bps must be at most 10_000");
+        }
         let mut prev_fixed: Option<EpochId> = None;
         for (i, entry) in self.entries.iter().enumerate().skip(1) {
             if entry.rules.version as usize != i + 1 {
@@ -734,6 +772,8 @@ mod tests {
                 recursive_zk_fold_enabled: false,
                 dynamic_ponc_difficulty: true,
                 max_zk_work_share_bps: 3_000,
+                // Added before genesis with the supply floor (`docs/CONSENSUS_PONC.md` §5).
+                supply_floor_bps: 5_000,
             }
         );
         for net in [NetworkProfile::TestnetBeta, NetworkProfile::LocalDevnet] {
@@ -761,6 +801,7 @@ mod tests {
                     recursive_zk_fold_enabled: true,
                     dynamic_ponc_difficulty: false,
                     max_zk_work_share_bps: 10_000,
+                    supply_floor_bps: 0,
                     ..main
                 }
             );
@@ -804,7 +845,7 @@ mod tests {
                 .with_local_test_activation(EpochId(10), |_| {})
                 .is_err()
         );
-        let s = RuleSchedule::for_network(NetworkProfile::TestnetBeta)
+        let s = RuleSchedule::for_network(NetworkProfile::LocalDevnet)
             .with_local_test_activation(EpochId(10), |_| {})
             .unwrap();
         assert!(

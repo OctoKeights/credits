@@ -74,11 +74,14 @@ use xcr_storage::{
 };
 #[cfg(test)]
 use xcr_types::MIN_BASE_FEE_BITS;
-use xcr_types::{Amount, FeeSplit, Hash32, PocketState};
+use xcr_types::{Amount, Hash32, PocketState};
 
 /// Values each request handler may need, computed once per request.
 #[derive(Clone, Copy)]
 struct HandlerCtx {
+    /// The supply floor in force ([`ProtocolRules::supply_floor_bps`]), which decides how a fee
+    /// is split when it is charged ([`crate::charge_split`]).
+    supply_floor_bps: u16,
     now_unix: u64,
     min_fee: Amount,
     hybrid_accounts_only: bool,
@@ -164,6 +167,7 @@ fn execute_contract_rpc_unchecked(
     let min_fee = Amount::from_bits(rules.min_base_fee_bits);
 
     let ctx = HandlerCtx {
+        supply_floor_bps: rules.supply_floor_bps,
         now_unix,
         min_fee,
         hybrid_accounts_only: rules.hybrid_accounts_only,

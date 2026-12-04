@@ -210,6 +210,7 @@ impl NodeState {
             epoch_seed: self.active_epoch_seed,
             prev_seal_id: self.seal_chain.last_seal_id(&self.chain),
             endurance: self.endurance_pool,
+            supply: supply_before_seal(&self.ledger),
         }
     }
 }

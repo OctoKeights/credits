@@ -125,7 +125,7 @@ pub(super) fn handle_bind_trade_key(
             false,
         ));
     };
-    let fs = FeeSplit::compute(*fee);
+    let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
     crate::add_unsettled_fee(unsettled_fee_bits, &fs);
     ledger.append_nosync(WalRecord::UpsertTradeKey {
         tx_id: *tx_id,
@@ -172,6 +172,7 @@ pub(super) fn handle_bind_or_use_restricted_key(
         min_fee,
         polls_enabled,
         now_unix,
+        ..
     } = *ctx;
     let NodeRpcRequest::BindOrUseRestrictedKey {
         is_execute,
@@ -234,7 +235,7 @@ pub(super) fn handle_bind_or_use_restricted_key(
                     false,
                 ));
             };
-            let fs = FeeSplit::compute(*fee);
+            let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
             crate::add_unsettled_fee(unsettled_fee_bits, &fs);
             let role_name = match *role {
                 0 => "Revoked",
@@ -425,7 +426,7 @@ pub(super) fn handle_bind_or_use_restricted_key(
                     escrowed_xcr: escrow_xcr,
                     closed: false,
                 };
-                let fs = FeeSplit::compute(*fee);
+                let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
                 crate::add_unsettled_fee(unsettled_fee_bits, &fs);
                 // One record: the order, what it took from the owner, and the key's usage
                 // after it.

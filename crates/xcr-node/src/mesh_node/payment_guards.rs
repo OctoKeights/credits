@@ -511,7 +511,6 @@ impl NodeState {
             request_id,
             PendingQuorumRequest {
                 client_addr: NO_CLIENT,
-                fee_split: FeeSplit::compute(payment.tx.fee()),
                 tx: payment.tx,
                 value_commitment: payment.value_commitment,
                 bulletproof_672: payment.bulletproof_672,

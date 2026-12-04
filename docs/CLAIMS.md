@@ -232,6 +232,7 @@ One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SU
 - launch: required
 - proof: wiring
 - doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **16** | Supply deflation |"
+- note: Four charge paths still burn when charged (Safety Vault deposit and queued withdrawal, inheritance plan, handle registration: `vault_and_legacy/vault.rs`, `vault_and_legacy/legacy_policy.rs`, `exchange_and_polls/handles.rs`); they move to `charge_split` before this claim is active.
 
 ## CLAIM-SAFE-17: The shielded pool rolls over to new note-tree eras and skips most decryptions with a view tag
 

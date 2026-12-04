@@ -100,7 +100,7 @@ pub(super) fn handle_create_drop(
                 false,
             ));
         };
-        let fs = FeeSplit::compute(*fee);
+        let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
         crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         ledger.append_nosync(WalRecord::UpsertHeldGiftOrBurn {
             tx_id: *drop_id,

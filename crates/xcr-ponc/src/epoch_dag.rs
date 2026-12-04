@@ -616,6 +616,24 @@ impl EpochShareDag {
         self.settle_split(FeeSplit::settle_unburned(unburned_fees), endurance_drip)
     }
 
+    /// Settles an epoch on a network whose seals take the burn (`supply_floor_bps`): the fees
+    /// were charged whole ([`FeeSplit::charged_for_seal`]), and the seal splits them
+    /// `70 / 15 / 15` with [`FeeSplit::compute_with_supply_guard`], so while
+    /// `circulating_supply` is below `supply_floor` the `15%` burn goes to the
+    /// `SecurityEndurancePool` instead. Workers' `70%` is the same either way.
+    pub fn settle_epoch_with_supply_guard(
+        &self,
+        fees: Amount,
+        circulating_supply: Amount,
+        supply_floor: Amount,
+        endurance_drip: Amount,
+    ) -> EpochSettlement {
+        self.settle_split(
+            FeeSplit::compute_with_supply_guard(fees, circulating_supply, supply_floor),
+            endurance_drip,
+        )
+    }
+
     fn settle_split(&self, split: FeeSplit, endurance_drip: Amount) -> EpochSettlement {
         let minted_emission = Self::phase1_epoch_emission(self.epoch);
         let distributable_bits = minted_emission

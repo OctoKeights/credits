@@ -68,7 +68,8 @@ use xcr_types::{Address, Amount, ChainDomain, EpochId, Hash32, SecurityEndurance
 use xcr_wire::p2p::{SealHeader, SealReserves};
 
 use crate::seal::{
-    SealShares, committee_root, seal_body_digest, seal_header_id, seal_outcome, verify_seal_shares,
+    SealShares, SupplyBeforeSeal, committee_root, seal_body_digest, seal_header_id, seal_outcome,
+    verify_seal_shares,
 };
 
 /// Why a chain of seals was refused.
@@ -287,6 +288,7 @@ pub fn check_seal_link(
                 EpochId(0),
                 &header.epoch_seed,
                 Amount::ZERO,
+                SupplyBeforeSeal::default(),
                 &verified,
                 SecurityEndurancePool {
                     balance: tip.endurance,

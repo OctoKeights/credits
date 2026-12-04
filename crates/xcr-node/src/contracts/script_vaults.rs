@@ -113,7 +113,7 @@ pub(super) fn handle_lock_script_vault(
             ));
         };
         let before_bits = ledger.total_live_accounted_bits();
-        let fs = FeeSplit::compute(*fee);
+        let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
         crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         ledger.append_nosync(WalRecord::UpsertScriptVault {
             vault: StoredScriptVault {

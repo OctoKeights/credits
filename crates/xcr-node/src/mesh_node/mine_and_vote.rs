@@ -469,6 +469,7 @@ impl NodeState {
                             &mut self.unsettled_fee_bits,
                             &mut self.endpoint,
                             &mut self.sessions,
+                            &self.rules,
                         )?,
                     }
                 }

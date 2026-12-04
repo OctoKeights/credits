@@ -78,7 +78,7 @@ use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_storage::{
     CANCELLABLE_CANCELLED, CANCELLABLE_SETTLED, PersistentLedger, StoredCopilot, WalRecord,
 };
-use xcr_types::{Address, Amount, FeeSplit};
+use xcr_types::{Address, Amount};
 
 use crate::cancellable_sends::{receipt, refund_to_sender, reject};
 
@@ -152,7 +152,7 @@ pub(crate) fn register(
             record.pending_effective_unix.saturating_sub(now_unix)
         ),
     };
-    let split = FeeSplit::compute(*fee);
+    let split = crate::charge_split(rules.supply_floor_bps, *fee);
     crate::add_unsettled_fee(unsettled_fee_bits, &split);
     // This one record takes the fee from the owner and stores the new co-pilot record.
     ledger.append_nosync(WalRecord::UpsertCopilot {

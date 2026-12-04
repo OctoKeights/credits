@@ -188,7 +188,7 @@ pub(super) fn handle_place_order(
             )
         };
 
-        let fs = FeeSplit::compute(*fee);
+        let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
         crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         let (order_updates, asset_updates, pocket_updates) = stage.into_deltas();
         ledger.append_nosync(WalRecord::UpsertOrderBook {

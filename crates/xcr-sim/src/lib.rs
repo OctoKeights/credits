@@ -39,11 +39,15 @@
 //! split ([`FeeSplit::compute`]) and the Security Endurance Pool drip
 //! ([`SecurityEndurancePool::drip_for_epoch`]). Fee demand comes from a [`Scenario`]: silence,
 //! steady use, growth, boom and bust, and demand heavy enough that the burn outruns issuance.
+//! With a supply floor ([`Economy::with_supply_floor`]) each epoch's fees are split with the
+//! supply guard ([`FeeSplit::compute_with_supply_guard`]) exactly as a seal settles them: while
+//! supply (everything issued less everything burned) is below the floor, a share of everything
+//! ever issued, the burn goes to the pool instead.
 //!
 //! Every epoch it checks that money is conserved to the bit and that nothing overflows; at the
 //! end of each year it records a [`YearRow`], so a run can be kept as evidence and charted.
-//! Rules that are not built yet (the forwarding thermostat, handle expiry, the supply-floor guard)
-//! join the simulator as they are built.
+//! Rules that are not built yet (the forwarding thermostat, handle expiry) join the simulator as
+//! they are built.
 
 use xcr_ponc::EpochShareDag;
 use xcr_types::{Amount, BITS_PER_CREDIT, EpochId, FeeSplit, SecurityEndurancePool};
@@ -126,6 +130,8 @@ pub struct YearRow {
     pub fees_bits: u128,
     /// Paid to workers during the year: issuance, their fee share and the pool drip.
     pub paid_to_workers_bits: u128,
+    /// Epochs of the year whose fees the supply guard kept from burning.
+    pub guarded_epochs: u64,
 }
 
 /// A failed check, with the epoch where it failed.
@@ -143,11 +149,35 @@ pub struct Economy {
     burned: u128,
     pool: SecurityEndurancePool,
     circulating: u64,
+    /// The supply floor, in basis points of everything ever issued (`0`: no floor).
+    supply_floor_bps: u16,
+    /// Whether the last epoch's fees were kept from burning.
+    guarded: bool,
 }
 
 impl Economy {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An economy whose fees burn only while supply stays at or above `supply_floor_bps` of
+    /// everything ever issued (`ProtocolRules::supply_floor_bps`).
+    pub fn with_supply_floor(supply_floor_bps: u16) -> Self {
+        Self {
+            supply_floor_bps,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the last epoch's fees were kept from burning by the supply guard.
+    pub fn guarded(&self) -> bool {
+        self.guarded
+    }
+
+    /// Supply as the ledger counts it: everything issued less everything burned (the pool
+    /// included).
+    pub fn supply_bits(&self) -> u128 {
+        self.minted - self.burned
     }
 
     pub fn circulating_bits(&self) -> u64 {
@@ -162,7 +192,15 @@ impl Economy {
         };
         // Fees are paid out of what circulates; no more than a thousandth of it in one epoch.
         let fee_bits = demand_bits.min(self.circulating / 1_000);
-        let split = FeeSplit::compute(Amount::from_bits(fee_bits));
+        // The seal compares supply before the epoch with the floor: everything issued less
+        // everything burned, against `supply_floor_bps` of everything issued.
+        let floor = self.minted * self.supply_floor_bps as u128 / 10_000;
+        let split = FeeSplit::compute_with_supply_guard(
+            Amount::from_bits(fee_bits),
+            Amount::from_bits(self.supply_bits().min(u64::MAX as u128) as u64),
+            Amount::from_bits(floor.min(u64::MAX as u128) as u64),
+        );
+        self.guarded = self.supply_bits() < floor;
         let parts = split.worker_reward.bits() as u128
             + split.endurance_deposit.bits() as u128
             + split.burned.bits() as u128;
@@ -201,15 +239,26 @@ impl Economy {
 
 /// Runs `scenario` for `years` years, checking every epoch, and returns one row per year.
 pub fn run(scenario: Scenario, years: u64) -> Result<Vec<YearRow>, Violation> {
-    let mut economy = Economy::new();
+    run_with_supply_floor(scenario, years, 0)
+}
+
+/// Runs `scenario` for `years` years with a supply floor of `supply_floor_bps` of everything
+/// ever issued (`0`: no floor), checking every epoch, and returns one row per year.
+pub fn run_with_supply_floor(
+    scenario: Scenario,
+    years: u64,
+    supply_floor_bps: u16,
+) -> Result<Vec<YearRow>, Violation> {
+    let mut economy = Economy::with_supply_floor(supply_floor_bps);
     let mut rows = Vec::with_capacity(years as usize);
     for year in 0..years {
         let demand = scenario.demand_bits(year);
-        let (mut fees, mut paid) = (0u128, 0u128);
+        let (mut fees, mut paid, mut guarded) = (0u128, 0u128, 0u64);
         for _ in 0..EPOCHS_PER_YEAR {
             let (f, p) = economy.step(demand)?;
             fees += f as u128;
             paid += p as u128;
+            guarded += u64::from(economy.guarded());
         }
         rows.push(YearRow {
             year: year + 1,
@@ -219,6 +268,7 @@ pub fn run(scenario: Scenario, years: u64) -> Result<Vec<YearRow>, Violation> {
             circulating_bits: economy.circulating,
             fees_bits: fees,
             paid_to_workers_bits: paid,
+            guarded_epochs: guarded,
         });
     }
     Ok(rows)
@@ -228,18 +278,19 @@ pub fn run(scenario: Scenario, years: u64) -> Result<Vec<YearRow>, Violation> {
 pub fn to_csv(rows: &[YearRow]) -> String {
     let xcr = |bits: u128| bits / BITS_PER_CREDIT as u128;
     let mut out = String::from(
-        "year,minted_xcr,burned_xcr,pool_xcr,circulating_xcr,fees_xcr,paid_to_workers_xcr\n",
+        "year,minted_xcr,burned_xcr,pool_xcr,circulating_xcr,fees_xcr,paid_to_workers_xcr,guarded_epochs\n",
     );
     for r in rows {
         out.push_str(&format!(
-            "{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{}\n",
             r.year,
             xcr(r.minted_bits),
             xcr(r.burned_bits),
             xcr(r.pool_bits as u128),
             xcr(r.circulating_bits as u128),
             xcr(r.fees_bits),
-            xcr(r.paid_to_workers_bits)
+            xcr(r.paid_to_workers_bits),
+            r.guarded_epochs
         ));
     }
     out

@@ -300,7 +300,7 @@ pub(super) fn handle_execute_limited_key(
         };
         bal_map.insert(*recipient, rcv_cur.saturating_add(*amount));
 
-        let fs = FeeSplit::compute(*fee);
+        let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
         crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         ledger.append_nosync(WalRecord::UpsertSessionState {
             tx_id: *spend_id,

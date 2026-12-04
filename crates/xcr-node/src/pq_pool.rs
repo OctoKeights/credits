@@ -39,6 +39,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
+use xcr_consensus::ProtocolRules;
 use xcr_contracts::keys::verify_pocket_sig;
 use xcr_net::{
     MAX_PQ_NULLIFIER_QUERY, NodeRpcRequest, NodeRpcResponse, PQ_POOL_NOTES_PER_PAGE,
@@ -47,7 +48,7 @@ use xcr_net::{
 use xcr_stark::pool::{NoteFrontier, digest_bytes};
 use xcr_stark::pool_tx::{PoolTx, note_bytes};
 use xcr_storage::{PersistentLedger, StoredLegacyState, WalRecord, pq_nullifier_key};
-use xcr_types::{Address, Amount, ChainDomain, FeeSplit, Hash32};
+use xcr_types::{Address, Amount, ChainDomain, Hash32};
 
 use crate::mesh_node::StealthAnnouncement;
 use crate::vault_and_legacy::distribute_amount_to_legacy_allocations;
@@ -87,7 +88,7 @@ pub fn execute_pq_pool_rpc(
     req: &NodeRpcRequest,
     ledger: &mut PersistentLedger,
     unsettled_fee_bits: &mut i64,
-    min_fee_bits: u64,
+    rules: &ProtocolRules,
 ) -> io::Result<Option<(NodeRpcResponse, bool)>> {
     let mut dummy_anns = BTreeMap::new();
     Ok(execute_pq_pool_rpc_full(
@@ -97,7 +98,7 @@ pub fn execute_pq_pool_rpc(
         &mut dummy_anns,
         None,
         unsettled_fee_bits,
-        min_fee_bits,
+        rules,
     )?
     .map(|(r, m, _)| (r, m)))
 }
@@ -114,7 +115,7 @@ pub fn execute_pq_pool_rpc_full(
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
     data_dir: Option<&Path>,
     unsettled_fee_bits: &mut i64,
-    min_fee_bits: u64,
+    rules: &ProtocolRules,
 ) -> io::Result<Option<PoolRpcOutcome>> {
     crate::conserving(ledger, unsettled_fee_bits, |ledger, unsettled_fee_bits| {
         execute_pq_pool_rpc_full_unchecked(
@@ -124,7 +125,7 @@ pub fn execute_pq_pool_rpc_full(
             stealth_announcements,
             data_dir,
             unsettled_fee_bits,
-            min_fee_bits,
+            rules,
         )
     })
 }
@@ -136,7 +137,7 @@ fn execute_pq_pool_rpc_full_unchecked(
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
     data_dir: Option<&Path>,
     unsettled_fee_bits: &mut i64,
-    min_fee_bits: u64,
+    rules: &ProtocolRules,
 ) -> io::Result<Option<PoolRpcOutcome>> {
     Ok(Some(match req {
         NodeRpcRequest::PqPoolTransact { tx_bytes } => apply_pool_tx(
@@ -146,7 +147,7 @@ fn execute_pq_pool_rpc_full_unchecked(
             stealth_announcements,
             data_dir,
             unsettled_fee_bits,
-            min_fee_bits,
+            rules,
         )?,
         NodeRpcRequest::GetPqPoolNotes { start_index } => {
             let start = (*start_index as usize).min(ledger.pq_pool_notes.len());
@@ -201,7 +202,7 @@ fn apply_pool_tx(
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
     data_dir: Option<&Path>,
     unsettled_fee_bits: &mut i64,
-    min_fee_bits: u64,
+    rules: &ProtocolRules,
 ) -> io::Result<PoolRpcOutcome> {
     let Some(tx) = PoolTx::from_bytes(tx_bytes) else {
         return Ok((
@@ -242,7 +243,7 @@ fn apply_pool_tx(
     let Some(value_balance) = tx.value_balance() else {
         return no(ledger, "amounts out of range");
     };
-    if tx.fee < min_fee_bits {
+    if tx.fee < rules.min_base_fee_bits {
         return no(ledger, "fee below the minimum");
     }
 
@@ -361,7 +362,7 @@ fn apply_pool_tx(
         }
     }
     let new_root = frontier.root();
-    let fs = FeeSplit::compute(Amount::from_bits(tx.fee));
+    let fs = crate::charge_split(rules.supply_floor_bps, Amount::from_bits(tx.fee));
     crate::add_unsettled_fee(unsettled_fee_bits, &fs);
     ledger.append_nosync(WalRecord::UpsertPqPool {
         tx_id: id,
@@ -469,10 +470,16 @@ mod tests {
         let req = NodeRpcRequest::PqPoolTransact {
             tx_bytes: tx.to_bytes(),
         };
-        match execute_pq_pool_rpc(chain, &req, &mut w.ledger, &mut w.fees, FEE)
-            .unwrap()
-            .unwrap()
-            .0
+        match execute_pq_pool_rpc(
+            chain,
+            &req,
+            &mut w.ledger,
+            &mut w.fees,
+            &crate::test_genesis_rules(),
+        )
+        .unwrap()
+        .unwrap()
+        .0
         {
             NodeRpcResponse::ContractReceipt {
                 accepted, message, ..

@@ -255,7 +255,7 @@ pub(super) fn handle_issue_or_transfer_deed(
             cur_art
         };
 
-        let fs = FeeSplit::compute(*fee);
+        let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
         crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         let art_title = stored_art.title.clone();
         ledger.append_nosync(WalRecord::UpsertDeedOrEndorsement {
@@ -401,7 +401,7 @@ pub(super) fn handle_issue_or_revoke_endorsement(
         let Some(new_bal) = cur_bal.checked_sub(*fee) else {
             return Ok((reject(ledger, *endorsement_id, "insufficient fee"), false));
         };
-        let fs = FeeSplit::compute(*fee);
+        let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
         crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         ledger.append_nosync(WalRecord::UpsertDeedOrEndorsement {
             tx_id: *tx_id,

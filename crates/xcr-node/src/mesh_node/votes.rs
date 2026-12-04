@@ -126,8 +126,12 @@ pub(super) fn verify_certified_commit(
     current: &Option<QuorumCommittee>,
     history: &VecDeque<QuorumCommittee>,
     cache: &mut VerifiedVoteCache,
+    rules: &RuleSchedule,
 ) -> bool {
-    let fs = FeeSplit::compute(commit.tx.fee());
+    let fs = crate::charge_split(
+        rules.rules_at(commit.certificate.epoch).supply_floor_bps,
+        commit.tx.fee(),
+    );
     commit.tx.id == tx_signing_digest(chain, &commit.tx.kind)
         && commit.fee_worker == fs.worker_reward
         && commit.fee_burned == fs.burned
@@ -156,6 +160,7 @@ pub(super) fn record_vote(
     unsettled_fee_bits: &mut i64,
     endpoint: &mut UdpQuicEndpoint,
     sessions: &mut BTreeMap<SocketAddr, EstablishedPeer>,
+    rules: &RuleSchedule,
 ) -> io::Result<()> {
     let (Some(comm), Some(pending)) = (committee, pending_votes.get_mut(&request_id)) else {
         return Ok(());
@@ -185,10 +190,16 @@ pub(super) fn record_vote(
         .expect("pending request present");
     let rtt_ms = (completed.started_at.elapsed().as_millis() as u16).max(1);
     let voters = completed.votes.len();
+    // Split as the rules of the certificate's epoch charge it, which is what every node checks
+    // ([`verify_certified_commit`]).
+    let fee_split = crate::charge_split(
+        rules.rules_at(comm.epoch).supply_floor_bps,
+        completed.tx.fee(),
+    );
     let commit = CertifiedCommit {
         tx: completed.tx,
-        fee_worker: completed.fee_split.worker_reward,
-        fee_burned: completed.fee_split.burned,
+        fee_worker: fee_split.worker_reward,
+        fee_burned: fee_split.burned,
         // Heaviest votes only: keeps hybrid certificates within one transport packet.
         certificate: QuorumCertificate::minimal(
             comm.epoch,
@@ -196,7 +207,7 @@ pub(super) fn record_vote(
             comm.quorum_threshold(),
         ),
     };
-    let _ = commit_tracker.apply_or_defer(&commit, ledger, locks, unsettled_fee_bits)?;
+    let _ = commit_tracker.apply_or_defer(&commit, ledger, locks, unsettled_fee_bits, rules)?;
     broadcast_encrypted(endpoint, sessions, None, &commit.to_message());
     let client_reply = NodeRpcResponse::FastPayReceipt {
         accepted: true,

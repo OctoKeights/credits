@@ -189,7 +189,7 @@ pub(super) fn handle_create_milestone_pledge(
             false,
         ));
     };
-    let split = FeeSplit::compute(*fee);
+    let split = crate::charge_split(ctx.supply_floor_bps, *fee);
     crate::add_unsettled_fee(unsettled_fee_bits, &split);
     // This one record takes the fee from the creator and stores the pledge.
     ledger.append_nosync(WalRecord::UpsertMilestonePledge {
@@ -332,7 +332,7 @@ pub(super) fn handle_join_milestone_pledge(
             ""
         }
     );
-    let split = FeeSplit::compute(*fee);
+    let split = crate::charge_split(ctx.supply_floor_bps, *fee);
     crate::add_unsettled_fee(unsettled_fee_bits, &split);
     // This one record takes the pledge and the fee from the backer and stores the pledge.
     ledger.append_nosync(WalRecord::UpsertMilestonePledge {
@@ -481,7 +481,7 @@ pub(super) fn handle_veto_group_pledge(
             pot.format_symbolic()
         )
     };
-    let split = FeeSplit::compute(*fee);
+    let split = crate::charge_split(ctx.supply_floor_bps, *fee);
     crate::add_unsettled_fee(unsettled_fee_bits, &split);
     // This one record takes the fee from the backer and stores the veto. It credits nobody.
     ledger.append_nosync(WalRecord::UpsertMilestonePledge {

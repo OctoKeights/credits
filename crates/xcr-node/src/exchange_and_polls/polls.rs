@@ -48,6 +48,7 @@ pub(super) fn handle_poll_action(
         min_fee,
         polls_enabled,
         now_unix,
+        ..
     } = *ctx;
     let NodeRpcRequest::PollAction {
         kind,
@@ -115,7 +116,7 @@ pub(super) fn handle_poll_action(
                 let Some(new_bal) = cur_bal.checked_sub(min_fee) else {
                     return Ok((reject(ledger, *tx_id, "insufficient fee balance"), false));
                 };
-                let fs = FeeSplit::compute(min_fee);
+                let fs = crate::charge_split(ctx.supply_floor_bps, min_fee);
                 crate::add_unsettled_fee(unsettled_fee_bits, &fs);
                 ledger.append_nosync(WalRecord::UpsertGovOrShield {
                     tx_id: *tx_id,

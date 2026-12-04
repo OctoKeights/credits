@@ -37,6 +37,7 @@
 
 use super::*;
 
+pub(in crate::mesh_node) use xcr_kernel::seal::SupplyBeforeSeal;
 pub(super) use xcr_kernel::seal::Verdict;
 use xcr_kernel::seal::{SealToJudge, ValidatorView, seal_header, seal_outcome};
 
@@ -93,6 +94,8 @@ pub(in crate::mesh_node) struct SealPlace<'a> {
     pub(in crate::mesh_node) epoch_seed: Hash32,
     pub(in crate::mesh_node) prev_seal_id: Hash32,
     pub(in crate::mesh_node) endurance: SecurityEndurancePool,
+    /// The money supply before the seal ([`SupplyBeforeSeal`]).
+    pub(in crate::mesh_node) supply: SupplyBeforeSeal,
 }
 
 /// The header of a seal with these verified contents at `place`, and the committee it elects:
@@ -111,6 +114,7 @@ pub(in crate::mesh_node) fn header_of(
         place.epoch,
         &place.epoch_seed,
         settled_fees,
+        place.supply,
         verified,
         place.endurance,
     );

@@ -120,7 +120,7 @@ pub(super) fn handle_cash_or_cancel_check(
                     false,
                 ));
             };
-            let fs = FeeSplit::compute(min_fee);
+            let fs = crate::charge_split(ctx.supply_floor_bps, min_fee);
             crate::add_unsettled_fee(unsettled_fee_bits, &fs);
             ledger.append_nosync(WalRecord::SettleCheck {
                 check_id: *check_id,
@@ -220,7 +220,7 @@ pub(super) fn handle_cash_or_cancel_check(
                 }
             }
         }
-        let fs = FeeSplit::compute(min_fee);
+        let fs = crate::charge_split(ctx.supply_floor_bps, min_fee);
         crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         // One record: it takes the drawer's money (so it is the one a seal must have reserved
         // the drawer's Pocket for), pays the payee, and opens the payee's Pocket if need be.

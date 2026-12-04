@@ -157,7 +157,7 @@ pub(super) fn handle_converting_payment(
             );
         }
 
-        let fs = FeeSplit::compute(*fee);
+        let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
         crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         let (order_updates, asset_updates, pocket_updates) = stage.into_deltas();
         ledger.append_nosync(WalRecord::UpsertOrderBook {
@@ -267,7 +267,7 @@ pub(super) fn handle_token_fee_transfer(
         let surplus_xcr = Amount::from_bits(fee_xcr_bits - min_fee.bits());
         let _ = stage.credit_xcr(sender, surplus_xcr);
 
-        let fs = FeeSplit::compute(min_fee);
+        let fs = crate::charge_split(ctx.supply_floor_bps, min_fee);
         crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         let (order_updates, asset_updates, pocket_updates) = stage.into_deltas();
         ledger.append_nosync(WalRecord::UpsertOrderBook {

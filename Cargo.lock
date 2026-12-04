@@ -164,6 +164,7 @@ dependencies = [
 name = "xcr-sim"
 version = "0.5.5"
 dependencies = [
+ "xcr-consensus",
  "xcr-ponc",
  "xcr-types",
 ]

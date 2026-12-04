@@ -106,7 +106,10 @@ impl NodeState {
                         .insert(tx.id, verified_key(&tx, &value_commitment));
 
                     if self.ledger.finalized_txs.contains(&tx.id) {
-                        let fs = FeeSplit::compute(tx.fee());
+                        let fs = crate::charge_split(
+                            self.rules.rules_at(self.active_epoch).supply_floor_bps,
+                            tx.fee(),
+                        );
                         let _ = send_rpc_reply(
                             &mut self.endpoint,
                             client_addr,
@@ -173,7 +176,6 @@ impl NodeState {
                     self.remember_locked_payment(&tx, value_commitment, &bulletproof_672);
                     let req_id = self.next_vote_req_id;
                     self.next_vote_req_id += 1;
-                    let fee_split = FeeSplit::compute(tx.fee());
                     // Our own vote is a real signature like everyone else's (§3.3): queue it
                     // for the next batch instead of counting our weight unsigned.
                     if votes_itself {
@@ -205,7 +207,6 @@ impl NodeState {
                             tx,
                             value_commitment,
                             bulletproof_672,
-                            fee_split,
                             votes: Vec::new(),
                             signed_weight: 0,
                             votes_epoch,

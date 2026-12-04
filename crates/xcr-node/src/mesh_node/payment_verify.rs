@@ -41,7 +41,6 @@ pub(super) struct PendingQuorumRequest {
     pub(super) tx: Transaction,
     pub(super) value_commitment: [u8; 32],
     pub(super) bulletproof_672: Vec<u8>,
-    pub(super) fee_split: FeeSplit,
     /// Verified votes so far (each from a distinct committee member) with their weights.
     pub(super) votes: Vec<(BatchVote, u64)>,
     pub(super) signed_weight: u64,

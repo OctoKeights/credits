@@ -145,22 +145,60 @@ pub struct SealOutcome {
     pub endurance_after: SecurityEndurancePool,
 }
 
+/// The money supply as a seal finds it, before its own operations run: what circulates (the
+/// ledger's `circulating_supply`, the Endurance Pool and fees waiting for a seal included) and
+/// everything ever burned. Their sum is everything ever issued.
+///
+/// On a network whose seals take the fee burn (`supply_floor_bps`), nothing burns between seals
+/// except in a seal's own operations, so every node that has applied the same seals holds the
+/// same values here, whatever payments it has applied since.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SupplyBeforeSeal {
+    pub circulating: Amount,
+    pub burned: Amount,
+}
+
+impl SupplyBeforeSeal {
+    /// `floor_bps` basis points of everything ever issued.
+    pub fn floor(&self, floor_bps: u16) -> Amount {
+        let issued = self.circulating.bits() as u128 + self.burned.bits() as u128;
+        let floor = issued * floor_bps as u128 / 10_000;
+        Amount::from_bits(floor.min(u64::MAX as u128) as u64)
+    }
+}
+
 /// Computes what applying a seal for `sealing_epoch` leads to (see [`SealOutcome`]), from its
-/// verified shares, the fees it settles (the unburned parts of the epoch's fees: each fee's burn
-/// was taken when the ledger charged it) and the Security Endurance Pool before it. Validators
-/// compute it before they vote, since the seal's id commits to it; a node applying the seal
-/// computes the same.
+/// verified shares, the fees it settles, the supply before it and the Security Endurance Pool
+/// before it. Validators compute it before they vote, since the seal's id commits to it; a node
+/// applying the seal computes the same.
+///
+/// Where the rules set no supply floor, each fee's burn was taken when the ledger charged it and
+/// `settled_fees` are the unburned parts, divided `70 : 15` between workers and the pool. Where
+/// they set one (`supply_floor_bps`), fees were charged whole and the seal splits them
+/// `70 / 15 / 15`, sending the burn to the pool while supply is below the floor
+/// (`docs/LONG_TERM_SUSTAINABILITY.md` #16).
 pub fn seal_outcome(
     rules: &RuleSchedule,
     sealing_epoch: EpochId,
     epoch_seed: &Hash32,
     settled_fees: Amount,
+    supply: SupplyBeforeSeal,
     verified: &VerifiedSeal,
     endurance_before: SecurityEndurancePool,
 ) -> SealOutcome {
     let mut endurance_after = endurance_before;
     let drip = endurance_after.drip_for_epoch();
-    let settlement = verified.dag.settle_epoch_unburned(settled_fees, drip);
+    let floor_bps = rules.rules_at(sealing_epoch).supply_floor_bps;
+    let settlement = if floor_bps == 0 {
+        verified.dag.settle_epoch_unburned(settled_fees, drip)
+    } else {
+        verified.dag.settle_epoch_with_supply_guard(
+            settled_fees,
+            supply.circulating,
+            supply.floor(floor_bps),
+            drip,
+        )
+    };
     endurance_after.deposit(settlement.endurance_deposited);
     let next_epoch = EpochId(sealing_epoch.0 + 1);
     // Weighted lottery of at most the rules' committee size, seeded by the epoch seed every

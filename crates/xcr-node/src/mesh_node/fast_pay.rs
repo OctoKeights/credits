@@ -134,12 +134,14 @@ pub(super) fn check_fast_transfer_signature(
 
 /// Writes a certified payment to the log. `epoch` is the epoch it was certified in and `day`
 /// the day that epoch opened, so every node writes the same record whenever it applies it.
-/// The record burns the fee's burned share; the caller counts the rest as unsettled
-/// ([`crate::add_unsettled_fee`]).
+/// The record burns the fee's burned share, as the rules of `epoch` split it
+/// ([`crate::charge_split`] with their `supply_floor_bps`); the caller counts the rest as
+/// unsettled ([`crate::add_unsettled_fee`]).
 pub(super) fn apply_finalized_tx_to_wal(
     tx: &Transaction,
     epoch: EpochId,
     day: u64,
+    supply_floor_bps: u16,
     ledger: &mut PersistentLedger,
     locks: &mut BTreeMap<(Address, u64), Hash32>,
 ) -> io::Result<bool> {
@@ -157,7 +159,7 @@ pub(super) fn apply_finalized_tx_to_wal(
     };
 
     if let Some(stored) = ledger.pockets.get(from) {
-        let split = FeeSplit::compute(*fee);
+        let split = crate::charge_split(supply_floor_bps, *fee);
         let mut next_state = stored.state.clone();
         let Some(debit) = amount.checked_add(*fee) else {
             return Ok(false);
@@ -229,7 +231,10 @@ impl NodeState {
                 return Ok(Flow::Continue);
             }
             if self.ledger.finalized_txs.contains(&tx.id) {
-                let fs = FeeSplit::compute(tx.fee());
+                let fs = crate::charge_split(
+                    self.rules.rules_at(self.active_epoch).supply_floor_bps,
+                    tx.fee(),
+                );
                 let _ = send_rpc_reply(
                     &mut self.endpoint,
                     src,

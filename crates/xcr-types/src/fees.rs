@@ -93,6 +93,21 @@ impl FeeSplit {
         }
     }
 
+    /// How a fee is charged on a network whose seals take the burn
+    /// (`ProtocolRules::supply_floor_bps` non-zero): nothing burns when the fee is charged, and
+    /// the whole fee waits for the seal ([`Self::unburned`] is all of it), which splits the fees
+    /// it settles with [`Self::compute_with_supply_guard`]. The worker part shown is the `70%`
+    /// the seal pays; the rest is the endurance and burn shares, which the seal divides.
+    pub const fn charged_for_seal(fee: Amount) -> Self {
+        let worker_bits = Self::compute(fee).worker_reward.bits();
+        Self {
+            total: fee,
+            worker_reward: Amount::from_bits(worker_bits),
+            endurance_deposit: Amount::from_bits(fee.bits() - worker_bits),
+            burned: Amount::ZERO,
+        }
+    }
+
     /// Supply-preserving fee split (`docs/LONG_TERM_SUSTAINABILITY.md` #16): keeps the `30%`
     /// anti-self-spam validator haircut intact (`worker_reward == 70%`), while routing the `15%`
     /// burn portion into `SecurityEndurancePool` whenever `circulating_supply < supply_floor` so
@@ -225,6 +240,20 @@ mod tests {
         assert_eq!(ctrl.base_fee().bits(), u64::MAX);
         ctrl.on_window_utilization(0);
         assert!(ctrl.base_fee().bits() < u64::MAX);
+    }
+
+    /// A fee charged for a seal that takes the burn leaves all of it for the seal.
+    #[test]
+    fn a_fee_charged_for_the_seal_burns_nothing_yet() {
+        for bits in [0u64, 1, 2, 3, 99, 10_000, u64::MAX] {
+            let split = FeeSplit::charged_for_seal(Amount::from_bits(bits));
+            assert!(split.burned.is_zero());
+            assert_eq!(split.unburned().bits(), bits);
+            assert_eq!(
+                split.worker_reward,
+                FeeSplit::compute(Amount::from_bits(bits)).worker_reward
+            );
+        }
     }
 
     /// A fee charged now and settled at the seal is burned once and paid out once: its burn,

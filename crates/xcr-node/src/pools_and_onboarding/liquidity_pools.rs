@@ -160,7 +160,7 @@ pub(super) fn handle_pool_liquidity(
             pool.reserve_asset = new_rast;
             pool.total_lp_shares = new_tot_lp;
 
-            let fs = FeeSplit::compute(*fee);
+            let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
             crate::add_unsettled_fee(unsettled_fee_bits, &fs);
             ledger.append_nosync(WalRecord::UpsertLiquidityPool {
                 tx_id: *tx_id,
@@ -214,7 +214,7 @@ pub(super) fn handle_pool_liquidity(
             pool.reserve_asset -= out_units;
             pool.total_lp_shares -= burn_lp;
 
-            let fs = FeeSplit::compute(*fee);
+            let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
             crate::add_unsettled_fee(unsettled_fee_bits, &fs);
             ledger.append_nosync(WalRecord::UpsertLiquidityPool {
                 tx_id: *tx_id,

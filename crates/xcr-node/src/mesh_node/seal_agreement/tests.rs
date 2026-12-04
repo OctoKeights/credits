@@ -100,6 +100,7 @@ fn body_of(b: &Bench, shares: SealShares, time_unix: u64, fees: u64) -> SealBody
         epoch_seed: b.seed,
         prev_seal_id: Hash32::ZERO,
         endurance: SecurityEndurancePool::new(),
+        supply: Default::default(),
     };
     let (header, next_committee) = header_of(
         &place,

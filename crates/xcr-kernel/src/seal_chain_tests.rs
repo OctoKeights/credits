@@ -100,6 +100,7 @@ fn genesis_link(rules: &RuleSchedule, seed: &Hash32, shares: SealShares) -> Seal
         EpochId(0),
         seed,
         Amount::ZERO,
+        crate::seal::SupplyBeforeSeal::default(),
         &verified,
         SecurityEndurancePool::new(),
     );

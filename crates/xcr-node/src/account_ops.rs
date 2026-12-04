@@ -55,9 +55,7 @@ use xcr_consensus::{NetworkProfile, ProtocolRules};
 use xcr_crypto::{PublicKey, domain_hash, verify_stealth_claim};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_storage::{PersistentLedger, WalRecord};
-use xcr_types::{
-    Address, Amount, DEFAULT_POCKET_DAILY_LIMIT, FeeSplit, MIN_BASE_FEE_BITS, PocketState,
-};
+use xcr_types::{Address, Amount, DEFAULT_POCKET_DAILY_LIMIT, MIN_BASE_FEE_BITS, PocketState};
 
 use crate::mesh_node::StealthAnnouncement;
 use crate::pq_pool::PoolRpcOutcome;
@@ -169,7 +167,7 @@ fn execute_account_rpc_unchecked(
                 spend_pub,
                 kdf,
                 claim_signature,
-                rules_now.hybrid_accounts_only,
+                rules_now,
                 take,
                 ledger,
                 stealth_announcements,
@@ -273,7 +271,7 @@ pub(crate) fn apply_verified_stealth_claim(
     spend_pub: &[u8; 32],
     kdf: &[u8; 32],
     claim_signature: &[u8],
-    hybrid_accounts_only: bool,
+    rules: &ProtocolRules,
     take: Option<Amount>,
     ledger: &mut PersistentLedger,
     stealth_announcements: &mut BTreeMap<Address, StealthAnnouncement>,
@@ -284,7 +282,7 @@ pub(crate) fn apply_verified_stealth_claim(
             "rejected: claimant pubkey does not match pocket address".to_owned(),
         ));
     }
-    if hybrid_accounts_only && !claimant_pubkey.scheme.is_quantum_safe_account() {
+    if rules.hybrid_accounts_only && !claimant_pubkey.scheme.is_quantum_safe_account() {
         return Ok(Err(
             "rejected: mainnet claimant Pocket must use a quantum-safe hybrid key".to_owned(),
         ));
@@ -374,7 +372,7 @@ pub(crate) fn apply_verified_stealth_claim(
     }
     let mut next_state = ledger.pockets[&claimant_pocket].state.clone();
     let _ = next_state.credit(net_credit);
-    let fs = FeeSplit::compute(fee);
+    let fs = crate::charge_split(rules.supply_floor_bps, fee);
     ledger.append_nosync(WalRecord::ClaimStealthUtxo {
         tx_id,
         one_time_address,

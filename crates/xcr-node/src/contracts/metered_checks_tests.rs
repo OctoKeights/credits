@@ -37,6 +37,7 @@
 use super::*;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use xcr_types::FeeSplit;
 
 use xcr_sdk::metered_checks::{
     MeterReading, MeteredCheck, meter_keypair, meter_reading_digest, metered_cash_digest,

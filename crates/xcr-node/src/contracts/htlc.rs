@@ -126,7 +126,7 @@ pub(super) fn handle_lock_htlc(
                 false,
             ));
         };
-        let fs = FeeSplit::compute(*fee);
+        let fs = crate::charge_split(ctx.supply_floor_bps, *fee);
         crate::add_unsettled_fee(unsettled_fee_bits, &fs);
         let htlc = StoredHtlc {
             escrow_id: *escrow_id,

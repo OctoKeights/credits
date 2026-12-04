@@ -10,5 +10,8 @@ description = "Deterministic long-horizon simulations of the Credits (XCR) econo
 xcr-types = { path = "../xcr-types" }
 xcr-ponc = { path = "../xcr-ponc" }
 
+[dev-dependencies]
+xcr-consensus = { path = "../xcr-consensus" }
+
 [lints]
 workspace = true

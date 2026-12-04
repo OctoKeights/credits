@@ -75,11 +75,14 @@ use xcr_storage::{
 };
 #[cfg(test)]
 use xcr_types::MIN_BASE_FEE_BITS;
-use xcr_types::{Address, Amount, FeeSplit, Hash32, PocketState};
+use xcr_types::{Address, Amount, Hash32, PocketState};
 
 /// Values each request handler may need, computed once per request.
 #[derive(Clone, Copy)]
 struct HandlerCtx {
+    /// The supply floor in force ([`ProtocolRules::supply_floor_bps`]), which decides how a fee
+    /// is split when it is charged ([`crate::charge_split`]).
+    supply_floor_bps: u16,
     min_fee: Amount,
     now_unix: u64,
     /// Advisory polls are accepted ([`ProtocolRules::polls_enabled`]).
@@ -128,6 +131,7 @@ pub fn execute_pools_and_onboarding_rpc_at(
     let min_fee = Amount::from_bits(rules.min_base_fee_bits);
 
     let ctx = HandlerCtx {
+        supply_floor_bps: rules.supply_floor_bps,
         min_fee,
         now_unix,
         polls_enabled: rules.polls_enabled,
@@ -209,17 +213,15 @@ pub fn execute_pools_and_onboarding_rpc_at(
             false,
         )),
 
-        _ => Ok(crate::pq_pool::execute_pq_pool_rpc(
-            chain,
-            req,
-            ledger,
-            unsettled_fee_bits,
-            rules.min_base_fee_bits,
-        )?
-        .unwrap_or((
-            NodeRpcResponse::Error("unsupported contract RPC".to_owned()),
-            false,
-        ))),
+        _ => {
+            Ok(
+                crate::pq_pool::execute_pq_pool_rpc(chain, req, ledger, unsettled_fee_bits, rules)?
+                    .unwrap_or((
+                        NodeRpcResponse::Error("unsupported contract RPC".to_owned()),
+                        false,
+                    )),
+            )
+        }
     }
 }
 

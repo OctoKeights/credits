@@ -91,6 +91,9 @@ use token_payments::*;
 /// Values each request handler may need, computed once per request.
 #[derive(Clone, Copy)]
 struct HandlerCtx {
+    /// The supply floor in force ([`ProtocolRules::supply_floor_bps`]), which decides how a fee
+    /// is split when it is charged ([`crate::charge_split`]).
+    supply_floor_bps: u16,
     min_fee: Amount,
     /// Advisory polls are accepted ([`ProtocolRules::polls_enabled`]).
     polls_enabled: bool,
@@ -143,6 +146,7 @@ pub fn execute_exchange_and_polls_rpc_at(
     let min_fee = Amount::from_bits(rules.min_base_fee_bits);
 
     let ctx = HandlerCtx {
+        supply_floor_bps: rules.supply_floor_bps,
         min_fee,
         polls_enabled: rules.polls_enabled,
         now_unix,

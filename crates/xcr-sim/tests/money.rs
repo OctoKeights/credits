@@ -35,7 +35,7 @@
 //! Long-horizon simulations of the money (`docs/TESTING.md` §5): 1,000 years of epochs under each
 //! fee scenario, every epoch checked for conservation and overflow.
 
-use xcr_sim::{EPOCHS_PER_YEAR, Scenario, run};
+use xcr_sim::{EPOCHS_PER_YEAR, Scenario, run, run_with_supply_floor};
 use xcr_types::BITS_PER_CREDIT;
 
 const XCR: u128 = BITS_PER_CREDIT as u128;
@@ -68,8 +68,8 @@ fn a_thousand_years_of_money_is_conserved_and_never_overflows() {
     }
 }
 
-/// Without the supply-floor guard (safeguard 16, planned), heavy fee demand burns supply year
-/// after year. This records today's behaviour; the guarded rule replaces it when it is built.
+/// Without a supply floor (the practice network before its rule version 2), heavy fee demand
+/// burns supply year after year.
 #[test]
 fn without_the_supply_floor_guard_a_burn_that_outruns_issuance_shrinks_supply() {
     let rows = run(Scenario::BurnOutrunsIssuance, 60).unwrap();
@@ -87,4 +87,36 @@ fn a_silent_network_still_pays_workers_every_year() {
     for r in &rows {
         assert!(r.paid_to_workers_bits >= EPOCHS_PER_YEAR as u128 * 5 * XCR);
     }
+}
+
+/// Safeguard 16 over 60 years: with Mainnet's supply floor (half of everything ever issued), the same
+/// demand that burns circulation down to about 33,000 XCR never takes supply below the floor by
+/// more than one epoch's burn. Circulation stays in the tens of millions, the floor engages in
+/// the eighth year, and money is still conserved to the bit in every epoch.
+#[test]
+fn with_the_supply_floor_a_burn_that_outruns_issuance_cannot_shrink_supply_below_half_of_issuance()
+{
+    let floor_bps = xcr_consensus::SUPPLY_FLOOR_BPS as u128;
+    let rows = run_with_supply_floor(Scenario::BurnOutrunsIssuance, 60, floor_bps as u16).unwrap();
+    // At most one epoch's burn below the floor: 15% of 100 XCR.
+    let slack = 15 * XCR;
+    for r in &rows {
+        let supply = r.minted_bits - r.burned_bits;
+        assert!(
+            supply * 10_000 + slack * 10_000 >= r.minted_bits * floor_bps,
+            "year {}: supply {} of {} issued",
+            r.year,
+            supply / XCR,
+            r.minted_bits / XCR
+        );
+    }
+    let first_guarded = rows.iter().find(|r| r.guarded_epochs > 0).unwrap().year;
+    assert_eq!(first_guarded, 8);
+    let year_30 = &rows[29];
+    assert!(year_30.circulating_bits / XCR as u64 > 70_000_000);
+    // The floor changes nothing under ordinary demand.
+    assert_eq!(
+        run_with_supply_floor(Scenario::Steady, 60, floor_bps as u16).unwrap(),
+        run(Scenario::Steady, 60).unwrap()
+    );
 }

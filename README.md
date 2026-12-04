@@ -8,7 +8,7 @@
 
 ## Overview
 
-Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rust. The **23 crates in this core repository** (protocol rules, post-quantum cryptography, zero-knowledge proofs, storage, peer-to-peer mesh, node, wallet library and CLI) compile with **zero external Rust dependencies**.
+Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rust. The **24 crates in this core repository** (protocol rules, post-quantum cryptography, zero-knowledge proofs, storage, peer-to-peer mesh, node, wallet library and CLI) compile with **zero external Rust dependencies**.
 
 | | |
 | :--- | :--- |
@@ -19,7 +19,7 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
 | **Settlement** | About 150–250 ms for ordinary payments. Contract operations, new accounts and claims confirm when the 60-second epoch is sealed. |
 | **Fees** | A fraction of a cent, after 3 free transfers a day. 70% goes to network workers, 15% to a long-term security pool and 15% is burned. |
 | **Quantum security** | Accounts, validator votes, multisig, network encryption and stealth addresses all combine classical and post-quantum cryptography (ML-DSA-65, ML-KEM-768). |
-| **Safety and licence** | `unsafe` code is forbidden in 20 of the 23 crates · Zero external dependencies · Rust 2024 edition · Apache-2.0 |
+| **Safety and licence** | `unsafe` code is forbidden in 21 of the 24 crates · Zero external dependencies · Rust 2024 edition · Apache-2.0 |
 
 ### Ecosystem repositories
 

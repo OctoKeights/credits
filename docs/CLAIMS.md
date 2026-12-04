@@ -20,6 +20,14 @@ The ledger is being filled in document by document. It starts with the long-hori
 
 # Workspace
 
+## CLAIM-INV-01: The money supply fits in 64-bit amounts for millennia, and money is conserved to the bit through issuance, fees, burning and the Security Endurance Pool
+
+- status: active
+- launch: required
+- proof: simulation
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **Fixed-point monetary supply (`Amount(u64)`)** |"
+- test: crates/xcr-sim/tests/money.rs::a_thousand_years_of_money_is_conserved_and_never_overflows
+
 ## CLAIM-INV-05: Every crate in xcr-core builds with no third-party Rust crate
 
 - status: active

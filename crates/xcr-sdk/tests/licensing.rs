@@ -74,6 +74,7 @@ const WORKSPACE_ROOT_CRATES: &[&str] = &[
     "xcr-sdk",
     "xcr-bench-fuzz",
     "xcr-claims",
+    "xcr-sim",
 ];
 
 #[derive(Default)]
@@ -200,8 +201,8 @@ fn workspace_crates_and_policy_docs_are_apache_2_0() {
     check_set("workspace crates", &ws);
     assert_eq!(
         ws.ours.len(),
-        23,
-        "expected all 23 core workspace crates in dependency closure, got: {:?}",
+        24,
+        "expected all 24 core workspace crates in dependency closure, got: {:?}",
         ws.ours
     );
 

@@ -1,0 +1,14 @@
+[package]
+name = "xcr-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Deterministic long-horizon simulations of the Credits (XCR) economic and permanent rules over 1,000 years and more (docs/TESTING.md §5)."
+
+[dependencies]
+xcr-types = { path = "../xcr-types" }
+xcr-ponc = { path = "../xcr-ponc" }
+
+[lints]
+workspace = true

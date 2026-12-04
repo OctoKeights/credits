@@ -161,6 +161,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "xcr-sim"
+version = "0.5.5"
+dependencies = [
+ "xcr-ponc",
+ "xcr-types",
+]
+
+[[package]]
 name = "xcr-stark"
 version = "0.5.5"
 dependencies = [

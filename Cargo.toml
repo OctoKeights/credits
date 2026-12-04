@@ -24,6 +24,7 @@ members = [
     "crates/xcr-cli",
     "crates/xcr-bench-fuzz",
     "crates/xcr-claims",
+    "crates/xcr-sim",
 ]
 default-members = [
     "crates/xcr-types",
@@ -49,6 +50,7 @@ default-members = [
     "crates/xcr-cli",
     "crates/xcr-bench-fuzz",
     "crates/xcr-claims",
+    "crates/xcr-sim",
 ]
 
 [workspace.package]
@@ -72,6 +74,10 @@ opt-level = 2
 
 [profile.dev.package.xcr-stark]
 opt-level = 2
+
+# The long-horizon simulations step through hundreds of millions of epochs in `cargo test`.
+[profile.dev.package.xcr-sim]
+opt-level = 3
 
 [profile.release]
 # Arithmetic overflow stops the program instead of wrapping silently, as in debug builds:

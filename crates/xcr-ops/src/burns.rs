@@ -71,13 +71,14 @@ pub fn burn_with_receipt(
         }
         let expected =
             burn_receipt_digest(burner, asset_id.as_ref(), *amount_bits_or_units, memo, salt);
+        // The signature covers the network and this genesis, not the id alone. An id does
+        // not name the chain, so a signature over it would burn the same amount on any
+        // other network, or on a later run of this one, whenever the fee is the minimum.
         let fee_bound_digest = xcr_contracts::held_payments_and_drops::burn_receipt_signing_digest(
             chain, burn_id, *fee,
         );
         let burn_sig_ok =
-            verify_gift_or_burn_sig_in(state, burner_pubkey, burner, &fee_bound_digest, sig65)
-                || (*fee == min_fee
-                    && verify_gift_or_burn_sig_in(state, burner_pubkey, burner, burn_id, sig65));
+            verify_gift_or_burn_sig_in(state, burner_pubkey, burner, &fee_bound_digest, sig65);
         if expected != *burn_id
             || !burn_sig_ok
             || *amount_bits_or_units == 0

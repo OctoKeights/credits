@@ -377,8 +377,9 @@ pub const BURN_RECEIPT_PREFIX: &str = "xcrburn1_";
 
 /// Everything a burn's id is made from, so anyone holding it can recompute the id and ask any
 /// node whether that burn is on chain. The node records a burn only after checking the burner's
-/// signature over this id, so a recorded id proves the burner destroyed exactly this amount with
-/// exactly this memo. Shared as `xcrburn1_<hex>`; the wallet that burned keeps one per burn.
+/// signature over [`burn_receipt_signing_digest`]: the id, the fee, and this network's chain
+/// and genesis. A recorded id proves the burner destroyed exactly this amount with exactly
+/// this memo on that network. Shared as `xcrburn1_<hex>`; the wallet that burned keeps one per burn.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BurnReceipt {
     pub burner: Address,

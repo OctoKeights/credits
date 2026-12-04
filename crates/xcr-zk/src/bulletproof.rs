@@ -1842,4 +1842,79 @@ mod tests {
             ));
         }
     }
+
+    /// A payment's range proof decodes only from exactly 672 bytes, with every scalar below `l`
+    /// and every point in its one canonical encoding, and verifies only against the commitment
+    /// it was made for: the same amount under another blinding, or a non-canonical encoding of
+    /// a commitment, is refused.
+    #[test]
+    fn a_payment_range_proof_decodes_canonically_and_binds_its_own_commitment() {
+        let amount = Amount::from_bits(4_200_000);
+        let gamma = Scalar::hash_from_parts("TEST.BP", &[b"canonical"]);
+        let (commit, proof) = BulletproofRange64::prove(amount, gamma, 64, &[0x61; 32]).unwrap();
+        let wire = proof.to_bytes();
+        assert_eq!(wire.len(), 672);
+        assert!(BulletproofRange64::from_bytes(&wire, 64).is_some_and(|p| p.verify(&commit, 64)));
+
+        // Exactly 672 bytes: one byte short or over, or a proof for another width, is refused.
+        assert!(BulletproofRange64::from_bytes(&wire[..671], 64).is_none());
+        let mut long = wire.clone();
+        long.push(0);
+        assert!(BulletproofRange64::from_bytes(&long, 64).is_none());
+        assert!(BulletproofRange64::from_bytes(&wire, 32).is_none());
+        assert!(BulletproofRange64::from_bytes(&[], 64).is_none());
+
+        // Scalars: `l` itself (an alias of 0) and anything above it are refused in every scalar
+        // slot (tau_x, mu, t_hat, then the inner product's a and b); `l - 1` is accepted.
+        let l: [u8; 32] = [
+            0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9,
+            0xde, 0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10,
+        ];
+        let mut l_minus_1 = l;
+        l_minus_1[0] -= 1;
+        assert!(Scalar::from_canonical_bytes(&l).is_none());
+        assert!(Scalar::from_canonical_bytes(&l_minus_1).is_some());
+        for at in [128, 160, 192, 608, 640] {
+            for bad in [l, [0xff; 32]] {
+                let mut b = wire.clone();
+                b[at..at + 32].copy_from_slice(&bad);
+                assert!(
+                    BulletproofRange64::from_bytes(&b, 64).is_none(),
+                    "scalar at {at}"
+                );
+            }
+        }
+
+        // Points: `y = p` (non-canonical) and `y = p + 1` (a second encoding of the identity)
+        // are refused wherever a point is read: the four header points, every L and R, and the
+        // payment's commitment.
+        let mut y_p = [0xff; 32];
+        y_p[0] = 0xed;
+        y_p[31] = 0x7f;
+        let mut y_p1 = y_p;
+        y_p1[0] = 0xee;
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        assert!(EdwardsPoint::from_bytes(&identity).is_some());
+        for bad in [y_p, y_p1] {
+            assert!(EdwardsPoint::from_bytes(&bad).is_none());
+            assert!(PedersenCommitment::from_bytes(&bad).is_none());
+            for at in (0..128).step_by(32).chain((224..608).step_by(32)) {
+                let mut b = wire.clone();
+                b[at..at + 32].copy_from_slice(&bad);
+                let p = BulletproofRange64::from_bytes(&b, 64).unwrap();
+                assert!(!p.verify(&commit, 64), "point at {at}");
+            }
+        }
+
+        // The proof is bound to its own commitment: the same amount under another blinding (a
+        // different commitment) does not verify, alone or in a batch.
+        let other = PedersenCommitment::commit(amount, gamma + Scalar::from_u64(1));
+        assert!(!proof.verify(&other, 64));
+        assert!(!BulletproofRange64::verify_batch(
+            &[(&other, &proof)],
+            64,
+            &[0x13; 32]
+        ));
+    }
 }

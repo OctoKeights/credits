@@ -62,6 +62,8 @@ $$\sum C_{\text{in}} - \sum C_{\text{out}} - \text{fee} \cdot B = r_{\text{exces
 
 An ordinary fast-path payment (`FastTransfer`) names its sender and shows its amount in clear; its stealth address hides the recipient. Hiding sender, recipient and amount together is what the shielded pool is for.
 
+For such a payment the ledger moves the amount shown in clear, with checked 64-bit arithmetic, and that is what keeps it from creating money. The payment also carries a commitment and a 672-byte range proof: the node decodes both strictly (canonical scalars below $\ell$, canonical points in the prime-order subgroup, exactly 672 bytes), the proof's challenges hash the commitment, and the signed transaction commits to the commitment's hash. Nothing yet checks that the commitment opens to the amount shown in clear, so for a `FastTransfer` the range proof shows only that *some* committed value is below $2^{64}$, not that the payment's amount is. Binding the two needs a change to the payment format and is left to a later release.
+
 ---
 
 ## 3. The shielded pool (`xcr-stark`)

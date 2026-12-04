@@ -21,6 +21,8 @@ impl FeeSplit {
     /// Splits `fee` into `70%` immediate worker payout, `15%` `SecurityEndurancePool` deposit,
     /// and `15%` permanent supply burn.
     /// Bit conservation (`worker_reward + endurance_deposit + burned == total`) holds unconditionally.
+    /// The worker and endurance parts are rounded down, so the rounding remainder (under 2 bits)
+    /// goes to the burn.
     pub const fn compute(fee: Amount) -> Self {
         let bits = fee.bits();
         let worker_bits = ((bits as u128 * FEE_WORKER_SHARE_BPS as u128) / 10_000) as u64;

@@ -41,6 +41,107 @@ fn denominations_and_fee_split_conserve_every_bit() {
     assert_eq!(drip, Amount::from_credits(1).unwrap());
 }
 
+/// Checks one fee against everything [`FeeSplit::compute`] promises: the three parts add up to
+/// the fee exactly (with checked arithmetic, so an overflow fails), the worker and endurance
+/// parts are the exact 70% and 15% rounded down, and the rounding remainder (under 2 bits) goes
+/// to the burn, which is therefore never below an exact 15%. The supply-guarded split conserves
+/// the fee the same way and pays the worker the same.
+fn assert_fee_split_exact(bits: u64) {
+    let fee = Amount::from_bits(bits);
+    let s = FeeSplit::compute(fee);
+    assert_eq!(s.total, fee);
+    let sum = s
+        .worker_reward
+        .bits()
+        .checked_add(s.endurance_deposit.bits())
+        .and_then(|x| x.checked_add(s.burned.bits()));
+    assert_eq!(sum, Some(bits), "fee {bits}: parts must sum to the fee");
+
+    let b = bits as u128;
+    let (w, e, burn) = (
+        s.worker_reward.bits() as u128,
+        s.endurance_deposit.bits() as u128,
+        s.burned.bits() as u128,
+    );
+    assert_eq!(
+        w,
+        b * 7_000 / 10_000,
+        "fee {bits}: worker is 70% rounded down"
+    );
+    assert_eq!(
+        e,
+        b * 1_500 / 10_000,
+        "fee {bits}: endurance is 15% rounded down"
+    );
+    // burn·10_000 - fee·1_500 is the remainder in units of 1/10_000 bit: in [0, 2 bits).
+    let excess = burn * 10_000 - b * 1_500;
+    assert!(
+        excess < 20_000,
+        "fee {bits}: burn takes under 2 bits of rounding"
+    );
+    assert!(
+        burn >= e,
+        "fee {bits}: burn is never below the endurance part"
+    );
+
+    for below_floor in [false, true] {
+        let supply = Amount::from_bits(if below_floor { 0 } else { u64::MAX });
+        let g = FeeSplit::compute_with_supply_guard(fee, supply, Amount::from_bits(1));
+        assert_eq!(g.worker_reward, s.worker_reward);
+        let sum = g
+            .worker_reward
+            .bits()
+            .checked_add(g.endurance_deposit.bits())
+            .and_then(|x| x.checked_add(g.burned.bits()));
+        assert_eq!(
+            sum,
+            Some(bits),
+            "fee {bits}: guarded parts must sum to the fee"
+        );
+        if below_floor {
+            assert!(g.burned.is_zero());
+        } else {
+            assert_eq!(g, s);
+        }
+    }
+}
+
+/// The fee split loses and creates no bit for any fee a `u64` amount can hold (there is no
+/// supply cap below `u64::MAX`: emission has a perpetual tail), checked at the edges and on two
+/// million deterministic pseudo-random fees spread over every magnitude.
+#[test]
+fn fee_split_conserves_every_bit_across_the_whole_u64_range() {
+    let mut edges: Vec<u64> = (0..=1_000).collect();
+    for k in 0..64 {
+        let p = 1u64 << k;
+        edges.extend([p - 1, p, p.saturating_add(1)]);
+    }
+    for m in [20u64, 10_000, BITS_PER_CREDIT] {
+        let top = u64::MAX / m;
+        edges.extend([top * m - 1, top * m, (top * m).saturating_add(1)]);
+    }
+    // Where `fee · 7_000` first overflows a u64, which the u128 arithmetic must survive.
+    let wrap = u64::MAX / FEE_WORKER_SHARE_BPS;
+    edges.extend([wrap - 1, wrap, wrap + 1, u64::MAX - 1, u64::MAX]);
+    for bits in edges {
+        assert_fee_split_exact(bits);
+    }
+
+    let mut state = 0x243f_6a88_85a3_08d3u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for _ in 0..2_000_000 {
+        let r = next();
+        // A random magnitude, so small fees are sampled as densely as huge ones.
+        let bits = r >> (next() % 64);
+        assert_fee_split_exact(bits);
+    }
+}
+
 #[test]
 fn pocket_limit_and_vault_emergency_cancel() {
     let mut pocket = PocketState::new(

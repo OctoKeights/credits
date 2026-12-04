@@ -43,7 +43,7 @@
 use std::collections::BTreeMap;
 
 use xcr_contracts::held_payments_and_drops::{
-    held_payment_claim_digest, held_payment_create_digest, verify_gift_or_burn_sig,
+    held_payment_claim_digest, held_payment_create_digest, verify_gift_or_burn_sig_in,
 };
 use xcr_state::{LedgerState, StoredHeldPayment, WalRecord};
 use xcr_types::{Address, Amount, ChainDomain, PocketState};
@@ -133,7 +133,7 @@ pub fn create(
         let expected =
             held_payment_create_digest(chain, sender, recipient, *amount, *expiry_unix, *fee, salt);
         if expected != *claim_id
-            || !verify_gift_or_burn_sig(sender_pubkey, sender, claim_id, sig65)
+            || !verify_gift_or_burn_sig_in(state, sender_pubkey, sender, claim_id, sig65)
             || amount.is_zero()
             || *fee < min_fee
         {
@@ -203,7 +203,7 @@ pub fn claim_or_reclaim(
         if state.spent_nullifiers.contains(&sweep_tx) {
             return unchanged(state, sweep_tx, Amount::ZERO, "held payment claimed");
         }
-        if !verify_gift_or_burn_sig(actor_pubkey, actor, &sweep_tx, sig65) {
+        if !verify_gift_or_burn_sig_in(state, actor_pubkey, actor, &sweep_tx, sig65) {
             return reject(state, sweep_tx, "invalid sweep signature");
         }
         let Some(mut cl) = state.held_payments.get(claim_id).cloned() else {

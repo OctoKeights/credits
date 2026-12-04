@@ -39,7 +39,7 @@
 
 use xcr_contracts::onchain_names::{
     format_xcr_handle, handle_register_digest, handle_release_digest, handle_transfer_digest,
-    normalize_xcr_handle, registration_fee_for_handle, verify_handle_sig,
+    normalize_xcr_handle, registration_fee_for_handle, verify_handle_sig_in,
 };
 use xcr_state::{LedgerState, StoredOnchainHandle, WalRecord};
 use xcr_types::{Address, Amount, ChainDomain};
@@ -93,7 +93,7 @@ pub fn register_or_transfer(
         let expected = handle_register_digest(chain, &clean, actor, stealth_uri, *fee);
         if *fee < req_fee
             || expected != *tx_id
-            || !verify_handle_sig(actor_pubkey, actor, tx_id, sig65)
+            || !verify_handle_sig_in(state, actor_pubkey, actor, tx_id, sig65)
         {
             return reject(
                 state,
@@ -111,7 +111,7 @@ pub fn register_or_transfer(
         if cur_h.owner != *actor
             || *fee < ctx.min_fee
             || expected != *tx_id
-            || !verify_handle_sig(actor_pubkey, actor, tx_id, sig65)
+            || !verify_handle_sig_in(state, actor_pubkey, actor, tx_id, sig65)
             || !state.pockets.contains_key(target_owner)
         {
             return reject(state, *tx_id, "invalid handle transfer");
@@ -203,7 +203,7 @@ pub fn release(
     let expected = handle_release_digest(chain, normalized_name, owner, *fee, salt);
     if held.owner != *owner
         || expected != *tx_id
-        || !verify_handle_sig(owner_pubkey, owner, tx_id, sig65)
+        || !verify_handle_sig_in(state, owner_pubkey, owner, tx_id, sig65)
     {
         return reject(
             state,

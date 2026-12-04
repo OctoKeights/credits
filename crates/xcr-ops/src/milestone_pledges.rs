@@ -59,6 +59,7 @@
 use std::collections::BTreeMap;
 
 use xcr_contracts::group_pledges::group_pledge_join_digest;
+use xcr_contracts::key_rotation::may_act;
 use xcr_contracts::milestone_pledges::{
     Tranche, add_pledge, milestone_pledge_create_digest, pledged_by, pro_rata_refund,
     tranche_amounts, tranches_due, validate_deadline, validate_schedule, veto_action_digest,
@@ -142,7 +143,7 @@ pub fn create(
     );
     let sig_ok = Signature::from_bytes(sig65)
         .is_some_and(|s| creator_pubkey.verify(expected.as_bytes(), &s));
-    if creator_pubkey.to_address() != *creator
+    if !may_act(state, creator, creator_pubkey)
         || expected != id
         || !sig_ok
         || goal_amount.is_zero()
@@ -230,7 +231,7 @@ pub fn join(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState, ctx:
     let expected = group_pledge_join_digest(chain, group_pledge_id, backer, *amount, *fee, salt);
     let sig_ok =
         Signature::from_bytes(sig65).is_some_and(|s| backer_pubkey.verify(expected.as_bytes(), &s));
-    if backer_pubkey.to_address() != *backer
+    if !may_act(state, backer, backer_pubkey)
         || expected != *pledge_id
         || !sig_ok
         || amount.is_zero()
@@ -341,7 +342,7 @@ pub fn veto(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState, ctx:
     let expected = veto_action_digest(chain, group_pledge_id, backer, *withdraw, *fee, salt);
     let sig_ok =
         Signature::from_bytes(sig65).is_some_and(|s| backer_pubkey.verify(expected.as_bytes(), &s));
-    if backer_pubkey.to_address() != *backer || expected != id || !sig_ok {
+    if !may_act(state, backer, backer_pubkey) || expected != id || !sig_ok {
         return reject(state, id, "invalid veto signature");
     }
     if *fee < ctx.min_fee {

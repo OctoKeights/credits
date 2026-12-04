@@ -58,6 +58,7 @@ use xcr_contracts::wire::{
 
 use crate::p2p::BtcHeaders;
 use crate::rpc_family_guardian::{GuardianRegistration, LimitedKeyAdjust};
+use crate::rpc_key_rotation::{EscapeRegistration, KeyRotation};
 use crate::rpc_node_update::SeedChunk;
 use crate::rpc_vault_and_legacy::{
     CancelClaim, Deposit, EmergencyCancel, Heartbeat, QueueWithdrawal, SetPolicy, StatusQuery,
@@ -346,6 +347,10 @@ wire_table! {
         tx_id: Hash, normalized_name: Str(24), owner: Addr, owner_pubkey: Pubkey, fee: Amt,
         salt: Raw, sig65: Sig,
     },
+    // Key rotation (docs/KEY_ROTATION_PLAN.md): refused until a signalled upgrade.
+    213 => RotateAccountKey(rotation: KeyRotation),
+    214 => RegisterEscapeKey(registration: EscapeRegistration),
+    215 => GetKeyRecord { account: Addr },
 }
 
 impl NodeRpcRequest {

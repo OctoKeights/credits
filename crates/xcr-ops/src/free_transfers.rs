@@ -39,7 +39,7 @@
 
 use xcr_contracts::free_transfers::{
     FREE_TRANSFER_MIN_BALANCE_BITS, FREE_TRANSFERS_PER_DAY, free_transfer_digest,
-    verify_free_transfer_sig,
+    verify_free_transfer_sig_in,
 };
 use xcr_state::{LedgerState, WalRecord};
 use xcr_types::{Amount, ChainDomain};
@@ -76,7 +76,7 @@ pub fn transfer(
         let expected =
             free_transfer_digest(chain, sender, recipient, *utc_day, *slot_index, *amount);
         if expected != *tx_id
-            || !verify_free_transfer_sig(sender_pubkey, sender, tx_id, sig65)
+            || !verify_free_transfer_sig_in(state, sender_pubkey, sender, tx_id, sig65)
             || *slot_index >= FREE_TRANSFERS_PER_DAY
             || amount.is_zero()
         {

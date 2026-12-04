@@ -51,6 +51,7 @@ pub mod p2p;
 pub mod peer;
 pub mod rpc;
 pub mod rpc_family_guardian;
+pub mod rpc_key_rotation;
 pub mod rpc_node_update;
 pub mod rpc_vault_and_legacy;
 #[cfg(test)]

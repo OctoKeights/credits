@@ -152,8 +152,12 @@ fn execute_vault_and_legacy_rpc_unchecked(
     rules: &ProtocolRules,
 ) -> io::Result<Option<VaultLegacyRpcOutcome>> {
     let ctx = xcr_ops::Ctx::new(rules, now_unix);
+    // Key changes run here too: like the plans they need the seal's epoch, and a key change
+    // touches the owner's plan (it is a sign of life).
     let Some(outcome) =
-        xcr_ops::legacy_policy::execute_at_epoch(chain, req, ledger, &ctx, active_epoch)
+        xcr_ops::legacy_policy::execute_at_epoch(chain, req, ledger, &ctx, active_epoch).or_else(
+            || xcr_ops::key_rotation::execute_at_epoch(chain, req, ledger, &ctx, active_epoch),
+        )
     else {
         return Ok(None);
     };

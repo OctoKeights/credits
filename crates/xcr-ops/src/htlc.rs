@@ -35,6 +35,7 @@
 //! Hash time-locked contracts: lock, claim with the preimage, refund after expiry.
 
 use xcr_contracts::htlc_offers::{htlc_lock_signing_digest, verify_htlc_preimage};
+use xcr_contracts::key_rotation::may_act;
 use xcr_crypto::Signature;
 use xcr_state::{LedgerState, StoredHtlc, WalRecord};
 use xcr_types::{Amount, ChainDomain};
@@ -80,7 +81,7 @@ pub fn lock(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState, ctx:
     );
     let sig_ok = Signature::from_bytes(sig65)
         .is_some_and(|s| sender_pubkey.verify(expected_id.as_bytes(), &s));
-    if sender_pubkey.to_address() != *sender || expected_id != *escrow_id || !sig_ok {
+    if !may_act(state, sender, sender_pubkey) || expected_id != *escrow_id || !sig_ok {
         return reject(state, *escrow_id, "invalid HTLC lock signature or digest");
     }
     if amount.is_zero() || *fee < ctx.min_fee || *expiry_unix <= ctx.now_unix {

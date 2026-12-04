@@ -40,8 +40,9 @@
 //! [`NodeRpcRequest::ReclaimDrop`] gives the creator what is left after the expiry.
 
 use xcr_contracts::held_payments_and_drops::{
-    drop_create_digest, drop_reclaim_digest, verify_drop_claim, verify_gift_or_burn_sig,
+    drop_create_digest, drop_reclaim_digest, verify_drop_claim, verify_gift_or_burn_sig_in,
 };
+use xcr_contracts::key_rotation::may_act;
 use xcr_crypto::domain_hash;
 use xcr_state::{LedgerState, StoredDrop, WalRecord};
 use xcr_types::{Address, Amount, ChainDomain, Hash32, PocketState};
@@ -86,7 +87,7 @@ pub fn create(
             *fee,
         );
         if expected != *drop_id
-            || !verify_gift_or_burn_sig(creator_pubkey, creator, drop_id, sig65)
+            || !verify_gift_or_burn_sig_in(state, creator_pubkey, creator, drop_id, sig65)
             || each_amount.is_zero()
             || !(1..=100).contains(max_claims)
             || *fee < min_fee
@@ -158,7 +159,7 @@ pub fn claim(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState, ctx
     if state.spent_nullifiers.contains(&claim_tx) {
         return unchanged(state, claim_tx, Amount::ZERO, "drop claimed");
     }
-    if claimant_pubkey.to_address() != *claimant {
+    if !may_act(state, claimant, claimant_pubkey) {
         return reject(state, claim_tx, "claimant pubkey mismatch");
     }
     let Some(mut rp) = state.drops.get(drop_id).cloned() else {
@@ -240,7 +241,8 @@ pub fn reclaim(
         return reject(state, *drop_id, "drop not found or empty");
     };
     if *creator != rp.creator
-        || !verify_gift_or_burn_sig(
+        || !verify_gift_or_burn_sig_in(
+            state,
             creator_pubkey,
             creator,
             &drop_reclaim_digest(chain, drop_id, creator),

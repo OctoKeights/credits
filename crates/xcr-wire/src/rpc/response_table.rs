@@ -54,6 +54,7 @@ use xcr_contracts::wire::{
 };
 
 use crate::rpc_family_guardian::{FamilyPocket, GuardianKey};
+use crate::rpc_key_rotation::KeyRec;
 use crate::rpc_node_update::UpdateStatus;
 use crate::rpc_vault_and_legacy::{FinalizedEntry, MAX_FINALIZED_LEGACY_PAGE, OwnerStatus, Vault};
 
@@ -180,6 +181,7 @@ wire_table! {
         backer_count: U16, veto_count: U16, veto_weight: Amt, veto_refund: Amt,
         backer_pledged: Amt, backer_vetoed: Flag, backer_refund: Amt, backer_owed: Amt,
     },
+    126 => KeyRecordInfo { account: Addr, record: Opt(KeyRec) },
 }
 
 impl NodeRpcResponse {

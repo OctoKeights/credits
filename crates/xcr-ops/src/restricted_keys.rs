@@ -40,11 +40,12 @@
 //! everything an order takes and later pays stays in the owner's Pocket.
 //! [`NodeRpcRequest::GetRestrictedKey`] answers with the key in force ([`key_info`]).
 
+use xcr_contracts::key_rotation::may_act;
 use xcr_contracts::order_book::LimitOrder;
 use xcr_contracts::restricted_keys::{
     KEY_ROLE_POLL_ONLY, KEY_ROLE_TRADE_ONLY, TradeKeyBand, TradeKeyUsage,
     check_trade_key_order_with_caps, restricted_key_bind_digest, restricted_key_use_digest,
-    verify_restricted_key_sig, verify_trade_key_bind,
+    verify_restricted_key_sig, verify_trade_key_bind_in,
 };
 use xcr_state::{LedgerState, StoredOrder, StoredTradeKey, WalRecord};
 use xcr_types::{Address, Amount, ChainDomain, Hash32};
@@ -97,7 +98,8 @@ pub fn bind_trade_key(
     let Some(band) = TradeKeyBand::decode(band_bytes) else {
         return reject(state, *tx_id, "malformed trade-only key limits");
     };
-    if let Err(e) = verify_trade_key_bind(
+    if let Err(e) = verify_trade_key_bind_in(
+        state,
         chain,
         owner,
         owner_pubkey,
@@ -203,7 +205,7 @@ pub fn bind_or_use(
             let fee_bound =
                 xcr_contracts::restricted_keys::restricted_key_signing_digest(chain, tx_id, *fee);
             let bind_sig_ok = verify_restricted_key_sig(actor_pubkey, &fee_bound, sig65);
-            if actor_pubkey.to_address() != *owner
+            if !may_act(state, owner, actor_pubkey)
                 || *role > KEY_ROLE_TRADE_ONLY
                 || expected != *tx_id
                 || !bind_sig_ok

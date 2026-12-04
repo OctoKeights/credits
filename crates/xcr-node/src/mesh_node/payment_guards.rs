@@ -379,8 +379,32 @@ impl NodeState {
     }
 
     /// Drops from memory the payment votes that no longer bind: the payment has been applied,
-    /// or can no longer be (the Pocket has moved past its number).
+    /// or can no longer be (the Pocket has moved past its number, or its key has changed).
+    ///
+    /// A key change runs in a seal that reserves the Pocket, so no seal that changed the key
+    /// was decided while members holding a quorum had voted for one of its later payments
+    /// (rule 1). Every member checks a payment against the Pocket's key as the ledger holds it
+    /// now, so a payment signed by the old key and not yet final can never gather a quorum
+    /// after the change: it is dropped (`docs/KEY_ROTATION_PLAN.md` §4, problem 3).
     fn forget_applied_payment_votes(&mut self) {
+        let signed_by_an_old_key: Vec<((Address, u64), Hash32)> = self
+            .payment_guards
+            .locked
+            .iter()
+            .filter(|((pocket, _), _)| self.ledger.key_records.contains_key(pocket))
+            .filter(|(_, payment)| {
+                SenderKey::of(&payment.tx, &self.ledger).is_none_or(|key| {
+                    check_fast_transfer_signature(&self.chain, &payment.tx, &key).is_err()
+                })
+            })
+            .map(|(slot, payment)| (*slot, payment.tx.id))
+            .collect();
+        for (slot, tx_id) in signed_by_an_old_key {
+            self.payment_guards.locked.remove(&slot);
+            if self.non_equivocation_locks.get(&slot) == Some(&tx_id) {
+                self.non_equivocation_locks.remove(&slot);
+            }
+        }
         let ledger = &self.ledger;
         let spent = |pocket: &Address, number: u64| {
             ledger

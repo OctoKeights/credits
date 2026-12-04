@@ -35,7 +35,7 @@
 //! **Burn receipts**: [`NodeRpcRequest::BurnWithReceipt`] destroys coins or token units from
 //! the burner's Pocket and records the burn's id, so the same burn is recorded once.
 
-use xcr_contracts::held_payments_and_drops::{burn_receipt_digest, verify_gift_or_burn_sig};
+use xcr_contracts::held_payments_and_drops::{burn_receipt_digest, verify_gift_or_burn_sig_in};
 use xcr_state::{LedgerState, WalRecord};
 use xcr_types::{Amount, ChainDomain};
 use xcr_wire::rpc::NodeRpcRequest;
@@ -74,8 +74,10 @@ pub fn burn_with_receipt(
         let fee_bound_digest = xcr_contracts::held_payments_and_drops::burn_receipt_signing_digest(
             chain, burn_id, *fee,
         );
-        let burn_sig_ok = verify_gift_or_burn_sig(burner_pubkey, burner, &fee_bound_digest, sig65)
-            || (*fee == min_fee && verify_gift_or_burn_sig(burner_pubkey, burner, burn_id, sig65));
+        let burn_sig_ok =
+            verify_gift_or_burn_sig_in(state, burner_pubkey, burner, &fee_bound_digest, sig65)
+                || (*fee == min_fee
+                    && verify_gift_or_burn_sig_in(state, burner_pubkey, burner, burn_id, sig65));
         if expected != *burn_id
             || !burn_sig_ok
             || *amount_bits_or_units == 0

@@ -35,7 +35,7 @@
 //! Payments that convert on the way through the order book, and token transfers that pay their
 //! fee in the token.
 
-use xcr_contracts::lanes_and_bundles::verify_bundle_or_lane_sig;
+use xcr_contracts::lanes_and_bundles::verify_bundle_or_lane_sig_in;
 use xcr_contracts::order_book::{converting_payment_digest, token_fee_transfer_digest};
 use xcr_state::{LedgerState, WalRecord};
 use xcr_types::{Amount, ChainDomain};
@@ -88,7 +88,7 @@ pub fn converting_payment(
         salt,
     );
     if expected != *tx_id
-        || !verify_bundle_or_lane_sig(payer_pubkey, payer, tx_id, sig65)
+        || !verify_bundle_or_lane_sig_in(state, payer_pubkey, payer, tx_id, sig65)
         || *fee < ctx.min_fee
         || !state.pockets.contains_key(recipient)
     {
@@ -215,7 +215,7 @@ pub fn token_fee_transfer(
         return reject(state, *xfer_id, "asset units overflow");
     };
     if expected != *xfer_id
-        || !verify_bundle_or_lane_sig(sender_pubkey, sender, xfer_id, sig65)
+        || !verify_bundle_or_lane_sig_in(state, sender_pubkey, sender, xfer_id, sig65)
         || *units == 0
         || *fee_token_units == 0
         || !state.pockets.contains_key(sender)

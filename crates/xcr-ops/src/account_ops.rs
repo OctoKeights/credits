@@ -53,6 +53,7 @@
 //! a claim at a seal needs how much of the output that seal reserved for it.
 
 use xcr_consensus::NetworkProfile;
+use xcr_contracts::key_rotation::may_act;
 use xcr_crypto::{domain_hash, verify_stealth_claim};
 use xcr_state::{LedgerState, WalRecord};
 use xcr_types::{Amount, ChainDomain, DEFAULT_POCKET_DAILY_LIMIT, MIN_BASE_FEE_BITS, PocketState};
@@ -116,7 +117,9 @@ pub fn register(
             "a Pocket is opened only by its own key: the registration signature does not verify",
         );
     }
-    if public_key.to_address() != address {
+    // The registration signature above is checked statelessly (the key must hash to the
+    // address). An address that has changed its key keeps refusing its first key here.
+    if !may_act(state, &address, &public_key) {
         return error("address/pubkey mismatch");
     }
     if ctx.hybrid_accounts_only && !public_key.scheme.is_quantum_safe_account() {
@@ -201,7 +204,7 @@ pub fn claim_stealth(
         return error("not a stealth claim");
     };
     let (one_time_address, claimant_pocket) = (*one_time_address, *claimant_pocket);
-    if claimant_pubkey.to_address() != claimant_pocket {
+    if !may_act(state, &claimant_pocket, claimant_pubkey) {
         return claim_refused(state, "claimant pubkey does not match pocket address");
     }
     if ctx.hybrid_accounts_only && !claimant_pubkey.scheme.is_quantum_safe_account() {

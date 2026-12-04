@@ -34,7 +34,7 @@
 
 //! The order book: place and cancel a limit order, and read the open orders.
 
-use xcr_contracts::lanes_and_bundles::verify_bundle_or_lane_sig;
+use xcr_contracts::lanes_and_bundles::verify_bundle_or_lane_sig_in;
 use xcr_contracts::order_book::{LimitOrder, order_cancel_digest};
 use xcr_state::{LedgerState, StoredOrder, WalRecord};
 use xcr_types::{Amount, ChainDomain};
@@ -79,7 +79,7 @@ pub fn place(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState, ctx
         salt: *salt,
         sig65: sig65.clone(),
     };
-    if !ord.verify(chain) || *fee < ctx.min_fee || !state.tokens.contains_key(asset_id) {
+    if !ord.verify_in(state, chain) || *fee < ctx.min_fee || !state.tokens.contains_key(asset_id) {
         return reject(state, *order_id, "invalid LimitOrder or unknown asset");
     }
     let mut stage = StagedLedger::new(state);
@@ -210,7 +210,9 @@ pub fn cancel(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState) ->
         return unchanged(state, *order_id, Amount::ZERO, "order already closed");
     }
     let digest = order_cancel_digest(chain, maker, order_id);
-    if existing.maker != *maker || !verify_bundle_or_lane_sig(maker_pubkey, maker, &digest, sig65) {
+    if existing.maker != *maker
+        || !verify_bundle_or_lane_sig_in(state, maker_pubkey, maker, &digest, sig65)
+    {
         return reject(state, *order_id, "invalid cancel signature");
     }
     let mut stage = StagedLedger::new(state);

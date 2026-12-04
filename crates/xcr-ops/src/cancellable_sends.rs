@@ -71,7 +71,7 @@ use xcr_contracts::cancel_copilot::effective_copilot;
 use xcr_contracts::cancellable_sends::{
     cancellable_send_cancel_id, cancellable_send_id, cancellable_send_settle_id,
 };
-use xcr_contracts::held_payments_and_drops::verify_gift_or_burn_sig;
+use xcr_contracts::held_payments_and_drops::verify_gift_or_burn_sig_in;
 use xcr_state::{
     CANCELLABLE_CANCELLED, CANCELLABLE_PENDING, CANCELLABLE_SETTLED, LedgerState,
     StoredCancellableSend, WalRecord,
@@ -117,7 +117,7 @@ pub fn create(
         *fee,
         salt,
     );
-    if expected != id || !verify_gift_or_burn_sig(sender_pubkey, sender, &id, sig) {
+    if expected != id || !verify_gift_or_burn_sig_in(state, sender_pubkey, sender, &id, sig) {
         return reject(state, id, "invalid cancellable send signature");
     }
     if amount.is_zero() {
@@ -214,7 +214,7 @@ pub fn cancel(
     if state.spent_nullifiers.contains(&cancel_id) {
         return unchanged(state, *send_id, Amount::ZERO, "already cancelled");
     }
-    if !verify_gift_or_burn_sig(sender_pubkey, sender, &cancel_id, sig) {
+    if !verify_gift_or_burn_sig_in(state, sender_pubkey, sender, &cancel_id, sig) {
         return reject(state, *send_id, "invalid cancel signature");
     }
     let Some(send) = state.cancellable_sends.get(send_id) else {

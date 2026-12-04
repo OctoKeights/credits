@@ -42,6 +42,7 @@ use xcr_contracts::group_pledges::{
     group_pledge_create_digest, group_pledge_deadline_ok, group_pledge_join_digest,
     group_pledge_total,
 };
+use xcr_contracts::key_rotation::may_act;
 use xcr_crypto::Signature;
 use xcr_state::{LedgerState, StoredGroupPledge, WalRecord};
 use xcr_types::{Address, Amount, ChainDomain};
@@ -100,7 +101,7 @@ pub fn create(
     );
     let sig_ok = Signature::from_bytes(sig65)
         .is_some_and(|s| creator_pubkey.verify(expected.as_bytes(), &s));
-    if creator_pubkey.to_address() != *creator
+    if !may_act(state, creator, creator_pubkey)
         || expected != *group_pledge_id
         || !sig_ok
         || goal_amount.is_zero()
@@ -204,7 +205,7 @@ pub fn join(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState, ctx:
     let sig_ok =
         Signature::from_bytes(sig65).is_some_and(|s| backer_pubkey.verify(expected.as_bytes(), &s));
     if camp.status != 0
-        || backer_pubkey.to_address() != *backer
+        || !may_act(state, backer, backer_pubkey)
         || expected != *pledge_id
         || !sig_ok
         || amount.is_zero()

@@ -34,7 +34,7 @@
 
 //! The deposit filter an owner sets on incoming payments: set it, and read it.
 
-use xcr_contracts::polls_and_deposit_filter::{deposit_filter_digest, verify_gov_or_shield_sig};
+use xcr_contracts::polls_and_deposit_filter::{deposit_filter_digest, verify_gov_or_shield_sig_in};
 use xcr_state::{LedgerState, StoredDepositFilter, WalRecord};
 use xcr_types::{Amount, ChainDomain};
 use xcr_wire::rpc::{NodeRpcRequest, NodeRpcResponse};
@@ -71,7 +71,7 @@ pub fn set(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState) -> Ou
     if expected != *tx_id
         || allowlist.len() > 16
         || !state.pockets.contains_key(owner)
-        || !verify_gov_or_shield_sig(owner_pubkey, owner, tx_id, sig65)
+        || !verify_gov_or_shield_sig_in(state, owner_pubkey, owner, tx_id, sig65)
     {
         return reject(state, *tx_id, "invalid deposit filter signature");
     }

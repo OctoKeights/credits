@@ -39,7 +39,7 @@
 
 use std::collections::BTreeMap;
 
-use xcr_contracts::liquidity_pools::{best_price_swap_digest, pool_swap_out, verify_pool_sig};
+use xcr_contracts::liquidity_pools::{best_price_swap_digest, pool_swap_out, verify_pool_sig_in};
 use xcr_contracts::order_book::LimitOrder;
 use xcr_state::{LedgerState, StoredOrder, WalRecord};
 use xcr_types::{Address, Amount, ChainDomain, Hash32};
@@ -81,7 +81,7 @@ pub fn swap(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState, ctx:
             salt,
         );
         if expected != *tx_id
-            || !verify_pool_sig(trader_pubkey, trader, tx_id, sig65)
+            || !verify_pool_sig_in(state, trader_pubkey, trader, tx_id, sig65)
             || *fee < min_fee
             || *amount_in_bits_or_units == 0
             || !state.tokens.contains_key(asset_id)

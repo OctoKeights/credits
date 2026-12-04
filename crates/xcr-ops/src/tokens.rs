@@ -34,6 +34,7 @@
 
 //! Native bearer tokens: issue a fixed supply, send units, and list balances.
 
+use xcr_contracts::key_rotation::may_act;
 use xcr_contracts::tokens::{TokenIssue, token_send_digest};
 use xcr_crypto::Signature;
 use xcr_state::{LedgerState, StoredToken, WalRecord};
@@ -72,7 +73,7 @@ pub fn issue(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState, ctx
         salt: *salt,
         sig65: sig65.clone(),
     };
-    if !mint.verify(chain) || *fee < ctx.min_fee {
+    if !mint.verify_in(state, chain) || *fee < ctx.min_fee {
         return reject(state, *asset_id, "invalid TokenIssue signature or params");
     }
     let Some(iss_bal) = state.pockets.get(issuer).map(|p| p.state.balance) else {
@@ -133,7 +134,7 @@ pub fn send(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState, ctx:
     let expected = token_send_digest(chain, asset_id, sender, recipient, *units, *fee, salt);
     let sig_ok =
         Signature::from_bytes(sig65).is_some_and(|s| sender_pubkey.verify(expected.as_bytes(), &s));
-    if sender_pubkey.to_address() != *sender
+    if !may_act(state, sender, sender_pubkey)
         || expected != *xfer_id
         || !sig_ok
         || *units == 0

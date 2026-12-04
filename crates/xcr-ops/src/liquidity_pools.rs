@@ -36,7 +36,7 @@
 //! units to a token's pool for newly minted LP shares, or burns LP shares for the pool's coins
 //! and units in proportion. The provider pays the network's fee either way.
 
-use xcr_contracts::liquidity_pools::{isqrt_u128, pool_liquidity_digest, verify_pool_sig};
+use xcr_contracts::liquidity_pools::{isqrt_u128, pool_liquidity_digest, verify_pool_sig_in};
 use xcr_state::{LedgerState, StoredLiquidityPool, WalRecord};
 use xcr_types::{Amount, ChainDomain};
 use xcr_wire::rpc::NodeRpcRequest;
@@ -82,7 +82,7 @@ pub fn pool_liquidity(
             salt,
         );
         if expected != *tx_id
-            || !verify_pool_sig(provider_pubkey, provider, tx_id, sig65)
+            || !verify_pool_sig_in(state, provider_pubkey, provider, tx_id, sig65)
             || *fee < min_fee
             || *asset_units_or_lp_shares == 0
             || !state.tokens.contains_key(asset_id)

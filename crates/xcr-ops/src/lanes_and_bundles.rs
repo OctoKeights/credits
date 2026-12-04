@@ -38,7 +38,7 @@
 use xcr_contracts::lanes_and_bundles::{
     BundleOp, MAX_LANE_ID, bundle_digest, check_lane_advance, check_lane_pay_not_before,
     decode_bundle_ops, lane_advance_digest, next_lane_seq, parallel_lane_pay_digest,
-    parallel_lane_pay_v2_digest, verify_bundle_or_lane_sig,
+    parallel_lane_pay_v2_digest, verify_bundle_or_lane_sig_in,
 };
 use xcr_contracts::order_book::LimitOrder;
 use xcr_state::{LedgerState, WalRecord};
@@ -167,7 +167,7 @@ fn settle_lane_pay(
         && expected_id == *tx_id
         && !amount.is_zero()
         && fee >= ctx.min_fee
-        && verify_bundle_or_lane_sig(sender_pubkey, sender, tx_id, sig65);
+        && verify_bundle_or_lane_sig_in(state, sender_pubkey, sender, tx_id, sig65);
     // A payment that is too early is told so, whatever the lane's number is now. Nothing is
     // written, so its id is not spent and the same payment can be sent again later. The time
     // is the seal's, never this node's clock.
@@ -255,7 +255,7 @@ pub fn lane_advance(
         );
     }
     if lane_advance_digest(chain, sender, *lane_id, *new_seq, *fee) != *tx_id
-        || !verify_bundle_or_lane_sig(sender_pubkey, sender, tx_id, sig65)
+        || !verify_bundle_or_lane_sig_in(state, sender_pubkey, sender, tx_id, sig65)
     {
         return reject(state, *tx_id, "invalid lane advance signature");
     }
@@ -326,7 +326,7 @@ pub fn bundle(
     let expected = bundle_digest(chain, sender, ops_bytes, *max_xcr_debit, *fee, salt);
     if expected != *batch_id
         || *fee < ctx.min_fee
-        || !verify_bundle_or_lane_sig(sender_pubkey, sender, batch_id, sig65)
+        || !verify_bundle_or_lane_sig_in(state, sender_pubkey, sender, batch_id, sig65)
     {
         return reject(state, *batch_id, "invalid Bundle signature");
     }

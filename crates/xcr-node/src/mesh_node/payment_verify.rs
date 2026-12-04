@@ -89,8 +89,13 @@ pub(super) enum VerifyTask {
 }
 
 /// The sender's account key and published key bundle, copied from the ledger so a worker
-/// thread can check the signature. An address is the hash of its key, so neither changes
-/// while the check runs.
+/// thread can check the signature.
+///
+/// The key is the one that may act for the address now: the key it hashes from, or after a
+/// key change the key record's active key (`docs/KEY_ROTATION_PLAN.md`). A key changes only in
+/// a seal that reserves the Pocket, and while a seal that reserves it is being decided no
+/// member votes for its payments (`payment_guards`), so a copy taken here cannot go stale
+/// under a vote that counts.
 pub(super) struct SenderKey {
     pub(super) public_key: PublicKey,
     pub(super) bundle: Option<HybridKeyBundle>,
@@ -101,8 +106,13 @@ impl SenderKey {
         let TransactionKind::FastTransfer { from, .. } = &tx.kind else {
             return None;
         };
+        let pocket = ledger.pockets.get(from)?;
+        let public_key = ledger
+            .key_records
+            .get(from)
+            .map_or(pocket.public_key, |record| record.active_pubkey);
         Some(Self {
-            public_key: ledger.pockets.get(from)?.public_key,
+            public_key,
             bundle: ledger.key_bundles.get(from).cloned(),
         })
     }

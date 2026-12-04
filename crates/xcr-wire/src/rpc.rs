@@ -894,6 +894,18 @@ pub enum NodeRpcRequest {
         group_pledge_id: Hash32,
         backer: Option<Address>,
     },
+    /// Changes an account's key without changing its address (tag 213,
+    /// `docs/KEY_ROTATION_PLAN.md`). Refused until a signalled upgrade switches key rotation
+    /// on.
+    RotateAccountKey(crate::rpc_key_rotation::KeyRotationWire),
+    /// Registers an account's hash-only escape key, once (tag 214). Refused until a signalled
+    /// upgrade switches key rotation on.
+    RegisterEscapeKey(crate::rpc_key_rotation::EscapeKeyRegistrationWire),
+    /// Reads an account's key record (read-only, tag 215). Answered with
+    /// [`NodeRpcResponse::KeyRecordInfo`].
+    GetKeyRecord {
+        account: Address,
+    },
 }
 
 /// `(send_id, sender, recipient, amount, cancel_until_unix)` of a pending cancellable send.
@@ -1271,5 +1283,11 @@ pub enum NodeRpcResponse {
         backer_vetoed: bool,
         backer_refund: Amount,
         backer_owed: Amount,
+    },
+    /// An account's key record (tag 126): `None` for an account that has never changed its key
+    /// nor registered an escape key, whose key is the one that hashes to its address.
+    KeyRecordInfo {
+        account: Address,
+        record: Option<xcr_contracts::key_rotation::KeyRecord>,
     },
 }

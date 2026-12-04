@@ -55,7 +55,7 @@ mod wire_test_kit;
 
 pub use xcr_wire::{
     ChannelTag, RelayReceipt, WIRE_MAGIC, WIRE_VERSION, WireFrame, p2p, rpc_family_guardian,
-    rpc_node_update, rpc_vault_and_legacy,
+    rpc_key_rotation, rpc_node_update, rpc_vault_and_legacy,
 };
 
 pub use dht::{
@@ -92,6 +92,7 @@ pub use rpc_family_guardian::{
     FamilyPocketWire, GuardianKeyWire, GuardianRegistrationWire, LimitedKeyAdjustWire,
     LimitedKeySpendWire, MAX_FAMILY_POCKET_SPENDS,
 };
+pub use rpc_key_rotation::{EscapeKeyRegistrationWire, KeyRotationWire};
 pub use rpc_node_update::{
     MAX_RELEASE_CHUNK_WIRE_BYTES, MAX_RELEASE_MANIFEST_WIRE_BYTES, MAX_RELEASE_MERKLE_PROOF_LEN,
     NodeUpdateStatusWire, SeedNodeReleaseChunkWire,

@@ -38,6 +38,7 @@
 use xcr_contracts::checks::{
     DigitalCheck, check_cancel_digest, check_cancelled_marker, check_cash_digest,
 };
+use xcr_contracts::key_rotation::may_act;
 use xcr_crypto::Signature;
 use xcr_state::{LedgerState, WalRecord};
 use xcr_types::{Amount, ChainDomain, DEFAULT_POCKET_DAILY_LIMIT, PocketState};
@@ -77,7 +78,7 @@ pub fn cash_or_cancel(
             message: "digital check already cashed or cancelled".to_owned(),
         });
     }
-    let Some(chk) = DigitalCheck::from_bytes(chain, check_bytes) else {
+    let Some(chk) = DigitalCheck::from_bytes_in(state, chain, check_bytes) else {
         return reject(
             state,
             *check_id,
@@ -92,7 +93,7 @@ pub fn cash_or_cancel(
     };
 
     if *is_cancel {
-        if actor_pubkey.to_address() != chk.drawer
+        if !may_act(state, &chk.drawer, actor_pubkey)
             || !actor_pubkey.verify(check_cancel_digest(chain, check_id).as_bytes(), &actor_sig)
         {
             return reject(state, *check_id, "only check drawer can cancel check");
@@ -139,7 +140,7 @@ pub fn cash_or_cancel(
     }
     if actual_amount.is_zero()
         || *actual_amount > chk.max_amount
-        || actor_pubkey.to_address() != chk.payee
+        || !may_act(state, &chk.payee, actor_pubkey)
         || !actor_pubkey.verify(
             check_cash_digest(chain, check_id, *actual_amount).as_bytes(),
             &actor_sig,

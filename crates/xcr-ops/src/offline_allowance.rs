@@ -59,9 +59,10 @@
 
 use std::collections::BTreeMap;
 
+use xcr_contracts::key_rotation::{KeyRecord, may_act};
 use xcr_contracts::offline_allowance::{
     MAX_OFFLINE_PAY_WINDOW_SECS, OFFLINE_CLOSE_DELAY_SECS, OfflineAllowanceTerms, OfflinePayment,
-    slices_conflict, verify_allowance_open,
+    slices_conflict, verify_allowance_open_in,
 };
 use xcr_crypto::domain_hash;
 use xcr_state::offline_allowances::{
@@ -126,7 +127,7 @@ pub fn open(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState, ctx:
         fee: *fee,
         salt: *salt,
     };
-    if terms.id(chain) != *allowance_id || !verify_allowance_open(chain, &terms, sig65) {
+    if terms.id(chain) != *allowance_id || !verify_allowance_open_in(state, chain, &terms, sig65) {
         return reject(state, *allowance_id, "invalid offline allowance signature");
     }
     if amount.is_zero() || *amount > cap {
@@ -228,7 +229,18 @@ pub fn claim(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState, ctx
             "this offline allowance has already closed",
         );
     }
-    if !p.verify_signature(chain) || p.terms.owner_pubkey != a.owner_pubkey {
+    // A payment is checked against the key stored on the allowance when it was opened, not the
+    // account's key now: payments already handed over offline stay claimable after the owner
+    // changes key (`docs/KEY_ROTATION_PLAN.md` §3); the allowance bounds the loss.
+    let opened_with = KeyRecord {
+        generation: 0,
+        active_pubkey: a.owner_pubkey,
+        escape_root: None,
+        escape_signed_only: false,
+    };
+    if !p.verify_signature_in(&(a.owner, Some(opened_with)), chain)
+        || p.terms.owner_pubkey != a.owner_pubkey
+    {
         return reject(state, payment_id, "invalid offline payment signature");
     }
     if !p.is_within_allowance() {
@@ -275,7 +287,7 @@ pub fn claim(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState, ctx
             pocket_updates.push((p.recipient, nb));
         }
     } else {
-        let Some(pk) = recipient_pubkey.filter(|pk| pk.to_address() == p.recipient) else {
+        let Some(pk) = recipient_pubkey.filter(|pk| may_act(state, &p.recipient, pk)) else {
             return reject(
                 state,
                 payment_id,

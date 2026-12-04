@@ -36,6 +36,7 @@
 
 use std::collections::BTreeMap;
 
+use xcr_contracts::key_rotation::may_act;
 use xcr_contracts::limited_keys::{
     LimitedKeyGrant, covered_fee_digest, limited_key_revoke_digest, limited_key_spend_digest,
 };
@@ -97,7 +98,7 @@ pub fn execute(
     else {
         unreachable!("dispatched by request type")
     };
-    let Some(grant) = LimitedKeyGrant::from_bytes(chain, grant_bytes) else {
+    let Some(grant) = LimitedKeyGrant::from_bytes_in(state, chain, grant_bytes) else {
         return reject(state, *session_id, "invalid LimitedKeyGrant");
     };
     if grant.session_id != *session_id {
@@ -125,7 +126,7 @@ pub fn execute(
                 "limited key already revoked",
             );
         }
-        if actor_pubkey.to_address() != grant.owner
+        if !may_act(state, &grant.owner, actor_pubkey)
             || !actor_pubkey.verify(
                 limited_key_revoke_digest(chain, session_id).as_bytes(),
                 &actor_sig,
@@ -221,7 +222,7 @@ pub fn execute(
         let Some(sp_sig) = Signature::from_bytes(sp_sig_bytes) else {
             return reject(state, *spend_id, "malformed sponsor sig");
         };
-        if sp_pk.to_address() != *sp_addr
+        if !may_act(state, sp_addr, sp_pk)
             || !sp_pk.verify(
                 covered_fee_digest(chain, spend_id, *fee).as_bytes(),
                 &sp_sig,

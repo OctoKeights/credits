@@ -44,10 +44,10 @@
 #[cfg(doc)]
 use xcr_contracts::guardian_keys::GUARDIAN_ROTATION_DELAY_SECS;
 use xcr_contracts::guardian_keys::{
-    GuardianRecord, guardian_register_digest, verify_guardian_registration_sig,
+    GuardianRecord, guardian_register_digest, verify_guardian_registration_sig_in,
 };
 use xcr_contracts::limited_keys::{
-    LimitedKeyGrant, limited_key_adjust_digest, verify_limited_key_adjust_sig,
+    LimitedKeyGrant, limited_key_adjust_digest, verify_limited_key_adjust_sig_in,
 };
 use xcr_state::{LedgerState, StoredGuardianKey, StoredLimitedKeyLimits, WalRecord};
 use xcr_types::{Address, Amount, ChainDomain, Hash32};
@@ -135,7 +135,7 @@ fn register_guardian_key(
     // Only the account's own hybrid key may register: never a guardian key, so a stolen
     // guardian key can't replace the guardian.
     if expected != r.tx_id
-        || !verify_guardian_registration_sig(&r.owner, &r.owner_pubkey, &r.tx_id, &r.sig)
+        || !verify_guardian_registration_sig_in(state, &r.owner, &r.owner_pubkey, &r.tx_id, &r.sig)
     {
         return reject(
             state,
@@ -201,7 +201,7 @@ fn adjust_limited_key(
             "limited key change already applied",
         );
     }
-    let Some(grant) = LimitedKeyGrant::from_bytes(chain, &a.grant_bytes) else {
+    let Some(grant) = LimitedKeyGrant::from_bytes_in(state, chain, &a.grant_bytes) else {
         return reject(state, a.tx_id, "invalid limited key grant");
     };
     let expected = limited_key_adjust_digest(
@@ -212,7 +212,7 @@ fn adjust_limited_key(
         a.expiry_unix,
     );
     if expected != a.tx_id
-        || !verify_limited_key_adjust_sig(&grant, &a.owner_pubkey, &a.tx_id, &a.sig)
+        || !verify_limited_key_adjust_sig_in(state, &grant, &a.owner_pubkey, &a.tx_id, &a.sig)
     {
         return reject(state, a.tx_id, "only the limited key's owner can change it");
     }

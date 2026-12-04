@@ -39,7 +39,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use xcr_contracts::polls_and_deposit_filter::{
     check_poll_parameter, poll_create_digest, poll_delegate_digest, poll_vote_digest,
-    verify_gov_or_shield_sig,
+    verify_gov_or_shield_sig_in,
 };
 use xcr_state::{LedgerState, StoredPoll, WalRecord};
 use xcr_types::{Address, Amount, ChainDomain};
@@ -102,7 +102,7 @@ pub fn action(
             );
             if expected != *tx_id
                 || title.is_empty()
-                || !verify_gov_or_shield_sig(actor_pubkey, actor, tx_id, sig65)
+                || !verify_gov_or_shield_sig_in(state, actor_pubkey, actor, tx_id, sig65)
             {
                 return reject(state, *tx_id, "invalid poll signature");
             }
@@ -140,7 +140,9 @@ pub fn action(
         1 => {
             let delegate = Address::from_bytes(target_id.0);
             let expected = poll_delegate_digest(chain, actor, &delegate, salt);
-            if expected != *tx_id || !verify_gov_or_shield_sig(actor_pubkey, actor, tx_id, sig65) {
+            if expected != *tx_id
+                || !verify_gov_or_shield_sig_in(state, actor_pubkey, actor, tx_id, sig65)
+            {
                 return reject(state, *tx_id, "invalid delegate delegate sig");
             }
             // The record moves no XCR, so the actor's balance after it is the balance now.
@@ -169,7 +171,7 @@ pub fn action(
             let expected = poll_vote_digest(chain, target_id, actor, *choice);
             if *choice > 2
                 || expected != *tx_id
-                || !verify_gov_or_shield_sig(actor_pubkey, actor, tx_id, sig65)
+                || !verify_gov_or_shield_sig_in(state, actor_pubkey, actor, tx_id, sig65)
             {
                 return reject(state, *tx_id, "invalid poll vote signature");
             }

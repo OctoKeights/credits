@@ -49,7 +49,7 @@ use std::collections::BTreeMap;
 use xcr_contracts::guardian_keys::verify_guardian_authorization;
 use xcr_contracts::legacy_and_vault::{
     DEFAULT_SAFETY_VAULT_TIMELOCK_MS, vault_deposit_digest, vault_emergency_cancel_digest,
-    vault_queue_withdrawal_digest, verify_owner_or_guardian_sig,
+    vault_queue_withdrawal_digest, verify_owner_or_guardian_sig_in,
 };
 use xcr_crypto::{PublicKey, Signature, SignatureScheme, domain_hash};
 use xcr_state::{LedgerState, WalRecord};
@@ -106,7 +106,8 @@ pub fn owner_or_guardian_authorizes(
     let now_unix = ctx.now_unix;
     if !is_guardian || !ctx.stateless_guardian_keys {
         let active_root = active_guardian_root_at(state, owner, now_unix);
-        return verify_owner_or_guardian_sig(
+        return verify_owner_or_guardian_sig_in(
+            state,
             owner,
             actor_pubkey,
             is_guardian,
@@ -154,7 +155,15 @@ pub fn deposit(
     }
     let expected = vault_deposit_digest(chain, &v.owner, v.amount, v.timelock_ms, v.fee, &v.salt);
     if expected != v.tx_id
-        || !verify_owner_or_guardian_sig(&v.owner, &v.owner_pubkey, false, None, &v.tx_id, &v.sig)
+        || !verify_owner_or_guardian_sig_in(
+            state,
+            &v.owner,
+            &v.owner_pubkey,
+            false,
+            None,
+            &v.tx_id,
+            &v.sig,
+        )
     {
         return Outcome::Answer(receipt(
             state,
@@ -294,7 +303,15 @@ pub fn queue_withdrawal(
     let expected =
         vault_queue_withdrawal_digest(chain, &v.owner, &v.destination, v.amount, v.fee, &v.salt);
     if expected != v.tx_id
-        || !verify_owner_or_guardian_sig(&v.owner, &v.owner_pubkey, false, None, &v.tx_id, &v.sig)
+        || !verify_owner_or_guardian_sig_in(
+            state,
+            &v.owner,
+            &v.owner_pubkey,
+            false,
+            None,
+            &v.tx_id,
+            &v.sig,
+        )
     {
         return Outcome::Answer(receipt(
             state,

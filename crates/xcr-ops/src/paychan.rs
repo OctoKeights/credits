@@ -35,6 +35,7 @@
 //! Payment channels: open, close with the payer's latest voucher (whole-bit or sub-bit), and
 //! reclaim by the payer after the grace period.
 
+use xcr_contracts::key_rotation::may_act;
 use xcr_contracts::paychan::{
     ChannelCloseProof, PayChanVoucher, SubBitPayChanVoucher, paychan_open_signing_digest,
     paychan_reclaim_opens_at, verify_paychan_reclaim,
@@ -77,7 +78,7 @@ pub fn open(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState, ctx:
         paychan_open_signing_digest(chain, payer, payee, *deposit, *fee, *expiry_unix, salt);
     let sig_ok = Signature::from_bytes(sig65)
         .is_some_and(|s| payer_pubkey.verify(expected_id.as_bytes(), &s));
-    if payer_pubkey.to_address() != *payer
+    if !may_act(state, payer, payer_pubkey)
         || expected_id != *channel_id
         || !sig_ok
         || deposit.is_zero()

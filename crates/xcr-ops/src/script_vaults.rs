@@ -41,6 +41,7 @@ use xcr_contracts::credscript::{
     CredEvalContext, CredScript, decode_witness_stack, script_vault_lock_digest,
     script_vault_spend_digest,
 };
+use xcr_contracts::key_rotation::may_act;
 use xcr_crypto::Signature;
 use xcr_state::{LedgerState, StoredScriptVault, WalRecord};
 use xcr_types::{Address, Amount, ChainDomain};
@@ -77,7 +78,7 @@ pub fn lock(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerState, ctx:
     let expected_id = script_vault_lock_digest(chain, depositor, script_hash, *amount, *fee, salt);
     let sig_ok = Signature::from_bytes(sig65)
         .is_some_and(|s| depositor_pubkey.verify(expected_id.as_bytes(), &s));
-    if depositor_pubkey.to_address() != *depositor
+    if !may_act(state, depositor, depositor_pubkey)
         || expected_id != *vault_id
         || !sig_ok
         || amount.is_zero()

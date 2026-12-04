@@ -43,7 +43,7 @@
 use xcr_contracts::free_transfers::FREE_TRANSFER_MIN_BALANCE_BITS;
 use xcr_contracts::price_feeds::{
     compute_trimmed_median_micros, fiat_cents_to_xcr, is_valid_feed_id, local_currency_pay_digest,
-    price_report_digest, verify_price_sig,
+    price_report_digest, verify_price_sig_in,
 };
 use xcr_state::{LedgerState, WalRecord};
 use xcr_types::{Amount, ChainDomain};
@@ -117,7 +117,7 @@ pub fn submit_report(chain: &ChainDomain, req: &NodeRpcRequest, state: &LedgerSt
         if !is_valid_feed_id(feed_id)
             || *price_micros == 0
             || expected != *tx_id
-            || !verify_price_sig(reporter_pubkey, reporter, tx_id, sig65)
+            || !verify_price_sig_in(state, reporter_pubkey, reporter, tx_id, sig65)
         {
             return reject(state, *tx_id, "invalid price report signature");
         }
@@ -222,7 +222,7 @@ pub fn local_currency_payment(
             salt,
         );
         if expected != *tx_id
-            || !verify_price_sig(payer_pubkey, payer, tx_id, sig65)
+            || !verify_price_sig_in(state, payer_pubkey, payer, tx_id, sig65)
             || *fee < min_fee
         {
             return reject(state, *tx_id, "invalid LocalCurrencyPayment signature");

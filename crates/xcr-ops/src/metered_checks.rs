@@ -63,7 +63,7 @@
 
 use xcr_contracts::checks::check_cancelled_marker;
 use xcr_contracts::metered_checks::{
-    MeterReading, MeteredCash, MeteredCheck, check_metered_cancel, check_metered_cash,
+    MeterReading, MeteredCash, MeteredCheck, check_metered_cancel_in, check_metered_cash_in,
 };
 use xcr_state::{LedgerState, WalRecord};
 use xcr_types::{Amount, ChainDomain};
@@ -114,7 +114,7 @@ pub fn cash_or_cancel(
     }
 
     if *is_cancel {
-        if let Err(e) = check_metered_cancel(chain, &chk, actor_pubkey, actor_sig) {
+        if let Err(e) = check_metered_cancel_in(state, chain, &chk, actor_pubkey, actor_sig) {
             return reject(state, id, &e.to_string());
         }
         // A cancel writes state like any other operation, so the drawer pays the network's
@@ -166,7 +166,8 @@ pub fn cash_or_cancel(
         cumulative_amount: *reading_amount,
         meter_sig: reading_sig.clone(),
     };
-    let amount = match check_metered_cash(
+    let amount = match check_metered_cash_in(
+        state,
         chain,
         &MeteredCash {
             check: &chk,

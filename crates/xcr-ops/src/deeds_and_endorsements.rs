@@ -36,7 +36,7 @@
 
 use xcr_contracts::deeds_and_endorsements::{
     deed_issue_digest, deed_transfer_digest, endorsement_issue_digest, endorsement_revoke_digest,
-    verify_deed_or_endorsement_sig,
+    verify_deed_or_endorsement_sig_in,
 };
 use xcr_state::{LedgerState, StoredDeed, StoredEndorsement, WalRecord};
 use xcr_types::{Amount, ChainDomain, Hash32};
@@ -201,7 +201,7 @@ pub fn issue_or_transfer_deed(
             || *tx_id != *deed_id
             || collection.is_empty()
             || title.is_empty()
-            || !verify_deed_or_endorsement_sig(actor_pubkey, actor, deed_id, sig65)
+            || !verify_deed_or_endorsement_sig_in(state, actor_pubkey, actor, deed_id, sig65)
         {
             return reject(state, *deed_id, "invalid deed mint");
         }
@@ -220,7 +220,7 @@ pub fn issue_or_transfer_deed(
         let expected = deed_transfer_digest(chain, deed_id, actor, recipient, *fee, salt);
         if cur_art.owner != *actor
             || expected != *tx_id
-            || !verify_deed_or_endorsement_sig(actor_pubkey, actor, tx_id, sig65)
+            || !verify_deed_or_endorsement_sig_in(state, actor_pubkey, actor, tx_id, sig65)
         {
             return reject(state, *tx_id, "invalid deed transfer");
         }
@@ -297,7 +297,7 @@ pub fn issue_or_revoke_endorsement(
         let expected = endorsement_revoke_digest(chain, endorser, endorsement_id);
         if cur_att.endorser != *endorser
             || expected != *tx_id
-            || !verify_deed_or_endorsement_sig(endorser_pubkey, endorser, tx_id, sig65)
+            || !verify_deed_or_endorsement_sig_in(state, endorser_pubkey, endorser, tx_id, sig65)
         {
             return reject(state, *endorsement_id, "invalid endorsement revoke sig");
         }
@@ -332,7 +332,13 @@ pub fn issue_or_revoke_endorsement(
         || *tx_id != *endorsement_id
         || schema.is_empty()
         || *fee < ctx.min_fee
-        || !verify_deed_or_endorsement_sig(endorser_pubkey, endorser, endorsement_id, sig65)
+        || !verify_deed_or_endorsement_sig_in(
+            state,
+            endorser_pubkey,
+            endorser,
+            endorsement_id,
+            sig65,
+        )
     {
         return reject(state, *endorsement_id, "invalid endorsement issue");
     }

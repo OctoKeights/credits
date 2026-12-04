@@ -48,7 +48,7 @@
 //! ([`Transact::estate`]), because paying an estate also writes the heirs' stealth
 //! announcements.
 
-use xcr_contracts::keys::verify_pocket_sig;
+use xcr_contracts::keys::verify_pocket_sig_in;
 use xcr_stark::pool::{MultiEraNoteForest, NoteFrontier, anchor_key, digest_bytes};
 use xcr_stark::pool_tx::{PoolTx, note_bytes};
 use xcr_state::{LedgerState, StoredLegacyState, WalRecord, pq_nullifier_key};
@@ -238,7 +238,7 @@ pub fn transact(
     let mut pocket_updates = Vec::new();
     let deposit = tx.deposit.as_ref().map_or(0, |d| d.amount);
     if let Some(d) = &tx.deposit {
-        if !verify_pocket_sig(&d.public_key, &d.from, &id, &d.signature) {
+        if !verify_pocket_sig_in(state, &d.public_key, &d.from, &id, &d.signature) {
             return no("invalid deposit signature");
         }
         // A deposit of nothing would still reset the Pocket's daily spend without lowering its

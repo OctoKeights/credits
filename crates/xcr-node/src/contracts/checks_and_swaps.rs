@@ -51,7 +51,7 @@ pub(super) fn handle_post_swap_offer(
         unreachable!("dispatched by request type")
     };
     {
-        let Some(offer) = AtomicSwapOffer::from_bytes(chain, offer_bytes) else {
+        let Some(offer) = AtomicSwapOffer::from_bytes_in(&**ledger, chain, offer_bytes) else {
             return Ok((
                 reject(ledger, Hash32::ZERO, "invalid signed AtomicSwapOffer"),
                 false,

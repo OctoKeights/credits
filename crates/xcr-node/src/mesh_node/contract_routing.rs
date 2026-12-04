@@ -194,6 +194,9 @@ pub(super) fn is_contract_request(req: &NodeRpcRequest) -> bool {
             | NodeRpcRequest::CancelLegacyClaim(_)
             | NodeRpcRequest::GetFinalizedLegacies { .. }
             | NodeRpcRequest::GetOwnLegacyStatus(_)
+            | NodeRpcRequest::RotateAccountKey(_)
+            | NodeRpcRequest::RegisterEscapeKey(_)
+            | NodeRpcRequest::GetKeyRecord { .. }
     )
 }
 
@@ -222,6 +225,7 @@ pub(super) fn is_contract_query(req: &NodeRpcRequest) -> bool {
             | NodeRpcRequest::GetPoolsAndPrices
             | NodeRpcRequest::GetGuardianKey { .. }
             | NodeRpcRequest::GetFamilyPocket { .. }
+            | NodeRpcRequest::GetKeyRecord { .. }
     ) || crate::vault_and_legacy::is_vault_or_legacy_read_rpc(req)
 }
 

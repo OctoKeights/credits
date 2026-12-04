@@ -48,7 +48,7 @@
 
 use xcr_contracts::legacy_and_vault::{
     LEGACY_STATUS_QUERY_EPOCH_SLACK, heartbeat_ping_digest, legacy_cancel_claim_digest,
-    legacy_set_policy_digest, legacy_status_query_digest, verify_owner_or_guardian_sig,
+    legacy_set_policy_digest, legacy_status_query_digest, verify_owner_or_guardian_sig_in,
 };
 use xcr_crypto::domain_hash;
 use xcr_state::{LedgerState, StoredLegacyState, WalRecord};
@@ -154,7 +154,15 @@ pub fn set_policy(
     let expected =
         legacy_set_policy_digest(chain, &s.owner, s.clear, s.policy.as_ref(), s.fee, &s.salt);
     if expected != s.tx_id
-        || !verify_owner_or_guardian_sig(&s.owner, &s.owner_pubkey, false, None, &s.tx_id, &s.sig)
+        || !verify_owner_or_guardian_sig_in(
+            state,
+            &s.owner,
+            &s.owner_pubkey,
+            false,
+            None,
+            &s.tx_id,
+            &s.sig,
+        )
     {
         return Outcome::Answer(receipt(
             state,
@@ -288,7 +296,15 @@ pub fn heartbeat(
     }
     let expected = heartbeat_ping_digest(chain, &p.owner, p.epoch, &p.salt);
     if expected != p.tx_id
-        || !verify_owner_or_guardian_sig(&p.owner, &p.owner_pubkey, false, None, &p.tx_id, &p.sig)
+        || !verify_owner_or_guardian_sig_in(
+            state,
+            &p.owner,
+            &p.owner_pubkey,
+            false,
+            None,
+            &p.tx_id,
+            &p.sig,
+        )
     {
         return Outcome::Answer(receipt(
             state,
@@ -507,7 +523,15 @@ pub fn own_status(
         ));
     }
     let digest = legacy_status_query_digest(chain, &q.owner, q.epoch);
-    if !verify_owner_or_guardian_sig(&q.owner, &q.owner_pubkey, false, None, &digest, &q.sig) {
+    if !verify_owner_or_guardian_sig_in(
+        state,
+        &q.owner,
+        &q.owner_pubkey,
+        false,
+        None,
+        &digest,
+        &q.sig,
+    ) {
         return NodeRpcResponse::Error(
             "Legacy status is answered only to its owner: invalid signature".to_owned(),
         );

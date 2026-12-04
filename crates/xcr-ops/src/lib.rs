@@ -64,6 +64,7 @@ pub mod guardian_and_family;
 pub mod handles;
 pub mod held_payments;
 pub mod htlc;
+pub mod key_rotation;
 pub mod lanes_and_bundles;
 pub mod legacy_policy;
 pub mod limited_keys;
@@ -84,7 +85,9 @@ pub mod token_payments;
 pub mod tokens;
 pub mod vault;
 
-use xcr_consensus::{CancelWindowRules, HandleExpiryRules, LegacyWindowRules, ProtocolRules};
+use xcr_consensus::{
+    CancelWindowRules, HandleExpiryRules, KeyRotationRules, LegacyWindowRules, ProtocolRules,
+};
 use xcr_state::{LedgerState, WalRecord};
 use xcr_types::{Amount, ChainDomain, FeeSplit, Hash32};
 use xcr_wire::rpc::{NodeRpcRequest, NodeRpcResponse};
@@ -125,6 +128,9 @@ pub struct Ctx {
     /// Mainnet, after the external audit). [`pq_pool::transact`] refuses a deposit without it;
     /// spends and withdrawals are never gated.
     pub shielded_pool_deposits: bool,
+    /// Key changes ([`ProtocolRules::key_rotation`]): off on every network until a signalled
+    /// upgrade (`docs/KEY_ROTATION_PLAN.md`).
+    pub key_rotation: KeyRotationRules,
 }
 
 impl Ctx {
@@ -144,6 +150,7 @@ impl Ctx {
             pool_note_eras: rules.pool_note_eras,
             max_offline_allowance: Amount::from_bits(rules.max_offline_allowance_bits),
             shielded_pool_deposits: rules.shielded_pool_deposits,
+            key_rotation: rules.key_rotation,
         }
     }
 }

@@ -215,9 +215,16 @@ pub(crate) fn apply_verified_seal(
                 |sp| sp.state.clone(),
             );
             let _ = next_pocket.credit(reward_amt);
+            // The reward address is the hash of the reward key, but an account that changed
+            // its key answers to its key record's key: crediting never puts the first key back
+            // (`docs/KEY_ROTATION_PLAN.md` §4, problem 6).
+            let public_key = ledger
+                .key_records
+                .get(&rew_addr)
+                .map_or(rew_pk, |record| record.active_pubkey);
             batch_records.push(WalRecord::UpsertPocket {
                 address: rew_addr,
-                public_key: rew_pk,
+                public_key,
                 state: next_pocket,
             });
         }

@@ -57,7 +57,7 @@ use xcr_contracts::cancel_copilot::{
     CopilotCancelSend, CopilotChange, SendState, check_copilot_cancel, check_copilot_registration,
     copilot_cancel_digest, copilot_register_digest, effective_copilot,
 };
-use xcr_contracts::held_payments_and_drops::verify_gift_or_burn_sig;
+use xcr_contracts::held_payments_and_drops::verify_gift_or_burn_sig_in;
 use xcr_state::{
     CANCELLABLE_CANCELLED, CANCELLABLE_SETTLED, LedgerState, StoredCopilot, WalRecord,
 };
@@ -96,7 +96,7 @@ pub fn register(
         None => CopilotChange::Remove,
     };
     let expected = copilot_register_digest(chain, owner, &change, *effective_from_unix, *fee, salt);
-    if expected != id || !verify_gift_or_burn_sig(owner_pubkey, owner, &id, sig) {
+    if expected != id || !verify_gift_or_burn_sig_in(state, owner_pubkey, owner, &id, sig) {
         return reject(state, id, "invalid co-pilot registration signature");
     }
     if *fee < ctx.min_fee {

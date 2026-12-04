@@ -35,6 +35,7 @@
 //! The node's own identity key and its miner wallet: created on first run, loaded afterwards.
 
 use super::*;
+use xcr_secrets::key_file::{NODE_IDENTITY, PLAIN_WALLET, SEALED_WALLET};
 
 pub(super) const NODE_KEY_MAGIC: [u8; 8] = *b"XCRNKEY1";
 pub(super) const WALLET_FILE_MAGIC: [u8; 8] = *b"XCRSEED1";
@@ -44,11 +45,24 @@ pub(super) const WALLET_FILE_MAGIC: [u8; 8] = *b"XCRSEED1";
 /// An identity made by an earlier build is guessable (`docs/QUANTUM_READINESS.md` §3.4): anyone
 /// could sign votes as this validator. It holds no money and committees are elected afresh each
 /// epoch, so it is replaced automatically; the old file is kept beside it for reference.
+///
+/// The magic is the format's version ([`xcr_secrets::key_file::NODE_IDENTITY`]). A file a newer
+/// version wrote is refused and left as it is (the node does not start); a file that is not an
+/// identity at all is moved aside to `node_identity.unreadable.bin`, never overwritten.
 pub(super) fn load_or_create_node_identity(data_dir: &Path) -> io::Result<PeerIdentity> {
     let key_path = data_dir.join("node_identity.bin");
     if key_path.exists() {
         let raw = fs::read(&key_path)?;
-        if raw.len() == 40 && raw[..8] == NODE_KEY_MAGIC {
+        NODE_IDENTITY.refuse_newer(&key_path, &raw)?;
+        if raw.len() != 40 || raw[..8] != NODE_KEY_MAGIC {
+            let aside = data_dir.join("node_identity.unreadable.bin");
+            xcr_durable_fs::rename_durably(&key_path, &aside)?;
+            println!(
+                "{} could not be read, so this node has a new identity. The old file is in {}.",
+                key_path.display(),
+                aside.display()
+            );
+        } else {
             let mut seed = [0u8; 32];
             seed.copy_from_slice(&raw[8..40]);
             if xcr_secrets::is_current_seed(&seed) {
@@ -76,7 +90,9 @@ pub(super) fn load_or_create_node_identity(data_dir: &Path) -> io::Result<PeerId
 /// can spend their continuous 60-second epoch rewards directly with `xcr-cli`.
 ///
 /// A miner wallet made by an earlier build is guessable. It may hold rewards, so it is never
-/// replaced silently: on mainnet the node refuses to mine into it, and elsewhere it warns.
+/// replaced silently: on mainnet the node refuses to mine into it, and elsewhere it warns. One a
+/// newer version wrote is refused with an upgrade message and left as it is. A new one is
+/// written owner-only and atomically ([`xcr_secrets::write_owner_only_file`]).
 pub(super) fn load_or_create_miner_wallet_pubkey(
     data_dir: &Path,
     network: NetworkProfile,
@@ -84,6 +100,8 @@ pub(super) fn load_or_create_miner_wallet_pubkey(
     let wallet_path = data_dir.join("miner.wallet");
     let master = if wallet_path.exists() {
         let raw = fs::read(&wallet_path)?;
+        PLAIN_WALLET.refuse_newer(&wallet_path, &raw)?;
+        SEALED_WALLET.refuse_newer(&wallet_path, &raw)?;
         if raw.len() == 40 && raw[..8] == WALLET_FILE_MAGIC {
             let mut seed = [0u8; 32];
             seed.copy_from_slice(&raw[8..40]);
@@ -110,7 +128,7 @@ pub(super) fn load_or_create_miner_wallet_pubkey(
         let mut buf = Vec::with_capacity(40);
         buf.extend_from_slice(&WALLET_FILE_MAGIC);
         buf.extend_from_slice(&seed);
-        fs::write(&wallet_path, buf)?;
+        xcr_secrets::write_owner_only_file(&wallet_path, &buf)?;
         seed
     };
     // The key for this network ([`xcr_secrets::network_seed`]): `xcr-cli --testnet` (or `--devnet`)

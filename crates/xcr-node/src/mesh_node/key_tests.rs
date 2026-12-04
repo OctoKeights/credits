@@ -130,3 +130,42 @@ fn an_old_miner_wallet_is_refused_on_mainnet_only() {
     assert!(xcr_sdk::is_current_seed(raw[8..40].try_into().unwrap()));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn key_files_from_a_newer_version_are_refused_and_left_as_they_are() {
+    // A node identity a newer version wrote stops the node instead of being replaced.
+    let dir = temp("newer-identity");
+    let newer = file(*b"XCRNKEY2", xcr_secrets::new_master_seed());
+    fs::write(dir.join("node_identity.bin"), &newer).unwrap();
+    let err = load_or_create_node_identity(&dir).err().unwrap();
+    assert_eq!(err.kind(), io::ErrorKind::Unsupported, "{err}");
+    assert!(err.to_string().contains("newer version"), "{err}");
+    assert_eq!(fs::read(dir.join("node_identity.bin")).unwrap(), newer);
+
+    // One that is not an identity at all is moved aside, never overwritten.
+    fs::write(dir.join("node_identity.bin"), b"not a key").unwrap();
+    load_or_create_node_identity(&dir).unwrap();
+    assert_eq!(
+        fs::read(dir.join("node_identity.unreadable.bin")).unwrap(),
+        b"not a key"
+    );
+    let _ = fs::remove_dir_all(&dir);
+
+    // Likewise a miner wallet from a newer version, plain or sealed.
+    let dir = temp("newer-miner");
+    for magic in [*b"XCRSEED2", *b"XCRENC07"] {
+        let newer = file(magic, [42u8; 32]);
+        fs::write(dir.join("miner.wallet"), &newer).unwrap();
+        let err =
+            load_or_create_miner_wallet_pubkey(&dir, NetworkProfile::TestnetBeta).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Unsupported, "{err}");
+        assert!(err.to_string().contains("upgrade"), "{err}");
+        assert_eq!(fs::read(dir.join("miner.wallet")).unwrap(), newer);
+    }
+    // A new one is private to the node's user.
+    fs::remove_file(dir.join("miner.wallet")).unwrap();
+    load_or_create_miner_wallet_pubkey(&dir, NetworkProfile::TestnetBeta).unwrap();
+    #[cfg(any(unix, windows))]
+    assert!(xcr_secrets::is_owner_only(&dir.join("miner.wallet")));
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -329,7 +329,7 @@ mod tests {
         dir
     }
 
-    /// The cookie is 0600 from the moment it exists, and writing it leaves no other file behind.
+    /// Proves CLAIM-NET-06: the cookie is 0600 from the moment it exists, and writing it leaves no other file behind.
     #[cfg(unix)]
     #[test]
     fn a_new_cookie_is_owner_only_and_leaves_no_temporary_file() {
@@ -467,7 +467,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// Reading checks what writing ensures: a cookie others can read, or one reached through a
+    /// Proves CLAIM-NET-06: reading checks what writing ensures: a cookie others can read, or one reached through a
     /// symbolic link, is not used, even though it holds a well-formed token.
     #[cfg(unix)]
     #[test]
@@ -512,7 +512,7 @@ mod tests {
         }
     }
 
-    /// On Windows the cookie is created with an owner-only access-control list, and a cookie
+    /// Proves CLAIM-NET-06: on Windows the cookie is created with an owner-only access-control list, and a cookie
     /// file that merely inherits its folder's permissions is not read and is replaced.
     #[cfg(windows)]
     #[test]

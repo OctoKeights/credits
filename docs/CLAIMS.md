@@ -151,6 +151,17 @@ Proven on a private network of real nodes (`crates/xcr-testnet`, [TESTING.md](TE
 - test: crates/xcr-testnet/tests/network.rs::open_weakness_seven_nodes_started_together_agree_on_one_epoch_0
 - note: Found by the network harness in December 2026: seven nodes started together on one machine leave two to four of them at Epoch 1 on an Epoch 0 of their own, every time. Mainnet's nodes leave standby together.
 
+## CLAIM-NET-06: Only the node's own user can read its admin cookie, on Unix and on Windows
+
+- status: active
+- launch: required
+- proof: unit
+- doc: docs/SECURITY.md | "**Loopback operator IPC authentication (`admin.cookie`).**"
+- test: crates/xcr-secrets/src/admin_cookie.rs::a_new_cookie_is_owner_only_and_leaves_no_temporary_file
+- test: crates/xcr-secrets/src/admin_cookie.rs::a_cookie_others_can_read_or_behind_a_link_is_ignored
+- test: crates/xcr-secrets/src/admin_cookie.rs::on_windows_the_cookie_has_an_owner_only_list
+- note: Sam's decision (December 2026): on Windows through one small reviewed Windows API module (`owner_only::windows_acl`, the only `unsafe` code in `xcr-secrets`), not `icacls`. The Windows test runs on the CI's Windows job.
+
 # Attacks
 
 Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4). The three from the external audit of December 2026 are fixed.
@@ -171,7 +182,7 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 - doc: docs/SECURITY.md | "**Return-routability before any work**"
 - test: crates/xcr-testnet/tests/attacks.rs::spoofed_handshakes_force_no_key_exchange
 
-## CLAIM-ATK-03: Free transfers cannot be farmed by hopping one coin through new Pockets: a free transfer must leave 1 XCR behind, and only a Pocket's own key opens it
+## CLAIM-ATK-03: Free transfers cannot be farmed: a free transfer must leave 1 XCR behind, only a Pocket's own key opens it, and it runs only in a seal of the day it was signed for
 
 - status: active
 - launch: required
@@ -179,7 +190,9 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 - doc: docs/CONSENSUS_PONC.md | "**Free transfers.** Three transfers a day from a Pocket pay no fee"
 - doc: docs/CONSENSUS_PONC.md | "**Only a Pocket's own key opens it.**"
 - doc: docs/SECURITY.md | "| **Fee-free transfers farmed from empty Pockets** |"
+- doc: docs/CONSENSUS_PONC.md | "The three free transfers a day are counted the same way"
 - test: crates/xcr-testnet/tests/attacks.rs::hopping_one_coin_through_new_pockets_earns_no_free_transfers
+- test: crates/xcr-node/src/mesh_node/seal_clock_tests.rs::a_free_transfer_runs_only_in_a_seal_of_its_own_day
 
 # Releases
 
@@ -201,6 +214,15 @@ Each known weakness attempted against real nodes ([TESTING.md](TESTING.md) §4).
 - launch: required
 - proof: wiring
 - doc: docs/UPGRADES.md | "**When it starts.**"
+
+## CLAIM-REL-03: Desktop updates are signed for every desktop platform, and the app installs one only when its user chooses to
+
+- status: active
+- launch: required
+- proof: unit
+- doc: docs/GETTING_STARTED.md | "it shows **A new update is available.**"
+- test: crates/xcr-cli/tests/release_authority.rs::one_manifest_signs_every_platform_and_each_build_verifies_only_as_itself
+- note: Sam's decisions (December 2026): the desktop app never updates itself silently; when opened and a newer signed release exists it shows **A new update is available.** with **Update now** and **Later**, and **Later** asks again after 24 hours. Only nodes update automatically. The prompt is in `xcr-desktop` (`updater/prompt.rs`, tested there); the manifest it checks is signed here.
 
 # Long-horizon safeguards
 

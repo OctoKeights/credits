@@ -281,7 +281,7 @@ fn a_contract_spend_over_the_daily_limit_is_refused_and_the_next_seal_day_resets
     let _ = fs::remove_dir_all(dir);
 }
 
-/// Three free transfers a day means three per seal day: a transfer signed for the day before
+/// Proves CLAIM-ATK-03: three free transfers a day means three per seal day: a transfer signed for the day before
 /// or after the seal's is refused by the ledger, whole, so a sender cannot spend the slots of
 /// three days on one.
 #[test]

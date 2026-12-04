@@ -147,6 +147,8 @@ fn a_single_signer_release_verifies_only_with_both_keys_named() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Proves CLAIM-REL-03: one signed desktop update manifest covers the Windows, Linux and macOS
+/// builds, and each build verifies only as the platform it was signed for.
 #[test]
 fn one_manifest_signs_every_platform_and_each_build_verifies_only_as_itself() {
     let dir = test_dir("multi-os");

@@ -323,3 +323,12 @@ One entry for each of the 27 risks in [LONG_TERM_SUSTAINABILITY.md](LONG_TERM_SU
 - proof: unit
 - doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **27** | Randomness and VM replay |"
 - test: crates/xcr-crypto/tests/hybrid_signatures.rs::hedged_signing_differs_per_call_but_always_verifies
+
+## CLAIM-SAFE-28: A damaged record in the middle of the log stops the node instead of silently cutting off the records after it
+
+- status: active
+- launch: required
+- proof: unit
+- doc: docs/SECURITY.md | "| **Power loss or torn WAL writes** |"
+- test: crates/xcr-storage/src/wal_damage_tests.rs::every_damaged_byte_of_a_middle_record_stops_the_node_and_cuts_nothing
+- test: crates/xcr-storage/src/wal_damage_tests.rs::cut_wal_at_damage_keeps_a_copy_and_cuts_at_the_damage

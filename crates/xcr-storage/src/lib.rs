@@ -38,7 +38,9 @@
 //!   payout, `Vault` update, and spent Privacy Pool `nullifier`) is journaled with a 16-byte
 //!   domain-separated SHA-256 authentication tag and `sync_data()` (`fsync`).
 //! - On startup, `PersistentLedger::open` replays all valid records and automatically truncates
-//!   any trailing torn write caused by sudden power loss or OS crash.
+//!   any trailing torn write caused by sudden power loss or OS crash. A damaged record with an
+//!   intact one after it is damage in the middle, not a torn write: opening stops with an error
+//!   and cuts nothing (`wal_damage`).
 //! - Computes a deterministic canonical `state_merkle_root()` across accounts, stealth outputs,
 //!   nullifiers, contracts, and supply counters.
 
@@ -48,6 +50,7 @@ pub mod ledger;
 mod ledger_ops;
 pub mod ledger_sync;
 pub mod wal_codec;
+pub mod wal_damage;
 pub mod wal_scrub;
 
 pub use xcr_state::{
@@ -56,6 +59,7 @@ pub use xcr_state::{
     radix_merkle, records, state_leaves, state_root, trade_keys, wal_record,
 };
 
+pub use wal_damage::{WalDamage, WalDamageCut, cut_wal_at_damage};
 pub use wal_scrub::{
     SCRUB_SECTOR_BYTES, SCRUB_STRIPE_SECTORS, parity_sidecar_path, verify_and_heal_wal_file,
     write_wal_parity_sidecar,
@@ -101,3 +105,5 @@ mod state_tests;
 mod tests;
 #[cfg(test)]
 mod wal_writer_tests;
+#[cfg(test)]
+mod wal_damage_tests;

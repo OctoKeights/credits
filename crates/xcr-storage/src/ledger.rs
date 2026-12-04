@@ -36,17 +36,15 @@
 
 use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
-use std::io::{BufReader, Seek, SeekFrom, Write};
+use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use xcr_types::Address;
 
-use crate::wal_codec::{
-    MAX_WAL_PAYLOAD_LEN, WalFrame, read_exact_or_torn, record_mac_16, undecodable_wal_frame,
-};
+use crate::wal_codec::{WalFrame, undecodable_wal_frame};
 use crate::wal_record::{WAL_MAGIC, WalRecord};
-use crate::wal_scrub;
+use crate::{wal_damage, wal_scrub};
 use xcr_state::LedgerState;
 use xcr_state::pocket_spending::DailyLimitExceeded;
 
@@ -194,6 +192,11 @@ impl PersistentLedger {
     ///
     /// # Errors
     ///
+    /// Returns [`io::ErrorKind::InvalidData`], leaving the file untouched, when a frame in the
+    /// middle of the log fails its check and an intact frame follows it: that is damage to data
+    /// already on the disk, not a torn write, and cutting there would silently drop every record
+    /// after it. [`crate::cut_wal_at_damage`] repairs such a log once an operator chooses to.
+    ///
     /// Besides I/O errors and a bad header, this returns [`io::ErrorKind::InvalidData`] when a
     /// frame's MAC verifies but this build cannot decode it: either its tag is unknown (the WAL
     /// was written by a newer version of Credits) or its payload does not parse. Such a frame was
@@ -249,78 +252,40 @@ impl PersistentLedger {
             ));
         }
 
-        let mut valid_offset = 8u64;
-        {
-            let mut replay_file = ledger.wal_file.try_clone()?;
-            replay_file.seek(SeekFrom::Start(0))?;
-            let mut reader = BufReader::with_capacity(64 * 1024, &mut replay_file);
-            let mut magic = [0u8; 8];
-            if !read_exact_or_torn(&mut reader, &mut magic)? || magic != WAL_MAGIC {
-                return Err(io::Error::new(
+        // Replay every verified frame. A frame that fails its check ends the log if nothing
+        // intact follows it (a torn tail, cut off below); if an intact frame does follow, the
+        // log was damaged in the middle and the node stops rather than drop the records after
+        // the damage (`wal_damage`).
+        let replay_file = ledger.wal_file.try_clone()?;
+        let wal_path = ledger.wal_path.clone();
+        let walk = wal_damage::walk_wal(&replay_file, file_len, |frame| {
+            let (offset, seq, tag) = (frame.offset, frame.seq, frame.tag);
+            // The MAC verifies, so this frame was written whole: it is not a torn tail and
+            // must never be cut off. A record this build cannot read stops the node instead.
+            let Some(record) = WalRecord::decode(tag, frame.payload) else {
+                return Err(undecodable_wal_frame(&wal_path, offset, seq, tag));
+            };
+            // A record that would create money in the shielded pool stops the node: the
+            // WAL is damaged or was written by a faulty build (E18).
+            ledger.check_pq_pool_record(&record).map_err(|e| {
+                io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "invalid XCRWAL01 header magic",
-                ));
-            }
-
-            let mut hdr = [0u8; 13];
-            let mut mac = [0u8; 16];
-            let mut payload_buf: Vec<u8> = Vec::with_capacity(512);
-
-            while valid_offset < file_len {
-                // Frame header: 8B seq + 4B len + 1B tag = 13B, plus payload, plus 16B MAC.
-                if valid_offset.saturating_add(29) > file_len {
-                    break; // Torn trailing frame header -> truncate cleanly
-                }
-                if !read_exact_or_torn(&mut reader, &mut hdr)? {
-                    break;
-                }
-                let seq = u64::from_le_bytes(hdr[0..8].try_into().unwrap());
-                let payload_len = u32::from_le_bytes(hdr[8..12].try_into().unwrap()) as usize;
-                let tag = hdr[12];
-                if payload_len > MAX_WAL_PAYLOAD_LEN {
-                    break; // Untrusted / corrupted length -> truncate cleanly
-                }
-                let frame_len = 13u64 + (payload_len as u64) + 16u64;
-                if valid_offset.saturating_add(frame_len) > file_len {
-                    break; // Torn trailing payload -> truncate cleanly
-                }
-                payload_buf.resize(payload_len, 0);
-                if !read_exact_or_torn(&mut reader, &mut payload_buf)? {
-                    break;
-                }
-                if !read_exact_or_torn(&mut reader, &mut mac)? {
-                    break;
-                }
-                if mac != record_mac_16(seq, tag, &payload_buf) {
-                    break; // Corrupted trailing write -> truncate cleanly
-                }
-                // The MAC verifies, so this frame was written whole: it is not a torn tail and
-                // must never be cut off. A record this build cannot read stops the node instead.
-                let Some(record) = WalRecord::decode(tag, &payload_buf) else {
-                    return Err(undecodable_wal_frame(
-                        &ledger.wal_path,
-                        valid_offset,
-                        seq,
-                        tag,
-                    ));
-                };
-                // A record that would create money in the shielded pool stops the node: the
-                // WAL is damaged or was written by a faulty build (E18).
-                ledger.check_pq_pool_record(&record).map_err(|e| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!(
-                            "WAL {} record seq {seq} (byte offset {valid_offset}): {e}; the file \
-                             has been left untouched",
-                            ledger.wal_path.display()
-                        ),
-                    )
-                })?;
-                ledger.apply_in_memory(record, false);
-                ledger.next_seq = seq + 1;
-                valid_offset += frame_len;
-            }
+                    format!(
+                        "WAL {} record seq {seq} (byte offset {offset}): {e}; the file has been \
+                         left untouched",
+                        wal_path.display()
+                    ),
+                )
+            })?;
+            ledger.apply_in_memory(record, false);
+            ledger.next_seq = seq + 1;
+            Ok(())
+        })?;
+        drop(replay_file);
+        if let Some(damage) = walk.damage {
+            return Err(damage.into_error(&ledger.wal_path));
         }
+        let valid_offset = walk.valid_end;
 
         ledger.recompute_state_tree();
 

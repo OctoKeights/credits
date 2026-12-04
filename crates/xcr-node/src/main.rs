@@ -65,6 +65,7 @@ Commands:
   daemon          Run a single-node development network
   genesis-status  Show how far the mainnet launch countdown has run
   compact-wal     Rewrite a node's log as one checkpoint (--data-dir <dir>)
+  repair-wal      Cut a log damaged in the middle at the damage, keeping a copy (--data-dir <dir>)
   self-check      Check that this binary can start on this machine
   version         Print the version
 
@@ -422,6 +423,54 @@ fn main() {
         println!("Pockets / Txs     : {pockets} pockets | {txs} finalized txs");
         println!("Compacted Bytes   : {before_bytes} B -> {after_bytes} B");
         println!("Verified Root     : {after_root} (100% lossless match)");
+        return;
+    }
+
+    // A log damaged in the middle stops the node rather than silently losing the records after
+    // the damage. This is the operator's way past it once they choose to lose those records:
+    // the node catches up on them from its peers. Run it with the node stopped.
+    if args.first().map(String::as_str) == Some("repair-wal") {
+        let mut data_dir = PathBuf::from("./peer-data");
+        let mut i = 1usize;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--data-dir" if i + 1 < args.len() => {
+                    data_dir = PathBuf::from(&args[i + 1]);
+                    i += 2;
+                }
+                other => {
+                    eprintln!("unknown repair-wal flag: {other}");
+                    process::exit(2);
+                }
+            }
+        }
+        let wal_path = data_dir.join("credit.wal");
+        match xcr_storage::cut_wal_at_damage(&wal_path) {
+            Ok(None) => {
+                println!(
+                    "{} has no damage in the middle; nothing was changed",
+                    wal_path.display()
+                );
+            }
+            Ok(Some(cut)) => {
+                println!("WAL Path          : {}", wal_path.display());
+                println!(
+                    "Damage            : byte offset {} (seq {}); next intact record at byte \
+                     offset {} (seq {})",
+                    cut.damage.offset,
+                    cut.damage.expected_seq,
+                    cut.damage.intact_offset,
+                    cut.damage.intact_seq
+                );
+                println!("Copy Kept         : {}", cut.damaged_copy.display());
+                println!("Bytes Cut         : {}", cut.bytes_cut);
+                println!("Start the node again; it catches up on the rest from its peers.");
+            }
+            Err(e) => {
+                eprintln!("failed to repair {}: {e}", wal_path.display());
+                process::exit(1);
+            }
+        }
         return;
     }
 

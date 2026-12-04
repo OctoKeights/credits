@@ -89,7 +89,7 @@ The workspace is kept in three layers. A crate may depend on the layers above it
 | `crates/xcr-release` | Release manifests for nodes and apps: who may sign a release, and how a download is checked |
 | `crates/xcr-secrets` | Local secrets of a node or wallet: the master seed, its per-network seed and the node's admin token |
 | `crates/xcr-gpu-sys` | Optional bridge to OpenCL on headless Linux servers, with automatic CPU fallback |
-| `crates/xcr-node` | The node: `peer` (join a network), `daemon` (single-node development network), `genesis-status`, `compact-wal`, `self-check`, and the P2P swarm self-updater |
+| `crates/xcr-node` | The node: `peer` (join a network), `daemon` (single-node development network), `genesis-status`, `compact-wal`, `repair-wal`, `self-check`, and the P2P swarm self-updater |
 | **Client: wallets and tools** | |
 | `crates/xcr-sdk` | Wallet SDK: keystore, QR codes, payment requests, Shamir backup, multisig, swaps, escrows |
 | `crates/xcr-wallet` | Wallet library that holds a wallet file and talks to a node; shared by the apps, the gateway and `xcr-cli` |

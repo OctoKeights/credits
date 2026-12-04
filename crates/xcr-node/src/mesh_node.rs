@@ -256,6 +256,8 @@ mod epoch_state_tests;
 #[cfg(test)]
 mod gossip_outbox_tests;
 #[cfg(test)]
+mod hostile_sync_tests;
+#[cfg(test)]
 mod key_tests;
 #[cfg(test)]
 mod miner_thread_tests;

@@ -293,4 +293,55 @@ mod tests {
         let exact = genesis_chain_candidate_from_headers_reply(&headers_reply(fits), G).unwrap();
         assert_eq!(exact.len(), MAX_GENESIS_CHAIN_HEADERS);
     }
+
+    /// A `headers` reply comes from any Bitcoin peer the node dials. Hostile replies (cut
+    /// short, bytes changed, huge counts, random bytes) give `None` or a candidate, never a
+    /// panic.
+    #[test]
+    fn hostile_headers_replies_never_panic() {
+        let cp = checkpoint();
+        let chain = BitcoinGenesisChainProof::mine_for_test(&cp, &RULES, &times(3, 20), 2);
+        let valid = headers_reply(&chain.headers);
+        let mut state = 0x4845_4144_0001u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        };
+        let mut inputs = Vec::new();
+        for _ in 0..20_000 {
+            let mut m = valid.clone();
+            let r = next();
+            match r % 4 {
+                0 => m.truncate((next() as usize) % (valid.len() + 1)),
+                1 => {
+                    let i = (next() as usize) % valid.len();
+                    m[i] = next() as u8;
+                }
+                2 => {
+                    // A count prefix of each width, claiming more headers than follow.
+                    let prefix: &[u8] = match next() % 4 {
+                        0 => &[0xfc],
+                        1 => &[0xfd, 0xff, 0xff],
+                        2 => &[0xfe, 0xff, 0xff, 0xff, 0xff],
+                        _ => &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+                    };
+                    m.splice(..1, prefix.iter().copied());
+                }
+                _ => {
+                    m = (0..(next() as usize) % 2_000)
+                        .map(|_| next() as u8)
+                        .collect()
+                }
+            }
+            inputs.push(m);
+        }
+        for input in inputs {
+            let shown = input.len();
+            let result =
+                std::panic::catch_unwind(|| genesis_chain_candidate_from_headers_reply(&input, G));
+            assert!(result.is_ok(), "a {shown}-byte headers reply panicked");
+        }
+    }
 }

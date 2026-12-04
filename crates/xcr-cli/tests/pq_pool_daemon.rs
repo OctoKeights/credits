@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
+use xcr_cli::WalletFile;
 use xcr_cli::pq_wallet::{
     build_spend_tx, cli_pool_audit, cli_pool_keys, cli_pool_scan, cli_pool_send, cli_pool_shield,
     cli_pool_submit, cli_pool_unshield,
@@ -93,7 +94,7 @@ fn accepted(resp: NodeRpcResponse) -> String {
 }
 
 fn pocket_balance(wallet: &Path, node: SocketAddr) -> u64 {
-    match cli_get_balance(wallet, node).unwrap().1 {
+    match cli_get_balance(&WalletFile::new(wallet), node).unwrap().1 {
         NodeRpcResponse::PocketInfo { balance, .. } => balance.bits(),
         other => panic!("{other:?}"),
     }
@@ -121,8 +122,8 @@ fn quantum_safe_pool_on_a_real_daemon() {
     {
         let d = spawn_daemon(&dir);
         let node = d.addr;
-        cli_init_wallet(&alice, [0xA1; 32], node).unwrap();
-        cli_init_wallet(&bob, [0xB2; 32], node).unwrap();
+        cli_init_wallet(&WalletFile::new(&alice), [0xA1; 32], node).unwrap();
+        cli_init_wallet(&WalletFile::new(&bob), [0xB2; 32], node).unwrap();
         let alice_start = pocket_balance(&alice, node);
         let bob_start = pocket_balance(&bob, node);
 
@@ -165,7 +166,7 @@ fn quantum_safe_pool_on_a_real_daemon() {
         }
 
         // Bob unshields 3 credits to his own Pocket.
-        let bob_pocket = cli_get_balance(&bob, node).unwrap().0;
+        let bob_pocket = cli_get_balance(&WalletFile::new(&bob), node).unwrap().0;
         accepted(cli_pool_unshield(&bob, bob_pocket, credits(3), fee, node).unwrap());
         assert_eq!(pocket_balance(&bob, node), bob_start + credits(3).bits());
         let bob_view = cli_pool_scan(&bob, node).unwrap();

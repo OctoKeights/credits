@@ -186,7 +186,7 @@ pub(crate) fn cmd_endorse_revoke(opts: &CliOpts) {
 
 /// Adds a deed event to the wallet's encrypted deed journal (`<wallet>.deeds`).
 pub(crate) fn note_deed_in_journal(
-    wallet_path: &std::path::Path,
+    wallet_path: &xcr_cli::WalletFile,
     kind: &str,
     id: &xcr_types::Hash32,
     who: &str,
@@ -283,7 +283,7 @@ pub(crate) fn cmd_deed_list(opts: &CliOpts) {
         ..
     } = opts.clone();
     {
-        let w_opt = wallet_path.exists().then_some(wallet_path.as_path());
+        let w_opt = wallet_path.exists().then_some(&wallet_path);
         match cli_list_deeds_and_endorsements(w_opt, node_addr) {
             Ok((arts, atts)) => {
                 println!("1-of-1 Bearer Deeds ({}):", arts.len());

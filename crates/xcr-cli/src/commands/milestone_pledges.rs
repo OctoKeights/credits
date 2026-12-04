@@ -83,10 +83,7 @@ pub(crate) fn cmd_milestone_pledge_create(opts: &CliOpts) {
 /// released, the vetoes, and what a veto would refund. With a wallet, also what that wallet
 /// pledged and would get back.
 pub(crate) fn cmd_milestone_pledge_show(opts: &CliOpts) {
-    let wallet = opts
-        .wallet_path
-        .exists()
-        .then_some(opts.wallet_path.as_path());
+    let wallet = opts.wallet_path.exists().then_some(&opts.wallet_path);
     let view = match cli_milestone_pledge_status(wallet, &opts.contract_id_hex, opts.node_addr) {
         Ok(Some(view)) => view,
         Ok(None) => fail(

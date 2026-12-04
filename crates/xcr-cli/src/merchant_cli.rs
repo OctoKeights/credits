@@ -15,7 +15,8 @@
 //! xcr-cli refund          --receipt ID --amount X
 //! ```
 //!
-//! Every command also takes `--node IP:PORT` or `--testnet`, `--wallet PATH` and `--password`.
+//! Every command also takes `--node IP:PORT` or `--testnet`, `--wallet PATH` and
+//! `--password-stdin` (otherwise an encrypted wallet's passphrase is asked for without echo).
 
 use std::fs;
 use std::net::SocketAddr;
@@ -26,7 +27,9 @@ use xcr_cli::merchant::{
     PayWithReceipt, ReceiptBook, accept_receipt, accepted_message, build_reserves, check_reserves,
     parse_receipt_id, pay_with_receipt, refund_receipt,
 };
-use xcr_cli::{load_wallet_seed, set_cli_wallet_password};
+use xcr_cli::{WalletFile, load_wallet_seed};
+
+use crate::passphrase_input::PassphraseInput;
 use xcr_sdk::parse_decimal_xcr;
 use xcr_sdk::payment_receipts::{TravelRuleData, TravelRuleParty};
 use xcr_types::Amount;
@@ -75,6 +78,9 @@ pub fn main_command(args: &[String]) -> Option<i32> {
 struct Opts {
     node: SocketAddr,
     wallets: Vec<PathBuf>,
+    /// `wallets` (or the default wallet), each with how to get its passphrase.
+    wallet_files: Vec<WalletFile>,
+    password_stdin: bool,
     label: String,
     liabilities: Option<PathBuf>,
     pad: usize,
@@ -98,6 +104,8 @@ impl Opts {
         let mut o = Self {
             node: "127.0.0.1:9400".parse().unwrap(),
             wallets: Vec::new(),
+            wallet_files: Vec::new(),
+            password_stdin: false,
             label: String::new(),
             liabilities: None,
             pad: 0,
@@ -139,6 +147,11 @@ impl Opts {
                     i += 1;
                     continue;
                 }
+                "--password-stdin" => {
+                    o.password_stdin = true;
+                    i += 1;
+                    continue;
+                }
                 _ => {}
             }
             let v = args
@@ -148,7 +161,6 @@ impl Opts {
             match flag {
                 "--node" => o.node = v.parse().map_err(|e| format!("--node: {e}"))?,
                 "--wallet" => o.wallets.push(PathBuf::from(v)),
-                "--password" => set_cli_wallet_password(Some(v)),
                 "--label" => o.label = v,
                 "--liabilities" => o.liabilities = Some(PathBuf::from(v)),
                 "--pad" => o.pad = v.parse().map_err(|_| "--pad takes a number")?,
@@ -172,6 +184,23 @@ impl Opts {
             }
             i += 2;
         }
+        // The first wallet takes the first `--password-stdin` line; any others the next lines.
+        let input = if o.password_stdin {
+            PassphraseInput::from_stdin().map_err(|e| e.to_string())?
+        } else {
+            PassphraseInput::Terminal
+        };
+        let mut paths = if o.wallets.is_empty() {
+            vec![o.wallet()]
+        } else {
+            o.wallets.clone()
+        }
+        .into_iter();
+        if let Some(first) = paths.next() {
+            o.wallet_files
+                .push(input.wallet(first).map_err(|e| e.to_string())?);
+        }
+        o.wallet_files.extend(paths.map(|p| input.other_wallet(p)));
         Ok(o)
     }
 
@@ -183,8 +212,8 @@ impl Opts {
     }
 
     fn seed(&self) -> Result<[u8; 32], String> {
-        let w = self.wallet();
-        load_wallet_seed(&w).map_err(|e| format!("couldn't open {}: {e}", w.display()))
+        let w = &self.wallet_files[0];
+        load_wallet_seed(w).map_err(|e| format!("couldn't open {}: {e}", w.display()))
     }
 }
 
@@ -217,12 +246,8 @@ fn reserves_build(o: &Opts) -> Result<(), String> {
     }
     let csv = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut seeds = Vec::new();
-    for w in if o.wallets.is_empty() {
-        vec![o.wallet()]
-    } else {
-        o.wallets.clone()
-    } {
-        seeds.push(load_wallet_seed(&w).map_err(|e| format!("{}: {e}", w.display()))?);
+    for w in &o.wallet_files {
+        seeds.push(load_wallet_seed(w).map_err(|e| format!("{}: {e}", w.display()))?);
     }
     let built = build_reserves(&o.label, &csv, &seeds, o.pad, now(), o.node)?;
     let out = o

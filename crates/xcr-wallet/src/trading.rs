@@ -2,9 +2,9 @@
 
 //! The order book, converting payments and fees paid in tokens.
 
+use crate::wallet_file::WalletFile;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
 
 use crate::node_rpc::rpc_call;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, OrderWireRecord};
@@ -18,7 +18,7 @@ use crate::wallet_file::load_wallet_seed;
 
 #[allow(clippy::too_many_arguments)]
 pub fn cli_place_order(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     asset_hex: &str,
     is_sell_asset: bool,
     asset_units: u64,
@@ -87,7 +87,7 @@ pub fn cli_place_order_with_seed(
 }
 
 pub fn cli_cancel_order(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     order_hex: &str,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
@@ -140,7 +140,7 @@ pub fn cli_order_book(
 
 #[allow(clippy::too_many_arguments)]
 pub fn cli_converting_payment(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     recipient_str: &str,
     in_asset_hex: &str,
     max_in_units: u64,
@@ -231,7 +231,7 @@ pub fn cli_converting_payment_with_seed(
 }
 
 pub fn cli_token_fee_transfer(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     asset_hex: &str,
     recipient_str: &str,
     units: u64,

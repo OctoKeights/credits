@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+use xcr_cli::WalletFile;
 use xcr_cli::offline::{
     OfflineAction, OfflineCtx, OfflineView, ReceivedStatus, RelayStatus, offline_receive_link,
     query_states, read_relay_code, relay_code, run,
@@ -92,7 +93,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn balance(wallet: &Path, node: SocketAddr) -> Amount {
-    match cli_get_balance(wallet, node).unwrap().1 {
+    match cli_get_balance(&WalletFile::new(wallet), node).unwrap().1 {
         NodeRpcResponse::PocketInfo { balance, .. } => balance,
         other => panic!("{other:?}"),
     }
@@ -152,13 +153,13 @@ fn offline_payments_settle_and_a_double_spend_never_pays_twice() {
     let payer_w = dir.join("payer.wallet");
     let shop_w = dir.join("shop.wallet");
     let carol_w = dir.join("carol.wallet");
-    cli_init_wallet(&payer_w, payer_seed, node).unwrap();
+    cli_init_wallet(&WalletFile::new(&payer_w), payer_seed, node).unwrap();
     // The keys come from the wallet's seed on the network the CLI runs for.
     let payer_seed = xcr_cli::cli_keys_seed(&payer_seed);
-    let (shop, _) = cli_init_wallet(&shop_w, shop_seed, node).unwrap();
+    let (shop, _) = cli_init_wallet(&WalletFile::new(&shop_w), shop_seed, node).unwrap();
     // The keys come from the wallet's seed on the network the CLI runs for.
     let shop_seed = xcr_cli::cli_keys_seed(&shop_seed);
-    let (carol, _) = cli_init_wallet(&carol_w, carol_seed, node).unwrap();
+    let (carol, _) = cli_init_wallet(&WalletFile::new(&carol_w), carol_seed, node).unwrap();
     // The keys come from the wallet's seed on the network the CLI runs for.
     let carol_seed = xcr_cli::cli_keys_seed(&carol_seed);
     // The walker has never been online: no account.
@@ -403,10 +404,10 @@ fn a_payment_signed_offline_is_passed_on_by_a_nearby_phone() {
     let (sender_seed, friend_seed, shop_seed) = ([0x51; 32], [0x52; 32], [0x53; 32]);
     let sender_w = dir.join("sender.wallet");
     let shop_w = dir.join("shop.wallet");
-    cli_init_wallet(&sender_w, sender_seed, node).unwrap();
+    cli_init_wallet(&WalletFile::new(&sender_w), sender_seed, node).unwrap();
     // The keys come from the wallet's seed on the network the CLI runs for.
     let sender_seed = xcr_cli::cli_keys_seed(&sender_seed);
-    let (shop, _) = cli_init_wallet(&shop_w, shop_seed, node).unwrap();
+    let (shop, _) = cli_init_wallet(&WalletFile::new(&shop_w), shop_seed, node).unwrap();
     let sender_start = balance(&sender_w, node);
     let shop_start = balance(&shop_w, node);
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);

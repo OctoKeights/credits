@@ -2,9 +2,9 @@
 
 //! Swaps with Bitcoin: Lightning BOLT-11 invoices, P2WSH swap addresses and raw signed lanes.
 
+use crate::wallet_file::WalletFile;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
 
 use crate::node_rpc::rpc_call;
 use xcr_crypto::Keypair;
@@ -56,7 +56,7 @@ pub fn cli_decode_bolt11(invoice_str: &str) -> io::Result<Bolt11Invoice> {
 /// atomically reveals the `preimage` needed to claim `XCR`!
 #[allow(clippy::too_many_arguments)]
 pub fn cli_lock_xcr_to_bolt11(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     recipient_str: &str,
     amount: Amount,
     bolt11_str: &str,
@@ -122,7 +122,7 @@ pub fn cli_build_btc_p2wsh_swap_address(
 /// Signs a parallel-lane payment packet and returns its hex encoding for stateless broadcast via
 /// `POST /rpc` `xcr_sendRawTransaction`.
 pub fn cli_export_signed_raw_lane_hex(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     recipient_str: &str,
     lane_id: u32,
     amount: Amount,

@@ -3,6 +3,7 @@
 //! Private receiving: the wallet's stealth address, publishing it, and scanning for and
 //! claiming payments sent to it.
 
+use crate::wallet_file::WalletFile;
 use std::collections::HashSet;
 use std::io;
 use std::net::SocketAddr;
@@ -19,7 +20,7 @@ use crate::node_rpc::DEFAULT_RPC_TIMEOUT;
 use crate::wallet_file::{cli_sidecar_path, load_wallet_seed};
 
 /// Exports the wallet's `Pocket` address and shareable `xcrstealth2_...` Stealth Meta-Address URI.
-pub fn cli_stealth_address(wallet_path: &Path) -> io::Result<(Address, String)> {
+pub fn cli_stealth_address(wallet_path: &WalletFile) -> io::Result<(Address, String)> {
     let master = load_wallet_seed(wallet_path)?;
     let pocket_seed = xcr_sdk::pocket_secret(&master);
     let pocket_addr = Keypair::from_seed(xcr_sdk::ACCOUNT_SCHEME, pocket_seed).address();
@@ -36,7 +37,7 @@ pub type StealthScanMatch = (Address, Amount, bool, Amount);
 /// Scans unspent network stealth outputs using the wallet's `1-byte` view tag (`99.6%` fast reject),
 /// decrypts any attached X25519 memo, and optionally sweeps matching outputs into `Pocket`.
 pub fn cli_scan_and_claim_stealth_v2(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     node_addr: SocketAddr,
     claim_matches: bool,
 ) -> io::Result<(usize, Vec<StealthScanMatchV2>)> {
@@ -227,7 +228,7 @@ pub(crate) fn scan_and_claim_stealth_v2_inner(
 /// Scans unspent network stealth outputs using the wallet's `1-byte` view tag (`99.6%` fast reject)
 /// and optionally sweeps/claims matching outputs into the wallet's spendable `Pocket`.
 pub fn cli_scan_and_claim_stealth(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     node_addr: SocketAddr,
     claim_matches: bool,
 ) -> io::Result<(usize, Vec<StealthScanMatch>)> {
@@ -261,7 +262,7 @@ pub fn cli_publish_stealth_address_with_seed(
 
 /// [`cli_publish_stealth_address_with_seed`] for the wallet at `wallet_path`.
 pub fn cli_publish_stealth_address(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     node_addr: SocketAddr,
 ) -> io::Result<String> {
     cli_publish_stealth_address_with_seed(&load_wallet_seed(wallet_path)?, node_addr)

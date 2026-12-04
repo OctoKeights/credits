@@ -6,6 +6,7 @@
 
 use std::fs;
 
+use xcr_cli::WalletFile;
 use xcr_cli::{
     cli_export_backup_words, cli_export_pocket_identity, cli_release_keygen, save_wallet_seed,
     set_cli_network,
@@ -19,7 +20,7 @@ fn one_wallet_file_signs_with_each_networks_own_keys() {
     fs::create_dir_all(&dir).unwrap();
     let wallet = dir.join("wallet.dat");
     let master = xcr_sdk::new_master_seed();
-    save_wallet_seed(&wallet, &master).unwrap();
+    save_wallet_seed(&WalletFile::new(&wallet), &master).unwrap();
 
     let mut seen = Vec::new();
     for network in [
@@ -28,11 +29,11 @@ fn one_wallet_file_signs_with_each_networks_own_keys() {
         NetworkProfile::LocalDevnet,
     ] {
         set_cli_network(network);
-        let (address, _) = cli_export_pocket_identity(&wallet).unwrap();
+        let (address, _) = cli_export_pocket_identity(&WalletFile::new(&wallet)).unwrap();
         let expected = xcr_sdk::pocket_keypair(&xcr_sdk::network_seed(&master, network)).address();
         assert_eq!(address, expected, "{network:?}");
-        let (words, _) = cli_export_backup_words(&wallet).unwrap();
-        let release = cli_release_keygen(&wallet).unwrap();
+        let (words, _) = cli_export_backup_words(&WalletFile::new(&wallet)).unwrap();
+        let release = cli_release_keygen(&WalletFile::new(&wallet)).unwrap();
         seen.push((address, words, release));
     }
     // Each network has its own address...

@@ -2,9 +2,9 @@
 
 //! CredScript vaults, limited keys, tokens and group pledges.
 
+use crate::wallet_file::WalletFile;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
 
 use crate::node_rpc::rpc_call;
 use xcr_net::{AssetWireRecord, NodeRpcRequest, NodeRpcResponse};
@@ -22,7 +22,7 @@ use crate::transfers::cli_resolve_pocket_address;
 use crate::wallet_file::load_wallet_seed;
 
 pub fn cli_build_inheritance_script(
-    owner_wallet: &Path,
+    owner_wallet: &WalletFile,
     heir_pubkey_hex66: &str,
     unlock_unix: u64,
 ) -> io::Result<(Hash32, String)> {
@@ -35,7 +35,7 @@ pub fn cli_build_inheritance_script(
 }
 
 pub fn cli_lock_script_vault(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     script_uri: &str,
     amount: Amount,
     salt: [u8; 16],
@@ -72,7 +72,7 @@ pub fn cli_lock_script_vault(
 }
 
 pub fn cli_spend_inheritance_vault(
-    signer_wallet: &Path,
+    signer_wallet: &WalletFile,
     vault_hex: &str,
     script_uri: &str,
     recipient_str: &str,
@@ -115,7 +115,7 @@ pub fn cli_spend_inheritance_vault(
 }
 
 pub fn cli_issue_limited_key(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     max_spend: Amount,
     allowed_recipient_opt: Option<&str>,
     expiry_unix: u64,
@@ -152,7 +152,7 @@ pub fn cli_session_spend(
     session_uri: &str,
     recipient_str: &str,
     amount: Amount,
-    sponsor_wallet: Option<&Path>,
+    sponsor_wallet: Option<&WalletFile>,
     spend_salt: [u8; 16],
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
@@ -198,7 +198,7 @@ pub fn cli_session_spend(
 }
 
 pub fn cli_session_revoke(
-    owner_wallet: &Path,
+    owner_wallet: &WalletFile,
     session_uri: &str,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
@@ -231,7 +231,7 @@ pub fn cli_session_revoke(
 }
 
 pub fn cli_issue_token(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     ticker: &str,
     total_supply: u64,
     salt: [u8; 16],
@@ -277,7 +277,7 @@ pub fn cli_issue_token_with_seed(
 }
 
 pub fn cli_send_token(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     asset_hex: &str,
     recipient_str: &str,
     units: u64,
@@ -328,7 +328,7 @@ pub fn cli_send_token_with_seed(
 }
 
 pub fn cli_list_tokens(
-    wallet_opt: Option<&Path>,
+    wallet_opt: Option<&WalletFile>,
     node_addr: SocketAddr,
 ) -> io::Result<Vec<AssetWireRecord>> {
     let owner = wallet_opt.and_then(|p| {
@@ -349,7 +349,7 @@ pub fn cli_list_tokens(
 }
 
 pub fn cli_create_group_pledge(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     beneficiary_str: &str,
     title: &str,
     goal_amount: Amount,
@@ -387,7 +387,7 @@ pub fn cli_create_group_pledge(
 }
 
 pub fn cli_join_group_pledge(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     group_pledge_hex: &str,
     amount: Amount,
     salt: [u8; 16],

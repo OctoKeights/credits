@@ -2,9 +2,9 @@
 
 //! Deeds, endorsements, polls and the deposit filter.
 
+use crate::wallet_file::WalletFile;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
 
 use crate::node_rpc::rpc_call;
 use xcr_net::{
@@ -20,7 +20,7 @@ use crate::wallet_file::load_wallet_seed;
 use crate::{deeds_and_endorsements, deposit_filter};
 
 pub fn cli_issue_deed(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     recipient_str: &str,
     collection: &str,
     title: &str,
@@ -41,7 +41,7 @@ pub fn cli_issue_deed(
 }
 
 pub fn cli_transfer_deed(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     deed_hex: &str,
     recipient_str: &str,
     salt: [u8; 16],
@@ -55,7 +55,7 @@ pub fn cli_transfer_deed(
 }
 
 pub fn cli_issue_endorsement(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     subject_str: &str,
     schema: &str,
     raw_secret_claim: &str,
@@ -76,7 +76,7 @@ pub fn cli_issue_endorsement(
 }
 
 pub fn cli_revoke_endorsement(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     endorsement_hex: &str,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
@@ -92,7 +92,7 @@ pub fn cli_revoke_endorsement(
 }
 
 pub fn cli_list_deeds_and_endorsements(
-    wallet_opt: Option<&Path>,
+    wallet_opt: Option<&WalletFile>,
     node_addr: SocketAddr,
 ) -> io::Result<(Vec<DeedWireRecord>, Vec<EndorsementWireRecord>)> {
     let owner = wallet_opt.and_then(|p| {
@@ -118,7 +118,7 @@ pub fn cli_list_deeds_and_endorsements(
 }
 
 pub fn cli_create_poll(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     title: &str,
     param_key: &str,
     param_value: u64,
@@ -158,7 +158,7 @@ pub fn cli_create_poll(
 }
 
 pub fn cli_poll_delegate(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     delegate_str: &str,
     salt: [u8; 16],
     node_addr: SocketAddr,
@@ -188,7 +188,7 @@ pub fn cli_poll_delegate(
 }
 
 pub fn cli_poll_vote(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     poll_hex: &str,
     choice_str: &str,
     node_addr: SocketAddr,
@@ -248,7 +248,7 @@ pub fn cli_list_polls(node_addr: SocketAddr) -> io::Result<(u32, Vec<PollWireRec
 }
 
 pub fn cli_set_deposit_filter(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     min_deposit: Amount,
     strict_allowlist_only: bool,
     allowlist_csv: &str,

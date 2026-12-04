@@ -9,6 +9,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
+use xcr_wallet::WalletFile;
 
 use xcr_net::{
     NodeRpcRequest, NodeRpcResponse, NodeUpdateStatusWire, SeedNodeReleaseChunkWire, rpc_call,
@@ -124,7 +125,7 @@ pub fn build_release_artifacts(
 /// `HybridSchnorr25519MlDsa65` derived from `wallet_path`.
 #[allow(clippy::too_many_arguments)]
 pub fn cli_node_release_sign(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     default_binary_path: &Path,
     target_spec: &str,
     version: &str,

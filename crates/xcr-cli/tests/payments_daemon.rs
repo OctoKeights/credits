@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+use xcr_cli::WalletFile;
 use xcr_cli::payments::{KeyStatus, PaymentsAction, PaymentsCtx, PaymentsView, run};
 use xcr_cli::{cli_get_balance, cli_init_wallet, cli_session_spend, cli_shutdown_daemon};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
@@ -92,7 +93,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn balance(wallet: &Path, node: SocketAddr) -> Amount {
-    match cli_get_balance(wallet, node).unwrap().1 {
+    match cli_get_balance(&WalletFile::new(wallet), node).unwrap().1 {
         NodeRpcResponse::PocketInfo { balance, .. } => balance,
         other => panic!("{other:?}"),
     }
@@ -128,10 +129,10 @@ fn limited_key_issue_spend_list_and_revoke() {
     let alice_seed = [0xA7; 32];
     let alice = dir.join("alice.wallet");
     let shop = dir.join("shop.wallet");
-    cli_init_wallet(&alice, alice_seed, node).unwrap();
+    cli_init_wallet(&WalletFile::new(&alice), alice_seed, node).unwrap();
     // The keys come from the wallet's seed on the network the CLI runs for.
     let alice_seed = xcr_cli::cli_keys_seed(&alice_seed);
-    let (shop_addr, _) = cli_init_wallet(&shop, [0x5B; 32], node).unwrap();
+    let (shop_addr, _) = cli_init_wallet(&WalletFile::new(&shop), [0x5B; 32], node).unwrap();
     let alice_start = balance(&alice, node);
     let shop_start = balance(&shop, node);
 
@@ -239,13 +240,13 @@ fn covered_fee_request_settles_only_when_someone_covers_it() {
     let alice = dir.join("alice.wallet");
     let helper = dir.join("helper.wallet");
     let shop = dir.join("shop.wallet");
-    cli_init_wallet(&alice, alice_seed, node).unwrap();
+    cli_init_wallet(&WalletFile::new(&alice), alice_seed, node).unwrap();
     // The keys come from the wallet's seed on the network the CLI runs for.
     let alice_seed = xcr_cli::cli_keys_seed(&alice_seed);
-    cli_init_wallet(&helper, helper_seed, node).unwrap();
+    cli_init_wallet(&WalletFile::new(&helper), helper_seed, node).unwrap();
     // The keys come from the wallet's seed on the network the CLI runs for.
     let helper_seed = xcr_cli::cli_keys_seed(&helper_seed);
-    let (shop_addr, _) = cli_init_wallet(&shop, [0x5D; 32], node).unwrap();
+    let (shop_addr, _) = cli_init_wallet(&WalletFile::new(&shop), [0x5D; 32], node).unwrap();
     let (alice_start, helper_start, shop_start) = (
         balance(&alice, node),
         balance(&helper, node),
@@ -363,10 +364,10 @@ fn presigned_transfer_prepared_signed_offline_and_sent_later() {
     let bob_seed = [0xB9; 32];
     let alice = dir.join("alice.wallet");
     let bob = dir.join("bob.wallet");
-    let (alice_addr, _) = cli_init_wallet(&alice, alice_seed, node).unwrap();
+    let (alice_addr, _) = cli_init_wallet(&WalletFile::new(&alice), alice_seed, node).unwrap();
     // The keys come from the wallet's seed on the network the CLI runs for.
     let alice_seed = xcr_cli::cli_keys_seed(&alice_seed);
-    let (bob_addr, _) = cli_init_wallet(&bob, bob_seed, node).unwrap();
+    let (bob_addr, _) = cli_init_wallet(&WalletFile::new(&bob), bob_seed, node).unwrap();
     // The keys come from the wallet's seed on the network the CLI runs for.
     let bob_seed = xcr_cli::cli_keys_seed(&bob_seed);
 
@@ -509,14 +510,14 @@ fn local_currency_invoice_is_paid_at_the_reference_price() {
     let payer_seed = [0xAA; 32];
     let payer = dir.join("payer.wallet");
     let cafe = dir.join("cafe.wallet");
-    cli_init_wallet(&payer, payer_seed, node).unwrap();
+    cli_init_wallet(&WalletFile::new(&payer), payer_seed, node).unwrap();
     // The keys come from the wallet's seed on the network the CLI runs for.
     let payer_seed = xcr_cli::cli_keys_seed(&payer_seed);
-    let (cafe_addr, _) = cli_init_wallet(&cafe, [0xCA; 32], node).unwrap();
+    let (cafe_addr, _) = cli_init_wallet(&WalletFile::new(&cafe), [0xCA; 32], node).unwrap();
     let reporters: Vec<PathBuf> = (0..3u8)
         .map(|i| {
             let w = dir.join(format!("reporter{i}.wallet"));
-            cli_init_wallet(&w, [0x90 + i; 32], node).unwrap();
+            cli_init_wallet(&WalletFile::new(&w), [0x90 + i; 32], node).unwrap();
             w
         })
         .collect();
@@ -552,7 +553,8 @@ fn local_currency_invoice_is_paid_at_the_reference_price() {
     // Three reporters: the trimmed median is 2.50 USD per XCR.
     let t0 = now();
     for (w, micros) in reporters.iter().zip([2_400_000u64, 2_500_000, 2_600_000]) {
-        let r = xcr_cli::cli_submit_price_report(w, "USD/XCR", micros, t0, node).unwrap();
+        let r = xcr_cli::cli_submit_price_report(&WalletFile::new(w), "USD/XCR", micros, t0, node)
+            .unwrap();
         assert!(
             matches!(r, NodeRpcResponse::ContractReceipt { accepted: true, .. }),
             "{r:?}"
@@ -593,7 +595,14 @@ fn local_currency_invoice_is_paid_at_the_reference_price() {
     // The price falls to 1.00 USD per XCR: $15 is now 15 XCR, more than the 6.12 XCR the payer
     // agreed to, so the payment is refused and nothing moves.
     for w in &reporters {
-        let r = xcr_cli::cli_submit_price_report(w, "USD/XCR", 1_000_000, t0 + 60, node).unwrap();
+        let r = xcr_cli::cli_submit_price_report(
+            &WalletFile::new(w),
+            "USD/XCR",
+            1_000_000,
+            t0 + 60,
+            node,
+        )
+        .unwrap();
         assert!(
             matches!(r, NodeRpcResponse::ContractReceipt { accepted: true, .. }),
             "{r:?}"

@@ -2,9 +2,9 @@
 
 //! Presigned transfers and restricted keys.
 
+use crate::wallet_file::WalletFile;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
 
 use crate::node_rpc::rpc_call;
 use xcr_crypto::{Keypair, PublicKey, SignatureScheme};
@@ -23,7 +23,7 @@ use crate::wallet_file::{load_wallet_seed, save_wallet_seed};
 
 /// Prepares a pre-signed transfer (`xcrpresigned1_...`) on its own payment lane.
 pub fn cli_presigned_prepare(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     recipient_str: &str,
     lane_id: u32,
     amount: Amount,
@@ -59,7 +59,7 @@ pub fn cli_presigned_prepare(
 /// (`xcrpresigned2_...`), on its own payment lane. The time is compared with the time of the
 /// seal that would run the payment, never with a device's clock.
 pub fn cli_presigned_prepare_not_before(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     recipient_str: &str,
     lane_id: u32,
     amount: Amount,
@@ -94,7 +94,10 @@ pub fn cli_presigned_prepare_not_before(
 
 /// Signs an `xcrpresigned1_...` or `xcrpresigned2_...` transfer offline on an air-gapped
 /// machine (`0` network I/O).
-pub fn cli_presigned_sign_offline(wallet_path: &Path, presigned_uri: &str) -> io::Result<String> {
+pub fn cli_presigned_sign_offline(
+    wallet_path: &WalletFile,
+    presigned_uri: &str,
+) -> io::Result<String> {
     let seed = load_wallet_seed(wallet_path)?;
     if let Some(req) = PresignedTransferV2::from_uri(presigned_uri) {
         // Signing is what authorises the payment; anyone can broadcast it afterwards.
@@ -201,7 +204,7 @@ pub fn cli_presigned_broadcast(
 }
 
 /// Exports a wallet's `66-hex` `PublicKey` and `64-hex` `Address` for `RestrictedKey` / unregistered `HeldPayment` setup.
-pub fn cli_export_pocket_identity(wallet_path: &Path) -> io::Result<(Address, String)> {
+pub fn cli_export_pocket_identity(wallet_path: &WalletFile) -> io::Result<(Address, String)> {
     if !wallet_path.exists() {
         save_wallet_seed(wallet_path, &xcr_sdk::new_master_seed())?;
     }
@@ -253,7 +256,7 @@ fn parse_proxy_pubkey(proxy_pubkey_hex66: &str) -> io::Result<PublicKey> {
 /// may trade, its lowest sell price, its highest buy price and its caps. Whoever holds the key
 /// can then place orders for the owner inside those limits and nothing else.
 pub fn cli_bind_trade_key(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     proxy_pubkey_hex66: &str,
     band: &TradeKeyBand,
     salt: [u8; 16],
@@ -292,7 +295,7 @@ pub fn cli_bind_trade_key(
 /// with. Whatever is bought or sold stays the owner's.
 #[allow(clippy::too_many_arguments)]
 pub fn cli_restricted_key_trade(
-    proxy_wallet_path: &Path,
+    proxy_wallet_path: &WalletFile,
     owner_str: &str,
     asset_id_hex: &str,
     is_sell: bool,
@@ -343,7 +346,7 @@ pub fn cli_restricted_key_trade(
 
 /// Binds or revokes a restricted key that can never withdraw (`poll`, `trade` or `revoke`).
 pub fn cli_bind_restricted_key(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     proxy_pubkey_hex66: &str,
     role_str: &str,
     salt: [u8; 16],
@@ -388,7 +391,7 @@ pub fn cli_bind_restricted_key(
 
 /// Casts a poll vote with a `PollOnly` restricted key, which can never withdraw.
 pub fn cli_restricted_key_poll_vote(
-    proxy_wallet_path: &Path,
+    proxy_wallet_path: &WalletFile,
     owner_str: &str,
     poll_id_hex: &str,
     choice_str: &str,

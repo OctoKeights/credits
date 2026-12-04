@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+use xcr_cli::WalletFile;
 use xcr_cli::family::{FamilyAction, FamilyView};
 use xcr_cli::guardian::{GuardianAction, GuardianStatus, GuardianView, authorize_vault_recovery};
 use xcr_cli::payments::{KeyStatus, PaymentsCtx};
@@ -99,7 +100,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn balance(wallet: &Path, node: SocketAddr) -> Amount {
-    match cli_get_balance(wallet, node).unwrap().1 {
+    match cli_get_balance(&WalletFile::new(wallet), node).unwrap().1 {
         NodeRpcResponse::PocketInfo { balance, .. } => balance,
         other => panic!("{other:?}"),
     }
@@ -148,13 +149,13 @@ fn family_pocket_set_up_spend_change_ask_and_end() {
         dir.join("child.wallet"),
         dir.join("shop.wallet"),
     );
-    let (parent, _) = cli_init_wallet(&parent_w, parent_seed, node).unwrap();
+    let (parent, _) = cli_init_wallet(&WalletFile::new(&parent_w), parent_seed, node).unwrap();
     // The keys come from the wallet's seed on the network the CLI runs for.
     let parent_seed = xcr_cli::cli_keys_seed(&parent_seed);
-    cli_init_wallet(&child_w, child_seed, node).unwrap();
+    cli_init_wallet(&WalletFile::new(&child_w), child_seed, node).unwrap();
     // The keys come from the wallet's seed on the network the CLI runs for.
     let child_seed = xcr_cli::cli_keys_seed(&child_seed);
-    let (shop, _) = cli_init_wallet(&shop_w, [0xF3; 32], node).unwrap();
+    let (shop, _) = cli_init_wallet(&WalletFile::new(&shop_w), [0xF3; 32], node).unwrap();
     let (parent_dir, child_dir) = (dir.join("parent-phone"), dir.join("child-phone"));
     let t = now();
     let p = ctx(parent_seed, node, &parent_dir, t);
@@ -361,7 +362,7 @@ fn restored_wallet_registers_a_fresh_guardian_key_and_signs_again() {
     );
     let node = d.addr;
     let seed = [0xC4; 32];
-    let (owner, _) = cli_init_wallet(&dir.join("w.wallet"), seed, node).unwrap();
+    let (owner, _) = cli_init_wallet(&WalletFile::new(dir.join("w.wallet")), seed, node).unwrap();
     // The keys come from the wallet's seed on the network the CLI runs for.
     let seed = xcr_cli::cli_keys_seed(&seed);
     let (laptop, restored) = (dir.join("laptop"), dir.join("restored-phone"));

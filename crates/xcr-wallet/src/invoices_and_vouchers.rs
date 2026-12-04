@@ -2,9 +2,9 @@
 
 //! Payment request QR codes and bearer vouchers.
 
+use crate::wallet_file::WalletFile;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
 use std::time::Duration;
 
 use crate::node_rpc::rpc_call;
@@ -24,7 +24,7 @@ use crate::wallet_file::{cli_keys_seed, cli_sidecar_path, load_wallet_seed, save
 /// code (`xcrsid1_`), giving a small QR code any phone reads instantly. If no node can be
 /// reached, the request carries the full address instead (a much denser code).
 pub fn cli_create_invoice_qr(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     amount: Amount,
     invoice: &str,
     memo: &str,
@@ -48,7 +48,7 @@ pub fn cli_create_invoice_qr(
 /// Locks `amount` from `wallet_path` into a shareable `xcr://claim#<64-hex>` Bearer Cash Voucher
 /// and returns `(voucher_uri, terminal_qr_string, FastPayReceipt)`.
 pub fn cli_create_bearer_voucher(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     voucher_entropy: [u8; 32],
     amount: Amount,
     fee: Amount,
@@ -152,7 +152,7 @@ pub fn cli_create_bearer_voucher(
 /// Redeems a shareable `xcr://claim#<64-hex>` Bearer Cash Voucher into `wallet_path` (auto-creating
 /// `wallet_path` if the recipient doesn't even have a wallet yet!).
 pub fn cli_claim_bearer_voucher(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     voucher_uri: &str,
     fallback_new_wallet_seed: [u8; 32],
     node_addr: SocketAddr,

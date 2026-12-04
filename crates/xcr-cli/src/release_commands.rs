@@ -3,6 +3,7 @@
 //! Release signing and verification commands: `release-keygen`, `release-sign` and
 //! `release-verify` for desktop and node updates.
 
+use crate::wallet_file::WalletFile;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -14,7 +15,7 @@ use crate::release_cli::{self, invalid_input};
 
 /// Loads or creates an offline release-signing wallet and returns its `64-hex` Curve25519 public
 /// key. [`release_cli::cli_release_authority`] gives the wallet's quantum-safe key as well.
-pub fn cli_release_keygen(wallet_path: &Path) -> io::Result<String> {
+pub fn cli_release_keygen(wallet_path: &WalletFile) -> io::Result<String> {
     let seed = if wallet_path.exists() {
         // A release key from an earlier build is guessable, and whoever guesses it can sign
         // updates that every installed app would trust.
@@ -119,7 +120,7 @@ fn attach_release_artifacts(
 ///
 /// Returns the classical public key and the manifest text.
 pub fn cli_release_sign_manifest(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     binary_path: &Path,
     release: &ReleaseDetails<'_>,
     policy_uri: Option<&str>,

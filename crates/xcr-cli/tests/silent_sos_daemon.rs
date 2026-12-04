@@ -11,12 +11,13 @@
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use xcr_cli::WalletFile;
 use xcr_cli::co_pilot::{cli_co_pilot_path_for, load_book};
 use xcr_cli::duress_pin::set_duress_pin;
 use xcr_cli::silent_sos::{
@@ -128,8 +129,8 @@ fn hex(a: Address) -> String {
     xcr_sdk::hex_encode(a.as_bytes())
 }
 
-/// Runs `xcr-cli <args> --wallet <wallet> --node <node> [--password <password>]` and returns
-/// `(succeeded, stdout, stderr)`.
+/// Runs `xcr-cli <args> --wallet <wallet> --node <node> [--password-stdin]`, piping `password`
+/// in when there is one, and returns `(succeeded, stdout, stderr)`.
 fn run_cli(
     wallet: &Path,
     node: SocketAddr,
@@ -143,11 +144,23 @@ fn run_cli(
         .arg(wallet)
         .arg("--node")
         .arg(node.to_string())
-        .env_remove("XCR_WALLET_PASSWORD");
-    if let Some(p) = password {
-        cmd.arg("--password").arg(p);
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if password.is_some() {
+        cmd.arg("--password-stdin").stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
     }
-    let out = cmd.output().unwrap();
+    let mut child = cmd.spawn().unwrap();
+    if let Some(p) = password {
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(format!("{p}\n").as_bytes())
+            .unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
     (
         out.status.success(),
         String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -167,7 +180,7 @@ impl Device {
         let dir = root.join(name);
         fs::create_dir_all(&dir).unwrap();
         let wallet = dir.join("credit.wallet");
-        cli_init_wallet(&wallet, xcr_sdk::new_master_seed(), node).unwrap();
+        cli_init_wallet(&WalletFile::new(&wallet), xcr_sdk::new_master_seed(), node).unwrap();
         Self { wallet, dir, node }
     }
 
@@ -180,7 +193,9 @@ impl Device {
     }
 
     fn private_address(&self) -> String {
-        cli_stealth_address(&self.wallet).unwrap().1
+        cli_stealth_address(&WalletFile::new(&self.wallet))
+            .unwrap()
+            .1
     }
 
     fn cli(&self, args: &[&str]) -> String {
@@ -628,7 +643,8 @@ fn silent_sos_cancels_a_forced_withdrawal_and_leaves_no_trace() {
 
     // Ben is a little later. He claims the payment first, as his wallet does on any scan, and
     // still hears the SOS from his history; there is nothing left to cancel.
-    let (_, claimed) = cli_scan_and_claim_stealth_v2(&ben.wallet, node, true).unwrap();
+    let (_, claimed) =
+        cli_scan_and_claim_stealth_v2(&WalletFile::new(&ben.wallet), node, true).unwrap();
     assert!(claimed.iter().filter(|m| m.2).count() >= 2, "{claimed:?}");
     let out = ben.cli(&["sos-watch"]);
     assert!(

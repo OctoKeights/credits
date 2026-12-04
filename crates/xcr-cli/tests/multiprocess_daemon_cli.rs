@@ -13,6 +13,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
+use xcr_cli::WalletFile;
 use xcr_cli::{
     cli_get_balance, cli_get_status, cli_init_wallet, cli_publish_stealth_address,
     cli_scan_and_claim_stealth, cli_send_bulletproof_payment, cli_shutdown_daemon,
@@ -135,7 +136,8 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
         assert_eq!(circulating_supply, Amount::from_credits(100).unwrap());
         assert_eq!(finalized_tx_count, 0);
 
-        let (alice_addr, init_resp) = cli_init_wallet(&wallet_file, [0x55; 32], node_addr).unwrap();
+        let (alice_addr, init_resp) =
+            cli_init_wallet(&WalletFile::new(&wallet_file), [0x55; 32], node_addr).unwrap();
         assert!(matches!(
             init_resp,
             NodeRpcResponse::PocketInfo {
@@ -147,7 +149,7 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
 
         // Send `4.950000 XCR` + `0.000500 XCR` micro-fee backed by a 672-byte 64-bit Bulletproof:
         let pay_resp = cli_send_bulletproof_payment(
-            &wallet_file,
+            &WalletFile::new(&wallet_file),
             merchant("coffee-merchant-01").as_bytes(),
             Amount::from_chips(495).unwrap(),
             Amount::from_bits(500),
@@ -170,7 +172,8 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
         assert_eq!(fee_burned, Amount::from_bits(75)); // 70% worker (350) / 15% endurance (75) / 15% burned (75)
         let _ = new_state_root;
 
-        let (queried_addr, bal_resp) = cli_get_balance(&wallet_file, node_addr).unwrap();
+        let (queried_addr, bal_resp) =
+            cli_get_balance(&WalletFile::new(&wallet_file), node_addr).unwrap();
         assert_eq!(queried_addr, alice_addr);
         assert_eq!(
             bal_resp,
@@ -229,7 +232,7 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
             assert_eq!(state_root, before_restart.2);
         }
 
-        let (_, bal_resp_2) = cli_get_balance(&wallet_file, node_addr_2).unwrap();
+        let (_, bal_resp_2) = cli_get_balance(&WalletFile::new(&wallet_file), node_addr_2).unwrap();
         assert_eq!(
             bal_resp_2,
             NodeRpcResponse::PocketInfo {
@@ -243,13 +246,13 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
         // End-to-end Stealth URI receive, 1-byte view-tag scan, unlinkability, & Schnorr claim:
         let bob_wallet = temp_dir.join("bob.wallet");
         let carol_wallet = temp_dir.join("carol.wallet");
-        save_wallet_seed(&bob_wallet, &[0x77; 32]).unwrap();
-        save_wallet_seed(&carol_wallet, &[0x88; 32]).unwrap();
-        let (_, bob_stealth_uri) = cli_stealth_address(&bob_wallet).unwrap();
+        save_wallet_seed(&WalletFile::new(&bob_wallet), &[0x77; 32]).unwrap();
+        save_wallet_seed(&WalletFile::new(&carol_wallet), &[0x88; 32]).unwrap();
+        let (_, bob_stealth_uri) = cli_stealth_address(&WalletFile::new(&bob_wallet)).unwrap();
         assert!(bob_stealth_uri.starts_with("xcrstealth2_"));
 
         let stealth_pay = cli_send_bulletproof_payment(
-            &wallet_file,
+            &WalletFile::new(&wallet_file),
             bob_stealth_uri.as_bytes(),
             Amount::from_chips(300).unwrap(), // 3.000000 XCR
             Amount::from_bits(500),
@@ -263,16 +266,18 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
 
         // Unrelated Carol sees 0 owned outputs via 1-byte view-tag filter:
         let (_, carol_matches) =
-            cli_scan_and_claim_stealth(&carol_wallet, node_addr_2, false).unwrap();
+            cli_scan_and_claim_stealth(&WalletFile::new(&carol_wallet), node_addr_2, false)
+                .unwrap();
         assert!(carol_matches.is_empty());
 
         // Bob scans & claims via Curve25519 Schnorr spend-key proof into Bob's Pocket:
-        let (_, bob_claimed) = cli_scan_and_claim_stealth(&bob_wallet, node_addr_2, true).unwrap();
+        let (_, bob_claimed) =
+            cli_scan_and_claim_stealth(&WalletFile::new(&bob_wallet), node_addr_2, true).unwrap();
         assert_eq!(bob_claimed.len(), 1);
         assert!(bob_claimed[0].2);
         assert_eq!(bob_claimed[0].1, Amount::from_bits(2_999_990)); // 3.000000 - MIN_BASE_FEE_BITS (10)
 
-        let (_, bob_bal) = cli_get_balance(&bob_wallet, node_addr_2).unwrap();
+        let (_, bob_bal) = cli_get_balance(&WalletFile::new(&bob_wallet), node_addr_2).unwrap();
         assert!(matches!(
             bob_bal,
             NodeRpcResponse::PocketInfo {
@@ -284,10 +289,11 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
 
         // Short codes: Carol publishes her stealth address; Alice pays the short code, which the
         // wallet resolves through the node and checks against its hash; Carol claims.
-        let carol_code = cli_publish_stealth_address(&carol_wallet, node_addr_2).unwrap();
+        let carol_code =
+            cli_publish_stealth_address(&WalletFile::new(&carol_wallet), node_addr_2).unwrap();
         assert!(carol_code.starts_with("xcrsid1_") && carol_code.len() == 72);
         let by_code = cli_send_bulletproof_payment(
-            &wallet_file,
+            &WalletFile::new(&wallet_file),
             carol_code.as_bytes(),
             Amount::from_chips(100).unwrap(),
             Amount::from_bits(500),
@@ -299,7 +305,7 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
             NodeRpcResponse::FastPayReceipt { accepted: true, .. }
         ));
         let (_, carol_claimed) =
-            cli_scan_and_claim_stealth(&carol_wallet, node_addr_2, true).unwrap();
+            cli_scan_and_claim_stealth(&WalletFile::new(&carol_wallet), node_addr_2, true).unwrap();
         assert_eq!(carol_claimed.len(), 1);
         // A short code nobody published is refused before anything is signed.
         let unpublished = StealthKeypair::from_seed(&[0x99; 32])
@@ -307,7 +313,7 @@ fn multiprocess_daemon_cli_bulletproof_pay_and_wal_restart() {
             .short_code();
         assert!(
             cli_send_bulletproof_payment(
-                &wallet_file,
+                &WalletFile::new(&wallet_file),
                 unpublished.as_bytes(),
                 Amount::from_chips(100).unwrap(),
                 Amount::from_bits(500),

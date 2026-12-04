@@ -3,9 +3,9 @@
 //! Liquidity pools, best-price swaps, reference prices, local-currency payments and free
 //! daily transfers.
 
+use crate::wallet_file::WalletFile;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
 
 use crate::node_rpc::rpc_call;
 use xcr_net::{LiquidityPoolWireRecord, NodeRpcRequest, NodeRpcResponse, PriceFeedWireRecord};
@@ -22,7 +22,7 @@ use crate::wallet_file::load_wallet_seed;
 
 /// Adds or removes liquidity in a constant-product (`x * y = k`) liquidity pool.
 pub fn cli_pool_liquidity(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     is_remove: bool,
     asset_id_hex: &str,
     xcr_amount: Amount,
@@ -86,7 +86,7 @@ pub fn cli_pool_liquidity_with_seed(
 
 /// Executes a best-price swap, comparing the liquidity pool (`x*y=k`) with the order book.
 pub fn cli_best_price_swap(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     asset_id_hex: &str,
     is_buy_asset: bool,
     amount_in_bits_or_units: u64,
@@ -164,7 +164,7 @@ pub fn cli_get_pools_and_prices(
 
 /// Publishes a signed price report (`price_micros`) for a reference price.
 pub fn cli_submit_price_report(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     feed_id: &str,
     price_micros: u64,
     timestamp_unix: u64,
@@ -197,7 +197,7 @@ pub fn cli_submit_price_report(
 /// Pays a fiat-denominated invoice (`fiat_cents`, e.g. `1500` = `\$15.00`) in `XCR` at the live
 /// reference price (trimmed median), bounded by `max_xcr_spend`.
 pub fn cli_local_currency_pay(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     recipient_str: &str,
     feed_id: &str,
     fiat_cents: u64,
@@ -245,7 +245,7 @@ pub fn cli_local_currency_pay(
 
 /// Sends one of the Pocket's free daily transfers (`∀ 0.000000 XCR` fee).
 pub fn cli_free_transfer(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     recipient_str: &str,
     amount: Amount,
     now_unix: u64,

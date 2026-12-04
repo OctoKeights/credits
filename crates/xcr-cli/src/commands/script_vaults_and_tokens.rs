@@ -172,8 +172,10 @@ pub(crate) fn cmd_limited_key_pay(opts: &CliOpts) {
         recipient,
         limited_key_uri,
         sponsor_wallet,
+        passphrases,
         ..
     } = opts.clone();
+    let sponsor = sponsor_wallet.map(|p| passphrases.other_wallet(p));
     let resolved_amount = || -> Amount {
         amount_override
             .unwrap_or_else(|| Amount::from_chips(chips).unwrap_or_else(|| fail("amount overflow")))
@@ -187,7 +189,7 @@ pub(crate) fn cmd_limited_key_pay(opts: &CliOpts) {
             &limited_key_uri,
             &recipient,
             resolved_amount(),
-            sponsor_wallet.as_deref(),
+            sponsor.as_ref(),
             salt,
             node_addr,
         ) {
@@ -314,7 +316,7 @@ pub(crate) fn cmd_token_list(opts: &CliOpts) {
         ..
     } = opts.clone();
     {
-        let w_opt = wallet_path.exists().then_some(wallet_path.as_path());
+        let w_opt = wallet_path.exists().then_some(&wallet_path);
         match cli_list_tokens(w_opt, node_addr) {
             Ok(list) => {
                 println!("Native Bearer Multi-Assets ({} assets):", list.len());

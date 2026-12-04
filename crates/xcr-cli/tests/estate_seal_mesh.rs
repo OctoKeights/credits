@@ -19,6 +19,7 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use xcr_cli::WalletFile;
 use xcr_cli::estate_seal::{
     EstateStage, claim_estate_seal, fetch_estate_stage, open_estate_seal,
     read_estate_cards_argument, write_estate_card_files,
@@ -144,7 +145,7 @@ fn epoch(node: SocketAddr) -> Option<u64> {
 }
 
 fn pocket_bits(wallet: &Path, node: SocketAddr) -> Option<u64> {
-    match cli_get_balance(wallet, node).ok()?.1 {
+    match cli_get_balance(&WalletFile::new(wallet), node).ok()?.1 {
         NodeRpcResponse::PocketInfo {
             found: true,
             balance,
@@ -187,7 +188,6 @@ fn try_cli(node: SocketAddr, args: &[&str]) -> (bool, String, String) {
         .arg("--devnet")
         .arg("--node")
         .arg(node.to_string())
-        .env_remove("XCR_WALLET_PASSWORD")
         .output()
         .unwrap();
     (
@@ -271,10 +271,12 @@ fn guardian_cards_carry_an_estate_from_split_to_pool_sweep() {
     let owner_wallet = dir.join("owner.wallet");
     let spouse_wallet = dir.join("spouse.wallet");
     let charity_wallet = dir.join("charity.wallet");
-    let (owner_addr, _) = cli_init_wallet(&owner_wallet, new_master_seed(), node).unwrap();
-    let _ = cli_init_wallet(&spouse_wallet, new_master_seed(), node).unwrap();
-    let (charity_addr, _) = cli_init_wallet(&charity_wallet, new_master_seed(), node).unwrap();
-    let (_, spouse_stealth_uri) = cli_stealth_address(&spouse_wallet).unwrap();
+    let (owner_addr, _) =
+        cli_init_wallet(&WalletFile::new(&owner_wallet), new_master_seed(), node).unwrap();
+    let _ = cli_init_wallet(&WalletFile::new(&spouse_wallet), new_master_seed(), node).unwrap();
+    let (charity_addr, _) =
+        cli_init_wallet(&WalletFile::new(&charity_wallet), new_master_seed(), node).unwrap();
+    let (_, spouse_stealth_uri) = cli_stealth_address(&WalletFile::new(&spouse_wallet)).unwrap();
     wait_until("pockets gossiped to peer_b", 20, || {
         pocket_bits(&owner_wallet, peer_b.addr).is_some()
             && pocket_bits(&charity_wallet, peer_b.addr).is_some()
@@ -469,10 +471,12 @@ fn guardian_cards_cannot_sweep_or_claim_before_the_plan_finalizes() {
     let owner_wallet = dir.join("owner.wallet");
     let spouse_wallet = dir.join("spouse.wallet");
     let charity_wallet = dir.join("charity.wallet");
-    let (owner_addr, _) = cli_init_wallet(&owner_wallet, new_master_seed(), node).unwrap();
-    let _ = cli_init_wallet(&spouse_wallet, new_master_seed(), node).unwrap();
-    let (charity_addr, _) = cli_init_wallet(&charity_wallet, new_master_seed(), node).unwrap();
-    let (_, spouse_stealth_uri) = cli_stealth_address(&spouse_wallet).unwrap();
+    let (owner_addr, _) =
+        cli_init_wallet(&WalletFile::new(&owner_wallet), new_master_seed(), node).unwrap();
+    let _ = cli_init_wallet(&WalletFile::new(&spouse_wallet), new_master_seed(), node).unwrap();
+    let (charity_addr, _) =
+        cli_init_wallet(&WalletFile::new(&charity_wallet), new_master_seed(), node).unwrap();
+    let (_, spouse_stealth_uri) = cli_stealth_address(&WalletFile::new(&spouse_wallet)).unwrap();
     wait_until("pockets gossiped to peer_b", 20, || {
         pocket_bits(&owner_wallet, peer_b.addr).is_some()
             && pocket_bits(&charity_wallet, peer_b.addr).is_some()
@@ -498,7 +502,9 @@ fn guardian_cards_cannot_sweep_or_claim_before_the_plan_finalizes() {
         40,
         node,
     );
-    let (_, cards) = xcr_cli::estate_seal::cli_estate_seal_split(&owner_wallet, 2, 3, "").unwrap();
+    let (_, cards) =
+        xcr_cli::estate_seal::cli_estate_seal_split(&WalletFile::new(&owner_wallet), 2, 3, "")
+            .unwrap();
     let files = write_estate_card_files(&dir.join("cards"), &cards).unwrap();
     let two_cards = format!("@{},@{}", files[1].display(), files[2].display());
 

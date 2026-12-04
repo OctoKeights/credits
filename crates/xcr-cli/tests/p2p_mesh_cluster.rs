@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 /// 3–4 CPU-mining `xcr-node` processes at once rather than 15 competing processes.
 static CLUSTER_TEST_LOCK: Mutex<()> = Mutex::new(());
 
+use xcr_cli::WalletFile;
 use xcr_cli::{
     cli_burn_with_receipt, cli_get_balance, cli_get_status, cli_init_wallet,
     cli_send_bulletproof_payment, cli_shutdown_daemon, cli_verify_light_balance,
@@ -255,14 +256,15 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
     // 2. Register Alice's `Spending Pocket` on Peer 2. The Pocket exists from the next seal,
     // on every node at once.
     let wallet_path = base_dir.join("alice_mesh.wallet");
-    let (alice_addr, _) = cli_init_wallet(&wallet_path, [0x7a; 32], peer2.addr).unwrap();
+    let (alice_addr, _) =
+        cli_init_wallet(&WalletFile::new(&wallet_path), [0x7a; 32], peer2.addr).unwrap();
 
     // Peer 1 and Peer 3 have it as soon as they have applied that seal:
     for (label, target_peer) in [("Peer 1", peer1.addr), ("Peer 3", peer3.addr)] {
         let pocket_deadline = Instant::now() + Duration::from_secs(8);
         loop {
             if let Ok((_, NodeRpcResponse::PocketInfo { found: true, .. })) =
-                cli_get_balance(&wallet_path, target_peer)
+                cli_get_balance(&WalletFile::new(&wallet_path), target_peer)
             {
                 break;
             }
@@ -276,7 +278,7 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
 
     // 3. Submit a 672-byte 64-bit Bulletproof `FastTransfer` to Peer 1 -> co-signed across Peer 1, 2, 3!
     let pay_receipt = cli_send_bulletproof_payment(
-        &wallet_path,
+        &WalletFile::new(&wallet_path),
         merchant("global-merchant-tokyo").as_bytes(),
         Amount::from_chips(750).unwrap(), // 7.500000 XCR
         Amount::from_bits(1_000),         // 0.001000 XCR micro-fee (700 worker / 300 burned)
@@ -309,7 +311,8 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
     let peer4 = spawn("peer4", Some(peer2.addr));
     wait_for_agreement(&[peer1.addr, peer2.addr, peer3.addr, peer4.addr], 1);
 
-    let (queried_addr, bal_on_peer4) = cli_get_balance(&wallet_path, peer4.addr).unwrap();
+    let (queried_addr, bal_on_peer4) =
+        cli_get_balance(&WalletFile::new(&wallet_path), peer4.addr).unwrap();
     assert_eq!(queried_addr, alice_addr);
     assert_eq!(
         bal_on_peer4,
@@ -323,7 +326,7 @@ fn four_process_encrypted_p2p_mesh_quorum_and_late_joiner_sync() {
 
     // Trustlessly verify Alice's balance on late-joining Peer 4 via compact Merkle inclusion proof:
     let (verified_addr, verified_bal, verified_nonce, proof_len, _) =
-        cli_verify_light_balance(&wallet_path, peer4.addr).unwrap();
+        cli_verify_light_balance(&WalletFile::new(&wallet_path), peer4.addr).unwrap();
     assert_eq!(verified_addr, alice_addr);
     assert_eq!(verified_bal, Amount::from_bits(12_499_000));
     assert_eq!(verified_nonce, 1);
@@ -383,10 +386,10 @@ fn scheduled_rule_change_activates_at_its_epoch_across_the_mesh() {
     wait_all_reach(1, 20);
 
     let wallet_path = base_dir.join("alice_rules.wallet");
-    cli_init_wallet(&wallet_path, [0x5c; 32], peer2.addr).unwrap();
+    cli_init_wallet(&WalletFile::new(&wallet_path), [0x5c; 32], peer2.addr).unwrap();
     let deadline = Instant::now() + Duration::from_secs(8);
     while !matches!(
-        cli_get_balance(&wallet_path, peer1.addr),
+        cli_get_balance(&WalletFile::new(&wallet_path), peer1.addr),
         Ok((_, NodeRpcResponse::PocketInfo { found: true, .. }))
     ) {
         assert!(
@@ -397,7 +400,7 @@ fn scheduled_rule_change_activates_at_its_epoch_across_the_mesh() {
     }
     let pay = |fee_bits: u64, tag: &str| {
         cli_send_bulletproof_payment(
-            &wallet_path,
+            &WalletFile::new(&wallet_path),
             merchant(tag).as_bytes(),
             Amount::from_chips(10).unwrap(),
             Amount::from_bits(fee_bits),
@@ -506,7 +509,7 @@ fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
             balance: b1,
             ..
         },
-    ) = cli_get_balance(&miner1_wallet, peer1.addr).unwrap()
+    ) = cli_get_balance(&WalletFile::new(&miner1_wallet), peer1.addr).unwrap()
     else {
         panic!("expected funded miner1.wallet Pocket");
     };
@@ -517,7 +520,7 @@ fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
             balance: b2,
             ..
         },
-    ) = cli_get_balance(&miner2_wallet, peer1.addr).unwrap()
+    ) = cli_get_balance(&WalletFile::new(&miner2_wallet), peer1.addr).unwrap()
     else {
         panic!("expected funded miner2.wallet Pocket");
     };
@@ -528,7 +531,7 @@ fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
             balance: b3,
             ..
         },
-    ) = cli_get_balance(&miner3_wallet, peer1.addr).unwrap()
+    ) = cli_get_balance(&WalletFile::new(&miner3_wallet), peer1.addr).unwrap()
     else {
         panic!("expected funded miner3.wallet Pocket");
     };
@@ -537,7 +540,7 @@ fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
     assert!(b1 >= Amount::from_credits(20).unwrap());
 
     let pay_resp = cli_send_bulletproof_payment(
-        &miner1_wallet,
+        &WalletFile::new(&miner1_wallet),
         merchant("coffee-earned-by-cpu").as_bytes(),
         Amount::from_credits(15).unwrap(),
         Amount::from_bits(1_000),
@@ -556,11 +559,12 @@ fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
         let mut seed = [0u8; 32];
         seed[0] = idx;
         seed[1] = 0x5a;
-        let _ = cli_init_wallet(&w_path, seed, peer1.addr).unwrap();
+        let _ = cli_init_wallet(&WalletFile::new(&w_path), seed, peer1.addr).unwrap();
     }
 
     // Publish miner1's stealth address before Peer 4 exists, so Peer 4 never sees the gossip.
-    let miner1_code = xcr_cli::cli_publish_stealth_address(&miner1_wallet, peer1.addr).unwrap();
+    let miner1_code =
+        xcr_cli::cli_publish_stealth_address(&WalletFile::new(&miner1_wallet), peer1.addr).unwrap();
 
     // Pause further epoch rotation on late-joiner by giving Peer 4 a 60s interval and syncing from Peer 1:
     let peer4 = spawn_mesh_peer_with_epoch_ms(&base_dir.join("peer4"), Some(peer1.addr), 3, 60_000);
@@ -593,7 +597,7 @@ fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
 
     // Verify the 80th account synced cleanly onto Peer 4 across the paged <1,200B chunks:
     let last_wallet = base_dir.join("acct_79.wallet");
-    let (_, bal_79) = cli_get_balance(&last_wallet, peer4.addr).unwrap();
+    let (_, bal_79) = cli_get_balance(&WalletFile::new(&last_wallet), peer4.addr).unwrap();
     assert!(matches!(
         bal_79,
         NodeRpcResponse::PocketInfo { found: true, .. }
@@ -612,7 +616,7 @@ fn continuous_multi_epoch_mining_miner_wallet_spend_and_1200b_mtu_wan_sync() {
     // Its second spend carries no bundle, so Peer 4 can only accept it with the bundle it received
     // through WAN sync (docs/QUANTUM_READINESS.md item 6), carried by transport fragmentation.
     let second_spend = cli_send_bulletproof_payment(
-        &miner1_wallet,
+        &WalletFile::new(&miner1_wallet),
         merchant("second-coffee-via-late-joiner").as_bytes(),
         Amount::from_credits(1).unwrap(),
         Amount::from_bits(1_000),
@@ -701,7 +705,7 @@ fn late_joiner_syncs_correctly_while_payments_keep_finalising() {
             let node = peer2.addr;
             thread::spawn(move || {
                 xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
-                cli_init_wallet(&path, [0x40 ^ i as u8; 32], node).unwrap();
+                cli_init_wallet(&WalletFile::new(&path), [0x40 ^ i as u8; 32], node).unwrap();
             })
         })
         .collect();
@@ -712,7 +716,7 @@ fn late_joiner_syncs_correctly_while_payments_keep_finalising() {
     let deadline = Instant::now() + Duration::from_secs(10);
     for w in &wallets {
         while !matches!(
-            cli_get_balance(w, peer2.addr),
+            cli_get_balance(&WalletFile::new(w), peer2.addr),
             Ok((_, NodeRpcResponse::PocketInfo { found: true, .. }))
         ) {
             assert!(Instant::now() < deadline, "registrations did not settle");
@@ -733,7 +737,7 @@ fn late_joiner_syncs_correctly_while_payments_keep_finalising() {
                 while !stop.load(Ordering::Relaxed) {
                     if let Ok(NodeRpcResponse::FastPayReceipt { accepted: true, .. }) =
                         cli_send_bulletproof_payment(
-                            &wallet,
+                            &WalletFile::new(&wallet),
                             to.as_bytes(),
                             Amount::from_chips(1).unwrap(),
                             Amount::from_bits(1_000),
@@ -771,8 +775,11 @@ fn late_joiner_syncs_correctly_while_payments_keep_finalising() {
     // Every node, the joiner included, ends with the same transactions and state root.
     wait_for_agreement(&[peer1.addr, peer2.addr, peer3.addr, peer4.addr], total);
     for w in &wallets {
-        let on_p1 = cli_get_balance(w, peer1.addr).unwrap().1;
-        assert_eq!(cli_get_balance(w, peer4.addr).unwrap().1, on_p1);
+        let on_p1 = cli_get_balance(&WalletFile::new(w), peer1.addr).unwrap().1;
+        assert_eq!(
+            cli_get_balance(&WalletFile::new(w), peer4.addr).unwrap().1,
+            on_p1
+        );
     }
 
     peer4.shutdown_and_wait();
@@ -821,14 +828,17 @@ fn a_payment_and_an_operation_never_both_spend_the_same_balance() {
             let node = peer1.addr;
             thread::spawn(move || {
                 xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
-                cli_init_wallet(&path, [0x90 ^ i as u8; 32], node).unwrap();
+                cli_init_wallet(&WalletFile::new(&path), [0x90 ^ i as u8; 32], node).unwrap();
             })
         })
         .collect();
     for registration in registrations {
         registration.join().unwrap();
     }
-    let balance_on = |wallet: &PathBuf, node: SocketAddr| match cli_get_balance(wallet, node) {
+    let balance_on = |wallet: &PathBuf, node: SocketAddr| match cli_get_balance(
+        &WalletFile::new(wallet),
+        node,
+    ) {
         Ok((
             _,
             NodeRpcResponse::PocketInfo {
@@ -869,12 +879,18 @@ fn a_payment_and_an_operation_never_both_spend_the_same_balance() {
                     xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::TestnetBeta);
                     let to = merchant("pay-vs-op");
                     matches!(
-                        cli_send_bulletproof_payment(&payer, to.as_bytes(), spend, fee, pay_node),
+                        cli_send_bulletproof_payment(
+                            &WalletFile::new(&payer),
+                            to.as_bytes(),
+                            spend,
+                            fee,
+                            pay_node
+                        ),
                         Ok(NodeRpcResponse::FastPayReceipt { accepted: true, .. })
                     )
                 });
                 let _ = cli_burn_with_receipt(
-                    &wallet,
+                    &WalletFile::new(&wallet),
                     None,
                     spend.bits(),
                     "race",

@@ -19,6 +19,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+use xcr_cli::WalletFile;
 use xcr_cli::{cli_check_cash, cli_check_issue, cli_init_wallet, cli_shutdown_daemon};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
 use xcr_node::run_node_daemon;
@@ -112,7 +113,6 @@ fn try_cli(wallet: &Path, node: SocketAddr, args: &[&str]) -> (bool, String, Str
         .arg(wallet)
         .arg("--node")
         .arg(node.to_string())
-        .env_remove("XCR_WALLET_PASSWORD")
         .output()
         .unwrap();
     (
@@ -192,7 +192,8 @@ fn a_station_cashes_a_metered_cheque_at_the_latest_reading_and_only_once() {
     // The binary only opens wallets whose seed carries the current version mark.
     let wallet = |name: &str| {
         let path = dir.join(format!("{name}.wallet"));
-        let (address, _) = cli_init_wallet(&path, xcr_sdk::new_master_seed(), node).unwrap();
+        let (address, _) =
+            cli_init_wallet(&WalletFile::new(&path), xcr_sdk::new_master_seed(), node).unwrap();
         (path, address)
     };
     let (driver_w, driver) = wallet("driver");
@@ -366,7 +367,7 @@ fn a_station_cashes_a_metered_cheque_at_the_latest_reading_and_only_once() {
         .as_secs()
         + 3_600;
     let (_, plain) = cli_check_issue(
-        &driver_w,
+        &WalletFile::new(&driver_w),
         &hex(&station),
         xcr_sdk::parse_decimal_xcr("2").unwrap(),
         expiry,
@@ -381,8 +382,18 @@ fn a_station_cashes_a_metered_cheque_at_the_latest_reading_and_only_once() {
             Ok(NodeRpcResponse::ContractReceipt { accepted: true, .. })
         )
     };
-    assert!(cashed(cli_check_cash(&station_w, &plain, take, node)));
-    assert!(!cashed(cli_check_cash(&station_w, &plain, take, node)));
+    assert!(cashed(cli_check_cash(
+        &WalletFile::new(&station_w),
+        &plain,
+        take,
+        node
+    )));
+    assert!(!cashed(cli_check_cash(
+        &WalletFile::new(&station_w),
+        &plain,
+        take,
+        node
+    )));
     assert_eq!(balance(station, node), s0 + bits("3.5") + bits("0.75"));
     assert_eq!(
         balance(driver, node),

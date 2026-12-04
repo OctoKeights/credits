@@ -2,9 +2,9 @@
 
 //! Parallel payment lanes and all-or-nothing bundles.
 
+use crate::wallet_file::WalletFile;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
 
 use crate::node_rpc::rpc_call;
 use xcr_crypto::Keypair;
@@ -20,7 +20,7 @@ use crate::transfers::cli_resolve_pocket_address;
 use crate::wallet_file::load_wallet_seed;
 
 pub fn cli_parallel_lane_pay(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     recipient_str: &str,
     lane_id: u32,
     amount: Amount,
@@ -82,7 +82,7 @@ pub fn cli_parallel_lane_pay(
 /// the network's minimum fee. Every payment already signed on that lane with a lower sequence
 /// number can then never be made: this is how a schedule of pre-signed payments is cancelled.
 pub fn cli_lane_advance(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     lane_id: u32,
     new_seq: u64,
     node_addr: SocketAddr,
@@ -109,7 +109,7 @@ pub fn cli_lane_advance(
 
 /// Parses `--batch "xcr:<to>:<dec>;asset:<aid>:<to>:<units>;buy:<aid>:<units>:<max_price>;sell:<aid>:<units>:<min_price>"`.
 pub fn cli_execute_bundle(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     spec: &str,
     max_xcr_debit: Amount,
     salt: [u8; 16],

@@ -18,6 +18,7 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use xcr_cli::WalletFile;
 use xcr_cli::guardian::{GuardianAction, GuardianStatus, GuardianView};
 use xcr_cli::payments::PaymentsCtx;
 use xcr_cli::pq_wallet::cli_pool_shield;
@@ -155,7 +156,7 @@ fn state_root_and_epoch(node: SocketAddr) -> Option<(Hash32, u64)> {
 }
 
 fn pocket_bits(wallet: &Path, node: SocketAddr) -> Option<u64> {
-    match cli_get_balance(wallet, node).ok()?.1 {
+    match cli_get_balance(&WalletFile::new(wallet), node).ok()?.1 {
         NodeRpcResponse::PocketInfo {
             found: true,
             balance,
@@ -345,15 +346,39 @@ fn zero_server_mesh_safety_vault_wots_cancel_and_multi_recipient_legacy_splits_w
     let charity_wallet = dir.join("charity.wallet");
     let thief_wallet = dir.join("thief.wallet");
 
-    let (owner_addr, _) = cli_init_wallet(&owner_wallet, new_master_seed(), peer_a.addr).unwrap();
-    let _ = cli_init_wallet(&spouse_wallet, new_master_seed(), peer_a.addr).unwrap();
-    let _ = cli_init_wallet(&friend_wallet, new_master_seed(), peer_a.addr).unwrap();
-    let (charity_addr, _) =
-        cli_init_wallet(&charity_wallet, new_master_seed(), peer_a.addr).unwrap();
-    let (thief_addr, _) = cli_init_wallet(&thief_wallet, new_master_seed(), peer_a.addr).unwrap();
+    let (owner_addr, _) = cli_init_wallet(
+        &WalletFile::new(&owner_wallet),
+        new_master_seed(),
+        peer_a.addr,
+    )
+    .unwrap();
+    let _ = cli_init_wallet(
+        &WalletFile::new(&spouse_wallet),
+        new_master_seed(),
+        peer_a.addr,
+    )
+    .unwrap();
+    let _ = cli_init_wallet(
+        &WalletFile::new(&friend_wallet),
+        new_master_seed(),
+        peer_a.addr,
+    )
+    .unwrap();
+    let (charity_addr, _) = cli_init_wallet(
+        &WalletFile::new(&charity_wallet),
+        new_master_seed(),
+        peer_a.addr,
+    )
+    .unwrap();
+    let (thief_addr, _) = cli_init_wallet(
+        &WalletFile::new(&thief_wallet),
+        new_master_seed(),
+        peer_a.addr,
+    )
+    .unwrap();
 
-    let (_, spouse_stealth_uri) = cli_stealth_address(&spouse_wallet).unwrap();
-    let (_, friend_stealth_uri) = cli_stealth_address(&friend_wallet).unwrap();
+    let (_, spouse_stealth_uri) = cli_stealth_address(&WalletFile::new(&spouse_wallet)).unwrap();
+    let (_, friend_stealth_uri) = cli_stealth_address(&WalletFile::new(&friend_wallet)).unwrap();
 
     // Wait for initial pockets to gossip to Peer B.
     wait_until("pockets gossiped to peer_b", 15, || {
@@ -381,7 +406,13 @@ fn zero_server_mesh_safety_vault_wots_cancel_and_multi_recipient_legacy_splits_w
 
     // Deposit 5.00 XCR into Safety Vault (24h cooling window):
     let dep_amt = Amount::from_credits(5).unwrap();
-    let dep_resp = cli_vault_deposit(&owner_wallet, dep_amt, 86_400_000, peer_a.addr).unwrap();
+    let dep_resp = cli_vault_deposit(
+        &WalletFile::new(&owner_wallet),
+        dep_amt,
+        86_400_000,
+        peer_a.addr,
+    )
+    .unwrap();
     assert!(matches!(
         dep_resp,
         NodeRpcResponse::ContractReceipt { accepted: true, .. }
@@ -390,7 +421,7 @@ fn zero_server_mesh_safety_vault_wots_cancel_and_multi_recipient_legacy_splits_w
     // Queue 3.00 XCR withdrawal to thief_addr:
     let q_amt = Amount::from_credits(3).unwrap();
     let q_resp = cli_vault_withdraw(
-        &owner_wallet,
+        &WalletFile::new(&owner_wallet),
         Some(&thief_addr.to_string()),
         q_amt,
         peer_a.addr,
@@ -400,12 +431,19 @@ fn zero_server_mesh_safety_vault_wots_cancel_and_multi_recipient_legacy_splits_w
         q_resp,
         NodeRpcResponse::ContractReceipt { accepted: true, .. }
     ));
-    let v_queued = cli_vault_status(&owner_wallet, peer_a.addr).unwrap();
+    let v_queued = cli_vault_status(&WalletFile::new(&owner_wallet), peer_a.addr).unwrap();
     assert_eq!(v_queued.balance, Amount::from_credits(2).unwrap());
     assert_eq!(v_queued.pending.len(), 1);
 
     // WOTS+ Guardian key emergency-cancels withdrawal #1 with 0 fee!
-    let cancel_resp = cli_vault_cancel(&owner_wallet, 1, true, now_secs(), peer_a.addr).unwrap();
+    let cancel_resp = cli_vault_cancel(
+        &WalletFile::new(&owner_wallet),
+        1,
+        true,
+        now_secs(),
+        peer_a.addr,
+    )
+    .unwrap();
     assert!(
         matches!(
             cancel_resp,
@@ -414,7 +452,7 @@ fn zero_server_mesh_safety_vault_wots_cancel_and_multi_recipient_legacy_splits_w
         "WOTS+ guardian emergency cancel failed: {cancel_resp:?}"
     );
     wait_until("vault emergency cancel replicated to peer_b", 15, || {
-        cli_vault_status(&owner_wallet, peer_b.addr)
+        cli_vault_status(&WalletFile::new(&owner_wallet), peer_b.addr)
             .is_ok_and(|v| v.balance == dep_amt && v.pending.is_empty())
     });
 

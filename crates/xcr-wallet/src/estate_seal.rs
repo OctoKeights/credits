@@ -16,6 +16,7 @@
 //! alive. `K` guardians who combine their cards early can view the owner's shielded notes;
 //! they still cannot move anything.
 
+use crate::wallet_file::WalletFile;
 use std::fs;
 use std::io;
 use std::net::SocketAddr;
@@ -59,7 +60,7 @@ pub fn split_estate_seal_with_seed(
 /// Splits the wallet's estate kit into guardian cards with fresh randomness. Returns the
 /// owner's account address and the cards.
 pub fn cli_estate_seal_split(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     threshold: u8,
     total_cards: u8,
     letter: &str,

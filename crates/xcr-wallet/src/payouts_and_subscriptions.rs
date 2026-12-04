@@ -2,9 +2,9 @@
 
 //! Many payments at once and repeating ones: multi-payouts, split bills and subscriptions.
 
+use crate::wallet_file::WalletFile;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
 use std::time::Duration;
 
 use crate::node_rpc::PersistentRpcChannel;
@@ -26,7 +26,7 @@ use crate::wallet_file::{cli_sidecar_path, load_wallet_seed};
 /// Multi-recipient batch payout (`"dest1:4.50:Coffee,dest2:0.50:Tip"`), pre-validating total balance
 /// and proving all `672B` Bulletproofs in parallel across CPU cores before pipelining over 1 socket!
 pub fn cli_send_multi_payout(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     batch_spec: &str,
     node_addr: SocketAddr,
 ) -> io::Result<Vec<(String, Amount, Hash32, u16)>> {
@@ -237,7 +237,7 @@ pub fn cli_send_multi_payout(
 
 /// Generates `ways` equal-share `xcr:` invoice URIs + terminal QR codes for splitting a group tab.
 pub fn cli_split_bill_invoices(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     total_amount: Amount,
     ways: u64,
     memo: &str,
@@ -271,14 +271,14 @@ pub fn cli_split_bill_invoices(
 }
 
 /// Manages pull-free recurring subscriptions stored AEAD-encrypted in `<wallet>.subs`.
-pub fn cli_list_subscriptions(wallet_path: &Path) -> io::Result<Vec<SubscriptionMandate>> {
+pub fn cli_list_subscriptions(wallet_path: &WalletFile) -> io::Result<Vec<SubscriptionMandate>> {
     let seed = load_wallet_seed(wallet_path)?;
     let book = SubscriptionBook::load(&cli_sidecar_path(wallet_path, "subs"), &seed);
     Ok(book.mandates().to_vec())
 }
 
 pub fn cli_add_subscription(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     label: &str,
     recipient: &str,
     amount: Amount,
@@ -293,7 +293,7 @@ pub fn cli_add_subscription(
     Ok(id)
 }
 
-pub fn cli_cancel_subscription(wallet_path: &Path, id: u64) -> io::Result<bool> {
+pub fn cli_cancel_subscription(wallet_path: &WalletFile, id: u64) -> io::Result<bool> {
     let seed = load_wallet_seed(wallet_path)?;
     let sub_path = cli_sidecar_path(wallet_path, "subs");
     let mut book = SubscriptionBook::load(&sub_path, &seed);
@@ -305,7 +305,7 @@ pub fn cli_cancel_subscription(wallet_path: &Path, id: u64) -> io::Result<bool> 
 }
 
 pub fn cli_run_due_subscriptions(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     now_unix: u64,
     node_addr: SocketAddr,
 ) -> io::Result<Vec<(u64, String, Amount, Hash32)>> {

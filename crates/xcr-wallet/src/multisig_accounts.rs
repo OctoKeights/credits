@@ -2,8 +2,8 @@
 
 //! Multisig accounts: creating a policy, signing a share and combining shares.
 
+use crate::wallet_file::WalletFile;
 use std::io;
-use std::path::Path;
 
 use xcr_sdk::{
     ColdReview, LocalHandleBook, MultisigShare, multisig_combine_cold_transfer,
@@ -60,7 +60,7 @@ pub fn cli_multisig_sign_with_seed(
 
 /// [`cli_multisig_sign_with_seed`] for the wallet at `wallet_path`, with its saved contacts.
 pub fn cli_multisig_review_and_sign(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     policy_uri: &str,
     request_text: &str,
 ) -> io::Result<(ColdReview, String)> {
@@ -72,7 +72,7 @@ pub fn cli_multisig_review_and_sign(
 /// Signs a cold request from a multisig account as one member (this wallet) and returns the
 /// `xcrshare1_` share ([`cli_multisig_review_and_sign`] also returns the review).
 pub fn cli_multisig_sign(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     policy_uri: &str,
     unsigned_uri: &str,
 ) -> io::Result<String> {

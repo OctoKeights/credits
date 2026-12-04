@@ -9,6 +9,7 @@
 //! payments sent to a cold wallet works the same way ([`cold_claim_prepare`],
 //! [`ColdClaimBundle`], [`cold_claim_broadcast`]).
 
+use crate::wallet_file::WalletFile;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
@@ -45,7 +46,7 @@ pub fn cli_export_watch_pubkey_hex_with_seed(seed: &[u8; 32]) -> (Address, Strin
 
 /// Exports the watch-only 33-byte `PublicKey` (`66` hex chars) of `wallet_path` so an online
 /// watch-only device can prepare cold transfers without holding the private seed.
-pub fn cli_export_watch_pubkey_hex(wallet_path: &Path) -> io::Result<(Address, String)> {
+pub fn cli_export_watch_pubkey_hex(wallet_path: &WalletFile) -> io::Result<(Address, String)> {
     Ok(cli_export_watch_pubkey_hex_with_seed(&load_wallet_seed(
         wallet_path,
     )?))
@@ -380,7 +381,7 @@ pub fn cli_cold_review_with_seed(
 }
 
 /// [`cli_cold_review_with_seed`] for the wallet at `wallet_path`, with its saved contacts.
-pub fn cli_cold_review(wallet_path: &Path, request_text: &str) -> io::Result<ColdReview> {
+pub fn cli_cold_review(wallet_path: &WalletFile, request_text: &str) -> io::Result<ColdReview> {
     let seed = load_wallet_seed(wallet_path)?;
     cli_cold_review_with_seed(&seed, request_text, Some(&wallet_contacts(wallet_path)))
 }
@@ -436,7 +437,10 @@ pub fn cli_cold_sign_offline_with_seed(
 
 /// Air-gapped step 2: [`cli_cold_sign_offline_with_seed`] for the wallet at `wallet_path`, with
 /// its saved contacts.
-pub fn cli_cold_sign_offline(wallet_path: &Path, request_text: &str) -> io::Result<ColdSignOutput> {
+pub fn cli_cold_sign_offline(
+    wallet_path: &WalletFile,
+    request_text: &str,
+) -> io::Result<ColdSignOutput> {
     let seed = load_wallet_seed(wallet_path)?;
     cli_cold_sign_offline_with_seed(&seed, request_text, Some(&wallet_contacts(wallet_path)))
 }

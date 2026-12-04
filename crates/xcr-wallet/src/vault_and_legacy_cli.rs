@@ -11,6 +11,7 @@
 //! **only** finalized distributions (`finalized_epoch.is_some()`). Living policies and policies in
 //! their 30-day grace window are never surfaced to beneficiaries.
 
+use crate::wallet_file::WalletFile;
 use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -72,7 +73,7 @@ pub fn fetch_vault_state(node: SocketAddr, owner: &Address) -> io::Result<VaultI
     }
 }
 
-pub fn cli_vault_status(wallet_path: &Path, node: SocketAddr) -> io::Result<VaultInfoWire> {
+pub fn cli_vault_status(wallet_path: &WalletFile, node: SocketAddr) -> io::Result<VaultInfoWire> {
     let seed = load_wallet_seed(wallet_path)?;
     let owner = xcr_sdk::pocket_keypair(&seed).address();
     fetch_vault_state(node, &owner)
@@ -113,7 +114,7 @@ pub fn vault_deposit_with_seed(
 }
 
 pub fn cli_vault_deposit(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     amount: Amount,
     timelock_ms: u64,
     node: SocketAddr,
@@ -176,7 +177,7 @@ pub fn vault_queue_withdrawal_with_seed(
 }
 
 pub fn cli_vault_withdraw(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     destination_opt: Option<&str>,
     amount: Amount,
     node: SocketAddr,
@@ -233,7 +234,7 @@ pub fn vault_emergency_cancel_with_seed(
 }
 
 pub fn cli_vault_cancel(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     withdrawal_id: u64,
     use_guardian_wots: bool,
     now_unix: u64,

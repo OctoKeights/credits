@@ -2,9 +2,9 @@
 
 //! Hash-locked payments, payment channels, digital checks and atomic swap offers.
 
+use crate::wallet_file::WalletFile;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
 
 use crate::node_rpc::rpc_call;
 use xcr_net::{HtlcWireRecord, NodeRpcRequest, NodeRpcResponse, PayChanWireRecord};
@@ -25,7 +25,7 @@ pub fn cli_generate_htlc_secret(entropy: [u8; 32]) -> (String, String) {
 }
 
 pub fn cli_htlc_lock(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     recipient_str: &str,
     amount: Amount,
     hashlock_hex: &str,
@@ -141,7 +141,7 @@ pub fn cli_htlc_list(node_addr: SocketAddr) -> io::Result<Vec<HtlcWireRecord>> {
 }
 
 pub fn cli_paychan_open(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     payee_str: &str,
     deposit: Amount,
     expiry_unix: u64,
@@ -183,7 +183,7 @@ pub fn cli_paychan_open(
 }
 
 pub fn cli_paychan_tick_offline(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     channel_hex: &str,
     cumulative_amount: Amount,
 ) -> io::Result<String> {
@@ -203,7 +203,7 @@ pub fn cli_paychan_tick_offline(
 /// Signs a sub-bit streaming voucher (`xcrchanp1_…`) for `cumulative_pico_xcr` in all over the
 /// channel's life, in pico-XCR (1,000,000 to the bit). Offline: nothing is sent.
 pub fn cli_paychan_tick_subbit_offline(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     channel_hex: &str,
     cumulative_pico_xcr: u128,
 ) -> io::Result<String> {
@@ -262,7 +262,7 @@ pub fn cli_paychan_list(node_addr: SocketAddr) -> io::Result<Vec<PayChanWireReco
 }
 
 pub fn cli_check_issue(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     payee_str: &str,
     max_amount: Amount,
     expiry_unix: u64,
@@ -289,7 +289,7 @@ pub fn cli_check_issue(
 }
 
 pub fn cli_check_cash(
-    payee_wallet: &Path,
+    payee_wallet: &WalletFile,
     check_uri: &str,
     actual_amount: Amount,
     node_addr: SocketAddr,
@@ -316,7 +316,7 @@ pub fn cli_check_cash(
 }
 
 pub fn cli_check_cancel(
-    drawer_wallet: &Path,
+    drawer_wallet: &WalletFile,
     check_uri: &str,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
@@ -342,7 +342,7 @@ pub fn cli_check_cancel(
 
 #[allow(clippy::too_many_arguments)]
 pub fn cli_post_swap_offer(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     xcr_amount: Amount,
     counter_asset: &str,
     counter_amount: &str,

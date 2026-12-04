@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use xcr_cli::WalletFile;
 use xcr_cli::group_tabs::{
     SettleOutcome, group_tab_book_path, settle_tab, settlement_fee, view_tab,
 };
@@ -141,7 +142,6 @@ impl Device {
             .arg(&self.wallet)
             .arg("--node")
             .arg(self.node.to_string())
-            .env_remove("XCR_WALLET_PASSWORD")
             .output()
             .unwrap();
         (
@@ -203,9 +203,9 @@ fn group_tab_settles_on_a_real_daemon() {
         let wallet = home.join("credit.wallet");
         let seed = xcr_sdk::new_master_seed();
         if on_chain {
-            cli_init_wallet(&wallet, seed, node).unwrap();
+            cli_init_wallet(&WalletFile::new(&wallet), seed, node).unwrap();
         } else {
-            save_wallet_seed(&wallet, &seed).unwrap();
+            save_wallet_seed(&WalletFile::new(&wallet), &seed).unwrap();
         }
         Device {
             wallet,

@@ -31,6 +31,7 @@ mod commands;
 mod copilot_cmds;
 mod group_tab_cmds;
 mod merchant_cli;
+mod passphrase_input;
 mod sos_cmds;
 
 use std::env;
@@ -42,7 +43,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use xcr_cli::audit_bench::{run_adversarial_attack_suite, run_tps_benchmark};
 use xcr_cli::{
     cli_paychan_tick_offline, cli_paychan_tick_subbit_offline, cli_presigned_sign_offline,
-    cli_release_keygen, set_cli_wallet_password,
+    cli_release_keygen,
 };
 use xcr_sdk::parse_decimal_xcr;
 use xcr_types::Amount;
@@ -62,7 +63,8 @@ struct CliOpts {
     node_addr: SocketAddr,
     node_list: Vec<SocketAddr>,
     use_testnet: bool,
-    wallet_path: PathBuf,
+    /// The `--wallet` file, with how to get its passphrase.
+    wallet_path: xcr_cli::WalletFile,
     bundle_path: PathBuf,
     amount_override: Option<Amount>,
     chips: u64,
@@ -73,7 +75,8 @@ struct CliOpts {
     voucher_uri: String,
     words_phrase: String,
     handle_arg: String,
-    password_arg: Option<String>,
+    /// Where passphrases come from: the terminal, or `--password-stdin`.
+    passphrases: passphrase_input::PassphraseInput,
     query_arg: String,
     challenge_arg: String,
     address_arg: String,
@@ -248,7 +251,7 @@ fn main() {
     let mut pico_total: Option<u128> = None;
     let mut words_phrase = String::new();
     let mut handle_arg = String::new();
-    let mut password_arg: Option<String> = None;
+    let mut password_stdin = false;
     let mut query_arg = String::new();
     let mut challenge_arg = String::new();
     let mut address_arg = String::new();
@@ -429,10 +432,9 @@ fn main() {
                 handle_arg = args[i + 1].clone();
                 i += 2;
             }
-            "--password" if i + 1 < args.len() => {
-                password_arg = Some(args[i + 1].clone());
-                set_cli_wallet_password(Some(args[i + 1].clone()));
-                i += 2;
+            "--password-stdin" => {
+                password_stdin = true;
+                i += 1;
             }
             "--challenge" if i + 1 < args.len() => {
                 challenge_arg = args[i + 1].clone();
@@ -839,6 +841,17 @@ fn main() {
         node_addr = xcr_cli::cli_wallet_node(&wallet_path);
     }
 
+    // Passphrases come from standard input (`--password-stdin`) or a no-echo prompt, never from
+    // the command line or the environment (`passphrase_input`).
+    let passphrases = if password_stdin {
+        passphrase_input::PassphraseInput::from_stdin().unwrap_or_else(|e| fail(&format!("{e}")))
+    } else {
+        passphrase_input::PassphraseInput::Terminal
+    };
+    let wallet = passphrases
+        .wallet(wallet_path.clone())
+        .unwrap_or_else(|e| fail(&format!("{e}")));
+
     if node_list.is_empty() {
         if use_testnet {
             node_list = xcr_consensus::TESTNET_SEED_NODES
@@ -864,7 +877,7 @@ fn main() {
         node_addr,
         node_list: node_list.clone(),
         use_testnet,
-        wallet_path: wallet_path.clone(),
+        wallet_path: wallet.clone(),
         bundle_path: bundle_path.clone(),
         amount_override,
         chips,
@@ -875,7 +888,7 @@ fn main() {
         voucher_uri: voucher_uri.clone(),
         words_phrase: words_phrase.clone(),
         handle_arg: handle_arg.clone(),
-        password_arg: password_arg.clone(),
+        passphrases: passphrases.clone(),
         query_arg: query_arg.clone(),
         challenge_arg: challenge_arg.clone(),
         address_arg: address_arg.clone(),
@@ -1007,7 +1020,7 @@ fn main() {
                 | "node-release-seed"
                 | "node-update-status"
         )
-        && let Ok(chk) = xcr_cli::cli_check_seed(&wallet_path)
+        && let Ok(chk) = xcr_cli::cli_check_seed(&wallet)
         && (!chk.current || chk.file_leaks_seed)
     {
         fail(&format!(
@@ -1086,8 +1099,8 @@ fn main() {
             // With `--pico <N>` the voucher is a sub-bit one: its total is N pico-XCR
             // (1,000,000 to the bit). The payee closes the channel with either kind.
             let signed = match pico_total {
-                Some(pico) => cli_paychan_tick_subbit_offline(&wallet_path, &contract_id_hex, pico),
-                None => cli_paychan_tick_offline(&wallet_path, &contract_id_hex, resolved_amount()),
+                Some(pico) => cli_paychan_tick_subbit_offline(&wallet, &contract_id_hex, pico),
+                None => cli_paychan_tick_offline(&wallet, &contract_id_hex, resolved_amount()),
             };
             match signed {
                 Ok(uri) => println!("Off-Chain Streaming Voucher: {uri}"),
@@ -1158,8 +1171,8 @@ fn main() {
         "raw-lane-hex" => cmd_raw_lane_hex(&opts),
         "unlock-genesis" => cmd_unlock_genesis(&opts),
         "pocket-id" => cmd_pocket_id(&opts),
-        "release-keygen" => match cli_release_keygen(&wallet_path)
-            .and_then(|_| xcr_cli::release_cli::cli_release_authority(&wallet_path))
+        "release-keygen" => match cli_release_keygen(&wallet)
+            .and_then(|_| xcr_cli::release_cli::cli_release_authority(&wallet))
         {
             Ok(authority) => {
                 println!(
@@ -1239,7 +1252,7 @@ fn main() {
         "drop-claim" => cmd_drop_claim(&opts),
         "burn-xcr" | "burn-token" => cmd_burn_xcr(&opts),
         "presigned-prepare" => cmd_presigned_prepare(&opts),
-        "presigned-sign" => match cli_presigned_sign_offline(&wallet_path, &unsigned_uri) {
+        "presigned-sign" => match cli_presigned_sign_offline(&wallet, &unsigned_uri) {
             Ok(sig_bundle) => println!("Signed pre-signed transfer: {sig_bundle}"),
             Err(e) => fail(&format!("presigned-sign failed: {e}")),
         },

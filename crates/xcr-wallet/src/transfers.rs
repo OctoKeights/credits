@@ -2,6 +2,7 @@
 
 //! Balance and ordinary payments: sending with a range proof and resolving who a recipient is.
 
+use crate::wallet_file::WalletFile;
 use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -23,7 +24,7 @@ use crate::wallet_file::{cli_sidecar_path, load_wallet_seed};
 
 /// Queries the live `Pocket` balance and `nonce` for `wallet_path` from `node_addr`.
 pub fn cli_get_balance(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     node_addr: SocketAddr,
 ) -> io::Result<(Address, NodeRpcResponse)> {
     let master = load_wallet_seed(wallet_path)?;
@@ -40,7 +41,7 @@ pub fn cli_get_balance(
 /// Builds a signed 1-RTT `FastTransfer` + **672-byte 64-bit Logarithmic Bulletproof**,
 /// sends it over UDP to `node_addr`, and returns the finalized WAL receipt.
 pub fn cli_send_bulletproof_payment(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     recipient_tag: &[u8],
     amount: Amount,
     fee: Amount,
@@ -116,7 +117,7 @@ pub(crate) fn lookup_stealth_short_code(
 /// Builds a signed 1-RTT `FastTransfer` + `672B` Bulletproof with an optional end-to-end encrypted
 /// stealth memo (`<= 64` UTF-8 bytes), supporting `xcr:` URIs and `@handle` resolution.
 pub fn cli_send_bulletproof_payment_with_memo(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     recipient_tag: &[u8],
     amount: Amount,
     fee: Amount,

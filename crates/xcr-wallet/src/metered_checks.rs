@@ -15,6 +15,7 @@
 //! stops, the payee can cash the last total it holds and no more. Signing readings needs no
 //! network. A cheque is cashed once, at the end.
 
+use crate::wallet_file::WalletFile;
 use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -171,7 +172,7 @@ fn append(
 /// Makes the cheque's meter key and saves it in the wallet's meter book before returning the
 /// cheque's id and its `xcrmeter1_` text. Nothing is sent to the network and nothing is locked.
 pub fn cli_metered_check_issue(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     payee_str: &str,
     max_amount: Amount,
     expiry_unix: u64,
@@ -235,7 +236,7 @@ fn written_check(
 /// A total below the last one signed is refused, and so is one above the cheque's ceiling.
 /// Needs no network. Returns the reading and the total signed before it, if any.
 pub fn cli_metered_check_reading(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     check_reference: &str,
     total: Amount,
 ) -> io::Result<(MeterReading, Option<Amount>)> {
@@ -265,7 +266,7 @@ pub fn cli_metered_check_reading(
 /// Cashes a metered cheque as its payee, against the reading given (the latest one the payee
 /// holds). `amount` is what to take; without it the payee takes the reading's whole total.
 pub fn cli_metered_check_cash(
-    payee_wallet: &Path,
+    payee_wallet: &WalletFile,
     check_uri: &str,
     reading_uri: &str,
     amount: Option<Amount>,
@@ -299,7 +300,7 @@ pub fn cli_metered_check_cash(
 /// Cancels a metered cheque as its drawer. `check_reference` is the cheque's `xcrmeter1_` text,
 /// or the id of a cheque in this wallet's meter book.
 pub fn cli_metered_check_cancel(
-    drawer_wallet: &Path,
+    drawer_wallet: &WalletFile,
     check_reference: &str,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {

@@ -15,6 +15,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use xcr_cli::WalletFile;
 use xcr_cli::cancellable::{
     cancel_send_with_seed, list_pending, receipt_message, send_cancellable_with_seed, send_outcome,
 };
@@ -149,7 +150,6 @@ fn try_cli(wallet: &Path, node: SocketAddr, args: &[&str]) -> (bool, String, Str
         .arg(wallet)
         .arg("--node")
         .arg(node.to_string())
-        .env_remove("XCR_WALLET_PASSWORD")
         .output()
         .unwrap();
     (
@@ -180,8 +180,10 @@ fn the_same_through_the_xcr_cli_binary(dir: &Path, node: SocketAddr, carol_w: &P
     let erin_w = dir.join("erin.wallet");
     let frank_w = dir.join("frank.wallet");
     // The binary runs for the daemon's devnet (`--devnet`): a wallet signs for one network only.
-    let (erin, _) = cli_init_wallet(&erin_w, xcr_sdk::new_master_seed(), node).unwrap();
-    let (frank, _) = cli_init_wallet(&frank_w, xcr_sdk::new_master_seed(), node).unwrap();
+    let (erin, _) =
+        cli_init_wallet(&WalletFile::new(&erin_w), xcr_sdk::new_master_seed(), node).unwrap();
+    let (frank, _) =
+        cli_init_wallet(&WalletFile::new(&frank_w), xcr_sdk::new_master_seed(), node).unwrap();
     let erin_seed = load_wallet_seed(&erin_w).unwrap();
     let frank_seed = load_wallet_seed(&frank_w).unwrap();
     let carol_seed = load_wallet_seed(carol_w).unwrap();
@@ -354,11 +356,12 @@ fn the_shield_and_the_co_pilot_on_a_real_daemon() {
         wallet("mallory"),
         wallet("dave"),
     );
-    let (alice, _) = cli_init_wallet(&alice_w, [0xA1; 32], node).unwrap();
-    let (carol, _) = cli_init_wallet(&carol_w, xcr_sdk::new_master_seed(), node).unwrap();
-    let (bob, _) = cli_init_wallet(&bob_w, [0xB1; 32], node).unwrap();
-    let (mallory, _) = cli_init_wallet(&mallory_w, [0x3A; 32], node).unwrap();
-    let (dave, _) = cli_init_wallet(&dave_w, [0xD1; 32], node).unwrap();
+    let (alice, _) = cli_init_wallet(&WalletFile::new(&alice_w), [0xA1; 32], node).unwrap();
+    let (carol, _) =
+        cli_init_wallet(&WalletFile::new(&carol_w), xcr_sdk::new_master_seed(), node).unwrap();
+    let (bob, _) = cli_init_wallet(&WalletFile::new(&bob_w), [0xB1; 32], node).unwrap();
+    let (mallory, _) = cli_init_wallet(&WalletFile::new(&mallory_w), [0x3A; 32], node).unwrap();
+    let (dave, _) = cli_init_wallet(&WalletFile::new(&dave_w), [0xD1; 32], node).unwrap();
     // Opening a wallet file is what tells the process where its shield settings live.
     let alice_seed = load_wallet_seed(&alice_w).unwrap();
     let carol_seed = load_wallet_seed(&carol_w).unwrap();
@@ -440,7 +443,7 @@ fn the_shield_and_the_co_pilot_on_a_real_daemon() {
     // --- 3. A small amount to a stranger is instant too. ---
     let a1 = balance(alice, node);
     let small = cli_send_bulletproof_payment_with_memo(
-        &alice_w,
+        &WalletFile::new(&alice_w),
         stealth_uri(&mallory_seed).as_bytes(),
         xcr(1),
         fee(),
@@ -463,7 +466,7 @@ fn the_shield_and_the_co_pilot_on_a_real_daemon() {
     // --- 4. A large first payment: no send path lets it leave instantly. ---
     let (a2, m2) = (balance(alice, node), balance(mallory, node));
     let why = refused(cli_free_transfer(
-        &alice_w,
+        &WalletFile::new(&alice_w),
         &hex(&mallory),
         xcr(6),
         now(),
@@ -471,7 +474,7 @@ fn the_shield_and_the_co_pilot_on_a_real_daemon() {
     ));
     assert!(why.contains("new-recipient shield"), "{why}");
     refused(cli_parallel_lane_pay(
-        &alice_w,
+        &WalletFile::new(&alice_w),
         &hex(&mallory),
         7,
         xcr(6),
@@ -480,7 +483,7 @@ fn the_shield_and_the_co_pilot_on_a_real_daemon() {
     // Privately to the address Alice paid one coin a moment ago: paying a little first doesn't
     // make a stranger known.
     let why = refused(cli_send_bulletproof_payment_with_memo(
-        &alice_w,
+        &WalletFile::new(&alice_w),
         stealth_uri(&mallory_seed).as_bytes(),
         xcr(6),
         fee(),
@@ -490,7 +493,11 @@ fn the_shield_and_the_co_pilot_on_a_real_daemon() {
     assert!(why.contains("a short while ago"), "{why}");
     // One leg of a batch.
     let batch = format!("{}:6:invoice", stealth_uri(&mallory_seed));
-    refused(cli_send_multi_payout(&alice_w, &batch, node));
+    refused(cli_send_multi_payout(
+        &WalletFile::new(&alice_w),
+        &batch,
+        node,
+    ));
     // A link anyone could collect.
     refused(gate(&alice_seed, &ShieldTo::nobody(), xcr(6)));
     // A private address can't take a cancellable send, so the shield refuses instead of
@@ -525,7 +532,7 @@ fn the_shield_and_the_co_pilot_on_a_real_daemon() {
         ChangeOutcome::Delayed { .. }
     ));
     refused(cli_free_transfer(
-        &alice_w,
+        &WalletFile::new(&alice_w),
         &hex(&mallory),
         xcr(6),
         now(),
@@ -578,7 +585,7 @@ fn the_shield_and_the_co_pilot_on_a_real_daemon() {
         cancel_until_unix: now() + 3_600,
     };
     cli_send_bulletproof_payment_with_memo(
-        &mallory_w,
+        &WalletFile::new(&mallory_w),
         stealth_uri(&carol_seed).as_bytes(),
         Amount::from_bits(1),
         fee(),
@@ -630,7 +637,7 @@ fn the_shield_and_the_co_pilot_on_a_real_daemon() {
     };
     let a3 = balance(alice, node);
     cli_send_bulletproof_payment_with_memo(
-        &mallory_w,
+        &WalletFile::new(&mallory_w),
         stealth_uri(&alice_seed).as_bytes(),
         Amount::from_bits(1),
         fee(),
@@ -682,7 +689,7 @@ fn the_shield_and_the_co_pilot_on_a_real_daemon() {
     assert_eq!(real.status, WatchedStatus::Undone);
     // An undone payment didn't make Mallory someone Alice knows.
     refused(cli_free_transfer(
-        &alice_w,
+        &WalletFile::new(&alice_w),
         &hex(&mallory),
         xcr(6),
         now(),

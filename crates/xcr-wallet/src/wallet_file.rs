@@ -4,8 +4,9 @@
 //! the network whose keys are in use.
 
 use std::net::SocketAddr;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use std::{fs, io};
 
@@ -13,8 +14,9 @@ use crate::node_rpc::rpc_call;
 use xcr_consensus::NetworkProfile;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
 use xcr_sdk::{
-    ActivityEntry, EncryptedActivityLog, ZeroizingSeed, encrypt_wallet_seed,
-    is_encrypted_wallet_bytes, open_wallet_bytes,
+    ActivityEntry, EncryptedActivityLog, OpenedWallet, SlotRole, ZeroizingPassphrase,
+    ZeroizingSeed, is_encrypted_wallet_bytes, is_paired_wallet_bytes, keystore_needs_upgrade,
+    open_and_pair, open_any_wallet, reseal_slot, seal_paired_wallet,
 };
 use xcr_types::{Address, Amount};
 
@@ -24,48 +26,239 @@ use crate::safe_send::{SafeSendError, cli_move_to_new_wallet_with_seeds};
 /// Persisted 32-byte wallet master seed stored locally on disk (`XCRSEED1` + 32 bytes).
 pub const WALLET_FILE_MAGIC: [u8; 8] = *b"XCRSEED1";
 
-pub(crate) fn write_plain_wallet_seed(path: &Path, seed: &[u8; 32]) -> io::Result<()> {
+/// Asks for the passphrase of the wallet file at the path given, when it turns out to be
+/// encrypted. `xcr-cli` passes a no-echo terminal prompt; an app passes nothing and gives the
+/// passphrase up front ([`WalletFile::with_passphrase`]).
+pub type PassphrasePrompt = Arc<dyn Fn(&Path) -> io::Result<ZeroizingPassphrase> + Send + Sync>;
+
+#[derive(Clone)]
+enum PassphraseSource {
+    None,
+    Given(ZeroizingPassphrase),
+    Ask {
+        prompt: PassphrasePrompt,
+        answer: Arc<OnceLock<ZeroizingPassphrase>>,
+        asking: Arc<Mutex<()>>,
+    },
+}
+
+/// A wallet file and how to get the passphrase that opens it.
+///
+/// Every wallet function that opens the file takes one of these, so the passphrase travels with
+/// the call that needs it: there is no process-wide password, no environment variable, and two
+/// threads opening two wallets never see each other's passphrase. It dereferences to the file's
+/// [`Path`], for the side files kept beside it.
+#[derive(Clone)]
+pub struct WalletFile {
+    path: PathBuf,
+    source: PassphraseSource,
+}
+
+impl std::fmt::Debug for WalletFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WalletFile")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
+}
+
+impl WalletFile {
+    /// A wallet file opened without a passphrase: only a plain (`XCRSEED1`) file opens, and a
+    /// new file is written unencrypted.
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            source: PassphraseSource::None,
+        }
+    }
+
+    /// A wallet file with its passphrase. A new file is sealed with it.
+    pub fn with_passphrase(path: impl Into<PathBuf>, passphrase: ZeroizingPassphrase) -> Self {
+        let source = if passphrase.is_empty() {
+            PassphraseSource::None
+        } else {
+            PassphraseSource::Given(passphrase)
+        };
+        Self {
+            path: path.into(),
+            source,
+        }
+    }
+
+    /// A wallet file whose passphrase is asked for with `prompt` the first time an encrypted file
+    /// is opened, and then kept by this value (and its clones) only. A new file is written
+    /// unencrypted: choosing a passphrase is always explicit.
+    pub fn asking(path: impl Into<PathBuf>, prompt: PassphrasePrompt) -> Self {
+        Self {
+            path: path.into(),
+            source: PassphraseSource::Ask {
+                prompt,
+                answer: Arc::new(OnceLock::new()),
+                asking: Arc::new(Mutex::new(())),
+            },
+        }
+    }
+
+    /// The same way of getting a passphrase, for another file (a new wallet, a sponsor's wallet).
+    pub fn at(&self, path: impl Into<PathBuf>) -> Self {
+        let source = match &self.source {
+            PassphraseSource::Ask { prompt, .. } => PassphraseSource::Ask {
+                prompt: prompt.clone(),
+                answer: Arc::new(OnceLock::new()),
+                asking: Arc::new(Mutex::new(())),
+            },
+            PassphraseSource::Given(_) | PassphraseSource::None => PassphraseSource::None,
+        };
+        Self {
+            path: path.into(),
+            source,
+        }
+    }
+
+    /// The file's path.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The passphrase a new file is sealed with: only one given explicitly.
+    pub fn new_file_passphrase(&self) -> Option<&str> {
+        match &self.source {
+            PassphraseSource::Given(p) => Some(p.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The passphrase to open a file whose bytes are `raw`: `None` for a plain file, otherwise the
+    /// given one or the prompt's answer (asked once).
+    pub fn passphrase_for(&self, raw: &[u8]) -> io::Result<Option<&str>> {
+        if !is_encrypted_wallet_bytes(raw) {
+            return Ok(None);
+        }
+        match &self.source {
+            PassphraseSource::None => Ok(None),
+            PassphraseSource::Given(p) => Ok(Some(p.as_str())),
+            PassphraseSource::Ask {
+                prompt,
+                answer,
+                asking,
+            } => {
+                let _one_at_a_time = asking.lock().unwrap_or_else(|e| e.into_inner());
+                if answer.get().is_none() {
+                    let typed = prompt(&self.path)?;
+                    let _ = answer.set(typed);
+                }
+                Ok(answer.get().map(ZeroizingPassphrase::as_str))
+            }
+        }
+    }
+}
+
+impl Deref for WalletFile {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl AsRef<Path> for WalletFile {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Anything a wallet can be opened from: a [`WalletFile`], or a bare path (plain files only).
+pub trait WalletSource {
+    /// The wallet file's path.
+    fn wallet_path(&self) -> &Path;
+    /// The passphrase for a file whose bytes are `raw` ([`WalletFile::passphrase_for`]).
+    fn passphrase_for(&self, raw: &[u8]) -> io::Result<Option<&str>>;
+}
+
+impl WalletSource for WalletFile {
+    fn wallet_path(&self) -> &Path {
+        &self.path
+    }
+    fn passphrase_for(&self, raw: &[u8]) -> io::Result<Option<&str>> {
+        WalletFile::passphrase_for(self, raw)
+    }
+}
+
+impl WalletSource for Path {
+    fn wallet_path(&self) -> &Path {
+        self
+    }
+    fn passphrase_for(&self, _raw: &[u8]) -> io::Result<Option<&str>> {
+        Ok(None)
+    }
+}
+
+impl WalletSource for PathBuf {
+    fn wallet_path(&self) -> &Path {
+        self
+    }
+    fn passphrase_for(&self, _raw: &[u8]) -> io::Result<Option<&str>> {
+        Ok(None)
+    }
+}
+
+fn keystore_err(e: xcr_sdk::KeystoreError) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, e.to_string())
+}
+
+/// Writes `bytes` to `path` through a temporary file and a rename, so a crash never leaves half a
+/// wallet file, creating the folder first.
+pub(crate) fn write_wallet_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent)?;
     }
-    let mut buf = Vec::with_capacity(40);
-    buf.extend_from_slice(&WALLET_FILE_MAGIC);
-    buf.extend_from_slice(seed);
-    xcr_durable_fs::replace_file_durably(path, &buf)
+    crate::duress_pin::write_wallet_file(path, bytes)
 }
 
-/// Active CLI passphrase from `--password` or `XCR_WALLET_PASSWORD`, if non-empty.
-pub fn active_cli_password() -> Option<String> {
-    let override_pw = CLI_PASSWORD_OVERRIDE.lock().ok().and_then(|g| g.clone());
-    override_pw
-        .or_else(|| std::env::var("XCR_WALLET_PASSWORD").ok())
-        .filter(|p| !p.is_empty())
-}
-
-/// Saves `seed` to `path`. When a passphrase is set (`--password` or `XCR_WALLET_PASSWORD`),
-/// seals immediately in memory-hard `XCRENC03` format so plaintext `XCRSEED1` never touches disk.
-pub fn save_wallet_seed(path: &Path, seed: &[u8; 32]) -> io::Result<()> {
-    if let Some(pw) = active_cli_password() {
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent)?;
+/// The bytes of a new wallet file holding `seed`: the two-slot `XCRENC06` file
+/// ([`xcr_sdk::seal_paired_wallet`]) under `passphrase`, the same shape every app writes, or a
+/// plain `XCRSEED1` file when there is none.
+pub fn new_wallet_file_bytes(seed: &[u8; 32], passphrase: Option<&str>) -> io::Result<Vec<u8>> {
+    match passphrase.filter(|p| !p.is_empty()) {
+        Some(pw) => Ok(seal_paired_wallet(seed, pw)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?
+            .to_vec()),
+        None => {
+            let mut buf = Vec::with_capacity(40);
+            buf.extend_from_slice(&WALLET_FILE_MAGIC);
+            buf.extend_from_slice(seed);
+            Ok(buf)
         }
-        let sealed = encrypt_wallet_seed(seed, &pw, xcr_crypto::os_random_16(), 1)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
-        return xcr_durable_fs::replace_file_durably(path, &sealed);
     }
-    write_plain_wallet_seed(path, seed)
 }
 
-static CLI_PASSWORD_OVERRIDE: Mutex<Option<String>> = Mutex::new(None);
+/// Saves `seed` as the wallet file `wallet`: sealed in the two-slot `XCRENC06` format when a
+/// passphrase was given for it ([`WalletFile::new_file_passphrase`]), so the seed never touches
+/// the disk in the clear; a plain `XCRSEED1` file otherwise.
+pub fn save_wallet_seed(wallet: &WalletFile, seed: &[u8; 32]) -> io::Result<()> {
+    write_wallet_bytes(
+        wallet.path(),
+        &new_wallet_file_bytes(seed, wallet.new_file_passphrase())?,
+    )
+}
 
-/// Sets the in-process wallet passphrase supplied via `--password` on `xcr-cli`.
-pub fn set_cli_wallet_password(password: Option<String>) {
-    if let Ok(mut guard) = CLI_PASSWORD_OVERRIDE.lock() {
-        *guard = password;
+/// Opens the wallet file `wallet` and, if it is an older format ([`keystore_needs_upgrade`]),
+/// writes it again as a two-slot `XCRENC06` file first (keeping a decoy where the old file has
+/// one: see [`xcr_sdk::open_and_pair`]).
+pub fn open_wallet_file<W: WalletSource + ?Sized>(wallet: &W) -> io::Result<OpenedWallet> {
+    let path = wallet.wallet_path();
+    let raw = fs::read(path)?;
+    let pass = wallet.passphrase_for(&raw)?;
+    match pass {
+        Some(pw) if keystore_needs_upgrade(&raw) => {
+            let (opened, upgraded) = open_and_pair(&raw, pw).map_err(keystore_err)?;
+            if let Some(file) = upgraded {
+                write_wallet_bytes(path, &file)?;
+            }
+            Ok(opened)
+        }
+        _ => open_any_wallet(&raw, pass).map_err(keystore_err),
     }
 }
 
@@ -154,8 +347,9 @@ pub fn cli_keys_seed(master_seed: &[u8; 32]) -> [u8; 32] {
 /// Opening a wallet file also tells this process where that wallet keeps its new-recipient
 /// shield settings ([`crate::co_pilot::register_shield_store`]), so every send from it is
 /// checked against them.
-pub fn load_wallet_seed(path: &Path) -> io::Result<[u8; 32]> {
-    let seed = cli_keys_seed(&load_master_seed(path)?);
+pub fn load_wallet_seed<W: WalletSource + ?Sized>(wallet: &W) -> io::Result<[u8; 32]> {
+    let path = wallet.wallet_path();
+    let seed = cli_keys_seed(&load_master_seed(wallet)?);
     crate::co_pilot::register_shield_store(
         &seed,
         crate::co_pilot::cli_co_pilot_path_for(path, &seed),
@@ -167,50 +361,128 @@ pub fn load_wallet_seed(path: &Path) -> io::Result<[u8; 32]> {
 
 /// The wallet file's master seed, the same on every network. For the recovery words, backups and
 /// the release key only; keys come from [`load_wallet_seed`].
-pub fn load_master_seed(path: &Path) -> io::Result<[u8; 32]> {
-    let override_pw = CLI_PASSWORD_OVERRIDE.lock().ok().and_then(|g| g.clone());
-    let env_pass = override_pw.or_else(|| std::env::var("XCR_WALLET_PASSWORD").ok());
-    let z = load_wallet_seed_with_password(path, env_pass.as_deref())?;
-    Ok(*z.as_bytes())
+pub fn load_master_seed<W: WalletSource + ?Sized>(wallet: &W) -> io::Result<[u8; 32]> {
+    Ok(*open_wallet_file(wallet)?.seed.as_bytes())
 }
 
-/// Loads either a plaintext `XCRSEED1` wallet or an `XCRENC01` passphrase-encrypted wallet,
-/// returning a `ZeroizingSeed` that scrubs RAM on `Drop`.
+/// Opens the wallet file at `path` with `password` (plain, one-slot or two-slot), returning a
+/// `ZeroizingSeed` that scrubs RAM on `Drop`. It never rewrites the file.
 pub fn load_wallet_seed_with_password(
     path: &Path,
     password: Option<&str>,
 ) -> io::Result<ZeroizingSeed> {
     let raw = fs::read(path)?;
-    open_wallet_bytes(&raw, password)
-        .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e.to_string()))
+    open_any_wallet(&raw, password)
+        .map(|o| o.seed)
+        .map_err(keystore_err)
 }
 
-/// Upgrades a wallet file on disk to the 80-byte memory-hard `XCRENC01` passphrase-encrypted format.
-pub fn cli_encrypt_wallet_file(
-    path: &Path,
-    current_password: Option<&str>,
-    new_password: &str,
-    salt_entropy: [u8; 16],
-) -> io::Result<()> {
-    let z = load_wallet_seed_with_password(path, current_password)?;
-    let sealed = encrypt_wallet_seed(z.as_bytes(), new_password, salt_entropy, 1)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
-    xcr_durable_fs::replace_file_durably(path, &sealed)
-}
-
-/// Decrypts an `XCRENC01` / `XCRENC03` wallet file back to plaintext `XCRSEED1` after verifying `password`.
-pub fn cli_decrypt_wallet_file(path: &Path, password: &str) -> io::Result<()> {
-    let raw = fs::read(path)?;
-    if !is_encrypted_wallet_bytes(&raw) {
-        return Ok(());
+/// Encrypts the wallet file `wallet` under `new_password`, or changes its password.
+///
+/// A two-slot file keeps both slots: only the slot `wallet`'s passphrase opens is sealed again,
+/// so a decoy in the other slot keeps opening ([`xcr_sdk::reseal_slot`]). Any other file (plain,
+/// one-slot, or older) becomes a two-slot `XCRENC06` file with random bytes in the other slot,
+/// the same shape every wallet file has. Written through a temporary file and a rename.
+pub fn cli_encrypt_wallet_file(wallet: &WalletFile, new_password: &str) -> io::Result<()> {
+    if new_password.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the new passphrase must not be empty",
+        ));
     }
-    let z = open_wallet_bytes(&raw, Some(password))
-        .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e.to_string()))?;
-    write_plain_wallet_seed(path, z.as_bytes())
+    let raw = fs::read(wallet.path())?;
+    let opened = open_any_wallet(&raw, wallet.passphrase_for(&raw)?).map_err(keystore_err)?;
+    let file = match opened.slot {
+        Some(slot) if is_paired_wallet_bytes(&raw) => reseal_slot(
+            &raw,
+            slot,
+            opened.seed.as_bytes(),
+            new_password,
+            opened.role,
+        )
+        .map_err(keystore_err)?,
+        _ => {
+            debug_assert_eq!(opened.role, SlotRole::Alone);
+            seal_paired_wallet(opened.seed.as_bytes(), new_password).map_err(keystore_err)?
+        }
+    };
+    write_wallet_bytes(wallet.path(), &file)
+}
+
+/// Writes the seed of the encrypted wallet file `wallet` to a new plain `XCRSEED1` file at `out`.
+///
+/// The encrypted file is never touched. `out` must not exist yet (so nothing, least of all the
+/// encrypted original, is overwritten); it is written through a temporary file and a rename and,
+/// on Unix, readable by its owner only.
+pub fn cli_decrypt_wallet_file(wallet: &WalletFile, out: &Path) -> io::Result<()> {
+    let raw = fs::read(wallet.path())?;
+    if !is_encrypted_wallet_bytes(&raw) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not encrypted", wallet.path().display()),
+        ));
+    }
+    let same = out == wallet.path()
+        || matches!(
+            (fs::canonicalize(out), fs::canonicalize(wallet.path())),
+            (Ok(a), Ok(b)) if a == b
+        );
+    if same || out.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "{} already exists; name a new file for the decrypted copy",
+                out.display()
+            ),
+        ));
+    }
+    let opened = open_any_wallet(&raw, wallet.passphrase_for(&raw)?).map_err(keystore_err)?;
+    let plain = new_wallet_file_bytes(opened.seed.as_bytes(), None)?;
+    write_new_private_file(out, &plain)
+}
+
+/// Writes `bytes` as the new file `out`: into a temporary file beside it that only the owner can
+/// read (on Unix), flushed to disk, then linked into place without replacing anything. If `out`
+/// appeared meanwhile, nothing is written.
+fn write_new_private_file(out: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = out.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let mut name = out.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(
+        ".{}.tmp",
+        xcr_sdk::hex_encode(&xcr_crypto::os_random_16()[..6])
+    ));
+    let tmp = out.with_file_name(name);
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let written = opts.open(&tmp).and_then(|mut f| {
+        f.write_all(bytes)?;
+        f.sync_all()
+    });
+    // A hard link never replaces an existing file; a file system without hard links gets a
+    // rename after a last check instead.
+    let placed = written.and_then(|()| match fs::hard_link(&tmp, out) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) if out.exists() => Err(io::Error::from(io::ErrorKind::AlreadyExists)),
+        Err(_) => fs::rename(&tmp, out),
+    });
+    let _ = fs::remove_file(&tmp);
+    placed?;
+    xcr_durable_fs::sync_parent_dir(out)
 }
 
 /// Reads and decrypts the local AEAD-encrypted `<wallet>.history` receipt log.
-pub fn cli_read_activity_history(wallet_path: &Path) -> io::Result<Vec<ActivityEntry>> {
+pub fn cli_read_activity_history(wallet_path: &WalletFile) -> io::Result<Vec<ActivityEntry>> {
     let master = load_wallet_seed(wallet_path)?;
     let log = EncryptedActivityLog::load(&cli_sidecar_path(wallet_path, "history"), &master);
     Ok(log.entries().to_vec())
@@ -218,7 +490,10 @@ pub fn cli_read_activity_history(wallet_path: &Path) -> io::Result<Vec<ActivityE
 
 /// Signs an `xcrown1_` proof that this wallet controls its pocket address, for an exchange that
 /// must check a self-hosted wallet (`docs/FINANCIAL_REGULATION.md` 2.2).
-pub fn cli_prove_address(wallet_path: &Path, challenge: &str) -> io::Result<(Address, String)> {
+pub fn cli_prove_address(
+    wallet_path: &WalletFile,
+    challenge: &str,
+) -> io::Result<(Address, String)> {
     let master = load_wallet_seed(wallet_path)?;
     let proof = xcr_sdk::prove_pocket_ownership(&crate::cli_chain(), &master, challenge)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
@@ -242,7 +517,7 @@ pub struct SeedCheck {
 
 /// Checks whether the wallet at `wallet_path` was made by this version or by an earlier build
 /// whose seeds can be guessed.
-pub fn cli_check_seed(wallet_path: &Path) -> io::Result<SeedCheck> {
+pub fn cli_check_seed(wallet_path: &WalletFile) -> io::Result<SeedCheck> {
     let raw = fs::read(wallet_path)?;
     let seed = load_master_seed(wallet_path)?;
     Ok(SeedCheck {
@@ -264,24 +539,21 @@ pub struct MoveWalletReport {
     pub moved: Amount,
 }
 
-/// Replaces the wallet at `old_path` with a new one at `new_path` and moves its money across
+/// Replaces the wallet `old_wallet` with a new one, `new_wallet`, and moves its money across
 /// ([`cli_move_to_new_wallet_with_seeds`]). The new wallet gets a fresh seed with this version's
-/// mark, encrypted with `new_password` when one is given.
+/// mark, sealed in the two-slot format under `new_wallet`'s passphrase when one is given.
 ///
 /// Safe to run again after a failure: an existing `new_path` holding a current seed is reused, so
 /// the money never goes to a wallet whose words weren't shown.
 pub fn cli_move_wallet(
-    old_path: &Path,
-    new_path: &Path,
-    new_password: Option<&str>,
+    old_wallet: &WalletFile,
+    new_wallet: &WalletFile,
     node_addr: SocketAddr,
 ) -> io::Result<MoveWalletReport> {
-    let old_seed = load_wallet_seed(old_path)?;
+    let new_path = new_wallet.path();
+    let old_seed = load_wallet_seed(old_wallet)?;
     let (new_seed, created) = if new_path.exists() {
-        let raw = fs::read(new_path)?;
-        let seed = *open_wallet_bytes(&raw, new_password)
-            .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e.to_string()))?
-            .as_bytes();
+        let seed = load_master_seed(new_wallet)?;
         if !xcr_sdk::is_current_seed(&seed) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -295,18 +567,7 @@ pub fn cli_move_wallet(
     } else {
         let seed = xcr_sdk::new_master_seed();
         // Written encrypted from the start: the seed never touches the disk in the clear.
-        if let Some(pw) = new_password.filter(|p| !p.is_empty()) {
-            let sealed = encrypt_wallet_seed(&seed, pw, xcr_crypto::os_random_16(), 1)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
-            if let Some(parent) = new_path.parent()
-                && !parent.as_os_str().is_empty()
-            {
-                fs::create_dir_all(parent)?;
-            }
-            xcr_durable_fs::replace_file_durably(new_path, &sealed)?;
-        } else {
-            save_wallet_seed(new_path, &seed)?;
-        }
+        save_wallet_seed(new_wallet, &seed)?;
         (seed, true)
     };
     let new_master = new_seed;
@@ -342,7 +603,7 @@ pub fn cli_move_wallet(
 /// Initializes a new local wallet seed file and registers its `Spending Pocket` key
 /// on `node_addr` with an initial devnet worker grant (`20.000000 XCR`, `25.000000 XCR` daily cap).
 pub fn cli_init_wallet(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     seed_entropy: [u8; 32],
     node_addr: SocketAddr,
 ) -> io::Result<(Address, NodeRpcResponse)> {

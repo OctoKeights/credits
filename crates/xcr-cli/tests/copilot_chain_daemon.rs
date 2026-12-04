@@ -21,6 +21,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use xcr_cli::WalletFile;
 use xcr_cli::cancellable::{list_pending, send_outcome};
 use xcr_cli::copilot_chain::{copilot_status, my_copilot_key_code};
 use xcr_cli::{cli_init_wallet, cli_shutdown_daemon, load_wallet_seed};
@@ -128,7 +129,6 @@ fn try_cli(wallet: &Path, node: SocketAddr, args: &[&str]) -> (bool, String, Str
         .arg(wallet)
         .arg("--node")
         .arg(node.to_string())
-        .env_remove("XCR_WALLET_PASSWORD")
         .output()
         .unwrap();
     (
@@ -196,7 +196,8 @@ fn a_registered_co_pilot_cancels_and_a_sub_bit_voucher_closes_a_channel() {
     // The binary only opens wallets whose seed carries the current version mark.
     let wallet = |name: &str| {
         let path = dir.join(format!("{name}.wallet"));
-        let (address, _) = cli_init_wallet(&path, xcr_sdk::new_master_seed(), node).unwrap();
+        let (address, _) =
+            cli_init_wallet(&WalletFile::new(&path), xcr_sdk::new_master_seed(), node).unwrap();
         (path, address)
     };
     let (erin_w, erin) = wallet("erin");

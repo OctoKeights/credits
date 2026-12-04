@@ -12,6 +12,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use xcr_cli::WalletFile;
 use xcr_cli::cash_links::{
     CashLinkClaimError, CashLinkState, CashLinkTerms, cash_link_claim_with_seed,
     cash_link_create_with_seed, cash_link_needs_take_back, cash_link_state,
@@ -135,7 +136,8 @@ fn cash_links_on_a_real_daemon() {
     let fee = Amount::from_bits(MIN_BASE_FEE_BITS);
     let two_fees = fee.checked_add(fee).unwrap();
 
-    let (alice, _) = cli_init_wallet(&dir.join("alice.wallet"), [0x71; 32], node).unwrap();
+    let (alice, _) =
+        cli_init_wallet(&WalletFile::new(dir.join("alice.wallet")), [0x71; 32], node).unwrap();
     // The keys come from the wallet's seed on the network the CLI runs for.
     let alice_seed = xcr_cli::cli_keys_seed(&[0x71; 32]);
     // Carol has only a seed: no wallet file, no Pocket, nothing on chain.

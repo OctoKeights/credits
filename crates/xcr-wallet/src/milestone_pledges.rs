@@ -13,9 +13,9 @@
 //!
 //! Nothing here pays out or refunds: the network does both by itself at each seal.
 
+use crate::wallet_file::WalletFile;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
 
 use crate::node_rpc::rpc_call;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
@@ -150,7 +150,7 @@ pub fn milestone_pledge_create_with_seed(
 /// [`milestone_pledge_create_with_seed`] with the seed of the wallet at `wallet_path`.
 #[allow(clippy::too_many_arguments)]
 pub fn cli_create_milestone_pledge(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     beneficiary: &str,
     title: &str,
     goal: Amount,
@@ -210,7 +210,7 @@ pub fn milestone_pledge_veto_with_seed(
 /// [`milestone_pledge_veto_with_seed`] with the seed of the wallet at `wallet_path` and the
 /// pledge's id as 64 hex characters.
 pub fn cli_veto_milestone_pledge(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     group_pledge_hex: &str,
     withdraw: bool,
     salt: [u8; 16],
@@ -382,7 +382,7 @@ pub fn milestone_pledge_status(
 /// [`milestone_pledge_status`] with the pledge's id as 64 hex characters, answering for the
 /// wallet at `wallet_path` if there is one.
 pub fn cli_milestone_pledge_status(
-    wallet_path: Option<&Path>,
+    wallet_path: Option<&WalletFile>,
     group_pledge_hex: &str,
     node_addr: SocketAddr,
 ) -> io::Result<Option<MilestonePledgeView>> {

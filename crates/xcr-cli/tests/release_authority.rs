@@ -7,6 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use xcr_cli::WalletFile;
 use xcr_cli::node_update_cli::cli_node_release_sign;
 use xcr_cli::release_cli::{
     cli_release_authority, cli_release_combine, cli_release_cosign, cli_release_policy,
@@ -27,7 +28,7 @@ fn test_dir(name: &str) -> PathBuf {
 
 fn release_wallet(dir: &Path, name: &str) -> PathBuf {
     let wallet = dir.join(name);
-    cli_release_keygen(&wallet).unwrap();
+    cli_release_keygen(&WalletFile::new(&wallet)).unwrap();
     wallet
 }
 
@@ -42,14 +43,14 @@ fn strip_lines(text: &str, prefixes: &[&str]) -> String {
 fn a_single_signer_release_verifies_only_with_both_keys_named() {
     let dir = test_dir("single");
     let wallet = release_wallet(&dir, "release.wallet");
-    let authority = cli_release_authority(&wallet).unwrap();
+    let authority = cli_release_authority(&WalletFile::new(&wallet)).unwrap();
     let classical = authority.classical_pubkey_hex();
     let quantum_safe = authority.authority_key_hex();
 
     let binary = dir.join("xcr-desktop.exe");
     fs::write(&binary, vec![0x5Au8; 8_192]).unwrap();
     let (_, text) = cli_release_sign_manifest(
-        &wallet,
+        &WalletFile::new(&wallet),
         &binary,
         &ReleaseDetails {
             version: "0.6.0.abc1234",
@@ -87,7 +88,8 @@ fn a_single_signer_release_verifies_only_with_both_keys_named() {
             .contains("both --pubkey and --authority")
     );
     // Someone else's quantum-safe key.
-    let other = cli_release_authority(&release_wallet(&dir, "other.wallet")).unwrap();
+    let other =
+        cli_release_authority(&WalletFile::new(release_wallet(&dir, "other.wallet"))).unwrap();
     assert!(
         cli_release_verify_manifest(
             &manifest,
@@ -115,7 +117,7 @@ fn a_single_signer_release_verifies_only_with_both_keys_named() {
 #[test]
 fn one_manifest_signs_every_platform_and_each_build_verifies_only_as_itself() {
     let dir = test_dir("multi-os");
-    let wallet = release_wallet(&dir, "release.wallet");
+    let wallet = WalletFile::new(release_wallet(&dir, "release.wallet"));
     let authority = cli_release_authority(&wallet).unwrap();
     let classical = authority.classical_pubkey_hex();
     let quantum_safe = authority.authority_key_hex();
@@ -230,9 +232,13 @@ fn a_two_of_three_release_needs_two_members_for_desktop_and_node() {
         .collect();
     let member_keys: Vec<String> = members
         .iter()
-        .map(|w| cli_release_authority(w).unwrap().authority_key_hex())
+        .map(|w| {
+            cli_release_authority(&WalletFile::new(w))
+                .unwrap()
+                .authority_key_hex()
+        })
         .collect();
-    let classical = cli_release_keygen(&classical_wallet).unwrap();
+    let classical = cli_release_keygen(&WalletFile::new(&classical_wallet)).unwrap();
 
     let (policy, authority) =
         cli_release_policy(2, &member_keys.join(","), Some(&classical)).unwrap();
@@ -246,7 +252,7 @@ fn a_two_of_three_release_needs_two_members_for_desktop_and_node() {
 
     // Desktop manifest.
     let (_, text) = cli_release_sign_manifest(
-        &classical_wallet,
+        &WalletFile::new(&classical_wallet),
         &binary,
         &ReleaseDetails {
             version: "0.6.0.abc1234",
@@ -272,16 +278,35 @@ fn a_two_of_three_release_needs_two_members_for_desktop_and_node() {
     };
     assert!(verify_desktop(&desktop).is_err());
 
-    let (seen, share0) =
-        cli_release_cosign(&members[0], &policy, &desktop, Some(&classical)).unwrap();
+    let (seen, share0) = cli_release_cosign(
+        &WalletFile::new(&members[0]),
+        &policy,
+        &desktop,
+        Some(&classical),
+    )
+    .unwrap();
     assert!(
         seen.contains("0.6.0.abc1234") && seen.contains("build 600"),
         "{seen}"
     );
-    let (_, share2) = cli_release_cosign(&members[2], &policy, &desktop, Some(&classical)).unwrap();
+    let (_, share2) = cli_release_cosign(
+        &WalletFile::new(&members[2]),
+        &policy,
+        &desktop,
+        Some(&classical),
+    )
+    .unwrap();
 
     // The classical signer is not a member; one member twice is still one member.
-    assert!(cli_release_cosign(&classical_wallet, &policy, &desktop, Some(&classical)).is_err());
+    assert!(
+        cli_release_cosign(
+            &WalletFile::new(&classical_wallet),
+            &policy,
+            &desktop,
+            Some(&classical)
+        )
+        .is_err()
+    );
     assert!(cli_release_combine(&policy, &share0, &desktop, Some(&classical)).is_err());
     assert!(
         cli_release_combine(
@@ -308,7 +333,7 @@ fn a_two_of_three_release_needs_two_members_for_desktop_and_node() {
     let node_bin = dir.join("xcr-node");
     fs::write(&node_bin, vec![0xA5u8; 70_000]).unwrap();
     let summary = cli_node_release_sign(
-        &classical_wallet,
+        &WalletFile::new(&classical_wallet),
         &node_bin,
         "linux-x86_64",
         "0.6.0.abc1234",
@@ -334,10 +359,20 @@ fn a_two_of_three_release_needs_two_members_for_desktop_and_node() {
     // The classical signer's own hybrid signature does not satisfy the policy.
     assert!(verify_node(&node).is_err());
 
-    let (_, node_share1) =
-        cli_release_cosign(&members[1], &policy, &node, Some(&classical)).unwrap();
-    let (_, node_share2) =
-        cli_release_cosign(&members[2], &policy, &node, Some(&classical)).unwrap();
+    let (_, node_share1) = cli_release_cosign(
+        &WalletFile::new(&members[1]),
+        &policy,
+        &node,
+        Some(&classical),
+    )
+    .unwrap();
+    let (_, node_share2) = cli_release_cosign(
+        &WalletFile::new(&members[2]),
+        &policy,
+        &node,
+        Some(&classical),
+    )
+    .unwrap();
     // A signature made for the desktop manifest can't be reused for the node manifest.
     assert!(
         cli_release_combine(

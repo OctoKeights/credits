@@ -2,9 +2,9 @@
 
 //! Held payments, drops and burns with a receipt.
 
+use crate::wallet_file::WalletFile;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
 
 use crate::node_rpc::rpc_call;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
@@ -21,7 +21,7 @@ use crate::wallet_file::load_wallet_seed;
 
 /// Holds a payment for `recipient_address`, which may not be registered yet; refunded after expiry.
 pub fn cli_held_payment_create(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     recipient_str: &str,
     amount: Amount,
     expiry_unix: u64,
@@ -73,7 +73,7 @@ pub fn cli_held_payment_create(
 
 /// Claims a held payment, creating and funding the recipient's Pocket in one round trip.
 pub fn cli_held_payment_claim(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     claim_id_hex: &str,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
@@ -105,7 +105,7 @@ pub fn cli_held_payment_claim_with_seed(
 
 /// Creates a drop (`xcrdrop1_...`): an amount split into equal shares, one claim per wallet.
 pub fn cli_drop_create(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     each_amount: Amount,
     max_claims: u16,
     drop_secret: [u8; 32],
@@ -168,7 +168,7 @@ pub fn cli_drop_create_with_seed(
 
 /// Claims one share of a drop (`xcrdrop1_...`).
 pub fn cli_drop_claim(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     drop_uri: &str,
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
@@ -198,7 +198,7 @@ pub fn cli_drop_claim_with_seed(
 
 /// Executes a verifiable deflationary `BurnReceipt` (`XCR` or `Token`).
 pub fn cli_burn_with_receipt(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     asset_id_hex: Option<&str>,
     amount_bits_or_units: u64,
     memo: &str,

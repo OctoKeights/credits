@@ -13,7 +13,8 @@
 //! xcr-cli cash-link-take-back [--claim-id ID]
 //! ```
 //!
-//! Every command also takes `--node IP:PORT` or `--testnet`, `--wallet PATH` and `--password`.
+//! Every command also takes `--node IP:PORT` or `--testnet`, `--wallet PATH` and
+//! `--password-stdin` (otherwise an encrypted wallet's passphrase is asked for without echo).
 //! `LINK` is either form of a link (`https://…/claim#k=…` or `xcrcash1_…`) or a file holding
 //! one. A PIN given with `--pin` ends up in the shell's history; `--pin-file` avoids that.
 //!
@@ -34,7 +35,9 @@ use xcr_cli::cash_links::{
 use xcr_cli::community::{
     CommunityBook, HeldPaymentView, HeldStatus, held_payment_status, parse_id,
 };
-use xcr_cli::{cli_sidecar_path, load_wallet_seed, set_cli_wallet_password};
+use xcr_cli::{WalletFile, cli_sidecar_path, load_wallet_seed};
+
+use crate::passphrase_input::PassphraseInput;
 use xcr_sdk::{
     CASH_LINK_DEFAULT_EXPIRY_SECS, CASH_LINK_DEFAULT_HOST, CASH_LINK_DEFAULT_KDF_ROUNDS,
     format_utc_minute, parse_decimal_xcr,
@@ -84,6 +87,9 @@ pub fn main_command(args: &[String]) -> Option<i32> {
 struct Opts {
     node: SocketAddr,
     wallet: PathBuf,
+    /// `wallet`, with how to get its passphrase.
+    wallet_file: Option<WalletFile>,
+    password_stdin: bool,
     amount: Option<Amount>,
     pin: Option<String>,
     expires_in: u64,
@@ -98,6 +104,8 @@ impl Opts {
         let mut o = Self {
             node: "127.0.0.1:9400".parse().unwrap(),
             wallet: PathBuf::from("./credit.wallet"),
+            wallet_file: None,
+            password_stdin: false,
             amount: None,
             pin: None,
             expires_in: CASH_LINK_DEFAULT_EXPIRY_SECS,
@@ -120,6 +128,11 @@ impl Opts {
                     i += 1;
                     continue;
                 }
+                "--password-stdin" => {
+                    o.password_stdin = true;
+                    i += 1;
+                    continue;
+                }
                 _ => {}
             }
             let v = args
@@ -129,7 +142,6 @@ impl Opts {
             match flag {
                 "--node" => o.node = v.parse().map_err(|e| format!("--node: {e}"))?,
                 "--wallet" => o.wallet = PathBuf::from(v),
-                "--password" => set_cli_wallet_password(Some(v)),
                 "--amount" => {
                     o.amount = Some(parse_decimal_xcr(&v).ok_or("--amount takes XCR, e.g. 4.95")?)
                 }
@@ -150,11 +162,21 @@ impl Opts {
             }
             i += 2;
         }
+        let input = if o.password_stdin {
+            PassphraseInput::from_stdin().map_err(|e| e.to_string())?
+        } else {
+            PassphraseInput::Terminal
+        };
+        o.wallet_file = Some(input.wallet(o.wallet.clone()).map_err(|e| e.to_string())?);
         Ok(o)
     }
 
     fn seed(&self) -> Result<[u8; 32], String> {
-        load_wallet_seed(&self.wallet)
+        let wallet = self
+            .wallet_file
+            .as_ref()
+            .ok_or_else(|| "no wallet".to_owned())?;
+        load_wallet_seed(wallet)
             .map_err(|e| format!("couldn't open {}: {e}", self.wallet.display()))
     }
 

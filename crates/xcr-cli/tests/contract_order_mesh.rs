@@ -15,6 +15,7 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use xcr_cli::WalletFile;
 use xcr_cli::{
     cli_generate_htlc_secret, cli_get_balance, cli_get_status, cli_htlc_list, cli_htlc_lock,
     cli_init_wallet, cli_shutdown_daemon,
@@ -109,7 +110,7 @@ fn past_genesis(node: SocketAddr) -> bool {
 }
 
 fn pocket(wallet: &Path, node: SocketAddr) -> Option<u64> {
-    match cli_get_balance(wallet, node).ok()?.1 {
+    match cli_get_balance(&WalletFile::new(wallet), node).ok()?.1 {
         NodeRpcResponse::PocketInfo {
             found: true,
             balance,
@@ -163,8 +164,8 @@ fn two_conflicting_operations_sent_to_two_nodes_end_the_same_way_everywhere() {
 
     let alice = base.join("alice.wallet");
     let bob = base.join("bob.wallet");
-    cli_init_wallet(&alice, [0xA1; 32], p2.addr).unwrap();
-    cli_init_wallet(&bob, [0xB2; 32], p2.addr).unwrap();
+    cli_init_wallet(&WalletFile::new(&alice), [0xA1; 32], p2.addr).unwrap();
+    cli_init_wallet(&WalletFile::new(&bob), [0xB2; 32], p2.addr).unwrap();
     for &p in &peers {
         wait_until("Pockets on every peer", || {
             pocket(&alice, p).is_some() && pocket(&bob, p).is_some()
@@ -173,7 +174,7 @@ fn two_conflicting_operations_sent_to_two_nodes_end_the_same_way_everywhere() {
     let start = pocket(&alice, p1.addr).unwrap();
     // Two locks of two thirds of Alice's money each: she can afford either, never both.
     let each = Amount::from_bits(start / 3 * 2);
-    let (bob_pocket, _) = cli_get_balance(&bob, p1.addr).unwrap();
+    let (bob_pocket, _) = cli_get_balance(&WalletFile::new(&bob), p1.addr).unwrap();
     let bob_hex: String = bob_pocket
         .as_bytes()
         .iter()
@@ -189,7 +190,16 @@ fn two_conflicting_operations_sent_to_two_nodes_end_the_same_way_everywhere() {
     let lock = |salt: u8, node: SocketAddr| {
         let (alice, bob_hex, hashlock) = (alice.clone(), bob_hex.clone(), hashlock.clone());
         thread::spawn(move || {
-            cli_htlc_lock(&alice, &bob_hex, each, &hashlock, expiry, [salt; 16], node).unwrap()
+            cli_htlc_lock(
+                &WalletFile::new(&alice),
+                &bob_hex,
+                each,
+                &hashlock,
+                expiry,
+                [salt; 16],
+                node,
+            )
+            .unwrap()
         })
     };
     let (first, second) = (lock(1, p1.addr), lock(2, p2.addr));

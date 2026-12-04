@@ -13,6 +13,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+use xcr_cli::WalletFile;
 use xcr_cli::{
     ColdTransferBundle, cli_cold_broadcast, cli_cold_claim_broadcast, cli_cold_claim_prepare,
     cli_cold_prepare, cli_cold_review, cli_cold_sign_offline, cli_export_view_key,
@@ -97,7 +98,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn pocket(wallet: &Path, node: SocketAddr) -> (Amount, u64) {
-    match cli_get_balance(wallet, node).unwrap().1 {
+    match cli_get_balance(&WalletFile::new(wallet), node).unwrap().1 {
         NodeRpcResponse::PocketInfo { balance, nonce, .. } => (balance, nonce),
         other => panic!("{other:?}"),
     }
@@ -136,11 +137,11 @@ fn cold_signed_transfers_cross_the_air_gap_as_qr_parts_and_finalize() {
     let cold_w = dir.join("cold.wallet");
     let shop_w = dir.join("shop.wallet");
     let bundle = dir.join("cold_tx.bundle");
-    cli_init_wallet(&cold_w, [0xC0; 32], node).unwrap();
-    cli_init_wallet(&shop_w, [0x5B; 32], node).unwrap();
-    let (_, shop_stealth) = cli_stealth_address(&shop_w).unwrap();
-    let (cold_addr, watch_key) = cli_export_watch_pubkey_hex(&cold_w).unwrap();
-    let (start, nonce) = pocket(&cold_w, node);
+    cli_init_wallet(&WalletFile::new(&cold_w), [0xC0; 32], node).unwrap();
+    cli_init_wallet(&WalletFile::new(&shop_w), [0x5B; 32], node).unwrap();
+    let (_, shop_stealth) = cli_stealth_address(&WalletFile::new(&shop_w)).unwrap();
+    let (cold_addr, watch_key) = cli_export_watch_pubkey_hex(&WalletFile::new(&cold_w)).unwrap();
+    let (start, nonce) = pocket(&WalletFile::new(&cold_w), node);
     assert_eq!(nonce, 0);
 
     // 1. Watch-only: prepare. The request names the recipient, as three QR codes.
@@ -164,7 +165,7 @@ fn cold_signed_transfers_cross_the_air_gap_as_qr_parts_and_finalize() {
 
     // 2. Air-gapped: review, then sign. The device works out who the payment goes to; the
     //    reply is a hybrid signature, shown as nine QR codes.
-    let review = cli_cold_review(&cold_w, &request_parts.join("\n")).unwrap();
+    let review = cli_cold_review(&WalletFile::new(&cold_w), &request_parts.join("\n")).unwrap();
     assert!(review.recipient_checked());
     assert_eq!(review.memo.as_deref(), Some("cold one"));
     let shop_code = xcr_crypto::StealthMetaAddress::from_uri(&shop_stealth)
@@ -181,17 +182,17 @@ fn cold_signed_transfers_cross_the_air_gap_as_qr_parts_and_finalize() {
         panic!("cold-prepare makes checked requests");
     };
     changed.recipient = xcr_crypto::StealthKeypair::from_seed(&[0x6D; 32]).meta_address();
-    let err = cli_cold_sign_offline(&cold_w, &changed.to_uri()).unwrap_err();
+    let err = cli_cold_sign_offline(&WalletFile::new(&cold_w), &changed.to_uri()).unwrap_err();
     assert!(
         err.to_string().contains("does not pay the recipient"),
         "{err}"
     );
     let mut more = ColdTransferRequest::from_uri(&unsigned_uri).unwrap();
     more.transfer.amount = xcr(30);
-    let err = cli_cold_sign_offline(&cold_w, &more.to_uri()).unwrap_err();
+    let err = cli_cold_sign_offline(&WalletFile::new(&cold_w), &more.to_uri()).unwrap_err();
     assert!(err.to_string().contains("value commitment"), "{err}");
 
-    let out = cli_cold_sign_offline(&cold_w, &request_parts.join(", ")).unwrap();
+    let out = cli_cold_sign_offline(&WalletFile::new(&cold_w), &request_parts.join(", ")).unwrap();
     assert_eq!(out.unsigned().unwrap().from, cold_addr);
     assert!(out.review.recipient_checked());
     assert!(out.reply.starts_with("xcrsigned2_"));
@@ -222,7 +223,7 @@ fn cold_signed_transfers_cross_the_air_gap_as_qr_parts_and_finalize() {
     // signs, with the recipient not checked).
     let mut other = out.unsigned().unwrap().clone();
     other.amount = xcr(19);
-    let other_reply = cli_cold_sign_offline(&cold_w, &other.to_uri()).unwrap();
+    let other_reply = cli_cold_sign_offline(&WalletFile::new(&cold_w), &other.to_uri()).unwrap();
     assert_eq!(other_reply.review.warning(), Some(RECIPIENT_NOT_CHECKED));
     let err = refusal(cli_cold_broadcast(&bundle, &other_reply.reply, node));
     assert!(err.contains("different transfer"), "{err}");
@@ -237,7 +238,7 @@ fn cold_signed_transfers_cross_the_air_gap_as_qr_parts_and_finalize() {
     let mut mixed = parts.clone();
     mixed[4] = other_parts[4];
     assert!(cli_cold_broadcast(&bundle, &mixed.join(" "), node).is_err());
-    assert_eq!(pocket(&cold_w, node), (start, 0));
+    assert_eq!(pocket(&WalletFile::new(&cold_w), node), (start, 0));
 
     // 4. The real reply, parts out of order, with repeats, separated by commas and new lines.
     let mut shuffled: Vec<&str> = parts.iter().rev().copied().collect();
@@ -250,7 +251,7 @@ fn cold_signed_transfers_cross_the_air_gap_as_qr_parts_and_finalize() {
         .unwrap()
         .checked_sub(fee())
         .unwrap();
-    assert_eq!(pocket(&cold_w, node), (after_first, 1));
+    assert_eq!(pocket(&WalletFile::new(&cold_w), node), (after_first, 1));
 
     // 5. A second transfer, when the account's key bundle is already on chain, pasted whole.
     let (unsigned_uri, _) = cli_cold_prepare(
@@ -264,7 +265,7 @@ fn cold_signed_transfers_cross_the_air_gap_as_qr_parts_and_finalize() {
         node,
     )
     .unwrap();
-    let out = cli_cold_sign_offline(&cold_w, &unsigned_uri).unwrap();
+    let out = cli_cold_sign_offline(&WalletFile::new(&cold_w), &unsigned_uri).unwrap();
     assert_eq!(out.unsigned().unwrap().nonce, 1);
     assert_eq!(out.qr_parts.len(), SignedColdTransfer::SINGLE_KEY_QR_PARTS);
     let resp = cli_cold_broadcast(&bundle, &out.reply, node).unwrap();
@@ -274,11 +275,11 @@ fn cold_signed_transfers_cross_the_air_gap_as_qr_parts_and_finalize() {
         .unwrap()
         .checked_sub(fee())
         .unwrap();
-    assert_eq!(pocket(&cold_w, node), (after_second, 2));
+    assert_eq!(pocket(&WalletFile::new(&cold_w), node), (after_second, 2));
 
     // The same reply again moves nothing more.
     let _ = cli_cold_broadcast(&bundle, &out.reply, node);
-    assert_eq!(pocket(&cold_w, node), (after_second, 2));
+    assert_eq!(pocket(&WalletFile::new(&cold_w), node), (after_second, 2));
 }
 
 #[test]
@@ -296,10 +297,10 @@ fn schnorr_only_accounts_and_replies_are_refused_even_where_the_node_registers_t
     let shop_w = dir.join("shop.wallet");
     let bundle = dir.join("cold_tx.bundle");
     let cold_master = [0xC0; 32];
-    cli_init_wallet(&cold_w, cold_master, node).unwrap();
-    cli_init_wallet(&shop_w, [0x5B; 32], node).unwrap();
-    let (_, shop_stealth) = cli_stealth_address(&shop_w).unwrap();
-    let (_, watch_key) = cli_export_watch_pubkey_hex(&cold_w).unwrap();
+    cli_init_wallet(&WalletFile::new(&cold_w), cold_master, node).unwrap();
+    cli_init_wallet(&WalletFile::new(&shop_w), [0x5B; 32], node).unwrap();
+    let (_, shop_stealth) = cli_stealth_address(&WalletFile::new(&shop_w)).unwrap();
+    let (_, watch_key) = cli_export_watch_pubkey_hex(&WalletFile::new(&cold_w)).unwrap();
 
     // The same seed's Schnorr-only account, as wallets had before hybrid keys. This devnet node
     // registers and funds it.
@@ -401,12 +402,14 @@ fn schnorr_only_accounts_and_replies_are_refused_even_where_the_node_registers_t
     let err = refusal(cli_cold_broadcast(&bundle, &new_reply, node));
     assert!(err.contains("hybrid"), "{err}");
     // The cold wallet does not sign for that account either.
-    assert!(cli_cold_sign_offline(&cold_w, &unsigned.to_uri()).is_err());
+    assert!(cli_cold_sign_offline(&WalletFile::new(&cold_w), &unsigned.to_uri()).is_err());
 
     // 3. With the right (hybrid) account in the bundle, the Schnorr reply is still refused.
     lines[0] = {
         let mut u = unsigned.clone();
-        u.from = cli_export_watch_pubkey_hex(&cold_w).unwrap().0;
+        u.from = cli_export_watch_pubkey_hex(&WalletFile::new(&cold_w))
+            .unwrap()
+            .0;
         u.to_uri()
     };
     lines[1] = watch_key;
@@ -417,7 +420,7 @@ fn schnorr_only_accounts_and_replies_are_refused_even_where_the_node_registers_t
 
     // Nothing moved.
     assert_eq!(classical_balance(), (start, 0));
-    assert_eq!(pocket(&cold_w, node).1, 0);
+    assert_eq!(pocket(&WalletFile::new(&cold_w), node).1, 0);
 }
 
 #[test]
@@ -434,13 +437,13 @@ fn a_cold_wallet_claims_its_private_payments_across_the_air_gap() {
     let cold_w = dir.join("cold.wallet");
     let shop_w = dir.join("shop.wallet");
     let bundle = dir.join("cold_claim.bundle");
-    cli_init_wallet(&cold_w, [0xC0; 32], node).unwrap();
-    cli_init_wallet(&shop_w, [0x5B; 32], node).unwrap();
-    let (_, cold_stealth) = cli_stealth_address(&cold_w).unwrap();
-    let (_, watch_key) = cli_export_watch_pubkey_hex(&cold_w).unwrap();
+    cli_init_wallet(&WalletFile::new(&cold_w), [0xC0; 32], node).unwrap();
+    cli_init_wallet(&WalletFile::new(&shop_w), [0x5B; 32], node).unwrap();
+    let (_, cold_stealth) = cli_stealth_address(&WalletFile::new(&cold_w)).unwrap();
+    let (_, watch_key) = cli_export_watch_pubkey_hex(&WalletFile::new(&cold_w)).unwrap();
     let view_key = cli_export_view_key(&cold_w).unwrap();
     assert!(view_key.starts_with("xcrview1_"));
-    let (start, _) = pocket(&cold_w, node);
+    let (start, _) = pocket(&WalletFile::new(&cold_w), node);
 
     // Nothing to claim yet: no bundle is written.
     let prepared = cli_cold_claim_prepare(&view_key, &watch_key, &bundle, node).unwrap();
@@ -450,7 +453,7 @@ fn a_cold_wallet_claims_its_private_payments_across_the_air_gap() {
     // Two private payments to the cold wallet.
     for (n, memo) in [(4, "first"), (2, "second")] {
         let resp = cli_send_bulletproof_payment_with_memo(
-            &shop_w,
+            &WalletFile::new(&shop_w),
             cold_stealth.as_bytes(),
             xcr(n),
             fee(),
@@ -475,16 +478,17 @@ fn a_cold_wallet_claims_its_private_payments_across_the_air_gap() {
     assert_eq!(request.claims().len(), 2);
 
     // A request to claim into another Pocket is refused by the offline device.
-    let (_, shop_key) = cli_export_watch_pubkey_hex(&shop_w).unwrap();
+    let (_, shop_key) = cli_export_watch_pubkey_hex(&WalletFile::new(&shop_w)).unwrap();
     let to_shop = xcr_cli::cold_claim_prepare(&view_key, &shop_key, node)
         .unwrap()
         .bundle
         .unwrap();
-    let err = cli_cold_sign_offline(&cold_w, &to_shop.request.to_uri()).unwrap_err();
+    let err =
+        cli_cold_sign_offline(&WalletFile::new(&cold_w), &to_shop.request.to_uri()).unwrap_err();
     assert!(err.to_string().contains("isn't this wallet's own"), "{err}");
 
     // 2. Offline: sign the claim. 3. Watch-only: send it, from QR parts in any order.
-    let out = cli_cold_sign_offline(&cold_w, &request.to_uri()).unwrap();
+    let out = cli_cold_sign_offline(&WalletFile::new(&cold_w), &request.to_uri()).unwrap();
     assert_eq!(out.review.claims, 2);
     assert!(out.reply.starts_with("xcrclaimsig1_"));
     let parts: Vec<&str> = out.qr_parts.iter().rev().map(|(p, _)| p.as_str()).collect();
@@ -496,7 +500,10 @@ fn a_cold_wallet_claims_its_private_payments_across_the_air_gap() {
         .try_fold(Amount::ZERO, |sum, o| sum.checked_add(o.claimed))
         .unwrap();
     assert!(claimed > xcr(5) && claimed <= xcr(6), "{claimed}");
-    assert_eq!(pocket(&cold_w, node).0, start.checked_add(claimed).unwrap());
+    assert_eq!(
+        pocket(&WalletFile::new(&cold_w), node).0,
+        start.checked_add(claimed).unwrap()
+    );
 
     // Claimed payments are gone from the next scan.
     let again = cli_cold_claim_prepare(&view_key, &watch_key, &dir.join("again"), node).unwrap();

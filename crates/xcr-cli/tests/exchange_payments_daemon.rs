@@ -15,6 +15,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+use xcr_cli::WalletFile;
 use xcr_cli::{
     cli_converting_payment_with_seed, cli_get_balance, cli_init_wallet, cli_issue_token_with_seed,
     cli_list_tokens, cli_order_book, cli_place_order_with_seed, cli_run_bundle_steps_with_seed,
@@ -93,7 +94,7 @@ struct Wallet {
 
 fn wallet(dir: &Path, name: &str, byte: u8, node: SocketAddr) -> Wallet {
     let path = dir.join(format!("{name}.wallet"));
-    let (addr, resp) = cli_init_wallet(&path, [byte; 32], node).unwrap();
+    let (addr, resp) = cli_init_wallet(&WalletFile::new(&path), [byte; 32], node).unwrap();
     assert!(matches!(
         resp,
         NodeRpcResponse::PocketInfo { found: true, .. }
@@ -118,14 +119,14 @@ fn accepted(r: std::io::Result<NodeRpcResponse>) -> String {
 }
 
 fn xcr(w: &Wallet, node: SocketAddr) -> Amount {
-    match cli_get_balance(&w.path, node).unwrap().1 {
+    match cli_get_balance(&WalletFile::new(&w.path), node).unwrap().1 {
         NodeRpcResponse::PocketInfo { balance, .. } => balance,
         other => panic!("{other:?}"),
     }
 }
 
 fn units(w: &Wallet, asset: &Hash32, node: SocketAddr) -> u64 {
-    cli_list_tokens(Some(&w.path), node)
+    cli_list_tokens(Some(&WalletFile::new(&w.path)), node)
         .unwrap()
         .into_iter()
         .find(|a| &a.0 == asset)

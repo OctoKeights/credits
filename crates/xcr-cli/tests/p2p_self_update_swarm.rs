@@ -19,6 +19,7 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use xcr_cli::WalletFile;
 use xcr_cli::node_update_cli::{
     cli_node_release_seed, cli_node_release_sign, cli_node_update_status,
 };
@@ -269,12 +270,22 @@ fn phase_b_compute_signalling_locks_in_at_85_percent_and_activates_across_live_m
     // and verify a 1_000-bit fee payment SUCCEEDS before epoch 9!
     let alice_wallet = root.join("alice.wallet");
     let bob_wallet = root.join("bob.wallet");
-    cli_init_wallet(&alice_wallet, new_master_seed(), peer_a.addr).unwrap();
-    cli_init_wallet(&bob_wallet, new_master_seed(), peer_b.addr).unwrap();
-    let (_, bob_stealth) = cli_stealth_address(&bob_wallet).unwrap();
+    cli_init_wallet(
+        &WalletFile::new(&alice_wallet),
+        new_master_seed(),
+        peer_a.addr,
+    )
+    .unwrap();
+    cli_init_wallet(
+        &WalletFile::new(&bob_wallet),
+        new_master_seed(),
+        peer_b.addr,
+    )
+    .unwrap();
+    let (_, bob_stealth) = cli_stealth_address(&WalletFile::new(&bob_wallet)).unwrap();
 
     let pre_res = cli_send_bulletproof_payment_with_memo(
-        &alice_wallet,
+        &WalletFile::new(&alice_wallet),
         bob_stealth.as_bytes(),
         Amount::from_chips(25).unwrap(),
         Amount::from_bits(1_000),
@@ -327,7 +338,7 @@ fn phase_b_compute_signalling_locks_in_at_85_percent_and_activates_across_live_m
     // Verify the newly activated consensus rule (`min_base_fee_bits = 5_000`) is live:
     // 1) Paying `1_000` bits is now REJECTED because epoch >= 4 requires >= 5_000 bits!
     let low_fee_res = cli_send_bulletproof_payment_with_memo(
-        &alice_wallet,
+        &WalletFile::new(&alice_wallet),
         bob_stealth.as_bytes(),
         Amount::from_chips(25).unwrap(),
         Amount::from_bits(1_000),
@@ -349,7 +360,7 @@ fn phase_b_compute_signalling_locks_in_at_85_percent_and_activates_across_live_m
 
     // 2) Paying the 5_000-bit fee SUCCEEDS immediately on the upgraded consensus epoch!
     let ok_fee_res = cli_send_bulletproof_payment_with_memo(
-        &alice_wallet,
+        &WalletFile::new(&alice_wallet),
         bob_stealth.as_bytes(),
         Amount::from_chips(25).unwrap(),
         Amount::from_bits(5_000),
@@ -387,8 +398,9 @@ fn p2p_merkle_swarm_distributes_multi_chunk_release_and_executes_live_binary_swa
     // 1. Create an isolated release-signing wallet and compile both a broken build (build + 1)
     //    and a valid 7-chunk (> 200 KiB) upgraded build (build + 2):
     let release_wallet = root.join("release.wallet");
-    cli_release_keygen(&release_wallet).unwrap();
-    let authority = xcr_cli::release_cli::cli_release_authority(&release_wallet).unwrap();
+    cli_release_keygen(&WalletFile::new(&release_wallet)).unwrap();
+    let authority =
+        xcr_cli::release_cli::cli_release_authority(&WalletFile::new(&release_wallet)).unwrap();
     let release_authority = format!(
         "{}:{}",
         authority.classical_pubkey_hex(),
@@ -453,7 +465,7 @@ fn p2p_merkle_swarm_distributes_multi_chunk_release_and_executes_live_binary_swa
     //    verify `Peer A` immediately rejects it during pre-flight `--self-check`!
     let broken_manifest_path = root.join("broken_release.manifest");
     let broken_signed = cli_node_release_sign(
-        &release_wallet,
+        &WalletFile::new(&release_wallet),
         &broken_bin,
         "",
         &format!("0.4.{broken_build}.0"),
@@ -478,7 +490,7 @@ fn p2p_merkle_swarm_distributes_multi_chunk_release_and_executes_live_binary_swa
     //    with post-quantum `XCR_NODE_RELEASE_V1` and seed ONLY `Peer A`!
     let good_manifest_path = root.join("good_release.manifest");
     let good_signed = cli_node_release_sign(
-        &release_wallet,
+        &WalletFile::new(&release_wallet),
         &good_bin,
         "",
         &format!("0.4.{good_build}.0"),

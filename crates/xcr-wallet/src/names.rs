@@ -2,9 +2,9 @@
 
 //! On-chain @name.xcr handles: registering, transferring and resolving.
 
+use crate::wallet_file::WalletFile;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
 
 use crate::node_rpc::rpc_call;
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
@@ -16,7 +16,7 @@ use crate::transfers::cli_resolve_pocket_address;
 use crate::wallet_file::load_wallet_seed;
 
 pub fn cli_register_handle(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     raw_handle: &str,
     node_addr: SocketAddr,
 ) -> io::Result<(String, NodeRpcResponse)> {
@@ -53,7 +53,7 @@ pub fn cli_register_handle_with_seed(
 }
 
 pub fn cli_transfer_handle(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     raw_handle: &str,
     new_owner_str: &str,
     new_stealth_uri: &str,

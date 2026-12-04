@@ -17,6 +17,7 @@
 use std::fs;
 use std::io;
 use std::path::Path;
+use xcr_wallet::WalletFile;
 
 use xcr_crypto::{MultisigPolicy, PublicKey};
 use xcr_sdk::{
@@ -37,7 +38,7 @@ fn refused(msg: impl Into<String>) -> io::Error {
 }
 
 /// Loads the release wallet at `wallet_path`, refusing one made by an earlier build.
-pub fn load_release_seed(wallet_path: &Path) -> io::Result<[u8; 32]> {
+pub fn load_release_seed(wallet_path: &xcr_wallet::WalletFile) -> io::Result<[u8; 32]> {
     let seed = load_master_seed(wallet_path)?;
     if !xcr_sdk::is_current_seed(&seed) {
         return Err(io::Error::new(
@@ -53,7 +54,7 @@ pub fn load_release_seed(wallet_path: &Path) -> io::Result<[u8; 32]> {
 
 /// The authority of the release wallet at `wallet_path` signing on its own. Its
 /// `authority_key_hex` is also this wallet's member key in a `k`-of-`n` policy.
-pub fn cli_release_authority(wallet_path: &Path) -> io::Result<ReleaseAuthority> {
+pub fn cli_release_authority(wallet_path: &WalletFile) -> io::Result<ReleaseAuthority> {
     Ok(ReleaseAuthority::single_signer(&load_release_seed(
         wallet_path,
     )?))
@@ -228,7 +229,7 @@ fn threshold_authority(
 /// wallet at `wallet_path`. Returns a description of what was signed and the `xcrshare1_` reply
 /// to send to whoever combines the signatures.
 pub fn cli_release_cosign(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     policy_uri: &str,
     manifest_path: &Path,
     classical_pubkey_hex: Option<&str>,

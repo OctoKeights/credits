@@ -20,7 +20,6 @@ pub(crate) fn cmd_init_wallet(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
-        password_arg,
         ..
     } = opts.clone();
     {
@@ -35,9 +34,14 @@ pub(crate) fn cmd_init_wallet(opts: &CliOpts) {
                     println!("\n24-Word Paper Recovery Sheet (store offline):");
                     print!("{card}");
                 }
-                if password_arg.is_some() || xcr_cli::active_cli_password().is_some() {
+                if wallet_path.new_file_passphrase().is_some() {
                     println!(
-                        "\nEncrypted wallet on disk with XCRENC03 16-MiB memory-hard KDF (plaintext seed never written)."
+                        "\nEncrypted wallet on disk: two-slot XCRENC06, Argon2id 64 MiB (plaintext seed never written)."
+                    );
+                } else {
+                    println!(
+                        "\nThe wallet file is not encrypted. Give it a passphrase with `xcr-cli encrypt-wallet --wallet {}`.",
+                        wallet_path.display()
                     );
                 }
             }
@@ -100,51 +104,53 @@ pub(crate) fn cmd_combine_backup(opts: &CliOpts) {
     }
 }
 
-/// `xcr-cli encrypt-wallet`.
+/// `xcr-cli encrypt-wallet [--password-stdin]`: gives the wallet a passphrase, or changes it.
+/// A wallet with a duress decoy keeps it.
 pub(crate) fn cmd_encrypt_wallet(opts: &CliOpts) {
     let CliOpts {
         wallet_path,
-        password_arg,
+        passphrases,
         ..
     } = opts.clone();
-    {
-        let Some(ref pw) = password_arg else {
-            fail("pass `--password <PASSPHRASE>`");
-        };
-        let os_ent = xcr_crypto::os_random_32();
-        let h = domain_hash("XCR.CLI.ENC_SALT.V1", &[&os_ent]).0;
-        let mut salt = [0u8; 16];
-        salt.copy_from_slice(&h[..16]);
-        match cli_encrypt_wallet_file(&wallet_path, None, pw, salt)
-            .or_else(|_| cli_encrypt_wallet_file(&wallet_path, Some(pw.as_str()), pw, salt))
-        {
-            Ok(()) => println!(
-                "Encrypted wallet {} -> 80-byte XCRENC01 memory-hard AEAD format.",
-                wallet_path.display()
-            ),
-            Err(e) => fail(&format!("encrypt-wallet failed: {e}")),
-        }
+    let raw = std::fs::read(wallet_path.path())
+        .unwrap_or_else(|e| fail(&format!("encrypt-wallet failed: {e}")));
+    let encrypted = xcr_sdk::is_encrypted_wallet_bytes(&raw);
+    // An unencrypted wallet's "own" passphrase is the one it is about to get.
+    let new_pass = match (encrypted, wallet_path.new_file_passphrase()) {
+        (false, Some(given)) => xcr_sdk::ZeroizingPassphrase::from(given),
+        _ => passphrases
+            .new_passphrase(&wallet_path.display().to_string())
+            .unwrap_or_else(|e| fail(&format!("encrypt-wallet failed: {e}"))),
+    };
+    match cli_encrypt_wallet_file(&wallet_path, new_pass.as_str()) {
+        Ok(()) => println!(
+            "Encrypted wallet {} (two-slot XCRENC06, Argon2id 64 MiB).",
+            wallet_path.display()
+        ),
+        Err(e) => fail(&format!("encrypt-wallet failed: {e}")),
     }
 }
 
-/// `xcr-cli decrypt-wallet`.
+/// `xcr-cli decrypt-wallet --out <new file> [--password-stdin]`: writes an unencrypted copy of
+/// the wallet to a new file. The encrypted wallet is left as it is.
 pub(crate) fn cmd_decrypt_wallet(opts: &CliOpts) {
     let CliOpts {
         wallet_path,
-        password_arg,
+        out_path,
         ..
     } = opts.clone();
-    {
-        let Some(ref pw) = password_arg else {
-            fail("pass `--password <PASSPHRASE>`");
-        };
-        match cli_decrypt_wallet_file(&wallet_path, pw) {
-            Ok(()) => println!(
-                "Decrypted wallet {} -> XCRSEED1 format.",
-                wallet_path.display()
-            ),
-            Err(e) => fail(&format!("decrypt-wallet failed: {e}")),
-        }
+    let Some(out) = out_path else {
+        fail(
+            "pass `--out <new file>`: the unencrypted copy goes to a new file and the encrypted wallet is kept",
+        );
+    };
+    match cli_decrypt_wallet_file(&wallet_path, &out) {
+        Ok(()) => println!(
+            "Wrote an UNENCRYPTED copy of {} to {} (XCRSEED1). Anyone who can read it can spend; delete it when done.",
+            wallet_path.display(),
+            out.display()
+        ),
+        Err(e) => fail(&format!("decrypt-wallet failed: {e}")),
     }
 }
 
@@ -167,7 +173,7 @@ pub(crate) fn cmd_check_seed(opts: &CliOpts) {
                     );
                 }
                 println!(
-                    "Fix     : xcr-cli move-wallet --wallet {} --new-wallet <new file> [--password <PASSPHRASE>]",
+                    "Fix     : xcr-cli move-wallet --wallet {} --new-wallet <new file>",
                     wallet_path.display()
                 );
                 process::exit(3);
@@ -182,7 +188,7 @@ pub(crate) fn cmd_move_wallet(opts: &CliOpts) {
     let CliOpts {
         node_addr,
         wallet_path,
-        password_arg,
+        passphrases,
         new_wallet_path,
         ..
     } = opts.clone();
@@ -190,7 +196,31 @@ pub(crate) fn cmd_move_wallet(opts: &CliOpts) {
         let Some(ref new_path) = new_wallet_path else {
             fail("pass `--new-wallet <file>` for the new wallet");
         };
-        match xcr_cli::cli_move_wallet(&wallet_path, new_path, password_arg.as_deref(), node_addr) {
+        // An existing new file (an interrupted move) is opened with its passphrase. A new one is
+        // sealed with a new passphrase when the old wallet has one (asked for, or the second
+        // `--password-stdin` line), with the given one under `--password-stdin` otherwise, and
+        // left unencrypted when no passphrase is involved at all.
+        let new_wallet = if new_path.exists() {
+            passphrases.other_wallet(new_path.clone())
+        } else if wallet_path.is_file()
+            && std::fs::read(wallet_path.path())
+                .is_ok_and(|raw| xcr_sdk::is_encrypted_wallet_bytes(&raw))
+        {
+            // Open the old wallet first, so its passphrase is the first one asked for.
+            if let Err(e) = xcr_cli::load_master_seed(&wallet_path) {
+                fail(&format!("move-wallet failed: {e}"));
+            }
+            let pass = passphrases
+                .new_passphrase(&new_path.display().to_string())
+                .unwrap_or_else(|e| fail(&format!("move-wallet failed: {e}")));
+            xcr_cli::WalletFile::with_passphrase(new_path.clone(), pass)
+        } else if let Some(given) = wallet_path.new_file_passphrase() {
+            // `--password-stdin` with an unencrypted old wallet: its line seals the new one.
+            xcr_cli::WalletFile::with_passphrase(new_path.clone(), given.into())
+        } else {
+            xcr_cli::WalletFile::new(new_path.clone())
+        };
+        match xcr_cli::cli_move_wallet(&wallet_path, &new_wallet, node_addr) {
             Ok(report) => {
                 println!("New wallet : {}", new_path.display());
                 println!("Address    : {}", report.new_address.short_hex());

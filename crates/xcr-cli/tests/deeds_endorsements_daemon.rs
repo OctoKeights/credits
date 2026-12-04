@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
+use xcr_cli::WalletFile;
 use xcr_cli::deeds_and_endorsements::{
     issue_deed_with_seed, list_deeds_and_endorsements, lookup_deed_or_endorsement,
     send_deed_with_seed,
@@ -139,7 +140,7 @@ fn fee() -> Amount {
 }
 
 fn balance(wallet: &Path, node: SocketAddr) -> u64 {
-    match cli_get_balance(wallet, node).unwrap().1 {
+    match cli_get_balance(&WalletFile::new(wallet), node).unwrap().1 {
         NodeRpcResponse::PocketInfo { balance, .. } => balance.bits(),
         other => panic!("{other:?}"),
     }
@@ -167,8 +168,13 @@ fn deeds_endorsements_and_deposit_filter_on_a_real_daemon() {
     {
         let d = spawn_daemon(&dir);
         let node = d.addr;
-        cli_init_wallet(&dir.join("alice.wallet"), ALICE_WALLET, node).unwrap();
-        cli_init_wallet(&dir.join("bob.wallet"), BOB_WALLET, node).unwrap();
+        cli_init_wallet(
+            &WalletFile::new(dir.join("alice.wallet")),
+            ALICE_WALLET,
+            node,
+        )
+        .unwrap();
+        cli_init_wallet(&WalletFile::new(dir.join("bob.wallet")), BOB_WALLET, node).unwrap();
 
         // Alice issues a ticket to herself, then sends it to Bob.
         let (id, msg) = accepted(
@@ -396,7 +402,12 @@ fn deeds_endorsements_and_deposit_filter_on_a_real_daemon() {
 
         // Only approved senders: Alice isn't approved until Bob adds her.
         let carol = addr(&carol_keys);
-        cli_init_wallet(&dir.join("carol.wallet"), CAROL_WALLET, node).unwrap();
+        cli_init_wallet(
+            &WalletFile::new(dir.join("carol.wallet")),
+            CAROL_WALLET,
+            node,
+        )
+        .unwrap();
         let only = |allow: Vec<String>| {
             run(
                 OwnershipCommand::SetDepositFilter {

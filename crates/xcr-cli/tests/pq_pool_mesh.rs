@@ -14,6 +14,7 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use xcr_cli::WalletFile;
 use xcr_cli::pq_wallet::{
     build_spend_tx, cli_pool_keys, cli_pool_scan, cli_pool_send, cli_pool_shield, cli_pool_submit,
     cli_pool_unshield,
@@ -134,7 +135,7 @@ fn pool_state(node: SocketAddr) -> Option<(u32, u64, [u8; 32])> {
 }
 
 fn pocket(wallet: &Path, node: SocketAddr) -> Option<u64> {
-    match cli_get_balance(wallet, node).ok()?.1 {
+    match cli_get_balance(&WalletFile::new(wallet), node).ok()?.1 {
         NodeRpcResponse::PocketInfo {
             found: true,
             balance,
@@ -197,8 +198,8 @@ fn quantum_safe_pool_across_a_mesh() {
 
     let alice = base.join("alice.wallet");
     let bob = base.join("bob.wallet");
-    cli_init_wallet(&alice, [0xA1; 32], p2.addr).unwrap();
-    cli_init_wallet(&bob, [0xB2; 32], p2.addr).unwrap();
+    cli_init_wallet(&WalletFile::new(&alice), [0xA1; 32], p2.addr).unwrap();
+    cli_init_wallet(&WalletFile::new(&bob), [0xB2; 32], p2.addr).unwrap();
     for &p in &peers {
         wait_until("Pockets on every peer", || {
             pocket(&alice, p).is_some() && pocket(&bob, p).is_some()
@@ -249,7 +250,7 @@ fn quantum_safe_pool_across_a_mesh() {
         cli_pool_scan(&bob, p3.addr).unwrap().unspent_value(),
         credits(4).bits()
     );
-    let bob_pocket = cli_get_balance(&bob, p3.addr).unwrap().0;
+    let bob_pocket = cli_get_balance(&WalletFile::new(&bob), p3.addr).unwrap().0;
     accepted(cli_pool_unshield(&bob, bob_pocket, credits(3), fee, p3.addr).unwrap());
     for &p in &peers {
         wait_until("the withdrawal on every peer", || {
@@ -271,7 +272,7 @@ fn quantum_safe_pool_across_a_mesh() {
         + 3_600;
     accepted(
         cli_htlc_lock(
-            &alice,
+            &WalletFile::new(&alice),
             &bob_hex,
             credits(1),
             &hashlock,

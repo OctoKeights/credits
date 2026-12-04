@@ -3,9 +3,9 @@
 //! Calls that ask a node about itself or the chain: status, telemetry, light-client balance
 //! proofs, supply, admin requests and the Mainnet genesis unlock.
 
+use crate::wallet_file::WalletFile;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
 use std::time::Duration;
 
 use xcr_net::{NodeRpcRequest, NodeRpcResponse};
@@ -62,7 +62,7 @@ impl PersistentRpcChannel {
 
 /// Builds a tax CSV from the wallet's encrypted local history, optionally for one UTC year.
 /// Returns the CSV and how many payments it lists. Reads only local files.
-pub fn cli_tax_export(wallet_path: &Path, year: Option<i64>) -> io::Result<(String, usize)> {
+pub fn cli_tax_export(wallet_path: &WalletFile, year: Option<i64>) -> io::Result<(String, usize)> {
     let entries = cli_read_activity_history(wallet_path)?;
     let csv = xcr_sdk::tax_csv(&entries, year);
     let rows = csv.lines().count().saturating_sub(1);
@@ -90,7 +90,7 @@ pub fn cli_get_telemetry(node_addr: SocketAddr) -> io::Result<NodeRpcResponse> {
 /// Queries and cryptographically verifies a `<256-byte` Merkle `StateInclusionProof`
 /// so a lightweight wallet never blindly trusts an RPC node's reported balance.
 pub fn cli_verify_light_balance(
-    wallet_path: &Path,
+    wallet_path: &WalletFile,
     node_addr: SocketAddr,
 ) -> io::Result<(Address, Amount, u64, usize, Hash32)> {
     let master = load_wallet_seed(wallet_path)?;

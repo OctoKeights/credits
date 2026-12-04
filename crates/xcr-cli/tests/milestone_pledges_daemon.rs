@@ -22,6 +22,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use xcr_cli::WalletFile;
 use xcr_cli::{cli_init_wallet, cli_shutdown_daemon};
 use xcr_net::{NodeRpcRequest, NodeRpcResponse, rpc_call};
 use xcr_node::run_node_daemon;
@@ -132,7 +133,6 @@ fn try_cli(wallet: &Path, node: SocketAddr, args: &[&str]) -> (bool, String, Str
         .arg(wallet)
         .arg("--node")
         .arg(node.to_string())
-        .env_remove("XCR_WALLET_PASSWORD")
         .output()
         .unwrap();
     (
@@ -184,7 +184,8 @@ fn a_majority_veto_refunds_what_a_milestone_pledge_has_not_released() {
     // The binary only opens wallets whose seed carries the current version mark.
     let wallet = |name: &str| {
         let path = dir.join(format!("{name}.wallet"));
-        let (address, _) = cli_init_wallet(&path, xcr_sdk::new_master_seed(), node).unwrap();
+        let (address, _) =
+            cli_init_wallet(&WalletFile::new(&path), xcr_sdk::new_master_seed(), node).unwrap();
         (path, address)
     };
     let (creator_w, creator) = wallet("creator");

@@ -18,18 +18,18 @@ use xcr_cli::silent_sos::{
     sweep_courier, watch,
 };
 use xcr_cli::vault_and_legacy_cli::fetch_vault_state;
-use xcr_cli::{active_cli_password, cli_sidecar_path, load_wallet_seed};
+use xcr_cli::{cli_sidecar_path, load_wallet_seed};
 
 use super::{CliOpts, fail};
 
 /// The decoy's seed, from the wallet password and `--duress-pin`.
 fn decoy(opts: &CliOpts) -> [u8; 32] {
-    decoy_seed_for_setup(
-        &opts.wallet_path,
-        active_cli_password().as_deref(),
-        &opts.duress_pin,
-    )
-    .unwrap_or_else(|e| fail(&e))
+    let raw = std::fs::read(opts.wallet_path.path()).unwrap_or_default();
+    let password = opts
+        .wallet_path
+        .passphrase_for(&raw)
+        .unwrap_or_else(|e| fail(&format!("could not open the wallet: {e}")));
+    decoy_seed_for_setup(&opts.wallet_path, password, &opts.duress_pin).unwrap_or_else(|e| fail(&e))
 }
 
 fn wallet_seed(opts: &CliOpts) -> [u8; 32] {

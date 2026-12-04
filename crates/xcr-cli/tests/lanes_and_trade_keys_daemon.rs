@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use xcr_cli::WalletFile;
 use xcr_cli::{
     cli_bind_restricted_key, cli_bind_trade_key, cli_get_balance, cli_init_wallet,
     cli_issue_token_with_seed, cli_lane_advance, cli_order_book, cli_presigned_broadcast,
@@ -119,7 +120,8 @@ struct Wallet {
 /// only opens wallets whose seed carries the current version mark, so the seed is a fresh one.
 fn wallet(dir: &Path, name: &str, node: SocketAddr) -> Wallet {
     let path = dir.join(format!("{name}.wallet"));
-    let (address, _) = cli_init_wallet(&path, xcr_sdk::new_master_seed(), node).unwrap();
+    let (address, _) =
+        cli_init_wallet(&WalletFile::new(&path), xcr_sdk::new_master_seed(), node).unwrap();
     Wallet {
         seed: xcr_cli::load_wallet_seed(&path).unwrap(),
         path,
@@ -128,7 +130,7 @@ fn wallet(dir: &Path, name: &str, node: SocketAddr) -> Wallet {
 }
 
 fn balance(w: &Wallet, node: SocketAddr) -> Amount {
-    match cli_get_balance(&w.path, node).unwrap().1 {
+    match cli_get_balance(&WalletFile::new(&w.path), node).unwrap().1 {
         NodeRpcResponse::PocketInfo { balance, .. } => balance,
         other => panic!("{other:?}"),
     }
@@ -171,7 +173,6 @@ fn cli(wallet: &Path, node: SocketAddr, args: &[&str]) -> (bool, String, String)
         .arg(wallet)
         .arg("--node")
         .arg(node.to_string())
-        .env_remove("XCR_WALLET_PASSWORD")
         .output()
         .unwrap();
     (
@@ -229,14 +230,21 @@ fn lanes_and_trade_keys_on_a_real_daemon() {
     // --- 1. A payment with an earliest time: refused early, settled later. ---
     let (a0, b0) = (balance(&alice, node), balance(&bob, node));
     let not_before = now() + 6;
-    let uri = cli_presigned_prepare_not_before(&alice.path, &bob_hex, 5, xcr(2), not_before, node)
-        .unwrap();
+    let uri = cli_presigned_prepare_not_before(
+        &WalletFile::new(&alice.path),
+        &bob_hex,
+        5,
+        xcr(2),
+        not_before,
+        node,
+    )
+    .unwrap();
     assert!(uri.starts_with("xcrpresigned2_"), "{uri}");
     assert_eq!(
         PresignedTransferV2::from_uri(&uri).unwrap().not_before_unix,
         not_before
     );
-    let signed = cli_presigned_sign_offline(&alice.path, &uri).unwrap();
+    let signed = cli_presigned_sign_offline(&WalletFile::new(&alice.path), &uri).unwrap();
     let why = refused(cli_presigned_broadcast(&uri, &signed, node));
     assert!(why.contains("can't be made yet"), "{why}");
     assert!(
@@ -298,10 +306,20 @@ fn lanes_and_trade_keys_on_a_real_daemon() {
 
     let cancel_seq = schedule.cancel_seq().unwrap();
     // Bob cannot move Alice's lane: his own lane 9 moves instead, and hers stays.
-    accepted(cli_lane_advance(&bob.path, 9, cancel_seq, node));
+    accepted(cli_lane_advance(
+        &WalletFile::new(&bob.path),
+        9,
+        cancel_seq,
+        node,
+    ));
     assert_eq!(lane_seq(alice.address, 9, node), 1);
 
-    let message = accepted(cli_lane_advance(&alice.path, 9, cancel_seq, node));
+    let message = accepted(cli_lane_advance(
+        &WalletFile::new(&alice.path),
+        9,
+        cancel_seq,
+        node,
+    ));
     assert!(message.contains("cancelled"), "{message}");
     assert_eq!(lane_seq(alice.address, 9, node), cancel_seq);
     // It cost Alice the payment she let through, its fee, and the fee of the advance.
@@ -323,8 +341,13 @@ fn lanes_and_trade_keys_on_a_real_daemon() {
         b1.checked_add(xcr(1)).unwrap().checked_sub(fee()).unwrap()
     );
     // The same advance again, and a move backwards, change nothing.
-    refused(cli_lane_advance(&alice.path, 9, cancel_seq, node));
-    let why = refused(cli_lane_advance(&alice.path, 9, 1, node));
+    refused(cli_lane_advance(
+        &WalletFile::new(&alice.path),
+        9,
+        cancel_seq,
+        node,
+    ));
+    let why = refused(cli_lane_advance(&WalletFile::new(&alice.path), 9, 1, node));
     assert!(why.contains("only move forward"), "{why}");
     assert_eq!(lane_seq(alice.address, 9, node), cancel_seq);
 
@@ -353,7 +376,14 @@ fn lanes_and_trade_keys_on_a_real_daemon() {
 
     // Without limits the wallet refuses, saying what to add, and so does the node when asked
     // directly.
-    let e = cli_bind_restricted_key(&alice.path, &key_hex, "trade", salt(2), node).unwrap_err();
+    let e = cli_bind_restricted_key(
+        &WalletFile::new(&alice.path),
+        &key_hex,
+        "trade",
+        salt(2),
+        node,
+    )
+    .unwrap_err();
     assert!(e.to_string().contains("--min-sell-bits"), "{e}");
     let (owner, actor_pubkey, tx_id, sig65) = sign_restricted_key_bind(
         &xcr_cli::cli_chain(),
@@ -397,10 +427,17 @@ fn lanes_and_trade_keys_on_a_real_daemon() {
     // A band that buys above where it sells never reaches the node.
     let mut unsafe_band = band;
     unsafe_band.max_buy_price_bits = 1_001;
-    let e = cli_bind_trade_key(&alice.path, &key_hex, &unsafe_band, salt(3), node).unwrap_err();
+    let e = cli_bind_trade_key(
+        &WalletFile::new(&alice.path),
+        &key_hex,
+        &unsafe_band,
+        salt(3),
+        node,
+    )
+    .unwrap_err();
     assert!(e.to_string().contains("highest buy price"), "{e}");
     let message = accepted(cli_bind_trade_key(
-        &alice.path,
+        &WalletFile::new(&alice.path),
         &key_hex,
         &band,
         salt(3),
@@ -414,7 +451,7 @@ fn lanes_and_trade_keys_on_a_real_daemon() {
     let alice_hex = alice.address.to_string();
     let trade = |is_sell: bool, units: u64, price: u64, s: u8| {
         cli_restricted_key_trade(
-            &key.path,
+            &WalletFile::new(&key.path),
             &alice_hex,
             &gold_hex,
             is_sell,
@@ -583,7 +620,7 @@ fn lanes_and_trade_keys_on_a_real_daemon() {
     }
     let trade = |is_sell: bool, units: u64, price: u64, s: u8| {
         cli_restricted_key_trade(
-            &key.path,
+            &WalletFile::new(&key.path),
             &alice_hex,
             &gold_hex,
             is_sell,
@@ -606,7 +643,7 @@ fn lanes_and_trade_keys_on_a_real_daemon() {
 
     // Alice revokes the key: it can place nothing more, inside the old band or not.
     accepted(cli_bind_restricted_key(
-        &alice.path,
+        &WalletFile::new(&alice.path),
         &key_hex,
         "revoke",
         salt(4),

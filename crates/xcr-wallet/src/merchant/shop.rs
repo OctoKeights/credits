@@ -35,7 +35,9 @@ pub fn accept_receipt(
 ) -> Result<ReceiptRow, String> {
     let keys = xcr_sdk::stealth_keypair(seed);
     let receipt = PaymentReceipt::open(code, &keys).map_err(|e| e.to_string())?;
-    let tx_id = receipt.check_paid_to(&keys).map_err(|e| e.to_string())?;
+    let tx_id = receipt
+        .check_paid_to(&crate::cli_chain(), &keys)
+        .map_err(|e| e.to_string())?;
     let confirmed = match &receipt.payment {
         PaymentEvidence::Private { .. } => {
             // A just-sent payment may still be settling; give it a moment.
@@ -97,7 +99,7 @@ pub fn refund_receipt(
     let idx = book
         .records
         .iter()
-        .position(|r| r.receipt.id() == *receipt_id)
+        .position(|r| r.receipt.id(&crate::cli_chain()) == *receipt_id)
         .ok_or("That receipt isn't in this wallet's book.")?;
     let rec = &book.records[idx];
     let ra = rec
@@ -121,7 +123,7 @@ pub fn refund_receipt(
     let evidence = submit_private(seed, &ra.output, ra.sealed_memo.clone(), amount, node)?;
     let rec = &mut book.records[idx];
     rec.refunded = amount;
-    rec.refund_tx = Some(evidence.tx_id());
+    rec.refund_tx = Some(evidence.tx_id(&crate::cli_chain()));
     book.save(book_path, seed)
         .map_err(|e| format!("Refunded, but couldn't update the receipt book: {e}"))?;
     Ok(format!(

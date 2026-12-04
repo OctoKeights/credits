@@ -15,7 +15,9 @@
 use std::thread;
 
 use xcr_crypto::{Keypair, PublicKey, domain_hash};
-use xcr_types::{Address, Amount, EpochId, Hash32, PocketState, Transaction, TransactionKind};
+use xcr_types::{
+    Address, Amount, ChainDomain, EpochId, Hash32, PocketState, Transaction, TransactionKind,
+};
 
 use crate::{ConsensusError, FastPathEngine, FinalityCertificate, QuorumCommittee, QuorumMember};
 
@@ -123,9 +125,12 @@ pub struct ShardedFastPathCluster {
 }
 
 impl ShardedFastPathCluster {
-    pub fn new(config: ShardConfig, committees: Vec<QuorumCommittee>) -> Self {
+    pub fn new(config: ShardConfig, committees: Vec<QuorumCommittee>, chain: ChainDomain) -> Self {
         assert_eq!(committees.len(), config.shard_count());
-        let shards = committees.into_iter().map(FastPathEngine::new).collect();
+        let shards = committees
+            .into_iter()
+            .map(|committee| FastPathEngine::new(committee, chain))
+            .collect();
         Self { config, shards }
     }
 
@@ -343,6 +348,8 @@ pub fn compute_shard_merkle_root(roots: &[ShardSettlementRoot]) -> Hash32 {
 mod tests {
     use super::*;
     use crate::tx_signing_digest;
+
+    const CHAIN: ChainDomain = ChainDomain::new("xcr-test-chain", Hash32([0x7e; 32]));
     use xcr_crypto::SignatureScheme;
 
     #[test]
@@ -384,7 +391,7 @@ mod tests {
             })
             .collect();
 
-        let mut cluster = ShardedFastPathCluster::new(cfg, committees);
+        let mut cluster = ShardedFastPathCluster::new(cfg, committees, CHAIN);
 
         // Create 12 independent user wallets distributed naturally across the 4 shards:
         let mut txs = Vec::with_capacity(12);
@@ -408,7 +415,7 @@ mod tests {
                 commitment: Hash32::from_bytes([0xaa; 32]),
                 innocence_nullifier: None,
             };
-            let id = tx_signing_digest(&kind);
+            let id = tx_signing_digest(&CHAIN, &kind);
             let sig = sender_kp.sign(id.as_bytes()).to_bytes();
             txs.push(Transaction {
                 id,

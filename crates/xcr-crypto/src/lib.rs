@@ -98,7 +98,9 @@ pub use ml_kem::{
 };
 pub use multisig::{MAX_MULTISIG_MEMBERS, MAX_MULTISIG_SIGNATURE_BYTES, MultisigPolicy};
 pub use os_random::{os_random_16, os_random_32, os_random_fill};
-pub use sha256::{SHA256_IV, Sha256, domain_hash, sha256, sha256_compress_words};
+pub use sha256::{
+    SHA256_IV, Sha256, chain_domain_hash, domain_hash, sha256, sha256_compress_words,
+};
 pub use stealth::{
     MAX_STEALTH_MEMO_BYTES, STEALTH_KEM_CT_BYTES, STEALTH_KEM_EK_BYTES, STEALTH_META_ADDRESS_BYTES,
     STEALTH_URI_MAX_LEN, StealthKeypair, StealthMetaAddress, StealthOutput, decrypt_stealth_memo,

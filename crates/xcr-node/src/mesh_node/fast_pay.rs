@@ -9,6 +9,7 @@ use super::*;
 /// separately, off the main loop, by [`check_fast_transfer_signature`].
 #[allow(clippy::too_many_arguments)]
 pub(super) fn validate_fast_transfer_state(
+    chain: &ChainDomain,
     tx: &Transaction,
     value_commitment: &[u8; 32],
     ledger: &PersistentLedger,
@@ -55,7 +56,7 @@ pub(super) fn validate_fast_transfer_state(
         .pockets
         .get(from)
         .ok_or(PaymentRejection::UnknownSender)?;
-    if tx.id != tx_signing_digest(&tx.kind) {
+    if tx.id != tx_signing_digest(chain, &tx.kind) {
         return Err(PaymentRejection::InvalidSignature);
     }
 
@@ -75,10 +76,14 @@ pub(super) fn validate_fast_transfer_state(
 
 /// Checks a payment's sender signature. Hybrid accounts verify against the key bundle on
 /// record, or must publish it with their first spend (D4).
-pub(super) fn check_fast_transfer_signature(tx: &Transaction, sender: &SenderKey) -> Verdict {
+pub(super) fn check_fast_transfer_signature(
+    chain: &ChainDomain,
+    tx: &Transaction,
+    sender: &SenderKey,
+) -> Verdict {
     let sig =
         Signature::from_bytes(&tx.signature_bytes).ok_or(PaymentRejection::MalformedSignature)?;
-    let digest = tx_signing_digest(&tx.kind);
+    let digest = tx_signing_digest(chain, &tx.kind);
     if tx.id != digest {
         return Err(PaymentRejection::InvalidSignature);
     }
@@ -220,6 +225,7 @@ impl NodeState {
                 return Ok(Flow::Continue);
             }
             if let Err(reason) = validate_fast_transfer_state(
+                &self.chain,
                 &tx,
                 &value_commitment,
                 &self.ledger,

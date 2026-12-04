@@ -69,7 +69,7 @@ fn build_signed_bp_tx_to_meta(
         innocence_nullifier: None,
     };
     // Hybrid accounts publish their key bundle on their first spend (nonce 0).
-    let (tx_id, sig_bytes) = xcr_sdk::sign_fast_transfer(kp, &kind);
+    let (tx_id, sig_bytes) = xcr_sdk::sign_fast_transfer(&xcr_wallet::cli_chain(), kp, &kind);
 
     Ok(NodeRpcRequest::SubmitBulletproofFastPay {
         tx: Transaction {

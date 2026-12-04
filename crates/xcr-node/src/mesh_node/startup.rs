@@ -248,7 +248,8 @@ pub fn run_mesh_peer_with_reward_pubkey(
     let sync_snapshots: SyncSnapshotCache<SyncSnapshotKey, SyncPages> = SyncSnapshotCache::new(
         u64::from_le_bytes(xcr_crypto::os_random_32()[..8].try_into().unwrap_or([1; 8])),
     );
-    let bp_pool = BulletproofVerifierPool::new();
+    let chain = cfg.network.chain_domain();
+    let bp_pool = BulletproofVerifierPool::new(chain);
     // Payments whose signature and Bulletproof have both been checked, keyed by id together
     // with the exact commitment and signature bytes.
     let verified_cache: BTreeMap<Hash32, ([u8; 32], Hash32)> = BTreeMap::new();
@@ -319,6 +320,7 @@ pub fn run_mesh_peer_with_reward_pubkey(
         btc_proof_rx,
         bundle_sent_to,
         cfg,
+        chain,
         commit_tracker,
         committee,
         committee_history,

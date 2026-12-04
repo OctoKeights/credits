@@ -11,8 +11,8 @@
 use xcr_crypto::{PublicKey, domain_hash};
 use xcr_ponc::{EpochSettlement, EpochShareDag};
 use xcr_types::{
-    Address, Amount, DynamicFeeController, EpochId, Hash32, MaturityMetrics, MonetaryPhase,
-    SecurityEndurancePool,
+    Address, Amount, ChainDomain, DynamicFeeController, EpochId, Hash32, MaturityMetrics,
+    MonetaryPhase, SecurityEndurancePool,
 };
 
 use crate::btc_genesis::{
@@ -100,6 +100,38 @@ impl NetworkProfile {
             Self::TestnetBeta => PRACTICE_NETWORK_RUN,
             Self::Mainnet | Self::LocalDevnet => 1,
         }
+    }
+
+    /// The hash naming this network's genesis: its chain id, its run and, for mainnet, the
+    /// launch time and the pinned Bitcoin checkpoint its `Epoch 0` is seeded after
+    /// ([`crate::MAINNET_BTC_GENESIS_CHECKPOINT`]). Everything in it is fixed before the network
+    /// starts, so a wallet that has never been online computes the same value as every node.
+    pub fn genesis_hash(self) -> Hash32 {
+        let checkpoint = match self {
+            Self::Mainnet => crate::btc_genesis::MAINNET_BTC_GENESIS_CHECKPOINT
+                .map_or(Hash32::ZERO, |c| c.block_hash()),
+            Self::TestnetBeta | Self::LocalDevnet => Hash32::ZERO,
+        };
+        let launch_unix = match self {
+            Self::Mainnet => MAINNET_GENESIS_UNIX,
+            Self::TestnetBeta | Self::LocalDevnet => 0,
+        };
+        domain_hash(
+            "XCR.GENESIS.V1",
+            &[
+                self.chain_id().as_bytes(),
+                &self.run().to_le_bytes(),
+                &launch_unix.to_le_bytes(),
+                checkpoint.as_bytes(),
+            ],
+        )
+    }
+
+    /// What every signature on this network commits to ([`ChainDomain`]): the chain id and
+    /// [`Self::genesis_hash`]. A signature made for another network, or for an earlier run of
+    /// this one, never verifies here.
+    pub fn chain_domain(self) -> ChainDomain {
+        ChainDomain::new(self.chain_id(), self.genesis_hash())
     }
 }
 

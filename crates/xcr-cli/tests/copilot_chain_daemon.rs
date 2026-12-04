@@ -55,6 +55,8 @@ impl Drop for DaemonGuard {
 }
 
 fn spawn_daemon(data_dir: &Path) -> DaemonGuard {
+    // The client side of this test signs for the devnet the daemon runs.
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::LocalDevnet);
     let mut child = Command::new(env::current_exe().unwrap())
         .arg("--exact")
         .arg("a_registered_co_pilot_cancels_and_a_sub_bit_voucher_closes_a_channel")
@@ -121,6 +123,7 @@ fn hex(a: &Address) -> String {
 fn try_cli(wallet: &Path, node: SocketAddr, args: &[&str]) -> (bool, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_xcr-cli"))
         .args(args)
+        .arg("--devnet")
         .arg("--wallet")
         .arg(wallet)
         .arg("--node")

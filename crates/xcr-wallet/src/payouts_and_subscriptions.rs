@@ -181,7 +181,7 @@ pub fn cli_send_multi_payout(
             commitment: commitment_hash,
             innocence_nullifier: None,
         };
-        let (tx_id, sig_bytes) = xcr_sdk::sign_fast_transfer(&mut kp, &kind);
+        let (tx_id, sig_bytes) = xcr_sdk::sign_fast_transfer(&crate::cli_chain(), &mut kp, &kind);
         let resp = ch.call(
             &NodeRpcRequest::SubmitBulletproofFastPay {
                 tx: Transaction {

@@ -64,6 +64,8 @@ impl Drop for DaemonGuard {
 }
 
 fn spawn_daemon(data_dir: &Path) -> DaemonGuard {
+    // The client side of this test signs for the devnet the daemon runs.
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::LocalDevnet);
     let mut child = Command::new(env::current_exe().unwrap())
         .arg("--exact")
         .arg("the_shield_and_the_co_pilot_on_a_real_daemon")
@@ -142,6 +144,7 @@ fn refused(r: io::Result<impl std::fmt::Debug>) -> String {
 fn try_cli(wallet: &Path, node: SocketAddr, args: &[&str]) -> (bool, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_xcr-cli"))
         .args(args)
+        .arg("--devnet")
         .arg("--wallet")
         .arg(wallet)
         .arg("--node")
@@ -176,8 +179,7 @@ fn send_id_in(stdout: &str) -> String {
 fn the_same_through_the_xcr_cli_binary(dir: &Path, node: SocketAddr, carol_w: &Path) {
     let erin_w = dir.join("erin.wallet");
     let frank_w = dir.join("frank.wallet");
-    // The binary runs for Mainnet, where it only opens wallets whose seed carries the current
-    // version mark.
+    // The binary runs for the daemon's devnet (`--devnet`): a wallet signs for one network only.
     let (erin, _) = cli_init_wallet(&erin_w, xcr_sdk::new_master_seed(), node).unwrap();
     let (frank, _) = cli_init_wallet(&frank_w, xcr_sdk::new_master_seed(), node).unwrap();
     let erin_seed = load_wallet_seed(&erin_w).unwrap();
@@ -190,7 +192,7 @@ fn the_same_through_the_xcr_cli_binary(dir: &Path, node: SocketAddr, carol_w: &P
     let out = cli(&erin_w, node, &["shield-set", "--amount", "5"]);
     assert!(out.contains("in force now"), "{out}");
     assert!(out.contains("undo for 4 hours"), "{out}");
-    assert!(out.contains("from 10 minutes to 24 hours"), "{out}");
+    assert!(out.contains("from 3 seconds to 24 hours"), "{out}");
     let out = cli(
         &erin_w,
         node,

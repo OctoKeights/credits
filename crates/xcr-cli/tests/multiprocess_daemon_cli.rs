@@ -59,6 +59,8 @@ impl Drop for DaemonGuard {
 
 fn spawn_daemon_child(data_dir: &Path) -> DaemonGuard {
     let exe = env::current_exe().expect("locate current test executable");
+    // The client side of this test signs for the devnet the daemon runs.
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::LocalDevnet);
     let mut child = Command::new(exe)
         .arg("--exact")
         .arg("multiprocess_daemon_cli_bulletproof_pay_and_wal_restart")

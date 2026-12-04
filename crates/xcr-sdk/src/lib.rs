@@ -349,7 +349,7 @@ use xcr_crypto::{
     StealthOutput, derive_stealth_output, domain_hash,
 };
 use xcr_types::{
-    AccountError, Address, Amount, CredchipStatus, Hash32, PocketState, Transaction,
+    AccountError, Address, Amount, ChainDomain, CredchipStatus, Hash32, PocketState, Transaction,
     TransactionKind, VaultState,
 };
 use xcr_zk::{
@@ -496,11 +496,12 @@ impl CreditWallet {
         }
     }
 
-    /// Builds a signed 1-RTT `FastTransfer` to `recipient`, optionally attaching a client-side
+    /// Builds a 1-RTT `FastTransfer` to `recipient`, signed for the network `chain`, optionally attaching a client-side
     /// `ProofOfInnocence` and end-to-end encrypted `Iso20022Memo` for regulated commerce.
     #[allow(clippy::too_many_arguments)]
     pub fn build_fast_payment(
         &mut self,
+        chain: &ChainDomain,
         recipient: &StealthMetaAddress,
         amount: Amount,
         fee: Amount,
@@ -545,7 +546,7 @@ impl CreditWallet {
             commitment: commitment.0,
             innocence_nullifier: innocence_proof.as_ref().map(|p| p.nullifier),
         };
-        let (id, sig) = wallet_keys::sign_fast_transfer(&mut self.pocket_signer, &kind);
+        let (id, sig) = wallet_keys::sign_fast_transfer(chain, &mut self.pocket_signer, &kind);
 
         PreparedPayment {
             transaction: Transaction {
@@ -637,6 +638,10 @@ pub const SDK_UI_MESSAGE_SOURCES: &[(&str, &str)] = &[
     ),
 ];
 
+/// The network the SDK's unit tests sign for.
+#[cfg(test)]
+pub(crate) const TEST_CHAIN: ChainDomain = ChainDomain::new("xcr-sdk-test", Hash32([0x5d; 32]));
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -662,6 +667,7 @@ mod tests {
         assert_eq!(status.active_dots(), 4);
 
         let prepared = alice.build_fast_payment(
+            &TEST_CHAIN,
             &bob.stealth_meta_address(),
             Amount::from_credits(15).unwrap(),
             Amount::from_bits(200),

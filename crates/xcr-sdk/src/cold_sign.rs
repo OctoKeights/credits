@@ -30,6 +30,7 @@ use xcr_crypto::{
     HYBRID_SIGNATURE_WITH_KEY_BYTES, MAX_MULTISIG_SIGNATURE_BYTES, PublicKey, Signature,
     domain_hash, verify_account_spend,
 };
+use xcr_types::ChainDomain;
 use xcr_types::{Address, Amount, Hash32, Transaction, TransactionKind};
 
 use crate::hex::{hex_decode, hex_encode};
@@ -147,8 +148,9 @@ impl UnsignedColdTransfer {
         }
     }
 
-    pub fn signing_digest(&self) -> Hash32 {
-        tx_signing_digest(&self.to_transaction_kind())
+    /// The digest the cold device signs: this transfer on the network `chain`.
+    pub fn signing_digest(&self, chain: &ChainDomain) -> Hash32 {
+        tx_signing_digest(chain, &self.to_transaction_kind())
     }
 
     pub fn to_uri(&self) -> String {
@@ -200,13 +202,14 @@ impl UnsignedColdTransfer {
     /// first spend. There is no fallback to any other kind of signature.
     pub fn sign_offline(
         &self,
+        chain: &ChainDomain,
         master_seed: &[u8; 32],
     ) -> Result<SignedColdTransfer, ColdSignError> {
         let mut kp = crate::wallet_keys::pocket_keypair(master_seed);
         if kp.address() != self.from {
             return Err(ColdSignError::WrongWallet);
         }
-        let tx_id = self.signing_digest();
+        let tx_id = self.signing_digest(chain);
         let signature = kp
             .sign_publishing_key_bundle(tx_id.as_bytes())
             .ok_or(ColdSignError::SignatureNotHybrid)?;
@@ -222,6 +225,7 @@ impl UnsignedColdTransfer {
     /// the bundle the signature carries).
     pub fn attach_verified_signature(
         &self,
+        chain: &ChainDomain,
         signed: &SignedColdTransfer,
         account_key: &PublicKey,
     ) -> Result<Transaction, ColdSignError> {
@@ -229,7 +233,7 @@ impl UnsignedColdTransfer {
         if account_key.to_address() != self.from {
             return Err(ColdSignError::WrongAccountKey);
         }
-        let expected_id = self.signing_digest();
+        let expected_id = self.signing_digest(chain);
         if signed.tx_id != expected_id {
             return Err(ColdSignError::DifferentTransfer);
         }
@@ -365,6 +369,7 @@ pub enum ColdReplyProgress {
 /// What makes a reply valid is the last step alone: the signature check on the joined whole.
 #[derive(Clone, Debug)]
 pub struct ColdReplyCollector {
+    chain: ChainDomain,
     unsigned: UnsignedColdTransfer,
     account_key: PublicKey,
     /// How every reply to this transfer starts: the prefix and the transfer id's leading
@@ -378,10 +383,11 @@ pub struct ColdReplyCollector {
 const REPLY_HEAD_CHARS: usize = SignedColdTransfer::PREFIX.len() + 42;
 
 impl ColdReplyCollector {
-    /// Starts collecting the reply to `unsigned`, which spends from the account `account_key`.
-    /// Refuses an account key that is not hybrid or hybrid multisig, or isn't this transfer's
+    /// Starts collecting the reply to `unsigned`, signed for the network `chain`, which spends
+    /// from the account `account_key`. Refuses an account key that is not hybrid or hybrid multisig, or isn't this transfer's
     /// `from`.
     pub fn new(
+        chain: ChainDomain,
         unsigned: UnsignedColdTransfer,
         account_key: PublicKey,
     ) -> Result<Self, ColdSignError> {
@@ -392,10 +398,11 @@ impl ColdReplyCollector {
         let mut expected_head = format!(
             "{}{}",
             SignedColdTransfer::PREFIX,
-            b64url_encode(unsigned.signing_digest().as_bytes())
+            b64url_encode(unsigned.signing_digest(&chain).as_bytes())
         );
         expected_head.truncate(REPLY_HEAD_CHARS);
         Ok(Self {
+            chain,
             unsigned,
             account_key,
             expected_head,
@@ -433,9 +440,11 @@ impl ColdReplyCollector {
             PartProgress::Partial { have, count } => Ok(ColdReplyProgress::Partial { have, count }),
             PartProgress::Whole(code) | PartProgress::Complete(code) => {
                 let signed = SignedColdTransfer::from_uri(&code)?;
-                let tx = self
-                    .unsigned
-                    .attach_verified_signature(&signed, &self.account_key)?;
+                let tx = self.unsigned.attach_verified_signature(
+                    &self.chain,
+                    &signed,
+                    &self.account_key,
+                )?;
                 Ok(ColdReplyProgress::Complete(Box::new(tx)))
             }
         }
@@ -514,8 +523,10 @@ mod tests {
         assert!(unsigned.to_qr_code().is_ok());
 
         let parsed_u = UnsignedColdTransfer::from_uri(&u_uri).unwrap();
-        let signed = parsed_u.sign_offline(&COLD_SEED).unwrap();
-        assert_eq!(signed.tx_id(), unsigned.signing_digest());
+        let signed = parsed_u
+            .sign_offline(&crate::TEST_CHAIN, &COLD_SEED)
+            .unwrap();
+        assert_eq!(signed.tx_id(), unsigned.signing_digest(&crate::TEST_CHAIN));
         // Both halves and the key bundle: never a bare or Schnorr-only signature.
         assert!(is_self_contained_hybrid(signed.signature()));
         assert_eq!(
@@ -538,11 +549,12 @@ mod tests {
         assert!(parts.iter().all(|p| p.len() <= 858));
         assert!(codes.iter().all(|c| c.version() <= 20));
 
-        let mut collector = ColdReplyCollector::new(unsigned.clone(), kp.public_key()).unwrap();
+        let mut collector =
+            ColdReplyCollector::new(crate::TEST_CHAIN, unsigned.clone(), kp.public_key()).unwrap();
         let tx = scan(&mut collector, &parts.iter().collect::<Vec<_>>())
             .unwrap()
             .expect("all parts were scanned");
-        assert_eq!(tx.id, unsigned.signing_digest());
+        assert_eq!(tx.id, unsigned.signing_digest(&crate::TEST_CHAIN));
         assert_eq!(tx.kind, unsigned.to_transaction_kind());
         assert_eq!(tx.signature_bytes.len(), HYBRID_SIGNATURE_WITH_KEY_BYTES);
     }
@@ -556,9 +568,38 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_signed_for_another_network_or_genesis_is_refused() {
+        let (kp, unsigned) = cold_account();
+        let signed = unsigned
+            .sign_offline(&crate::TEST_CHAIN, &COLD_SEED)
+            .unwrap();
+        assert!(
+            unsigned
+                .attach_verified_signature(&crate::TEST_CHAIN, &signed, &kp.public_key())
+                .is_ok()
+        );
+        let other_network = ChainDomain::new("xcr-other-network", crate::TEST_CHAIN.genesis_hash);
+        let other_genesis = ChainDomain::new(crate::TEST_CHAIN.chain_id, Hash32([0x5e; 32]));
+        for chain in [other_network, other_genesis] {
+            assert_ne!(unsigned.signing_digest(&chain), signed.tx_id());
+            assert_eq!(
+                unsigned.attach_verified_signature(&chain, &signed, &kp.public_key()),
+                Err(ColdSignError::DifferentTransfer)
+            );
+            let mut c = ColdReplyCollector::new(chain, unsigned.clone(), kp.public_key()).unwrap();
+            assert_eq!(
+                c.add(&signed.to_qr_parts()[0]),
+                Err(ColdSignError::DifferentTransfer)
+            );
+        }
+    }
+
+    #[test]
     fn parts_join_in_any_order_with_repeats() {
         let (kp, unsigned) = cold_account();
-        let signed = unsigned.sign_offline(&COLD_SEED).unwrap();
+        let signed = unsigned
+            .sign_offline(&crate::TEST_CHAIN, &COLD_SEED)
+            .unwrap();
         let parts = signed.to_qr_parts();
         let n = parts.len();
 
@@ -570,7 +611,9 @@ mod tests {
             with_repeats.extend([p, p, &parts[0]]);
         }
         for order in [backwards, stride, with_repeats] {
-            let mut c = ColdReplyCollector::new(unsigned.clone(), kp.public_key()).unwrap();
+            let mut c =
+                ColdReplyCollector::new(crate::TEST_CHAIN, unsigned.clone(), kp.public_key())
+                    .unwrap();
             let tx = scan(&mut c, &order).unwrap().expect("every part was seen");
             assert_eq!(tx.signature_bytes, signed.signature().to_bytes());
             // A finished collector is empty again.
@@ -578,7 +621,8 @@ mod tests {
         }
 
         // Progress counts distinct parts only.
-        let mut c = ColdReplyCollector::new(unsigned.clone(), kp.public_key()).unwrap();
+        let mut c =
+            ColdReplyCollector::new(crate::TEST_CHAIN, unsigned.clone(), kp.public_key()).unwrap();
         for _ in 0..3 {
             assert_eq!(
                 c.add(&parts[2]).unwrap(),
@@ -600,9 +644,14 @@ mod tests {
     #[test]
     fn a_missing_part_never_completes() {
         let (kp, unsigned) = cold_account();
-        let parts = unsigned.sign_offline(&COLD_SEED).unwrap().to_qr_parts();
+        let parts = unsigned
+            .sign_offline(&crate::TEST_CHAIN, &COLD_SEED)
+            .unwrap()
+            .to_qr_parts();
         for missing in 0..parts.len() {
-            let mut c = ColdReplyCollector::new(unsigned.clone(), kp.public_key()).unwrap();
+            let mut c =
+                ColdReplyCollector::new(crate::TEST_CHAIN, unsigned.clone(), kp.public_key())
+                    .unwrap();
             let seen: Vec<&String> = parts
                 .iter()
                 .enumerate()
@@ -614,7 +663,10 @@ mod tests {
             assert_eq!(c.progress(), (parts.len() - 1, parts.len()));
         }
         // A reply cut short is not a reply.
-        let uri = unsigned.sign_offline(&COLD_SEED).unwrap().to_uri();
+        let uri = unsigned
+            .sign_offline(&crate::TEST_CHAIN, &COLD_SEED)
+            .unwrap()
+            .to_uri();
         assert_eq!(
             SignedColdTransfer::from_uri(&uri[..uri.len() - 4]),
             Err(ColdSignError::NotAReply)
@@ -628,7 +680,9 @@ mod tests {
     #[test]
     fn a_corrupt_part_never_yields_a_transaction() {
         let (kp, unsigned) = cold_account();
-        let signed = unsigned.sign_offline(&COLD_SEED).unwrap();
+        let signed = unsigned
+            .sign_offline(&crate::TEST_CHAIN, &COLD_SEED)
+            .unwrap();
         let parts = signed.to_qr_parts();
         for damaged in 0..parts.len() {
             // Change one character of the code carried by this part.
@@ -638,7 +692,9 @@ mod tests {
             let new = if old == b'A' { "B" } else { "A" };
             bad[damaged].replace_range(at..=at, new);
 
-            let mut c = ColdReplyCollector::new(unsigned.clone(), kp.public_key()).unwrap();
+            let mut c =
+                ColdReplyCollector::new(crate::TEST_CHAIN, unsigned.clone(), kp.public_key())
+                    .unwrap();
             let outcome = scan(&mut c, &bad.iter().collect::<Vec<_>>());
             assert!(
                 !matches!(outcome, Ok(Some(_))),
@@ -656,7 +712,9 @@ mod tests {
             let mut bad = uri.clone();
             let new = if bad.as_bytes()[at] == b'A' { "B" } else { "A" };
             bad.replace_range(at..=at, new);
-            let mut c = ColdReplyCollector::new(unsigned.clone(), kp.public_key()).unwrap();
+            let mut c =
+                ColdReplyCollector::new(crate::TEST_CHAIN, unsigned.clone(), kp.public_key())
+                    .unwrap();
             let err = c.add(&bad).unwrap_err();
             assert!(
                 matches!(
@@ -673,18 +731,24 @@ mod tests {
         let (kp, unsigned) = cold_account();
         // Two replies to the same transfer (signing is randomized, so they differ), and one to
         // a different transfer from the same account.
-        let a = unsigned.sign_offline(&COLD_SEED).unwrap();
-        let b = unsigned.sign_offline(&COLD_SEED).unwrap();
+        let a = unsigned
+            .sign_offline(&crate::TEST_CHAIN, &COLD_SEED)
+            .unwrap();
+        let b = unsigned
+            .sign_offline(&crate::TEST_CHAIN, &COLD_SEED)
+            .unwrap();
         assert_ne!(a, b);
         let other = unsigned_from(kp.address(), 8);
-        let c_other = other.sign_offline(&COLD_SEED).unwrap();
+        let c_other = other.sign_offline(&crate::TEST_CHAIN, &COLD_SEED).unwrap();
         let (pa, pb, pc) = (a.to_qr_parts(), b.to_qr_parts(), c_other.to_qr_parts());
         let n = pa.len();
 
         for swapped in 0..n {
             // 1. A part of reply B shown in place of A's: the collector starts over on it, so
             //    a mix of the two is never joined.
-            let mut c = ColdReplyCollector::new(unsigned.clone(), kp.public_key()).unwrap();
+            let mut c =
+                ColdReplyCollector::new(crate::TEST_CHAIN, unsigned.clone(), kp.public_key())
+                    .unwrap();
             let mixed: Vec<&String> = (0..n)
                 .map(|i| if i == swapped { &pb[i] } else { &pa[i] })
                 .collect();
@@ -699,7 +763,9 @@ mod tests {
                 assert!(swapped >= 5, "part {swapped} holds signature bytes");
                 continue;
             }
-            let mut c = ColdReplyCollector::new(unsigned.clone(), kp.public_key()).unwrap();
+            let mut c =
+                ColdReplyCollector::new(crate::TEST_CHAIN, unsigned.clone(), kp.public_key())
+                    .unwrap();
             let mixed: Vec<&String> = (0..n)
                 .map(|i| if i == swapped { &relabelled } else { &pa[i] })
                 .collect();
@@ -712,7 +778,8 @@ mod tests {
 
         // 3. Parts of a reply to another transfer: refused at its first part, before anything
         //    is joined, and refused again as a whole.
-        let mut c = ColdReplyCollector::new(unsigned.clone(), kp.public_key()).unwrap();
+        let mut c =
+            ColdReplyCollector::new(crate::TEST_CHAIN, unsigned.clone(), kp.public_key()).unwrap();
         c.add(&pa[3]).unwrap();
         assert_eq!(c.add(&pc[0]), Err(ColdSignError::DifferentTransfer));
         assert_eq!(c.progress(), (0, 0));
@@ -726,7 +793,7 @@ mod tests {
             Err(ColdSignError::DifferentTransfer)
         );
         assert_eq!(
-            unsigned.attach_verified_signature(&c_other, &kp.public_key()),
+            unsigned.attach_verified_signature(&crate::TEST_CHAIN, &c_other, &kp.public_key()),
             Err(ColdSignError::DifferentTransfer)
         );
 
@@ -734,7 +801,7 @@ mod tests {
         //    under this transfer's id does not verify.
         let spliced = SignedColdTransfer::new(a.tx_id(), c_other.signature().clone()).unwrap();
         assert_eq!(
-            unsigned.attach_verified_signature(&spliced, &kp.public_key()),
+            unsigned.attach_verified_signature(&crate::TEST_CHAIN, &spliced, &kp.public_key()),
             Err(ColdSignError::InvalidSignature)
         );
         assert_eq!(
@@ -761,7 +828,7 @@ mod tests {
             SignatureScheme::PocketSchnorr25519
         );
         let unsigned = unsigned_from(classical.address(), 7);
-        let tx_id = unsigned.signing_digest();
+        let tx_id = unsigned.signing_digest(&crate::TEST_CHAIN);
         let schnorr = classical.sign(tx_id.as_bytes());
         // It is a perfectly valid signature for that key, which is exactly the danger.
         assert!(classical.public_key().verify(tx_id.as_bytes(), &schnorr));
@@ -769,7 +836,7 @@ mod tests {
 
         // 1. The cold wallet never signs for that account.
         assert_eq!(
-            unsigned.sign_offline(&COLD_SEED),
+            unsigned.sign_offline(&crate::TEST_CHAIN, &COLD_SEED),
             Err(ColdSignError::WrongWallet)
         );
         // 2. It can't be put in a reply.
@@ -794,14 +861,21 @@ mod tests {
         );
         // 4. A watch-only wallet won't collect a reply for that account at all.
         assert_eq!(
-            ColdReplyCollector::new(unsigned.clone(), classical.public_key()).unwrap_err(),
+            ColdReplyCollector::new(crate::TEST_CHAIN, unsigned.clone(), classical.public_key())
+                .unwrap_err(),
             ColdSignError::AccountNotQuantumSafe
         );
         // 5. Nor attach any reply to a transfer from it, even a well-formed hybrid one.
         let hybrid_unsigned = cold_account().1;
-        let hybrid_reply = hybrid_unsigned.sign_offline(&COLD_SEED).unwrap();
+        let hybrid_reply = hybrid_unsigned
+            .sign_offline(&crate::TEST_CHAIN, &COLD_SEED)
+            .unwrap();
         assert_eq!(
-            unsigned.attach_verified_signature(&hybrid_reply, &classical.public_key()),
+            unsigned.attach_verified_signature(
+                &crate::TEST_CHAIN,
+                &hybrid_reply,
+                &classical.public_key()
+            ),
             Err(ColdSignError::AccountNotQuantumSafe)
         );
 
@@ -821,13 +895,16 @@ mod tests {
     #[test]
     fn a_hybrid_account_takes_no_lesser_signature() {
         let (mut kp, unsigned) = cold_account();
-        let tx_id = unsigned.signing_digest();
+        let tx_id = unsigned.signing_digest(&crate::TEST_CHAIN);
         let key = kp.public_key();
-        let mut collector = ColdReplyCollector::new(unsigned.clone(), key).unwrap();
+        let mut collector =
+            ColdReplyCollector::new(crate::TEST_CHAIN, unsigned.clone(), key).unwrap();
 
         // The retired format is refused by name even when it holds this account's real hybrid
         // signature: there is no old format to fall back to.
-        let good = unsigned.sign_offline(&COLD_SEED).unwrap();
+        let good = unsigned
+            .sign_offline(&crate::TEST_CHAIN, &COLD_SEED)
+            .unwrap();
         let mut raw = tx_id.as_bytes().to_vec();
         raw.extend_from_slice(&good.signature().to_bytes());
         let as_v1 = format!("xcrsigned1_{}", hex_encode(&raw));
@@ -891,7 +968,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(
-                unsigned.attach_verified_signature(&half_broken, &key),
+                unsigned.attach_verified_signature(&crate::TEST_CHAIN, &half_broken, &key),
                 Err(ColdSignError::InvalidSignature)
             );
         }
@@ -906,16 +983,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            unsigned.attach_verified_signature(&foreign, &key),
+            unsigned.attach_verified_signature(&crate::TEST_CHAIN, &foreign, &key),
             Err(ColdSignError::InvalidSignature)
         );
         // And a key that isn't this transfer's account is refused before any signature check.
         assert_eq!(
-            unsigned.attach_verified_signature(&good, &stranger.public_key()),
+            unsigned.attach_verified_signature(&crate::TEST_CHAIN, &good, &stranger.public_key()),
             Err(ColdSignError::WrongAccountKey)
         );
         assert_eq!(
-            ColdReplyCollector::new(unsigned.clone(), stranger.public_key()).unwrap_err(),
+            ColdReplyCollector::new(crate::TEST_CHAIN, unsigned.clone(), stranger.public_key())
+                .unwrap_err(),
             ColdSignError::WrongAccountKey
         );
         // Text that is no reply at all.
@@ -930,8 +1008,11 @@ mod tests {
     fn the_transaction_passes_the_check_a_node_makes() {
         let (kp, unsigned) = cold_account();
         let key = kp.public_key();
-        let signed = unsigned.sign_offline(&COLD_SEED).unwrap();
-        let mut collector = ColdReplyCollector::new(unsigned.clone(), key).unwrap();
+        let signed = unsigned
+            .sign_offline(&crate::TEST_CHAIN, &COLD_SEED)
+            .unwrap();
+        let mut collector =
+            ColdReplyCollector::new(crate::TEST_CHAIN, unsigned.clone(), key).unwrap();
         let tx = scan(
             &mut collector,
             &signed.to_qr_parts().iter().collect::<Vec<_>>(),
@@ -943,7 +1024,7 @@ mod tests {
         // the signature bytes, recompute the id from the transfer itself, then
         // `verify_account_spend` against the account's registered key.
         let sig = Signature::from_bytes(&tx.signature_bytes).unwrap();
-        let digest = tx_signing_digest(&tx.kind);
+        let digest = tx_signing_digest(&crate::TEST_CHAIN, &tx.kind);
         assert_eq!(tx.id, digest);
 
         // First spend: no key bundle on chain yet. The node accepts and records the bundle.
@@ -965,7 +1046,7 @@ mod tests {
             verify_account_spend(&key, digest.as_bytes(), &sig, stranger.hybrid_key_bundle())
                 .is_err()
         );
-        let other_digest = unsigned_from(kp.address(), 8).signing_digest();
+        let other_digest = unsigned_from(kp.address(), 8).signing_digest(&crate::TEST_CHAIN);
         assert!(verify_account_spend(&key, other_digest.as_bytes(), &sig, None).is_err());
     }
 }

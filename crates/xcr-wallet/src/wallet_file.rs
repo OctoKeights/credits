@@ -87,6 +87,12 @@ pub fn cli_network() -> NetworkProfile {
         .unwrap_or(NetworkProfile::Mainnet)
 }
 
+/// What every signature this run makes commits to: its network and that network's genesis
+/// ([`NetworkProfile::chain_domain`]). A signature made on one network is refused on any other.
+pub fn cli_chain() -> xcr_types::ChainDomain {
+    cli_network().chain_domain()
+}
+
 /// The node a wallet at `wallet_path` talks to on this run's network, from its own list of nodes
 /// saved beside the wallet (`peers-<network>.txt`, [`xcr_net::PeerBook`]). The network's
 /// built-in seeds only introduce the wallet to other nodes; they answer requests only while the

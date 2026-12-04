@@ -51,6 +51,8 @@ fn child_daemon() -> bool {
 }
 
 fn spawn_daemon(test_name: &str, data_dir: &Path) -> DaemonGuard {
+    // The client side of this test signs for the devnet the daemon runs.
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::LocalDevnet);
     let mut child = Command::new(env::current_exe().unwrap())
         .arg("--exact")
         .arg(test_name)
@@ -337,7 +339,7 @@ fn schnorr_only_accounts_and_replies_are_refused_even_where_the_node_registers_t
     lines[1] = classical_key_hex;
     fs::write(&bundle, lines.join("\n") + "\n").unwrap();
 
-    let tx_id = unsigned.signing_digest();
+    let tx_id = unsigned.signing_digest(&xcr_wallet::cli_chain());
     let schnorr = classical.sign(tx_id.as_bytes());
     assert!(classical_pk.verify(tx_id.as_bytes(), &schnorr));
     let mut raw = tx_id.as_bytes().to_vec();

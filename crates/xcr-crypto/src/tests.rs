@@ -7,7 +7,7 @@ use crate::account_keys::{
     WOTS_MAX_SIGNATURES, WOTS_SIGNATURE_BYTES,
 };
 use crate::hybrid::HYBRID_SIGNATURE_WITH_KEY_BYTES;
-use crate::sha256::{Sha256, domain_hash, sha256};
+use crate::sha256::{Sha256, chain_domain_hash, domain_hash, sha256};
 use crate::stealth::{
     STEALTH_KEM_CT_BYTES, STEALTH_META_ADDRESS_BYTES, StealthKeypair, StealthMetaAddress,
     StealthOutput, derive_stealth_output, parse_stealth_short_code, stealth_address_id,
@@ -394,4 +394,22 @@ fn sha256_streaming_and_wots_chain_match_reference() {
         .0;
     }
     assert_eq!(wots_chain_advance(&start, 3, 11, 7, 42), expected);
+}
+
+#[test]
+fn chain_domain_hash_puts_the_network_before_the_parts() {
+    let chain = xcr_types::ChainDomain::new("xcr-test-chain", Hash32([9; 32]));
+    let parts: [&[u8]; 2] = [b"one", b"two"];
+    assert_eq!(
+        chain_domain_hash("XCR.TEST.V1", &chain, &parts),
+        domain_hash(
+            "XCR.TEST.V1",
+            &[b"xcr-test-chain", &[9; 32], b"one", b"two"]
+        )
+    );
+    let other_genesis = xcr_types::ChainDomain::new("xcr-test-chain", Hash32([8; 32]));
+    assert_ne!(
+        chain_domain_hash("XCR.TEST.V1", &chain, &parts),
+        chain_domain_hash("XCR.TEST.V1", &other_genesis, &parts)
+    );
 }

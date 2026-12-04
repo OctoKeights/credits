@@ -3,6 +3,9 @@
 use super::*;
 use xcr_crypto::SignatureScheme;
 
+/// The network the in-process engines in these tests run.
+const CHAIN: ChainDomain = ChainDomain::new("xcr-test-chain", Hash32([0x7e; 32]));
+
 fn four_validator_engine() -> (FastPathEngine, Vec<(Address, Keypair)>) {
     let validators: Vec<Keypair> = (1u8..=4)
         .map(|i| Keypair::from_seed(SignatureScheme::Ed25519, [i; 32]))
@@ -17,7 +20,7 @@ fn four_validator_engine() -> (FastPathEngine, Vec<(Address, Keypair)>) {
             wan_rtt_ms: rtt,
         })
         .collect();
-    let engine = FastPathEngine::new(QuorumCommittee::new(EpochId(1), members));
+    let engine = FastPathEngine::new(QuorumCommittee::new(EpochId(1), members), CHAIN);
     let signers = validators
         .into_iter()
         .map(|kp| (kp.address(), kp))
@@ -36,7 +39,7 @@ fn hybrid_transfer(from: Address, nonce: u64) -> (TransactionKind, Hash32) {
         commitment: Hash32::from_bytes([0x55; 32]),
         innocence_nullifier: None,
     };
-    let id = tx_signing_digest(&kind);
+    let id = tx_signing_digest(&CHAIN, &kind);
     (kind, id)
 }
 
@@ -193,7 +196,7 @@ fn quorum_weight_comes_only_from_verified_signatures() {
     assert_eq!(cert.quorum_certificate.votes.len(), 3);
     assert!(
         cert.quorum_certificate
-            .verify(ENGINE_CHAIN_ID, &engine.committee, &tx0.id, None)
+            .verify(&CHAIN, &engine.committee, &tx0.id, None)
     );
 
     // Two honest validators plus two that hold the wrong key for a member's address: the
@@ -342,7 +345,7 @@ fn fast_path_1rtt_settles_and_blocks_double_spend_equivocation() {
         ],
     );
 
-    let mut engine = FastPathEngine::new(committee);
+    let mut engine = FastPathEngine::new(committee, CHAIN);
     let mut alice_kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x44; 32]);
     let alice_addr = engine.register_pocket(
         alice_kp.public_key(),
@@ -362,7 +365,7 @@ fn fast_path_1rtt_settles_and_blocks_double_spend_equivocation() {
         commitment: Hash32::from_bytes([0x55; 32]),
         innocence_nullifier: None,
     };
-    let id_legit = tx_signing_digest(&kind_legit);
+    let id_legit = tx_signing_digest(&CHAIN, &kind_legit);
     let sig_legit = alice_kp.sign(id_legit.as_bytes()).to_bytes();
     let tx_legit = Transaction {
         id: id_legit,
@@ -390,7 +393,7 @@ fn fast_path_1rtt_settles_and_blocks_double_spend_equivocation() {
         commitment: Hash32::from_bytes([0x66; 32]),
         innocence_nullifier: None,
     };
-    let id_double = tx_signing_digest(&kind_double);
+    let id_double = tx_signing_digest(&CHAIN, &kind_double);
     let sig_double = alice_kp.sign(id_double.as_bytes()).to_bytes();
     let tx_double = Transaction {
         id: id_double,
@@ -436,7 +439,7 @@ fn fast_path_prechecks_prevent_lock_poisoning_and_forged_equivocation() {
         commitment: Hash32::from_bytes([0x21; 32]),
         innocence_nullifier: None,
     };
-    let over_id = tx_signing_digest(&over_kind);
+    let over_id = tx_signing_digest(&CHAIN, &over_kind);
     let over_tx = Transaction {
         id: over_id,
         kind: over_kind,
@@ -458,7 +461,7 @@ fn fast_path_prechecks_prevent_lock_poisoning_and_forged_equivocation() {
         commitment: Hash32::from_bytes([0x22; 32]),
         innocence_nullifier: None,
     };
-    let future_id = tx_signing_digest(&future_kind);
+    let future_id = tx_signing_digest(&CHAIN, &future_kind);
     let future_tx = Transaction {
         id: future_id,
         kind: future_kind,
@@ -492,7 +495,7 @@ fn fast_path_prechecks_prevent_lock_poisoning_and_forged_equivocation() {
         commitment: Hash32::from_bytes([0x77; 32]),
         innocence_nullifier: None,
     };
-    let forge_id = tx_signing_digest(&forge_kind);
+    let forge_id = tx_signing_digest(&CHAIN, &forge_kind);
     let forge_tx = Transaction {
         id: forge_id,
         kind: forge_kind,
@@ -505,10 +508,119 @@ fn fast_path_prechecks_prevent_lock_poisoning_and_forged_equivocation() {
     assert!(engine.equivocation_proofs().is_empty());
 
     // 5. Chain-bound signing digests isolate networks:
-    let d_main = tx_signing_digest_for_chain("xcr-mainnet-2027", &ok_tx.kind);
-    let d_test = tx_signing_digest_for_chain("xcr-testnet-beta-2027", &ok_tx.kind);
+    let d_main = tx_signing_digest(&NetworkProfile::Mainnet.chain_domain(), &ok_tx.kind);
+    let d_test = tx_signing_digest(&NetworkProfile::TestnetBeta.chain_domain(), &ok_tx.kind);
     assert_ne!(d_main, d_test);
     assert_ne!(d_main, ok_id);
+}
+
+/// An engine on one network, holding one funded hybrid account, and a payment from it signed
+/// for `signed_for`.
+fn engine_and_payment_signed_for(
+    engine_chain: ChainDomain,
+    signed_for: ChainDomain,
+) -> (FastPathEngine, Vec<(Address, Keypair)>, Transaction) {
+    let (engine, signers) = four_validator_engine();
+    let mut engine = FastPathEngine::new(engine.committee, engine_chain);
+    let mut kp = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x21; 32]);
+    let from = engine.register_pocket(
+        kp.public_key(),
+        PocketState::new(
+            Amount::from_credits(10).unwrap(),
+            Amount::from_credits(10).unwrap(),
+        ),
+    );
+    let kind = TransactionKind::FastTransfer {
+        from,
+        to_stealth: Address::from_bytes([0x31; 32]),
+        stealth_view_tag: 3,
+        amount: Amount::from_credits(1).unwrap(),
+        fee: Amount::from_bits(1_000),
+        nonce: 0,
+        commitment: Hash32::from_bytes([0x41; 32]),
+        innocence_nullifier: None,
+    };
+    let id = tx_signing_digest(&signed_for, &kind);
+    let tx = Transaction {
+        id,
+        kind,
+        signature_bytes: kp.sign(id.as_bytes()).to_bytes(),
+    };
+    (engine, signers, tx)
+}
+
+#[test]
+fn a_payment_signed_for_the_practice_network_is_refused_on_mainnet() {
+    let testnet = NetworkProfile::TestnetBeta.chain_domain();
+    let mainnet = NetworkProfile::Mainnet.chain_domain();
+
+    let (mut engine, mut signers, tx) = engine_and_payment_signed_for(testnet, testnet);
+    assert!(engine.execute_1rtt_transfer(&tx, &mut signers, 1).is_ok());
+
+    let (mut engine, mut signers, tx) = engine_and_payment_signed_for(mainnet, testnet);
+    assert_eq!(
+        engine.execute_1rtt_transfer(&tx, &mut signers, 1),
+        Err(ConsensusError::InvalidClientSignature)
+    );
+}
+
+#[test]
+fn a_payment_signed_for_one_genesis_is_refused_after_the_network_restarts() {
+    let chain_id = NetworkProfile::TestnetBeta.chain_id();
+    let earlier_run = ChainDomain::new(chain_id, Hash32([1; 32]));
+    let this_run = ChainDomain::new(chain_id, Hash32([2; 32]));
+
+    let (mut engine, mut signers, tx) = engine_and_payment_signed_for(this_run, earlier_run);
+    assert_eq!(
+        engine.execute_1rtt_transfer(&tx, &mut signers, 1),
+        Err(ConsensusError::InvalidClientSignature)
+    );
+    // A signature cut over to the right id does not help: it covers the old digest.
+    let mut moved = tx.clone();
+    moved.id = tx_signing_digest(&this_run, &tx.kind);
+    assert_eq!(
+        engine.execute_1rtt_transfer(&moved, &mut signers, 1),
+        Err(ConsensusError::InvalidClientSignature)
+    );
+}
+
+#[test]
+fn every_network_and_run_has_its_own_chain_domain() {
+    let all = [
+        NetworkProfile::Mainnet,
+        NetworkProfile::TestnetBeta,
+        NetworkProfile::LocalDevnet,
+    ]
+    .map(NetworkProfile::chain_domain);
+    for (i, a) in all.iter().enumerate() {
+        for b in &all[i + 1..] {
+            assert_ne!(a.chain_id, b.chain_id);
+            assert_ne!(a.genesis_hash, b.genesis_hash);
+        }
+    }
+    // The genesis hash names the run: the practice network's next run gets a new one.
+    let next_run = domain_hash(
+        "XCR.GENESIS.V1",
+        &[
+            NetworkProfile::TestnetBeta.chain_id().as_bytes(),
+            &(PRACTICE_NETWORK_RUN + 1).to_le_bytes(),
+            &0u64.to_le_bytes(),
+            Hash32::ZERO.as_bytes(),
+        ],
+    );
+    assert_ne!(next_run, NetworkProfile::TestnetBeta.genesis_hash());
+    assert_eq!(
+        NetworkProfile::TestnetBeta.genesis_hash(),
+        domain_hash(
+            "XCR.GENESIS.V1",
+            &[
+                NetworkProfile::TestnetBeta.chain_id().as_bytes(),
+                &PRACTICE_NETWORK_RUN.to_le_bytes(),
+                &0u64.to_le_bytes(),
+                Hash32::ZERO.as_bytes(),
+            ],
+        )
+    );
 }
 
 #[test]

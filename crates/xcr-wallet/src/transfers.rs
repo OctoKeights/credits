@@ -253,7 +253,7 @@ pub(crate) fn send_bulletproof_payment_with_memo_inner(
         commitment: commitment_hash,
         innocence_nullifier: None,
     };
-    let (tx_id, sig_bytes) = xcr_sdk::sign_fast_transfer(&mut kp, &kind);
+    let (tx_id, sig_bytes) = xcr_sdk::sign_fast_transfer(&crate::cli_chain(), &mut kp, &kind);
 
     let req = NodeRpcRequest::SubmitBulletproofFastPay {
         tx: Transaction {

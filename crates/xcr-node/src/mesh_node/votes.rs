@@ -36,7 +36,7 @@ pub(super) fn sign_vote_queue(
     queue: &mut Vec<QueuedVote>,
     committee: &QuorumCommittee,
     validator_kp: &mut Keypair,
-    chain_id: &str,
+    chain: &ChainDomain,
 ) -> Vec<SignedVote> {
     let queued = std::mem::take(queue);
     let mut distinct: Vec<Hash32> = Vec::new();
@@ -51,7 +51,7 @@ pub(super) fn sign_vote_queue(
         let Some(batch) = VoteBatch::new(chunk.to_vec()) else {
             continue;
         };
-        let signature = batch.sign(validator_kp, chain_id, committee.epoch);
+        let signature = batch.sign(validator_kp, chain, committee.epoch);
         for (i, tx_id) in chunk.iter().enumerate() {
             if let Some(proof) = batch.proof(i) {
                 signed_for.insert(*tx_id, (proof, signature.clone()));
@@ -90,19 +90,19 @@ pub(super) fn committee_for_epoch<'a>(
 /// the canonical one, and its certificate proves a quorum of that epoch's committee.
 pub(super) fn verify_certified_commit(
     commit: &CertifiedCommit,
-    chain_id: &str,
+    chain: &ChainDomain,
     current: &Option<QuorumCommittee>,
     history: &VecDeque<QuorumCommittee>,
     cache: &mut VerifiedVoteCache,
 ) -> bool {
     let fs = FeeSplit::compute(commit.tx.fee());
-    commit.tx.id == tx_signing_digest(&commit.tx.kind)
+    commit.tx.id == tx_signing_digest(chain, &commit.tx.kind)
         && commit.fee_worker == fs.worker_reward
         && commit.fee_burned == fs.burned
         && committee_for_epoch(current, history, commit.certificate.epoch).is_some_and(|c| {
             commit
                 .certificate
-                .verify(chain_id, c, &commit.tx.id, Some(cache))
+                .verify(chain, c, &commit.tx.id, Some(cache))
         })
 }
 
@@ -114,7 +114,7 @@ pub(super) fn record_vote(
     tx_id: Hash32,
     vote: BatchVote,
     epoch: EpochId,
-    chain_id: &str,
+    chain: &ChainDomain,
     committee: &Option<QuorumCommittee>,
     pending_votes: &mut BTreeMap<u64, PendingQuorumRequest>,
     vote_cache: &mut VerifiedVoteCache,
@@ -139,7 +139,7 @@ pub(super) fn record_vote(
     {
         return Ok(());
     }
-    let Some(weight) = vote.verify(chain_id, comm, &tx_id, Some(vote_cache)) else {
+    let Some(weight) = vote.verify(chain, comm, &tx_id, Some(vote_cache)) else {
         return Ok(());
     };
     pending.votes.push((vote, weight));

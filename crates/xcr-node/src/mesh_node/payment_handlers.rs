@@ -100,6 +100,7 @@ impl NodeState {
                             },
                         );
                     } else if validate_fast_transfer_state(
+                        &self.chain,
                         &tx,
                         &value_commitment,
                         &self.ledger,
@@ -172,7 +173,7 @@ impl NodeState {
                 tx_id,
                 vote,
                 epoch,
-                self.cfg.network.chain_id(),
+                &self.chain,
                 &self.committee,
                 &mut self.pending_votes,
                 &mut self.vote_cache,
@@ -276,7 +277,7 @@ impl NodeState {
             // commit on a peer's word alone.
             if verify_certified_commit(
                 &commit,
-                self.cfg.network.chain_id(),
+                &self.chain,
                 &self.committee,
                 &self.committee_history,
                 &mut self.vote_cache,

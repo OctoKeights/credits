@@ -590,7 +590,7 @@ mod tests {
         };
         LockedPayment {
             tx: Transaction {
-                id: tx_signing_digest(&kind),
+                id: tx_signing_digest(&crate::test_chain(), &kind),
                 kind,
                 signature_bytes: vec![seed; 64],
             },

@@ -176,7 +176,7 @@ pub fn cli_cold_sign_offline(wallet_path: &Path, unsigned_uri: &str) -> io::Resu
         unsigned.amount,
     )?;
     let signed = unsigned
-        .sign_offline(&master)
+        .sign_offline(&crate::cli_chain(), &master)
         .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e.to_string()))?;
     let qr_parts = signed
         .to_qr_parts()
@@ -239,7 +239,8 @@ pub fn cli_cold_broadcast(
             format!("air-gapped reply refused: {e}"),
         )
     };
-    let mut collector = ColdReplyCollector::new(unsigned.clone(), sender_pk).map_err(refused)?;
+    let mut collector = ColdReplyCollector::new(crate::cli_chain(), unsigned.clone(), sender_pk)
+        .map_err(refused)?;
     let tx = match collector
         .add(&signed_reply.replace(',', " "))
         .map_err(refused)?

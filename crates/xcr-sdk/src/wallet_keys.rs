@@ -5,7 +5,7 @@
 
 use xcr_consensus::NetworkProfile;
 use xcr_crypto::{Keypair, StealthKeypair, domain_hash};
-use xcr_types::{Hash32, TransactionKind};
+use xcr_types::{ChainDomain, Hash32, TransactionKind};
 
 pub use xcr_contracts::keys::*;
 pub use xcr_secrets::network_seed::*;
@@ -47,6 +47,11 @@ impl UnlockedSeed {
         self.network
     }
 
+    /// What this wallet's signatures commit to: the network in use and its genesis.
+    pub fn chain_domain(&self) -> ChainDomain {
+        self.network.chain_domain()
+    }
+
     /// Switches to `network`'s keys.
     pub fn set_network(&mut self, network: NetworkProfile) {
         if network != self.network {
@@ -56,11 +61,15 @@ impl UnlockedSeed {
     }
 }
 
-/// Computes a transaction's id and signs it. A hybrid account publishes its key bundle with its
+/// Computes a transaction's id on the network `chain` and signs it. A hybrid account publishes its key bundle with its
 /// first spend (nonce 0, `docs/QUANTUM_READINESS.md` D4); later spends carry only the two signatures
 /// and are checked against the bundle in chain state.
-pub fn sign_fast_transfer(kp: &mut Keypair, kind: &TransactionKind) -> (Hash32, Vec<u8>) {
-    let tx_id = xcr_consensus::tx_signing_digest(kind);
+pub fn sign_fast_transfer(
+    chain: &ChainDomain,
+    kp: &mut Keypair,
+    kind: &TransactionKind,
+) -> (Hash32, Vec<u8>) {
+    let tx_id = xcr_consensus::tx_signing_digest(chain, kind);
     let first_spend = matches!(kind, TransactionKind::FastTransfer { nonce: 0, .. });
     let sig = if first_spend {
         sign_self_contained(kp, tx_id.as_bytes())

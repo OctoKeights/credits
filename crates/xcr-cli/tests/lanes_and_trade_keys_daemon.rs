@@ -61,6 +61,8 @@ impl Drop for DaemonGuard {
 }
 
 fn spawn_daemon(data_dir: &Path) -> DaemonGuard {
+    // The client side of this test signs for the devnet the daemon runs.
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::LocalDevnet);
     let mut child = Command::new(env::current_exe().unwrap())
         .args(["--exact", TEST_NAME, "--nocapture"])
         .env(CHILD_DAEMON_ENV, data_dir.as_os_str())
@@ -164,6 +166,7 @@ fn broadcast(code: &str, node: SocketAddr) -> std::io::Result<NodeRpcResponse> {
 fn cli(wallet: &Path, node: SocketAddr, args: &[&str]) -> (bool, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_xcr-cli"))
         .args(args)
+        .arg("--devnet")
         .arg("--wallet")
         .arg(wallet)
         .arg("--node")

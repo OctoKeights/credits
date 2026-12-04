@@ -216,8 +216,10 @@ pub fn run_byzantine_adversary_simulation() -> ByzantineAuditReport {
     assert_eq!(committee.total_weight(), 700);
     assert_eq!(committee.quorum_threshold(), 467);
 
+    let chain = xcr_consensus::NetworkProfile::LocalDevnet.chain_domain();
+
     // 1. Minority Collusion Attack: 2 Byzantine validators (`200 < 467`) try to finalize alone:
-    let mut engine = FastPathEngine::new(committee.clone());
+    let mut engine = FastPathEngine::new(committee.clone(), chain);
     let mut mallory = Keypair::from_seed(SignatureScheme::PocketSchnorr25519, [0x99; 32]);
     let mallory_addr = engine.register_pocket(
         mallory.public_key(),
@@ -237,7 +239,7 @@ pub fn run_byzantine_adversary_simulation() -> ByzantineAuditReport {
         commitment: Hash32::from_bytes([0x11; 32]),
         innocence_nullifier: None,
     };
-    let tx_a_id = tx_signing_digest(&tx_a_kind);
+    let tx_a_id = tx_signing_digest(&chain, &tx_a_kind);
     let tx_a_sig = mallory.sign(tx_a_id.as_bytes()).to_bytes();
     let tx_a = Transaction {
         id: tx_a_id,
@@ -278,7 +280,7 @@ pub fn run_byzantine_adversary_simulation() -> ByzantineAuditReport {
         commitment: Hash32::from_bytes([0x22; 32]),
         innocence_nullifier: None,
     };
-    let tx_b_id = tx_signing_digest(&tx_b_kind);
+    let tx_b_id = tx_signing_digest(&chain, &tx_b_kind);
     let tx_b_sig = mallory.sign(tx_b_id.as_bytes()).to_bytes();
     let tx_b = Transaction {
         id: tx_b_id,

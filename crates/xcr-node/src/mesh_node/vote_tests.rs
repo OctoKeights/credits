@@ -2,7 +2,7 @@
 
 use super::*;
 
-const CHAIN: &str = "xcr-vote-test";
+const CHAIN: &ChainDomain = &ChainDomain::new("xcr-vote-test", Hash32([0x5a; 32]));
 
 fn committee(epoch: u64) -> (QuorumCommittee, Vec<Keypair>) {
     let kps: Vec<Keypair> = (1u8..=4)
@@ -32,7 +32,7 @@ fn transfer(nonce: u64) -> Transaction {
         innocence_nullifier: None,
     };
     Transaction {
-        id: tx_signing_digest(&kind),
+        id: tx_signing_digest(CHAIN, &kind),
         kind,
         signature_bytes: Vec::new(),
     }
@@ -182,4 +182,28 @@ fn a_queue_of_votes_is_signed_once_and_each_vote_verifies() {
     let one = sign_vote_queue(&mut lone, &comm, &mut kps[1], CHAIN);
     assert_eq!(one[0].proof.leaf_count, 1);
     assert!(one[0].proof.siblings.is_empty());
+}
+
+#[test]
+fn a_commit_certified_for_another_genesis_does_not_apply() {
+    let (comm, mut kps) = committee(5);
+    let current = Some(comm.clone());
+    let mut cache = VerifiedVoteCache::default();
+    let commit = certified(&transfer(0), &comm, &mut kps[..3]);
+    assert!(verify_certified_commit(
+        &commit,
+        CHAIN,
+        &current,
+        &VecDeque::new(),
+        &mut cache
+    ));
+    // Same chain id, another run: neither the payment id nor the votes carry over.
+    let restarted = ChainDomain::new(CHAIN.chain_id, Hash32([0x5b; 32]));
+    assert!(!verify_certified_commit(
+        &commit,
+        &restarted,
+        &current,
+        &VecDeque::new(),
+        &mut VerifiedVoteCache::default()
+    ));
 }

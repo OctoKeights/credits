@@ -65,6 +65,8 @@ impl Drop for DaemonGuard {
 }
 
 fn spawn_daemon(data_dir: &Path) -> DaemonGuard {
+    // The client side of this test signs for the devnet the daemon runs.
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::LocalDevnet);
     let mut child = Command::new(env::current_exe().unwrap())
         .arg("--exact")
         .arg("silent_sos_cancels_a_forced_withdrawal_and_leaves_no_trace")
@@ -136,6 +138,7 @@ fn run_cli(
 ) -> (bool, String, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_xcr-cli"));
     cmd.args(args)
+        .arg("--devnet")
         .arg("--wallet")
         .arg(wallet)
         .arg("--node")

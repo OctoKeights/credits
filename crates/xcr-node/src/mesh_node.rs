@@ -55,8 +55,8 @@ use xcr_ponc::{
 };
 use xcr_storage::{PersistentLedger, StoredPocket, WalRecord};
 use xcr_types::{
-    AccountError, Address, Amount, EpochId, FeeSplit, Hash32, PocketState, SecurityEndurancePool,
-    Transaction, TransactionKind,
+    AccountError, Address, Amount, ChainDomain, EpochId, FeeSplit, Hash32, PocketState,
+    SecurityEndurancePool, Transaction, TransactionKind,
 };
 use xcr_zk::{BulletproofRange64, PedersenCommitment};
 
@@ -151,6 +151,8 @@ struct NodeState {
     btc_proof_rx: Option<mpsc::Receiver<BitcoinGenesisChainProof>>,
     bundle_sent_to: BTreeSet<SocketAddr>,
     cfg: MeshPeerConfig,
+    /// The network every signature this node checks or makes is bound to, from `cfg.network`.
+    chain: ChainDomain,
     commit_tracker: CommitTracker,
     committee: Option<QuorumCommittee>,
     committee_history: VecDeque<QuorumCommittee>,

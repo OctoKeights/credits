@@ -151,6 +151,9 @@ pub fn run_live_udp_quorum_1rtt(
 /// PoNC Share-DAG, Curve25519 Pedersen Range Proofs, Live 4-Socket UDP 1-RTT Finality,
 /// Privacy Pool Proofs of Innocence, 3-Round BFT DAG, Vault Recovery, and Phase-2 PID Vaults.
 pub fn run_genesis_simulation() -> GenesisSimulationSummary {
+    // Every signature in the simulation is made for the local devnet.
+    let chain = xcr_consensus::NetworkProfile::LocalDevnet.chain_domain();
+
     // 1. Constitutional Fair-Launch Invariant: Genesis Premine == 0.000000 XCR.
     let MonetaryPhase::Phase1Bootstrap {
         circulating_supply: genesis_premine,
@@ -295,6 +298,7 @@ pub fn run_genesis_simulation() -> GenesisSimulationSummary {
     };
 
     let payment = alice.build_fast_payment(
+        &chain,
         &merchant.stealth_meta_address(),
         spend_amount,
         fee_amount,
@@ -318,7 +322,7 @@ pub fn run_genesis_simulation() -> GenesisSimulationSummary {
         run_live_udp_quorum_1rtt(&committee, payment.transaction.id, udp_validators);
     assert!(udp_weight >= quorum_threshold);
 
-    let mut fast_engine = FastPathEngine::new(committee.clone());
+    let mut fast_engine = FastPathEngine::new(committee.clone(), chain);
     fast_engine.register_pocket(alice.pocket_public_key(), alice.pocket.clone());
     let mut quorum_signers = vec![
         (v_laptop_1.address(), v_laptop_1),
@@ -483,7 +487,7 @@ pub fn run_genesis_simulation() -> GenesisSimulationSummary {
                 .collect()
         })
         .collect();
-    let mut sharded_cluster = ShardedFastPathCluster::new(shard_cfg, shard_committees);
+    let mut sharded_cluster = ShardedFastPathCluster::new(shard_cfg, shard_committees, chain);
     let mut wave_txs = Vec::with_capacity(8);
     let mut state_leaves = Vec::with_capacity(8);
     for idx in 0u8..8 {
@@ -505,7 +509,7 @@ pub fn run_genesis_simulation() -> GenesisSimulationSummary {
             commitment: Hash32::from_bytes([0xee; 32]),
             innocence_nullifier: None,
         };
-        let tid = tx_signing_digest(&kind);
+        let tid = tx_signing_digest(&chain, &kind);
         let sig = w_kp.sign(tid.as_bytes()).to_bytes();
         wave_txs.push(Transaction {
             id: tid,

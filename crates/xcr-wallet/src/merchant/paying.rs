@@ -153,7 +153,7 @@ pub fn pay_with_receipt(
         travel_rule,
         return_address,
     };
-    let tx_id = receipt.id();
+    let tx_id = receipt.id(&crate::cli_chain());
     let code = receipt
         .seal(&seal_to, xcr_crypto::os_random_32())
         .map_err(|e| e.to_string())?;
@@ -294,7 +294,7 @@ pub(super) fn submit_private(
         commitment,
         innocence_nullifier: None,
     };
-    let (id, sig) = xcr_sdk::sign_fast_transfer(&mut kp, &kind);
+    let (id, sig) = xcr_sdk::sign_fast_transfer(&crate::cli_chain(), &mut kp, &kind);
     let resp = rpc_call(
         node,
         &NodeRpcRequest::SubmitBulletproofFastPay {

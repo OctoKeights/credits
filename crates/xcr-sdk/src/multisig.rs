@@ -16,7 +16,7 @@
 //! full hybrid signature; a Schnorr-only key can't be a member, sign a share or be read from one.
 
 use xcr_crypto::{MultisigPolicy, Signature};
-use xcr_types::Hash32;
+use xcr_types::{ChainDomain, Hash32};
 
 use crate::cold_sign::{SignedColdTransfer, UnsignedColdTransfer};
 use crate::hex::{hex_decode, hex_encode};
@@ -71,8 +71,9 @@ impl MultisigShare {
     }
 }
 
-/// Signs `unsigned` as one member of `policy`, using that member's wallet master seed.
+/// Signs `unsigned`, for the network `chain`, as one member of `policy`, using that member's wallet master seed.
 pub fn multisig_sign_cold_transfer(
+    chain: &ChainDomain,
     policy: &MultisigPolicy,
     member_master_seed: &[u8; 32],
     unsigned: &UnsignedColdTransfer,
@@ -81,7 +82,7 @@ pub fn multisig_sign_cold_transfer(
         return Err("the transfer is not from this multisig account");
     }
     let mut kp = crate::wallet_keys::pocket_keypair(member_master_seed);
-    let tx_id = unsigned.signing_digest();
+    let tx_id = unsigned.signing_digest(chain);
     let (member_index, signature) = policy
         .sign_share(&mut kp, tx_id.as_bytes())
         .ok_or("this wallet is not a member of the multisig policy")?;
@@ -95,6 +96,7 @@ pub fn multisig_sign_cold_transfer(
 /// Combines at least `threshold` members' shares into the `xcrsigned2_` reply for `unsigned`.
 /// Shares for other transfers, from non-members, invalid or duplicated, are ignored.
 pub fn multisig_combine_cold_transfer(
+    chain: &ChainDomain,
     policy: &MultisigPolicy,
     unsigned: &UnsignedColdTransfer,
     shares: &[MultisigShare],
@@ -102,7 +104,7 @@ pub fn multisig_combine_cold_transfer(
     if unsigned.from != policy.account_public_key().to_address() {
         return Err("the transfer is not from this multisig account");
     }
-    let tx_id = unsigned.signing_digest();
+    let tx_id = unsigned.signing_digest(chain);
     let usable: Vec<(u8, Signature)> = shares
         .iter()
         .filter(|s| s.tx_id == tx_id)
@@ -146,29 +148,46 @@ mod tests {
         let account = policy.account_public_key();
         let unsigned = unsigned_from(account.to_address());
 
-        let share_a = multisig_sign_cold_transfer(&policy, &seeds[0], &unsigned).unwrap();
-        let share_c = multisig_sign_cold_transfer(&policy, &seeds[2], &unsigned).unwrap();
+        let share_a =
+            multisig_sign_cold_transfer(&crate::TEST_CHAIN, &policy, &seeds[0], &unsigned).unwrap();
+        let share_c =
+            multisig_sign_cold_transfer(&crate::TEST_CHAIN, &policy, &seeds[2], &unsigned).unwrap();
         let share_a = MultisigShare::from_uri(&share_a.to_uri()).unwrap();
         let share_c = MultisigShare::from_uri(&share_c.to_uri()).unwrap();
 
         // One share is not enough.
         assert!(
-            multisig_combine_cold_transfer(&policy, &unsigned, std::slice::from_ref(&share_a))
-                .is_err()
+            multisig_combine_cold_transfer(
+                &crate::TEST_CHAIN,
+                &policy,
+                &unsigned,
+                std::slice::from_ref(&share_a)
+            )
+            .is_err()
         );
         // The same member twice is not enough either.
         assert!(
-            multisig_combine_cold_transfer(&policy, &unsigned, &[share_a.clone(), share_a.clone()])
-                .is_err()
+            multisig_combine_cold_transfer(
+                &crate::TEST_CHAIN,
+                &policy,
+                &unsigned,
+                &[share_a.clone(), share_a.clone()]
+            )
+            .is_err()
         );
 
-        let signed =
-            multisig_combine_cold_transfer(&policy, &unsigned, &[share_c, share_a]).unwrap();
+        let signed = multisig_combine_cold_transfer(
+            &crate::TEST_CHAIN,
+            &policy,
+            &unsigned,
+            &[share_c, share_a],
+        )
+        .unwrap();
         let signed = SignedColdTransfer::from_uri(&signed.to_uri()).unwrap();
         let tx = unsigned
-            .attach_verified_signature(&signed, &account)
+            .attach_verified_signature(&crate::TEST_CHAIN, &signed, &account)
             .expect("the combined signature verifies against the multisig account");
-        assert_eq!(tx.id, unsigned.signing_digest());
+        assert_eq!(tx.id, unsigned.signing_digest(&crate::TEST_CHAIN));
 
         // Across an air gap the reply travels as QR parts, read in any order.
         let parts = signed.to_qr_parts();
@@ -180,7 +199,8 @@ mod tests {
                 .iter()
                 .all(|c| c.version() <= 20)
         );
-        let mut collector = ColdReplyCollector::new(unsigned.clone(), account).unwrap();
+        let mut collector =
+            ColdReplyCollector::new(crate::TEST_CHAIN, unsigned.clone(), account).unwrap();
         let mut scanned = None;
         for part in parts.iter().rev().chain(parts.iter()) {
             if let ColdReplyProgress::Complete(t) = collector.add(part).unwrap() {
@@ -199,7 +219,11 @@ mod tests {
         // A member's key is not the account's key.
         assert!(
             unsigned
-                .attach_verified_signature(&signed, &pocket_keypair(&seeds[0]).public_key())
+                .attach_verified_signature(
+                    &crate::TEST_CHAIN,
+                    &signed,
+                    &pocket_keypair(&seeds[0]).public_key()
+                )
                 .is_err()
         );
     }
@@ -216,7 +240,7 @@ mod tests {
             .collect();
         let policy = MultisigPolicy::new(2, hybrid.clone()).unwrap();
         let unsigned = unsigned_from(policy.account_public_key().to_address());
-        let tx_id = unsigned.signing_digest();
+        let tx_id = unsigned.signing_digest(&crate::TEST_CHAIN);
 
         // A Schnorr-only key can't be a member of a policy.
         let mut classical = legacy_pocket_keypair(&seeds[1]);
@@ -230,13 +254,22 @@ mod tests {
         raw.extend_from_slice(&schnorr.to_bytes());
         assert!(MultisigShare::from_uri(&format!("xcrshare1_{}", hex_encode(&raw))).is_none());
         // ...and one handed straight to the combiner doesn't count towards the threshold.
-        let a = multisig_sign_cold_transfer(&policy, &seeds[0], &unsigned).unwrap();
+        let a =
+            multisig_sign_cold_transfer(&crate::TEST_CHAIN, &policy, &seeds[0], &unsigned).unwrap();
         let forged = MultisigShare {
             tx_id,
             member_index: 1 - a.member_index,
             signature: schnorr.clone(),
         };
-        assert!(multisig_combine_cold_transfer(&policy, &unsigned, &[a.clone(), forged]).is_err());
+        assert!(
+            multisig_combine_cold_transfer(
+                &crate::TEST_CHAIN,
+                &policy,
+                &unsigned,
+                &[a.clone(), forged]
+            )
+            .is_err()
+        );
 
         // A multisig signature holding a Schnorr-only share can't be put in a reply.
         let lesser = Signature::Multisig {
@@ -271,9 +304,13 @@ mod tests {
         let policy = MultisigPolicy::new(2, members).unwrap();
         let unsigned = unsigned_from(policy.account_public_key().to_address());
 
-        assert!(multisig_sign_cold_transfer(&policy, &[0xB9; 32], &unsigned).is_err());
+        assert!(
+            multisig_sign_cold_transfer(&crate::TEST_CHAIN, &policy, &[0xB9; 32], &unsigned)
+                .is_err()
+        );
         assert!(
             multisig_sign_cold_transfer(
+                &crate::TEST_CHAIN,
                 &policy,
                 &seeds[0],
                 &unsigned_from(Address::from_bytes([1; 32]))
@@ -284,8 +321,13 @@ mod tests {
         // A share signed for a different transfer does not count.
         let mut other = unsigned.clone();
         other.nonce = 2;
-        let a = multisig_sign_cold_transfer(&policy, &seeds[0], &unsigned).unwrap();
-        let b_other = multisig_sign_cold_transfer(&policy, &seeds[1], &other).unwrap();
-        assert!(multisig_combine_cold_transfer(&policy, &unsigned, &[a, b_other]).is_err());
+        let a =
+            multisig_sign_cold_transfer(&crate::TEST_CHAIN, &policy, &seeds[0], &unsigned).unwrap();
+        let b_other =
+            multisig_sign_cold_transfer(&crate::TEST_CHAIN, &policy, &seeds[1], &other).unwrap();
+        assert!(
+            multisig_combine_cold_transfer(&crate::TEST_CHAIN, &policy, &unsigned, &[a, b_other])
+                .is_err()
+        );
     }
 }

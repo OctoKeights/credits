@@ -51,7 +51,7 @@ pub fn cli_multisig_sign(
     let unsigned = UnsignedColdTransfer::from_uri(unsigned_uri)
         .ok_or_else(|| invalid_input("invalid xcrunsigned1_ URI"))?;
     let seed = load_wallet_seed(wallet_path)?;
-    multisig_sign_cold_transfer(&policy, &seed, &unsigned)
+    multisig_sign_cold_transfer(&crate::cli_chain(), &policy, &seed, &unsigned)
         .map(|share| share.to_uri())
         .map_err(invalid_input)
 }
@@ -72,7 +72,7 @@ pub fn cli_multisig_combine(
                 .ok_or_else(|| invalid_input("invalid xcrshare1_ signature"))
         })
         .collect::<io::Result<Vec<_>>>()?;
-    multisig_combine_cold_transfer(&policy, &unsigned, &shares)
+    multisig_combine_cold_transfer(&crate::cli_chain(), &policy, &unsigned, &shares)
         .map(|signed| signed.to_uri())
         .map_err(invalid_input)
 }

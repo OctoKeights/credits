@@ -56,12 +56,13 @@ fn rejection_texts_are_what_clients_have_always_seen() {
         innocence_nullifier: None,
     };
     let tx = Transaction {
-        id: tx_signing_digest(&kind),
+        id: tx_signing_digest(&crate::test_chain(), &kind),
         kind,
         signature_bytes: Vec::new(),
     };
     assert_eq!(
         validate_fast_transfer_state(
+            &crate::test_chain(),
             &tx,
             &vc,
             &ledger,

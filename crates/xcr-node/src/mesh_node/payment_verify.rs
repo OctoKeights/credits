@@ -145,7 +145,8 @@ pub(super) struct BulletproofVerifierPool {
 }
 
 impl BulletproofVerifierPool {
-    pub(super) fn new() -> Self {
+    /// Workers that check payments signed for the network `chain`.
+    pub(super) fn new(chain: ChainDomain) -> Self {
         let workers = if cfg!(debug_assertions) {
             1
         } else {
@@ -179,7 +180,8 @@ impl BulletproofVerifierPool {
                     }
 
                     // Signatures first: a payment with a bad signature skips the Bulletproof.
-                    let sig_verdicts: Vec<Verdict> = batch.iter().map(task_signature).collect();
+                    let sig_verdicts: Vec<Verdict> =
+                        batch.iter().map(|t| task_signature(&chain, t)).collect();
 
                     if batch.len() == 1 {
                         let task = batch.pop().unwrap();
@@ -260,10 +262,10 @@ pub(super) fn bulletproof_verdict(ok: bool) -> Verdict {
     }
 }
 
-pub(super) fn task_signature(task: &VerifyTask) -> Verdict {
+pub(super) fn task_signature(chain: &ChainDomain, task: &VerifyTask) -> Verdict {
     let (VerifyTask::ClientFastPay { tx, sender, .. } | VerifyTask::PeerVote { tx, sender, .. }) =
         task;
-    check_fast_transfer_signature(tx, sender)
+    check_fast_transfer_signature(chain, tx, sender)
 }
 
 pub(super) fn task_commitment_and_proof(task: &VerifyTask) -> (&[u8; 32], &[u8]) {

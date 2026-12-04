@@ -265,6 +265,7 @@ impl NodeState {
             // The same checks as for any vote: the payment must still be good as the ledger
             // stands in the new epoch.
             if validate_fast_transfer_state(
+                &self.chain,
                 &tx,
                 &value_commitment,
                 &self.ledger,
@@ -396,7 +397,7 @@ impl NodeState {
                     &mut self.vote_queue,
                     comm,
                     self.identity.validator_keypair_mut(),
-                    self.cfg.network.chain_id(),
+                    &self.chain,
                 );
                 for sv in signed {
                     match sv.reply_to {
@@ -425,7 +426,7 @@ impl NodeState {
                                 signature: sv.signature,
                             },
                             sv.epoch,
-                            self.cfg.network.chain_id(),
+                            &self.chain,
                             &self.committee,
                             &mut self.pending_votes,
                             &mut self.vote_cache,

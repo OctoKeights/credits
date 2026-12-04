@@ -57,6 +57,8 @@ impl Drop for DaemonGuard {
 }
 
 fn spawn_daemon(data_dir: &Path) -> DaemonGuard {
+    // The client side of this test signs for the devnet the daemon runs.
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::LocalDevnet);
     let mut child = Command::new(env::current_exe().unwrap())
         .arg("--exact")
         .arg("deeds_endorsements_and_deposit_filter_on_a_real_daemon")
@@ -153,7 +155,8 @@ fn deeds_endorsements_and_deposit_filter_on_a_real_daemon() {
     dir.push(format!("xcr_deeds_daemon_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    // Each wallet signs with its keys on the network the CLI runs for.
+    // Each wallet signs with its keys on the network the CLI runs for: the daemon's devnet.
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::LocalDevnet);
     let alice_keys = xcr_cli::cli_keys_seed(&ALICE_WALLET);
     let bob_keys = xcr_cli::cli_keys_seed(&BOB_WALLET);
     let carol_keys = xcr_cli::cli_keys_seed(&CAROL_WALLET);

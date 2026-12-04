@@ -53,6 +53,8 @@ fn run_as_child_daemon() -> bool {
 
 /// Starts this test binary again as a node daemon over `data_dir`, running test `name`.
 fn spawn_daemon(name: &str, data_dir: &Path) -> Daemon {
+    // The client side of this test signs for the devnet the daemon runs.
+    xcr_cli::set_cli_network(xcr_consensus::NetworkProfile::LocalDevnet);
     let mut child = Command::new(env::current_exe().unwrap())
         .args(["--exact", name, "--nocapture"])
         .env(CHILD_DAEMON_ENV, data_dir.as_os_str())

@@ -18,15 +18,15 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use xcr_crypto::{Keypair, Signature, SignatureScheme, domain_hash};
-use xcr_types::{Address, EpochId, Hash32};
+use xcr_crypto::{Keypair, Signature, SignatureScheme, chain_domain_hash, domain_hash};
+use xcr_types::{Address, ChainDomain, EpochId, Hash32};
 
 use crate::QuorumCommittee;
 
 const LEAF_TAG: &str = "XCR.CONSENSUS.VOTE_LEAF.V1";
 const NODE_TAG: &str = "XCR.CONSENSUS.VOTE_NODE.V1";
 const ROOT_TAG: &str = "XCR.CONSENSUS.VOTE_ROOT.V1";
-const VOTE_TAG: &str = "XCR.CONSENSUS.BATCH_VOTE.V1";
+const VOTE_TAG: &str = "XCR.CONSENSUS.BATCH_VOTE.V2";
 
 /// Most transactions one batch signature may cover.
 pub const MAX_VOTE_BATCH: usize = 1_024;
@@ -47,12 +47,10 @@ fn seal_root(leaf_count: u32, top: &Hash32) -> Hash32 {
     domain_hash(ROOT_TAG, &[&leaf_count.to_le_bytes(), top.as_bytes()])
 }
 
-/// The message a validator signs for a batch: bound to the chain, the epoch and the root.
-pub fn batch_vote_message(chain_id: &str, epoch: EpochId, root: &Hash32) -> Hash32 {
-    domain_hash(
-        VOTE_TAG,
-        &[chain_id.as_bytes(), &epoch.0.to_le_bytes(), root.as_bytes()],
-    )
+/// The message a validator signs for a batch: bound to the network and its genesis, the epoch
+/// and the root.
+pub fn batch_vote_message(chain: &ChainDomain, epoch: EpochId, root: &Hash32) -> Hash32 {
+    chain_domain_hash(VOTE_TAG, chain, &[&epoch.0.to_le_bytes(), root.as_bytes()])
 }
 
 /// Shows that one transaction id is a leaf of a batch with `leaf_count` leaves.
@@ -198,8 +196,8 @@ impl VoteBatch {
     }
 
     /// Signs this batch's root once with `validator_kp` and returns the signature bytes.
-    pub fn sign(&self, validator_kp: &mut Keypair, chain_id: &str, epoch: EpochId) -> Vec<u8> {
-        let msg = batch_vote_message(chain_id, epoch, &self.root);
+    pub fn sign(&self, validator_kp: &mut Keypair, chain: &ChainDomain, epoch: EpochId) -> Vec<u8> {
+        let msg = batch_vote_message(chain, epoch, &self.root);
         validator_kp.sign(msg.as_bytes()).to_bytes()
     }
 
@@ -261,7 +259,7 @@ impl BatchVote {
     /// Signatures already in `cache` are not checked again.
     pub fn verify(
         &self,
-        chain_id: &str,
+        chain: &ChainDomain,
         committee: &QuorumCommittee,
         tx_id: &Hash32,
         cache: Option<&mut VerifiedVoteCache>,
@@ -276,7 +274,7 @@ impl BatchVote {
             return None;
         }
         let sig = Signature::from_bytes(&self.signature)?;
-        let msg = batch_vote_message(chain_id, committee.epoch, &root);
+        let msg = batch_vote_message(chain, committee.epoch, &root);
         // Hybrid validators' votes carry no key bundle: it comes from the committee's registry.
         let valid = if member.public_key.scheme == SignatureScheme::HybridSchnorr25519MlDsa65 {
             committee.key_bundle(&self.validator).is_some_and(|bundle| {
@@ -326,7 +324,7 @@ impl QuorumCertificate {
     /// threshold.
     pub fn verify(
         &self,
-        chain_id: &str,
+        chain: &ChainDomain,
         committee: &QuorumCommittee,
         tx_id: &Hash32,
         mut cache: Option<&mut VerifiedVoteCache>,
@@ -340,7 +338,7 @@ impl QuorumCertificate {
             if !seen.insert(vote.validator) {
                 return false;
             }
-            match vote.verify(chain_id, committee, tx_id, cache.as_deref_mut()) {
+            match vote.verify(chain, committee, tx_id, cache.as_deref_mut()) {
                 Some(w) => weight = weight.saturating_add(w),
                 None => return false,
             }
@@ -423,7 +421,7 @@ mod tests {
     use crate::QuorumMember;
     use xcr_crypto::SignatureScheme;
 
-    const CHAIN: &str = "xcr-test-chain";
+    const CHAIN: &ChainDomain = &ChainDomain::new("xcr-test-chain", Hash32([0x7e; 32]));
 
     fn ids(n: usize) -> Vec<Hash32> {
         (0..n)
@@ -513,7 +511,18 @@ mod tests {
         assert!(cert.verify(CHAIN, &comm, &target, None));
         // Not for another transaction, chain or epoch.
         assert!(!cert.verify(CHAIN, &comm, &txs[0], None));
-        assert!(!cert.verify("other-chain", &comm, &target, None));
+        assert!(!cert.verify(
+            &ChainDomain::new("other-chain", Hash32([0x7e; 32])),
+            &comm,
+            &target,
+            None
+        ));
+        assert!(!cert.verify(
+            &ChainDomain::new("xcr-test-chain", Hash32([0x7f; 32])),
+            &comm,
+            &target,
+            None
+        ));
         let (later, _) = committee(4, 10);
         assert!(!cert.verify(CHAIN, &later, &target, None));
 

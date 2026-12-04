@@ -96,12 +96,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use xcr_crypto::{
     HybridKeyBundle, Keypair, PublicKey, Signature, SignatureScheme, SpendSignatureError,
-    domain_hash, verify_account_spend,
+    chain_domain_hash, domain_hash, verify_account_spend,
 };
 use xcr_ponc::{EpochSettlement, EpochShareDag};
 use xcr_types::{
-    AccountError, Address, Amount, DynamicFeeController, EpochId, FeeSplit, Hash32, PocketState,
-    Transaction, TransactionKind,
+    AccountError, Address, Amount, ChainDomain, DynamicFeeController, EpochId, FeeSplit, Hash32,
+    PocketState, Transaction, TransactionKind,
 };
 
 mod bft_dag;

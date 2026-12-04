@@ -62,6 +62,12 @@ pub(crate) fn test_genesis_rules() -> ProtocolRules {
     *RuleSchedule::for_network(NetworkProfile::LocalDevnet).rules_at(xcr_types::EpochId(0))
 }
 
+/// The network unit tests sign for: the local devnet's.
+#[cfg(test)]
+pub(crate) fn test_chain() -> xcr_types::ChainDomain {
+    NetworkProfile::LocalDevnet.chain_domain()
+}
+
 /// Runs a single-node development network (`xcr-node daemon`).
 ///
 /// This is a mesh node with no seed peers and a quorum of one, so it runs exactly the same

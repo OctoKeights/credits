@@ -109,6 +109,7 @@ impl NodeState {
                         continue;
                     };
                     if let Err(reason) = validate_fast_transfer_state(
+                        &self.chain,
                         &tx,
                         &value_commitment,
                         &self.ledger,
@@ -209,6 +210,7 @@ impl NodeState {
                     let applied = self.ledger.finalized_txs.contains(&tx.id);
                     let votable = !applied
                         && validate_fast_transfer_state(
+                            &self.chain,
                             &tx,
                             &value_commitment,
                             &self.ledger,

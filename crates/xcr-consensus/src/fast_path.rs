@@ -54,9 +54,6 @@ pub enum ConsensusError {
     },
 }
 
-/// Chain id bound into the in-process engine's validator votes.
-pub const ENGINE_CHAIN_ID: &str = "xcr-local-engine";
-
 /// Auditable evidence recorded when an account signs two distinct valid transactions at the same `nonce`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EquivocationProof {
@@ -70,7 +67,7 @@ pub struct EquivocationProof {
 pub struct FastPathEngine {
     pub committee: QuorumCommittee,
     pub fee_controller: DynamicFeeController,
-    chain_id: Option<String>,
+    chain: ChainDomain,
     accounts: BTreeMap<Address, (PublicKey, PocketState)>,
     /// Published hybrid key bundles (D4). Recorded only once a spend that publishes one settles.
     key_bundles: BTreeMap<Address, HybridKeyBundle>,
@@ -80,11 +77,13 @@ pub struct FastPathEngine {
 }
 
 impl FastPathEngine {
-    pub fn new(committee: QuorumCommittee) -> Self {
+    /// An engine for the network `chain`: every client signature and validator vote it checks
+    /// or makes is bound to it.
+    pub fn new(committee: QuorumCommittee, chain: ChainDomain) -> Self {
         Self {
             committee,
             fee_controller: DynamicFeeController::new_default(),
-            chain_id: None,
+            chain,
             accounts: BTreeMap::new(),
             key_bundles: BTreeMap::new(),
             non_equivocation_locks: BTreeMap::new(),
@@ -93,10 +92,9 @@ impl FastPathEngine {
         }
     }
 
-    /// Binds client transaction digests (`tx_signing_digest_for_chain`) and validator votes to `chain_id`.
-    pub fn with_chain_id(mut self, chain_id: impl Into<String>) -> Self {
-        self.chain_id = Some(chain_id.into());
-        self
+    /// The network this engine checks signatures for.
+    pub fn chain(&self) -> &ChainDomain {
+        &self.chain
     }
 
     /// Returns all cryptographically verified double-spend equivocation proofs observed by this engine.
@@ -163,10 +161,7 @@ impl FastPathEngine {
             });
         }
 
-        let expected_digest = match &self.chain_id {
-            Some(cid) => tx_signing_digest_for_chain(cid, &tx.kind),
-            None => tx_signing_digest(&tx.kind),
-        };
+        let expected_digest = tx_signing_digest(&self.chain, &tx.kind);
         if tx.id != expected_digest {
             return Err(ConsensusError::InvalidClientSignature);
         }
@@ -225,8 +220,6 @@ impl FastPathEngine {
         // Lock `(from, nonce)` and collect 1-RTT validator votes.
         self.non_equivocation_locks.insert((*from, *nonce), tx.id);
 
-        let vote_chain_id = self.chain_id.as_deref().unwrap_or(ENGINE_CHAIN_ID);
-
         // Every counted vote is a real batch-of-one signature, verified against the committee
         // entry (`docs/QUANTUM_READINESS.md` §3.3). One-time (WOTS+) keys never sign per-transaction
         // votes: every vote would burn one of their limited one-time keys.
@@ -240,11 +233,11 @@ impl FastPathEngine {
             {
                 continue;
             }
-            let sig = batch.sign(val_kp, vote_chain_id, self.committee.epoch);
+            let sig = batch.sign(val_kp, &self.chain, self.committee.epoch);
             let Some(vote) = batch.vote(0, *val_addr, &sig) else {
                 continue;
             };
-            if let Some(weight) = vote.verify(vote_chain_id, &self.committee, &tx.id, None) {
+            if let Some(weight) = vote.verify(&self.chain, &self.committee, &tx.id, None) {
                 signed_weight = signed_weight.saturating_add(weight);
                 votes.push(vote);
             }

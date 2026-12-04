@@ -25,7 +25,7 @@ use xcr_crypto::{
     StealthKeypair, StealthMetaAddress, StealthOutput, derive_stealth_output, domain_hash,
     encrypt_stealth_memo,
 };
-use xcr_types::{Address, Amount, Hash32, TransactionKind};
+use xcr_types::{Address, Amount, ChainDomain, Hash32, TransactionKind};
 use xcr_zk::Iso20022Memo;
 
 use crate::checkout::link_param;
@@ -547,11 +547,12 @@ impl PaymentEvidence {
         }
     }
 
-    pub fn tx_id(&self) -> Hash32 {
+    /// The payment's transaction id on the network `chain`.
+    pub fn tx_id(&self, chain: &ChainDomain) -> Hash32 {
         match self {
             Self::Public { tx_id, .. } => *tx_id,
             Self::Private { .. } => {
-                xcr_consensus::tx_signing_digest(&self.private_kind().expect("private"))
+                xcr_consensus::tx_signing_digest(chain, &self.private_kind().expect("private"))
             }
         }
     }
@@ -639,9 +640,9 @@ pub struct PaymentReceipt {
 }
 
 impl PaymentReceipt {
-    /// One receipt per payment: its id is the payment's transaction id.
-    pub fn id(&self) -> Hash32 {
-        self.payment.tx_id()
+    /// One receipt per payment: its id is the payment's transaction id on the network `chain`.
+    pub fn id(&self, chain: &ChainDomain) -> Hash32 {
+        self.payment.tx_id(chain)
     }
 
     pub fn check(&self) -> Result<(), ReceiptError> {
@@ -656,15 +657,20 @@ impl PaymentReceipt {
         Ok(())
     }
 
-    /// For a private payment, checks it was made to `recipient` and returns its transaction id,
+    /// For a private payment, checks it was made to `recipient` and returns its transaction id on
+    /// the network `chain`,
     /// for the caller to confirm with a node. Public transfers are matched by the exchange.
-    pub fn check_paid_to(&self, recipient: &StealthKeypair) -> Result<Hash32, ReceiptError> {
+    pub fn check_paid_to(
+        &self,
+        chain: &ChainDomain,
+        recipient: &StealthKeypair,
+    ) -> Result<Hash32, ReceiptError> {
         match &self.payment {
             PaymentEvidence::Private { output, .. } => {
                 if recipient.scan_and_open(output).is_none() {
                     return Err(ReceiptError::NotPaidToYou);
                 }
-                Ok(self.id())
+                Ok(self.id(chain))
             }
             PaymentEvidence::Public { tx_id, .. } => Ok(*tx_id),
         }
@@ -1006,7 +1012,10 @@ mod tests {
 
         let opened = PaymentReceipt::open(&code, &shop).unwrap();
         assert_eq!(opened, r);
-        assert_eq!(opened.check_paid_to(&shop).unwrap(), r.id());
+        assert_eq!(
+            opened.check_paid_to(&crate::TEST_CHAIN, &shop).unwrap(),
+            r.id(&crate::TEST_CHAIN)
+        );
         assert_eq!(
             PaymentReceipt::open(&code, &other),
             Err(ReceiptError::NotForThisWallet)
@@ -1017,7 +1026,7 @@ mod tests {
         let code2 = elsewhere.seal(&shop.meta_address(), [5; 32]).unwrap();
         let opened2 = PaymentReceipt::open(&code2, &shop).unwrap();
         assert_eq!(
-            opened2.check_paid_to(&shop),
+            opened2.check_paid_to(&crate::TEST_CHAIN, &shop),
             Err(ReceiptError::NotPaidToYou)
         );
 

@@ -66,7 +66,7 @@ impl ReceiptRecord {
             None => (String::new(), String::new()),
         };
         ReceiptRow {
-            id: r.id(),
+            id: r.id(&crate::cli_chain()),
             invoice: r.invoice.clone(),
             amount: r.payment.amount(),
             received_unix: self.received_unix,
@@ -162,7 +162,9 @@ impl ReceiptBook {
     }
 
     pub fn find(&self, id: &Hash32) -> Option<&ReceiptRecord> {
-        self.records.iter().find(|r| r.receipt.id() == *id)
+        self.records
+            .iter()
+            .find(|r| r.receipt.id(&crate::cli_chain()) == *id)
     }
 
     /// The newest receipt for an invoice reference.

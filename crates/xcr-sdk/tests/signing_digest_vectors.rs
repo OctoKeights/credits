@@ -8,8 +8,9 @@
 //!
 //! To record a deliberate change, run this test with `XCR_BLESS_VECTORS=1` and commit the file.
 
+use xcr_consensus::NetworkProfile;
 use xcr_crypto::PublicKey;
-use xcr_types::{Address, Amount, EpochId, Hash32};
+use xcr_types::{Address, Amount, ChainDomain, EpochId, Hash32, TransactionKind};
 
 fn addr(n: u8) -> Address {
     Address([n; 32])
@@ -23,8 +24,62 @@ fn pk(n: u8) -> PublicKey {
     xcr_sdk::pocket_keypair(&[n; 32]).public_key()
 }
 
+/// The network every vector is signed for.
+fn chain() -> ChainDomain {
+    ChainDomain::new("xcr-vector-chain", h32(9))
+}
+
 fn vectors() -> Vec<(&'static str, Hash32)> {
     vec![
+        (
+            "NetworkProfile::LocalDevnet::genesis_hash",
+            NetworkProfile::LocalDevnet.genesis_hash(),
+        ),
+        (
+            "tx_signing_digest(FastTransfer)",
+            xcr_consensus::tx_signing_digest(
+                &chain(),
+                &TransactionKind::FastTransfer {
+                    from: addr(1),
+                    to_stealth: addr(2),
+                    stealth_view_tag: 7,
+                    amount: Amount::from_bits(1040),
+                    fee: Amount::from_bits(1041),
+                    nonce: 3,
+                    commitment: h32(4),
+                    innocence_nullifier: Some(h32(5)),
+                },
+            ),
+        ),
+        (
+            "tx_signing_digest(VaultQueueWithdrawal)",
+            xcr_consensus::tx_signing_digest(
+                &chain(),
+                &TransactionKind::VaultQueueWithdrawal {
+                    vault_owner: addr(1),
+                    destination: addr(2),
+                    amount: Amount::from_bits(1042),
+                    fee: Amount::from_bits(1043),
+                    nonce: 4,
+                },
+            ),
+        ),
+        (
+            "tx_signing_digest(VaultEmergencyCancel)",
+            xcr_consensus::tx_signing_digest(
+                &chain(),
+                &TransactionKind::VaultEmergencyCancel {
+                    vault_owner: addr(1),
+                    withdrawal_id: 6,
+                    fee: Amount::from_bits(1044),
+                    nonce: 5,
+                },
+            ),
+        ),
+        (
+            "batch_vote_message",
+            xcr_consensus::batch_vote_message(&chain(), EpochId(8), &h32(6)),
+        ),
         (
             "cancellable_sends::cancellable_send_id",
             xcr_sdk::cancellable_sends::cancellable_send_id(

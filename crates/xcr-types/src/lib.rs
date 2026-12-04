@@ -82,6 +82,7 @@ pub const ENDURANCE_EPOCH_DRIP_DIVISOR: u64 = 525_600;
 
 mod accounts;
 mod amount;
+mod chain_domain;
 mod commitment;
 mod fees;
 mod hex;
@@ -91,6 +92,7 @@ mod transactions;
 
 pub use accounts::*;
 pub use amount::*;
+pub use chain_domain::*;
 pub use commitment::*;
 pub use fees::*;
 pub use hex::*;

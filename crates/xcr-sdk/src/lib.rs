@@ -34,9 +34,10 @@
 
 //! Self-Custody `Pocket & Vault` Wallet SDK (`xcr-sdk`).
 //!
-//! Unifies `Spending Pocket` instant payments, X25519 Stealth Addresses,
-//! Privacy Pool `ProofOfInnocence` generation for regulated merchants, opt-in encrypted
-//! ISO-20022 invoices, and wrench-attack-resistant `Savings Vault` controls.
+//! Unifies `Spending Pocket` instant payments, X25519 Stealth Addresses, opt-in encrypted
+//! ISO-20022 invoices, and wrench-attack-resistant `Savings Vault` controls. The zero-knowledge
+//! Proof of Innocence for shielded-pool payments is `xcr_stark::pool_innocence`, which the
+//! wallet library (`xcr-wallet`, `pq_wallet`) attaches and verifies.
 //!
 //! **Licence:** `Apache-2.0`. Brand and ticker marks remain governed by `TRADEMARK.md`.
 //! See `LICENSE`, `LICENSING.md`, and `TRADEMARK.md` at the repository root.
@@ -380,17 +381,18 @@ use xcr_types::{
     AccountError, Address, Amount, ChainDomain, CredchipStatus, Hash32, PocketState, Transaction,
     TransactionKind, VaultState,
 };
-use xcr_zk::{
-    BlindedCommitment, EncryptedIso20022Receipt, Iso20022Memo, MerklePath, ProofOfInnocence,
-};
+use xcr_zk::{BlindedCommitment, EncryptedIso20022Receipt, Iso20022Memo};
 
 /// Bundle returned when building a private or regulated-commerce 1-RTT payment.
+///
+/// A public fast-path payment carries no Proof of Innocence: its funds come from a public
+/// Pocket, not from shielded notes, so there is no note whose clean origin a proof could be bound
+/// to. Proofs of Innocence are for shielded-pool payments (`xcr_stark::pool_innocence`).
 #[derive(Clone, Debug)]
 pub struct PreparedPayment {
     pub transaction: Transaction,
     pub stealth_output: StealthOutput,
     pub commitment: BlindedCommitment,
-    pub innocence_proof: Option<ProofOfInnocence>,
     pub encrypted_receipt: Option<EncryptedIso20022Receipt>,
 }
 
@@ -524,16 +526,14 @@ impl CreditWallet {
         }
     }
 
-    /// Builds a 1-RTT `FastTransfer` to `recipient`, signed for the network `chain`, optionally attaching a client-side
-    /// `ProofOfInnocence` and end-to-end encrypted `Iso20022Memo` for regulated commerce.
-    #[allow(clippy::too_many_arguments)]
+    /// Builds a 1-RTT `FastTransfer` to `recipient`, signed for the network `chain`, optionally
+    /// attaching an end-to-end encrypted `Iso20022Memo` for regulated commerce.
     pub fn build_fast_payment(
         &mut self,
         chain: &ChainDomain,
         recipient: &StealthMetaAddress,
         amount: Amount,
         fee: Amount,
-        clean_witness: Option<(BlindedCommitment, MerklePath, Hash32, &[u8])>,
         commercial_memo: Option<Iso20022Memo>,
     ) -> PreparedPayment {
         let seq = self.tx_counter;
@@ -555,11 +555,6 @@ impl CreditWallet {
         let blinding = domain_hash("XCR.WALLET.BLIND.V2", &[&memo_key, &seq.to_le_bytes()]).0;
         let commitment = BlindedCommitment::commit(amount, &blinding);
 
-        let innocence_proof = clean_witness.and_then(|(clean_note, path, root, ctx)| {
-            let note_secret = domain_hash("XCR.WALLET.NOTE_SK.V2", &[&memo_key]).0;
-            ProofOfInnocence::generate(&note_secret, clean_note, path, root, ctx)
-        });
-
         let encrypted_receipt = commercial_memo.map(|memo| {
             let view_key = domain_hash("XCR.WALLET.VIEW_KEY.V2", &[&memo_key]).0;
             let mut nonce = [0u8; 16];
@@ -575,7 +570,7 @@ impl CreditWallet {
             fee,
             nonce: self.pocket.nonce,
             commitment: commitment.0,
-            innocence_nullifier: innocence_proof.as_ref().map(|p| p.nullifier),
+            innocence_nullifier: None,
         };
         let (id, sig) = wallet_keys::sign_fast_transfer(chain, &mut self.pocket_signer, &kind);
 
@@ -587,7 +582,6 @@ impl CreditWallet {
             },
             stealth_output,
             commitment,
-            innocence_proof,
             encrypted_receipt,
         }
     }
@@ -706,7 +700,6 @@ mod tests {
             &bob.stealth_meta_address(),
             Amount::from_credits(15).unwrap(),
             Amount::from_bits(200),
-            None,
             None,
         );
         assert!(prepared.transaction.is_single_owner_fast_path());

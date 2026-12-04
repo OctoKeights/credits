@@ -77,10 +77,16 @@ The ledger is being filled in document by document. It starts with the long-hori
 
 ## CLAIM-PRIV-02: Proof of Innocence is zero-knowledge: wallets attach the STARK clean-origin proof and recipients verify it
 
-- status: planned
+- status: active
 - launch: required
 - proof: wiring
-- doc: docs/ZK_COMPLIANCE.md | "**Zero-knowledge proof** (`xcr_stark::CleanOriginProof`)"
+- doc: docs/ZK_COMPLIANCE.md | "**Zero-knowledge proof** (`xcr_stark::CleanOriginProof`)" | "active"
+- test: crates/xcr-node/src/pq_pool_innocence_attack_tests.rs::a_proof_about_clean_note_a_cannot_vouch_for_a_spend_of_note_b
+- test: crates/xcr-node/src/pq_pool_innocence_attack_tests.rs::a_proof_of_innocence_cannot_be_replayed_or_reused
+- test: crates/xcr-wallet/src/pq_wallet.rs::the_wallet_attaches_the_clean_origin_proof_and_the_recipient_verifies_it
+- test: crates/xcr-stark/tests/pool_innocence.rs::the_recipient_learns_no_leaf_path_or_commitment
+- test: crates/xcr-stark/src/clean_origin.rs::the_proof_is_bound_to_the_spend_nullifier_of_the_proven_note
+- note: Each proof is bound to the pool spend nullifier of the note it vouches for (ZK_COMPLIANCE.md §4). Validators do not check it. Public Pocket payments carry none. Extending clean sets to payment outputs is not built yet.
 
 # Consensus
 

@@ -60,8 +60,8 @@ use xcr_types::{
     Transaction, TransactionKind,
 };
 use xcr_zk::{
-    AssociationTree, AuthenticatedStateTree, BlindedCommitment, BulletproofRange64,
-    ConfidentialTransferProof, EpochStateHeader, Iso20022Memo, StateLeaf, SuccinctEpochProof,
+    AuthenticatedStateTree, BulletproofRange64, ConfidentialTransferProof, EpochStateHeader,
+    Iso20022Memo, StateLeaf, SuccinctEpochProof,
 };
 
 /// Summary produced by an end-to-end Genesis + Live UDP + Confidential ZK + Phase-2 simulation.
@@ -311,14 +311,9 @@ pub fn run_genesis_simulation() -> GenesisSimulationSummary {
     let bulletproof_64bit_bytes = bp_proof.to_bytes().len();
     let bulletproof_verified = bp_proof.verify(&bp_commit, 64);
 
-    // 6. Edge Privacy Pool Proof of Innocence + Encrypted ISO-20022 Commercial Receipt.
-    let mut clean_tree = AssociationTree::new(4);
-    let clean_deposit = BlindedCommitment::commit(alice_earned, &[0x33; 32]);
-    clean_tree.set_clean_leaf(0, clean_deposit);
-    let accepted_clean_root = clean_tree.root();
-    let inclusion_path = clean_tree.inclusion_path(0).expect("leaf 0 path");
-
-    let order_ctx = b"POS-GLOBAL-COFFEE-0042";
+    // 6. Zero-knowledge Proof of Innocence for a shielded-pool payment, checked by the merchant
+    //    at the edge, plus an Encrypted ISO-20022 Commercial Receipt.
+    let merchant_zk_verified = pool_payment_proof_of_innocence_verifies();
     let invoice_memo = Iso20022Memo {
         message_id: "REMT-2027-0042".to_owned(),
         purpose_code: *b"GDDS",
@@ -332,12 +327,6 @@ pub fn run_genesis_simulation() -> GenesisSimulationSummary {
         &merchant.stealth_meta_address(),
         spend_amount,
         fee_amount,
-        Some((
-            clean_deposit,
-            inclusion_path,
-            accepted_clean_root,
-            order_ctx,
-        )),
         Some(invoice_memo),
     );
 
@@ -369,10 +358,6 @@ pub fn run_genesis_simulation() -> GenesisSimulationSummary {
             .scan_stealth_output(&payment.stealth_output)
             .is_some()
     );
-    let merchant_zk_verified = payment
-        .innocence_proof
-        .as_ref()
-        .is_some_and(|poi| poi.verify(&accepted_clean_root, order_ctx));
 
     // 8. 3-Round Uncertified BFT DAG + Savings Vault Wrench-Attack Defense.
     let mut bft_dag = BftDagEngine::new(committee.clone());
@@ -748,6 +733,48 @@ fn main() {
         report.credchip_status.active_dots()
     );
     println!("==========================================================================");
+}
+
+/// A shielded-pool payment from a note in a published clean-deposit set, with the STARK
+/// clean-origin proof bound to the note it spends, as the merchant verifies it.
+fn pool_payment_proof_of_innocence_verifies() -> bool {
+    use xcr_stark::pool::{NoteTree, SpendingKey, create_note};
+    use xcr_stark::pool_air::SpendInput;
+    use xcr_stark::pool_innocence::{CleanSet, prove_pool_innocence, verify_pool_innocence};
+    use xcr_stark::pool_tx::build_pool_tx;
+
+    let chain = xcr_types::ChainDomain::new("xcr-genesis-simulation", Hash32([0x5e; 32]));
+    let alice = SpendingKey::from_seed(&[0x33; 32]);
+    let merchant = SpendingKey::from_seed(&[0x34; 32]);
+    let (note, enc) =
+        create_note(&alice.address(), 50_000, b"payroll", &[0x35; 32]).expect("clean payroll note");
+    let mut pool = NoteTree::new();
+    let position = pool.append(enc.cm);
+    let clean = CleanSet::from_leaves(&[enc.cm]);
+    let input = SpendInput {
+        note,
+        position,
+        path: pool.path(position).expect("pool path"),
+        ask: alice.ask,
+        nk: alice.nk,
+    };
+    let out =
+        create_note(&merchant.address(), 49_990, b"COFFEE-42", &[0x36; 32]).expect("merchant note");
+    let Ok(tx) = build_pool_tx(
+        &chain,
+        pool.root(),
+        std::slice::from_ref(&input),
+        &[out],
+        10,
+        None,
+        None,
+        [0x37; 32],
+    ) else {
+        return false;
+    };
+    let leaf = clean.leaf(&enc.cm).expect("note is in the clean set");
+    prove_pool_innocence(&chain, &tx, &[input], &[leaf], clean.root(), [0x38; 32])
+        .is_ok_and(|poi| verify_pool_innocence(&chain, &tx, &poi, &[clean.root()]).is_ok())
 }
 
 #[cfg(test)]

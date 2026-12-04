@@ -37,16 +37,26 @@
 //!
 //! Proves in zero knowledge that a user holds a valid shielded note `(ask, nk, value, rcv)` whose
 //! commitment `cm = H_CM(owner, [value, rcv])` is included at a secret leaf `position` in a public
-//! RPO Merkle `association_root` of compliant/clean deposits, and deterministically binds a
-//! context-scoped `exclusion_nullifier` to `(cm, nk, tx_binding)` — without revealing `cm`,
-//! `position`, `value`, `rcv`, `ask`, `nk`, or `owner`.
+//! RPO Merkle `association_root` of compliant/clean deposits, that the **same** `cm` and `nk` open
+//! the public pool `spend_nullifier` (`nf = H(cm, nk; NF_DOMAIN + pool_position)`), and
+//! deterministically binds a context-scoped `exclusion_nullifier` to `(cm, nk, tx_binding)` —
+//! without revealing `cm`, either position, `value`, `rcv`, `ask`, `nk`, or `owner`.
+//!
+//! **Binding to the spend.** The spend nullifier ties the proof to the note a pool transaction
+//! actually spends: the transaction's spend proof shows its public `nf` opens a note in the pool
+//! tree, and this proof shows the same `nf` opens a note in the clean set, so by RPO collision
+//! resistance (over the whole permutation input, capacity and domain included) both are the same
+//! `cm`. The pool domain `NF_DOMAIN + pool_position` is a private witness held in one column;
+//! it needs no range check, because any other domain value that reached the same `nf` would be an
+//! RPO collision. A note's nullifier is spent once, so one clean note vouches for one
+//! transaction, and `tx_binding` (the pool transaction id) pins which one.
 
 use crate::air::{Air, Boundary};
 use crate::field::{FieldElement, Fp};
 use crate::pool::{
-    AK_DOMAIN, CM_DOMAIN, MAX_NOTE_VALUE, NKC_DOMAIN, Note, OWNER_DOMAIN, TREE_DEPTH, VALUE_BITS,
-    digest_bytes, digest_from_bytes, note_commitment, nullifier_key_commitment, owner_of,
-    root_from_path, spend_auth_key, zeroize_fp4,
+    AK_DOMAIN, CM_DOMAIN, MAX_NOTE_VALUE, NF_DOMAIN, NKC_DOMAIN, Note, OWNER_DOMAIN, TREE_DEPTH,
+    VALUE_BITS, digest_bytes, digest_from_bytes, note_commitment, nullifier,
+    nullifier_key_commitment, owner_of, root_from_path, spend_auth_key, zeroize_fp4,
 };
 use crate::proof::{MAX_PROOF_BYTES, StarkProof};
 use crate::rpo::{self, CAPACITY_START, Digest, NUM_ROUNDS, STATE_WIDTH};
@@ -67,7 +77,9 @@ const POS: usize = 20;
 const BIT: usize = 21;
 const RC: usize = 22;
 const RB: usize = 23;
-const WIDTH: usize = 24;
+/// Private pool nullifier domain `NF_DOMAIN + pool_position`, held across the whole trace.
+const NFD: usize = 24;
+const WIDTH: usize = 25;
 
 /// Periodic selector columns after the 25 RPO round columns (`0..25`).
 const K_NKC: usize = 25;
@@ -81,7 +93,8 @@ const K_EXCL: usize = 32;
 const LOAD_CMR: usize = 33;
 const RC_WIN: usize = 34;
 const RC_END: usize = 35;
-const NUM_SELECTORS: usize = 11;
+const K_SPEND_NF: usize = 36;
+const NUM_SELECTORS: usize = 12;
 
 /// Bijectively encodes a 32-byte `tx_binding` into 8 canonical Goldilocks elements (`u32` limbs).
 #[inline]
@@ -108,18 +121,21 @@ pub fn compute_exclusion_nullifier(cm: &Digest, nk: &[Fp; 4], tx_binding: &[u8; 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CleanOriginStatement {
     pub association_root: Digest,
+    /// The pool spend nullifier of the note this proof vouches for (public in its transaction).
+    pub spend_nullifier: Digest,
     pub exclusion_nullifier: Digest,
     pub tx_binding: [u8; 32],
 }
 
 impl CleanOriginStatement {
-    pub const WIRE_BYTES: usize = 96;
+    pub const WIRE_BYTES: usize = 128;
 
     pub fn to_bytes(&self) -> [u8; Self::WIRE_BYTES] {
         let mut out = [0u8; Self::WIRE_BYTES];
         out[0..32].copy_from_slice(&digest_bytes(&self.association_root));
-        out[32..64].copy_from_slice(&digest_bytes(&self.exclusion_nullifier));
-        out[64..96].copy_from_slice(&self.tx_binding);
+        out[32..64].copy_from_slice(&digest_bytes(&self.spend_nullifier));
+        out[64..96].copy_from_slice(&digest_bytes(&self.exclusion_nullifier));
+        out[96..128].copy_from_slice(&self.tx_binding);
         out
     }
 
@@ -128,17 +144,19 @@ impl CleanOriginStatement {
             return None;
         }
         let association_root = digest_from_bytes(&bytes[0..32])?;
-        let exclusion_nullifier = digest_from_bytes(&bytes[32..64])?;
-        let tx_binding: [u8; 32] = bytes[64..96].try_into().ok()?;
+        let spend_nullifier = digest_from_bytes(&bytes[32..64])?;
+        let exclusion_nullifier = digest_from_bytes(&bytes[64..96])?;
+        let tx_binding: [u8; 32] = bytes[96..128].try_into().ok()?;
         Some(Self {
             association_root,
+            spend_nullifier,
             exclusion_nullifier,
             tx_binding,
         })
     }
 }
 
-/// Private prover witness `(ask, nk, value, rcv, position, merkle_siblings)`.
+/// Private prover witness `(ask, nk, value, rcv, pool_position, position, merkle_siblings)`.
 /// Zeroized automatically on `Drop`.
 #[derive(Clone, Debug)]
 pub struct CleanOriginWitness {
@@ -146,6 +164,9 @@ pub struct CleanOriginWitness {
     pub nk: [Fp; 4],
     pub value: u64,
     pub rcv: [Fp; 3],
+    /// The note's position in the pool note tree (it scopes the spend nullifier).
+    pub pool_position: u32,
+    /// The note's leaf position in the clean association set.
     pub position: u32,
     pub merkle_siblings: Vec<Digest>,
 }
@@ -155,6 +176,7 @@ impl CleanOriginWitness {
         note: &Note,
         ask: [Fp; 4],
         nk: [Fp; 4],
+        pool_position: u32,
         position: u32,
         merkle_siblings: Vec<Digest>,
     ) -> Self {
@@ -163,6 +185,7 @@ impl CleanOriginWitness {
             nk,
             value: note.value,
             rcv: note.r,
+            pool_position,
             position,
             merkle_siblings,
         }
@@ -175,6 +198,7 @@ impl Drop for CleanOriginWitness {
         zeroize_fp4(&mut self.nk);
         self.rcv.fill(Fp::ZERO);
         self.value = 0;
+        self.pool_position = 0;
         self.position = 0;
         std::hint::black_box(&mut self.rcv);
         std::hint::black_box(&mut self.value);
@@ -221,6 +245,7 @@ enum StepKind {
     Owner,
     Cm,
     Path(usize),
+    SpendNf,
     CmNk,
     BindHash,
     ExclNf,
@@ -228,7 +253,7 @@ enum StepKind {
 }
 
 fn schedule(tree_depth: usize) -> Vec<StepKind> {
-    let mut s = Vec::with_capacity((7 + tree_depth).max(11));
+    let mut s = Vec::with_capacity((8 + tree_depth).max(11));
     s.push(StepKind::Ak);
     s.push(StepKind::Nkc);
     s.push(StepKind::Owner);
@@ -237,6 +262,8 @@ fn schedule(tree_depth: usize) -> Vec<StepKind> {
     for l in 0..tree_depth {
         s.push(StepKind::Path(l));
     }
+    // `CMR` still holds `cm` here (it is reloaded only after `CmNk`).
+    s.push(StepKind::SpendNf);
     s.push(StepKind::CmNk);
     s.push(StepKind::BindHash);
     s.push(StepKind::ExclNf);
@@ -277,7 +304,7 @@ fn konst<E: FieldElement>(v: u64) -> E {
 
 impl Air for CleanOriginAir {
     fn id(&self) -> &'static str {
-        "xcr-stark-clean-origin-v1"
+        "xcr-stark-clean-origin-v2"
     }
 
     fn width(&self) -> usize {
@@ -293,7 +320,7 @@ impl Air for CleanOriginAir {
     }
 
     fn num_constraints(&self) -> usize {
-        25
+        26
     }
 
     fn periodic_columns(&self) -> Vec<Vec<Fp>> {
@@ -311,6 +338,7 @@ impl Air for CleanOriginAir {
                     StepKind::Owner => Some(K_OWNER),
                     StepKind::Cm => Some(K_CM),
                     StepKind::Path(_) => Some(K_PATH),
+                    StepKind::SpendNf => Some(K_SPEND_NF),
                     StepKind::CmNk => Some(K_CM_NK),
                     StepKind::BindHash => Some(K_BIND),
                     StepKind::ExclNf => Some(K_EXCL),
@@ -351,6 +379,7 @@ impl Air for CleanOriginAir {
         let k_cm_nk = per[K_CM_NK];
         let k_bind = per[K_BIND];
         let k_excl = per[K_EXCL];
+        let k_spend_nf = per[K_SPEND_NF];
         let b = next[BIT];
 
         for j in 0..STATE_WIDTH {
@@ -408,6 +437,9 @@ impl Air for CleanOriginAir {
                 cap(0, konst(CLEAN_BIND_DOMAIN))
             };
             let excl_nf = wire(cur[CMR + j % 4], cur[j % 4], 0, konst(CLEAN_NF_DOMAIN));
+            // Pool spend nullifier `H(cm, nk; NF_DOMAIN + pool_position)` from the same `cm`
+            // (in `CMR`) and `nk`, in the private domain column:
+            let spend_nf = wire(cur[CMR + j % 4], cur[NK + j % 4], 0, cur[NFD]);
 
             out[j] = f * round[j]
                 + k_nkc * nkc
@@ -416,7 +448,8 @@ impl Air for CleanOriginAir {
                 + k_path * path
                 + k_cm_nk * cm_nk
                 + k_bind * bind_hash
-                + k_excl * excl_nf;
+                + k_excl * excl_nf
+                + k_spend_nf * spend_nf;
         }
 
         let mut c = STATE_WIDTH;
@@ -447,7 +480,10 @@ impl Air for CleanOriginAir {
             + per[RC_END] * cur[RC];
         c += 1;
         out[c] = cur[RB] * (cur[RB] - one);
-        debug_assert_eq!(c + 1, 25);
+        c += 1;
+        // NFD: the private pool nullifier domain, held across the entire trace.
+        out[c] = next[NFD] - cur[NFD];
+        debug_assert_eq!(c + 1, 26);
     }
 
     fn boundaries(&self) -> Vec<Boundary> {
@@ -510,6 +546,9 @@ impl Air for CleanOriginAir {
                         });
                     }
                 }
+                StepKind::SpendNf => {
+                    digest_at(&mut b, end, &s.spend_nullifier);
+                }
                 StepKind::ExclNf => {
                     digest_at(&mut b, end, &s.exclusion_nullifier);
                 }
@@ -531,6 +570,7 @@ fn build_trace(air: &CleanOriginAir, witness: &CleanOriginWitness) -> Vec<Vec<Fp
     let rows = air.rows();
     let mut t = vec![vec![Fp::ZERO; rows]; WIDTH];
     let nk = witness.nk;
+    let nf_domain = Fp::new(NF_DOMAIN + u64::from(witness.pool_position));
     let mut cmr = [Fp::ZERO; 4];
     let mut pos = Fp::ZERO;
     let mut prev = [Fp::ZERO; STATE_WIDTH];
@@ -572,6 +612,7 @@ fn build_trace(air: &CleanOriginAir, witness: &CleanOriginWitness) -> Vec<Vec<Fp
                     set(&digest, &sib, 0, Fp::ZERO);
                 }
             }
+            StepKind::SpendNf => set(&cmr, &nk, 0, nf_domain),
             StepKind::CmNk => set(&cmr, &nk, 0, Fp::new(CLEAN_CM_NK_DOMAIN)),
             StepKind::BindHash => {
                 s[..8].copy_from_slice(&bind_limbs);
@@ -593,6 +634,7 @@ fn build_trace(air: &CleanOriginAir, witness: &CleanOriginWitness) -> Vec<Vec<Fp
             }
             t[POS][row] = pos;
             t[BIT][row] = bit;
+            t[NFD][row] = nf_domain;
             if r < NUM_ROUNDS {
                 rpo::apply_round(&mut s, r);
             }
@@ -618,7 +660,9 @@ fn build_trace(air: &CleanOriginAir, witness: &CleanOriginWitness) -> Vec<Vec<Fp
 
 /// Generates a 100% hash/STARK zero-knowledge `CleanOriginProof` (with `StarkParams::DEFAULT`)
 /// attesting that `(ask, nk, value, rcv, position, merkle_siblings)` opens a clean note inside
-/// `association_root` and deterministically binds `exclusion_nullifier` to `(cm, nk, tx_binding)`.
+/// `association_root`, that the same note's pool spend nullifier (at `pool_position`) is the
+/// statement's `spend_nullifier`, and deterministically binds `exclusion_nullifier` to
+/// `(cm, nk, tx_binding)`.
 pub fn prove_clean_origin(
     association_root: Digest,
     witness: &CleanOriginWitness,
@@ -649,9 +693,11 @@ pub fn prove_clean_origin(
         return Err(StarkError::ConstraintsNotSatisfied);
     }
 
+    let spend_nullifier = nullifier(&cm, &witness.nk, witness.pool_position);
     let exclusion_nullifier = compute_exclusion_nullifier(&cm, &witness.nk, &tx_binding);
     let statement = CleanOriginStatement {
         association_root,
+        spend_nullifier,
         exclusion_nullifier,
         tx_binding,
     };
@@ -689,6 +735,7 @@ mod tests {
     fn every_clean_origin_depth_has_100_proven_bits() {
         let st = CleanOriginStatement {
             association_root: [Fp::ONE; 4],
+            spend_nullifier: [Fp::ONE; 4],
             exclusion_nullifier: [Fp::ONE; 4],
             tx_binding: [0; 32],
         };
@@ -751,10 +798,12 @@ mod tests {
         assert_eq!(pos, 1);
 
         let association_root = tree.root();
+        // The association set here is the pool tree itself, so both positions coincide.
         let witness = CleanOriginWitness::from_note(
             &clean_note,
             alice.ask,
             alice.nk,
+            pos,
             pos,
             tree.path(pos).unwrap(),
         );
@@ -770,6 +819,11 @@ mod tests {
         assert_eq!(statement.exclusion_nullifier, expected_excl);
         assert_ne!(
             statement.exclusion_nullifier,
+            nullifier(&clean_note.commitment(), &alice.nk, pos)
+        );
+        // ...while `spend_nullifier` IS the note's pool spend nullifier:
+        assert_eq!(
+            statement.spend_nullifier,
             nullifier(&clean_note.commitment(), &alice.nk, pos)
         );
 
@@ -804,6 +858,71 @@ mod tests {
         }
     }
 
+    /// Proves CLAIM-PRIV-02: the proof opens the pool spend nullifier of the same note it shows is clean: a statement
+    /// naming another note's nullifier is refused by the verifier, and a prover that holds clean
+    /// note A cannot build a trace that ends in note B's nullifier.
+    #[test]
+    fn the_proof_is_bound_to_the_spend_nullifier_of_the_proven_note() {
+        let alice = SpendingKey::from_seed(&[0x61; 32]);
+        let (note_a, _) = create_note(&alice.address(), 4_000, b"clean", &[0x31; 32]).unwrap();
+        let (note_b, _) = create_note(&alice.address(), 9_000, b"dirty", &[0x32; 32]).unwrap();
+        let (cm_a, cm_b) = (note_a.commitment(), note_b.commitment());
+        let (root, path_of) = build_small_rpo_tree(4, &[(3, cm_a)]);
+        let witness =
+            CleanOriginWitness::from_note(&note_a, alice.ask, alice.nk, 12, 3, path_of(3));
+        let (statement, proof) = prove_clean_origin(root, &witness, [0x5a; 32], [7; 32]).unwrap();
+        assert_eq!(statement.spend_nullifier, nullifier(&cm_a, &alice.nk, 12));
+        assert_eq!(verify_clean_origin(&statement, &proof), Ok(()));
+
+        // Allowed: the honest statement verifies. Refused: the same proof under B's nullifier,
+        // or A's nullifier at another pool position.
+        for other_nf in [
+            nullifier(&cm_b, &alice.nk, 13),
+            nullifier(&cm_a, &alice.nk, 13),
+        ] {
+            let mut st = statement.clone();
+            st.spend_nullifier = other_nf;
+            assert!(verify_clean_origin(&st, &proof).is_err());
+
+            // A cheating prover with A's witness and B's nullifier fails the AIR:
+            let air = CleanOriginAir::new(st, 4).unwrap();
+            let trace = build_trace(&air, &witness);
+            assert_eq!(
+                crate::prove(&air, &trace, &StarkParams::DEFAULT, [8; 32]).unwrap_err(),
+                StarkError::ConstraintsNotSatisfied
+            );
+        }
+
+        // A cheating prover that rewrites the nullifier cycle to hash B's commitment (so the
+        // cycle really does end in B's nullifier) is caught by the wiring to `cm` in `CMR`:
+        let mut st = statement.clone();
+        st.spend_nullifier = nullifier(&cm_b, &alice.nk, 13);
+        let air = CleanOriginAir::new(st, 4).unwrap();
+        let mut trace = build_trace(&air, &witness);
+        let c = air
+            .sched
+            .iter()
+            .position(|k| *k == StepKind::SpendNf)
+            .unwrap();
+        let mut s = [Fp::ZERO; STATE_WIDTH];
+        s[..4].copy_from_slice(&cm_b);
+        s[4..8].copy_from_slice(&alice.nk);
+        s[CAPACITY_START + 1] = Fp::new(NF_DOMAIN + 13);
+        for r in 0..CYCLE {
+            for (j, &v) in s.iter().enumerate() {
+                trace[j][CYCLE * c + r] = v;
+            }
+            if r < NUM_ROUNDS {
+                rpo::apply_round(&mut s, r);
+            }
+        }
+        assert_eq!(rpo::digest_of(&s), nullifier(&cm_b, &alice.nk, 13));
+        assert_eq!(
+            crate::prove(&air, &trace, &StarkParams::DEFAULT, [9; 32]).unwrap_err(),
+            StarkError::ConstraintsNotSatisfied
+        );
+    }
+
     #[test]
     fn rejects_wrong_association_root_tampered_binding_wrong_key_and_corrupted_bytes() {
         let alice = SpendingKey::from_seed(&[0x51; 32]);
@@ -813,8 +932,14 @@ mod tests {
 
         let (assoc_root, path_of) = build_small_rpo_tree(6, &[(19, cm), (4, [Fp::new(123); 4])]);
         let siblings = path_of(19);
-        let witness =
-            CleanOriginWitness::from_note(&clean_note, alice.ask, alice.nk, 19, siblings.clone());
+        let witness = CleanOriginWitness::from_note(
+            &clean_note,
+            alice.ask,
+            alice.nk,
+            7,
+            19,
+            siblings.clone(),
+        );
         let tx_binding = [0x3c; 32];
 
         let (statement, proof) =
@@ -877,6 +1002,7 @@ mod tests {
                 nk: bad_nk,
                 value: clean_note.value,
                 rcv: clean_note.r,
+                pool_position: 7,
                 position: 19,
                 merkle_siblings: siblings.clone(),
             };
@@ -886,6 +1012,7 @@ mod tests {
             );
             let forged_st = CleanOriginStatement {
                 association_root: assoc_root,
+                spend_nullifier: nullifier(&cm, &bad_nk, 7),
                 exclusion_nullifier: compute_exclusion_nullifier(&cm, &bad_nk, &tx_binding),
                 tx_binding,
             };

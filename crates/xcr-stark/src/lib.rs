@@ -70,6 +70,7 @@ pub mod par;
 pub mod poly;
 pub mod pool;
 pub mod pool_air;
+pub mod pool_innocence;
 pub mod pool_tx;
 pub mod pq_reserves;
 pub mod proof;

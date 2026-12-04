@@ -636,3 +636,7 @@ mod tests {
         assert_eq!(w.ledger.pq_pool_balance, pool);
     }
 }
+
+#[cfg(test)]
+#[path = "pq_pool_innocence_attack_tests.rs"]
+mod innocence_attack_tests;

@@ -77,7 +77,7 @@ Each item lists the rule, why it matters to Credits, and the response. Status is
 - **Why it matters.** Credits has no freeze keys, so the protocol cannot block an address, and it should not try.
 - **Response.**
   - **Optional screening at the edge.** Off-by-default screening in `xcr-gateway` against a list the merchant chooses. *(Planned)*
-  - **Proofs of Innocence.** A payer proves their funds come from a published set of clean deposits without revealing their history (the Privacy Pools approach, which launched on Ethereum in 2025). The membership proof that the SDK attaches to a payment is built; the zero-knowledge STARK form for shielded-pool notes is implemented in `xcr-stark` but wallets do not produce it yet. See [ZK_COMPLIANCE.md](ZK_COMPLIANCE.md), section 4. *(Built in part)*
+  - **Proofs of Innocence.** A payer proves their funds come from a published set of clean deposits without revealing their history (the Privacy Pools approach, which launched on Ethereum in 2025). For shielded-pool payments, wallets attach a zero-knowledge STARK proof bound to each note spent, and recipients verify it before accepting the payment. See [ZK_COMPLIANCE.md](ZK_COMPLIANCE.md), section 4. *(Built)*
 
 ### 2.6 Phase 2 purchasing-power stability
 

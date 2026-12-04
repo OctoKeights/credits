@@ -143,6 +143,8 @@ impl OneTimeLeafStore for FileLeafStore {
 
 fn read_counter(path: &Path) -> io::Result<u32> {
     let text = fs::read_to_string(path)?;
+    // A record a newer version wrote is refused, never reset: it may count leaves already used.
+    xcr_secrets::key_file::WOTS_LEAF_COUNTER.refuse_newer(path, text.as_bytes())?;
     let malformed = || {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -227,6 +229,21 @@ mod tests {
                 "accepted {bad:?}"
             );
         }
+
+        // A record a newer version wrote is refused with an upgrade message and left as it is.
+        fs::write(&path, "XCR_WOTS_NEXT_LEAF_V2 5 extra\n").unwrap();
+        let err = reopened.next_unused_leaf(&root).unwrap_err();
+        assert!(xcr_secrets::key_file::is_newer_format_error(&err), "{err}");
+        assert!(
+            reopened
+                .reserve_next_leaf(&root)
+                .unwrap_err()
+                .contains("newer version")
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "XCR_WOTS_NEXT_LEAF_V2 5 extra\n"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

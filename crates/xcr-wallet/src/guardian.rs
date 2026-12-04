@@ -284,10 +284,12 @@ fn register_fresh(
 
     // A key this device already made for this generation but never got registered (the
     // network didn't answer, say) is sent again rather than replaced. It has never signed.
-    let existing = DeviceGuardianKey::load(&dir)
-        .ok()
-        .flatten()
-        .filter(|k| k.generation == generation && leaves.next_unused_leaf(&k.root).ok() == Some(0));
+    // A key file a newer version wrote is never replaced: that version may have registered it.
+    let existing = match DeviceGuardianKey::load(&dir) {
+        Err(e) if xcr_sdk::key_file::is_newer_format_error(&e) => return Err(e.to_string()),
+        loaded => loaded.ok().flatten(),
+    }
+    .filter(|k| k.generation == generation && leaves.next_unused_leaf(&k.root).ok() == Some(0));
     let key = match existing {
         Some(k) => k,
         None => {

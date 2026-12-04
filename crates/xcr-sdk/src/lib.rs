@@ -368,6 +368,8 @@ pub use wallet_notebook::{
 };
 pub use wots_leaf_store::FileLeafStore;
 pub use xcr_crypto::{OneTimeLeafStore, OneTimeSignError, WOTS_MAX_SIGNATURES};
+/// Versioned key-file headers: refusing a newer version, migrating an older one with a backup.
+pub use xcr_secrets::key_file;
 /// Files and folders only the current OS user can open (owner-only on Unix and Windows), for
 /// any secret a program keeps in a file.
 pub use xcr_secrets::owner_only;

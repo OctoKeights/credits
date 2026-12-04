@@ -146,13 +146,17 @@ impl DeviceGuardianKey {
         dir.join(GUARDIAN_KEY_FILE)
     }
 
-    /// Reads the device's key from `dir`. `Ok(None)` when it has none.
+    /// Reads the device's key from `dir`. `Ok(None)` when it has none. A file a newer version of
+    /// Credits wrote is refused with [`xcr_secrets::key_file::newer_format_error`] (kind
+    /// [`io::ErrorKind::Unsupported`]): a caller must not replace it.
     pub fn load(dir: &Path) -> io::Result<Option<Self>> {
-        let text = match fs::read_to_string(Self::path_in(dir)) {
+        let path = Self::path_in(dir);
+        let text = match fs::read_to_string(&path) {
             Ok(t) => t,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
         };
+        xcr_secrets::key_file::GUARDIAN_KEY.refuse_newer(&path, text.as_bytes())?;
         let bad = || io::Error::new(io::ErrorKind::InvalidData, "malformed guardian key file");
         let mut parts = text.split_whitespace();
         if parts.next() != Some(GUARDIAN_KEY_MAGIC) {
@@ -359,6 +363,13 @@ mod tests {
         let key = DeviceGuardianKey::create(&seed, &owner, 1);
         key.save(&dir).unwrap();
         assert_eq!(DeviceGuardianKey::load(&dir).unwrap(), Some(key));
+        // A key file a newer version wrote is refused, so no caller replaces it.
+        let path = DeviceGuardianKey::path_in(&dir);
+        let saved = fs::read(&path).unwrap();
+        fs::write(&path, b"XCR_GUARDIAN_KEY_V2 1 a b c\n").unwrap();
+        let err = DeviceGuardianKey::load(&dir).unwrap_err();
+        assert!(xcr_secrets::key_file::is_newer_format_error(&err), "{err}");
+        fs::write(&path, saved).unwrap();
         // Another device restored from the same words makes a different key.
         assert_ne!(DeviceGuardianKey::create(&seed, &owner, 1).root, key.root);
 

@@ -102,19 +102,27 @@ pub(crate) fn cmd_release_sign(opts: &CliOpts) {
 /// `xcr-cli release-archives-sign --wallet <file> --tag <tag> --channel <channel>
 /// --archive <target> <file> [--archive ...] [--policy <xcrmsig1_...>] [--out <file>]`.
 pub(crate) fn cmd_release_archives_sign(opts: &CliOpts) {
-    let archives: Vec<(&str, &std::path::Path)> = opts
-        .release_archives
+    let CliOpts {
+        wallet_path,
+        release_tag,
+        release_channel,
+        release_archives,
+        multisig_policy_uri,
+        out_path,
+        ..
+    } = opts;
+    let archives: Vec<(&str, &std::path::Path)> = release_archives
         .iter()
         .map(|(target, path)| (target.as_str(), path.as_path()))
         .collect();
     match xcr_cli::cli_release_archives_sign(
-        &opts.wallet_path,
-        &opts.release_tag,
-        &opts.release_channel,
+        wallet_path,
+        release_tag,
+        release_channel,
         &archives,
-        Some(&opts.multisig_policy_uri),
+        Some(multisig_policy_uri),
     ) {
-        Ok(text) => match &opts.out_path {
+        Ok(text) => match out_path {
             Some(path) => {
                 std::fs::write(path, &text)
                     .unwrap_or_else(|e| fail(&format!("failed writing {}: {e}", path.display())));

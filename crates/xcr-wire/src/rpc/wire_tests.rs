@@ -24,7 +24,9 @@ use xcr_types::{Address, Amount, EpochId, Hash32, Transaction, TransactionKind};
 
 use super::wire::MAX_PEERS_IN_REPLY;
 use super::{NodeRpcRequest, NodeRpcResponse, request_table, response_table};
-use crate::wire_test_kit::{hex, mutations};
+use crate::wire_test_kit::{
+    XorShift, assert_never_panics, hex, hostile_variants, length_bombs, mutations,
+};
 use xcr_contracts::wire::SampleMode;
 
 const MODES: [SampleMode; 3] = [
@@ -247,4 +249,57 @@ fn wire_bytes_match_the_pinned_vectors() {
         actual.lines().count(),
         "a vector was added or removed"
     );
+}
+
+fn rounds_for(len: usize) -> usize {
+    match len {
+        0..=4_096 => 400,
+        4_097..=65_536 => 80,
+        _ => 16,
+    }
+}
+
+/// Every request a client can send, and every reply a node can send back, as hostile bytes:
+/// random, cut short, changed, with huge declared lengths. The decoder returns `None` or a
+/// message; it never panics.
+#[test]
+fn hostile_rpc_messages_never_panic() {
+    let mut rng = XorShift::new(0x5250_4300_0004);
+    let (mut requests, mut responses) = (special_requests(), special_responses());
+    for mode in MODES {
+        requests.extend(request_table::samples(mode));
+        responses.extend(response_table::samples(mode));
+    }
+    let mut tried = 0;
+    for request in &requests {
+        let valid = request.encode();
+        let inputs =
+            hostile_variants(&mut rng, &valid, rounds_for(valid.len())).chain(length_bombs(&valid));
+        tried += assert_never_panics(
+            &format!("request tag {}", valid[0]),
+            inputs,
+            NodeRpcRequest::decode,
+        );
+    }
+    for response in &responses {
+        let valid = response.encode();
+        let inputs =
+            hostile_variants(&mut rng, &valid, rounds_for(valid.len())).chain(length_bombs(&valid));
+        tried += assert_never_panics(
+            &format!("response tag {}", valid[0]),
+            inputs,
+            NodeRpcResponse::decode,
+        );
+    }
+    for tag in 0..=255u8 {
+        let random = (0..200).map(|_| {
+            let mut m = rng.bytes_between(0, 2_000);
+            m.insert(0, tag);
+            m
+        });
+        let random: Vec<_> = random.collect();
+        tried += assert_never_panics("random request", random.clone(), NodeRpcRequest::decode);
+        tried += assert_never_panics("random response", random, NodeRpcResponse::decode);
+    }
+    println!("{tried} hostile RPC inputs decoded without a panic");
 }

@@ -13,7 +13,9 @@ use xcr_contracts::wire::{Codec, SampleMode, Sampler};
 
 use super::fields::SealShares;
 use super::*;
-use crate::wire_test_kit::{hex, mutations};
+use crate::wire_test_kit::{
+    XorShift, assert_never_panics, hex, hostile_variants, length_bombs, mutations,
+};
 
 const MODES: [SampleMode; 3] = [
     SampleMode::Smallest,
@@ -194,4 +196,119 @@ fn wire_bytes_match_the_pinned_vectors() {
         actual.lines().count(),
         "a vector was added or removed"
     );
+}
+
+/// Hostile-input rounds for a sample of `len` bytes: many for short ones, fewer for the
+/// multi-kilobyte ones so the test stays quick.
+fn rounds_for(len: usize) -> usize {
+    match len {
+        0..=4_096 => 600,
+        4_097..=65_536 => 120,
+        _ => 24,
+    }
+}
+
+/// Every P2P message decoder, fed random bytes, truncations, changed bytes and huge declared
+/// lengths derived from every sample, returns `None` or a message; none of them panics.
+#[test]
+fn hostile_p2p_messages_never_panic() {
+    let mut rng = XorShift::new(0x5032_5000_0001);
+    let mut tried = 0;
+    for (name, message) in all_messages() {
+        let valid = message.encode();
+        // The same corruption one layer down, inside a relayed gossip envelope.
+        let relayed = P2pMessage::ReliableGossip {
+            id: 7,
+            payload: valid.clone(),
+        }
+        .encode();
+        let inputs = hostile_variants(&mut rng, &valid, rounds_for(valid.len()))
+            .chain(length_bombs(&valid))
+            .chain(hostile_variants(&mut rng, &relayed, 16));
+        tried += assert_never_panics(&name, inputs, P2pMessage::decode);
+    }
+    // Random bytes behind every tag, known or not.
+    let random = (0..60_000).map(|i| {
+        let mut m = rng.bytes_between(0, 1_500);
+        if let Some(first) = m.first_mut() {
+            *first = i as u8;
+        }
+        m
+    });
+    tried += assert_never_panics("random P2P bytes", random, P2pMessage::decode);
+    println!("{tried} hostile P2P inputs decoded without a panic");
+}
+
+#[test]
+fn hostile_sync_items_never_panic() {
+    let mut rng = XorShift::new(0x5359_4e43_0002);
+    let mut tried = 0;
+    let decode = |bytes: &[u8]| {
+        // A page is a run of frames; keep reading until one is refused.
+        let mut pos = 0;
+        let mut items = 0;
+        while pos < bytes.len() && SyncItem::decode_framed(bytes, &mut pos).is_some() {
+            items += 1;
+        }
+        items
+    };
+    for (name, item) in all_items() {
+        let mut framed = Vec::new();
+        item.encode_framed(&mut framed);
+        // Two frames back to back, so a bad length runs into the next frame.
+        let mut twice = framed.clone();
+        twice.extend_from_slice(&framed);
+        let inputs = hostile_variants(&mut rng, &framed, rounds_for(framed.len()))
+            .chain(length_bombs(&framed))
+            .chain(hostile_variants(&mut rng, &twice, 32));
+        tried += assert_never_panics(&name, inputs, decode);
+        let mut unframed = Vec::new();
+        item.encode_into(&mut unframed);
+        let inputs = hostile_variants(&mut rng, &unframed, rounds_for(unframed.len()) / 4)
+            .chain(length_bombs(&unframed));
+        tried += assert_never_panics(&name, inputs, |b| SyncItem::decode_from(b, &mut 0));
+    }
+    let random = (0..40_000).map(|_| rng.bytes_between(0, 1_200));
+    tried += assert_never_panics("random sync pages", random, decode);
+    println!("{tried} hostile sync inputs decoded without a panic");
+}
+
+/// The unencrypted handshake flights are the first bytes a stranger can send.
+#[test]
+fn hostile_handshake_flights_never_panic() {
+    use xcr_crypto::{InitiatorHandshake, PeerIdentity, ResponderHandshake, handshake_network_id};
+    let alice = PeerIdentity::from_seed([0xa1; 32]);
+    let bob = PeerIdentity::from_seed([0xb0; 32]);
+    let net = handshake_network_id("xcr-hostile-test", 1);
+    let (mut state, init) = InitiatorHandshake::start(&alice, &net, &[3; 32]);
+    let (_, resp) = ResponderHandshake::accept(&bob, &net, &init, &[4; 32]).expect("flight 2");
+    let auth = state.answer(&alice, &resp).expect("flight 3");
+    let flights = [
+        P2pHandshakePacket::Init(init),
+        P2pHandshakePacket::Resp(resp),
+        P2pHandshakePacket::InitiatorAuth(auth.clone()),
+        P2pHandshakePacket::ResponderAuth(auth),
+        P2pHandshakePacket::HolePunchProbe {
+            sender: alice.address(),
+        },
+    ];
+    let mut rng = XorShift::new(0x4853_4b00_0003);
+    let mut tried = 0;
+    for flight in &flights {
+        let valid = flight.encode();
+        assert_eq!(P2pHandshakePacket::decode(&valid).as_ref(), Some(flight));
+        let inputs = hostile_variants(&mut rng, &valid, 1_500)
+            .chain(length_bombs(&valid))
+            .chain(mutations(&valid));
+        tried += assert_never_panics("handshake flight", inputs, P2pHandshakePacket::decode);
+    }
+    let random = (0..20_000).map(|i| {
+        let mut m = rng.bytes_between(0, 4_000);
+        if let Some(first) = m.first_mut() {
+            *first = (i % 9) as u8;
+        }
+        m
+    });
+    tried += assert_never_panics("random handshake bytes", random, P2pHandshakePacket::decode);
+    println!("{tried} hostile handshake inputs decoded without a panic");
 }

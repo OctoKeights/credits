@@ -453,3 +453,93 @@ fn unauthenticated_peers_evict_first_and_dead_reliable_flows_cap_and_expire() {
     assert!(ep.is_known_peer(&auth_peer));
     assert!(!ep.peers.contains_key(&dead_peer));
 }
+
+/// Every datagram parser on the UDP socket, fed hostile bytes: random datagrams, cut short,
+/// changed, with huge lengths. Each returns `None` or a value and never panics, and the
+/// reassembler keeps its bounds while it is fed them.
+#[test]
+fn hostile_datagrams_never_panic() {
+    use crate::wire_test_kit::{XorShift, assert_never_panics, hostile_variants, length_bombs};
+    use std::cell::RefCell;
+
+    let mut rng = XorShift::new(0x5551_0000_0005);
+    let mut tried = 0;
+    let frame = WireFrame {
+        channel: ChannelTag::P2pEncryptedMesh,
+        payload: rng.bytes(700),
+    };
+    let mut packets = Vec::new();
+    for (flags, ack_only, sack) in [
+        (0x01, false, 0),
+        (0x02, false, 0),
+        (0x04, true, 0),
+        (0x02, false, 0xf0f0),
+    ] {
+        packets.push(
+            QuicPacket {
+                connection_id: 0x1122_3344_5566_7788,
+                packet_number: 9,
+                ack_largest: 8,
+                sack_bitmask: sack,
+                reliable: flags == 0x02,
+                frame: (!ack_only).then(|| frame.clone()),
+            }
+            .encode(flags),
+        );
+    }
+    for valid in packets.iter().chain([&frame.encode()]) {
+        let inputs: Vec<_> = hostile_variants(&mut rng, valid, 3_000)
+            .chain(length_bombs(valid))
+            .collect();
+        tried += assert_never_panics("QUIC packet", inputs.clone(), QuicPacket::decode);
+        tried += assert_never_panics("wire frame", inputs, WireFrame::decode);
+    }
+    let random: Vec<_> = (0..30_000usize)
+        .map(|i| {
+            let mut m = rng.bytes_between(0, 1_300);
+            if i.is_multiple_of(2) && m.len() >= 4 {
+                m[..4].copy_from_slice(&QUIC_UDP_MAGIC);
+            }
+            m
+        })
+        .collect();
+    tried += assert_never_panics("random datagram", random.clone(), QuicPacket::decode);
+    tried += assert_never_panics("random frame", random, WireFrame::decode);
+
+    // Fragments: real ones, changed ones and forged ones from a handful of senders, all fed
+    // to one reassembler, which must neither panic nor grow past its limits.
+    let reassembler = RefCell::new(Reassembler::default());
+    let now = Instant::now();
+    let mut fragments = Vec::new();
+    for id in 0..6u64 {
+        let packet = rng.bytes_between(1_500, 20_000);
+        fragments.extend(fragment_packet(id, &packet).unwrap());
+    }
+    let mut inputs = Vec::new();
+    for f in &fragments {
+        inputs.push(f.clone());
+        inputs.extend(hostile_variants(&mut rng, f, 200));
+        inputs.extend(length_bombs(&f[..FRAG_HEADER_LEN + 8]));
+    }
+    for _ in 0..20_000 {
+        let mut forged = FRAG_MAGIC.to_vec();
+        forged.extend_from_slice(&rng.bytes_between(12, 1_300));
+        inputs.push(forged);
+    }
+    let senders = [addr(1), addr(2), addr(3)];
+    let next = RefCell::new(0usize);
+    tried += assert_never_panics("fragment", inputs, |d| {
+        let mut i = next.borrow_mut();
+        *i += 1;
+        let src = senders[*i % senders.len()];
+        let mut r = reassembler.borrow_mut();
+        let out = r.absorb(src, i.is_multiple_of(2), d, now);
+        assert!(r.pending_count() <= MAX_KNOWN_PEER_REASSEMBLIES + MAX_UNKNOWN_PEER_REASSEMBLIES);
+        assert!(
+            out.as_ref()
+                .is_none_or(|p| p.len() <= MAX_FRAGMENTED_PACKET_BYTES)
+        );
+        out
+    });
+    println!("{tried} hostile datagrams handled without a panic");
+}

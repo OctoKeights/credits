@@ -432,3 +432,100 @@ fn hole_punch_bounds_target_validation_relay_cap_and_krpc_tx_id_verification() {
     handle.join().unwrap();
     assert_eq!(found, vec![SocketAddr::V4(genuine_peer)]);
 }
+
+/// The discovery parsers read packets from anyone on the internet or the LAN: Mainline DHT
+/// KRPC, LAN beacons, hole-punch plans and multi-transport peer records. Hostile bytes get
+/// `None` or a value, never a panic.
+#[test]
+fn hostile_discovery_packets_never_panic() {
+    use crate::multi_transport::{MultiTransportPeerRecord, TransportLocator};
+    use crate::wire_test_kit::{XorShift, assert_never_panics, hostile_variants, length_bombs};
+
+    let mut rng = XorShift::new(0x4b52_5043_0006);
+    let mut tried = 0;
+    let node = MainlineDhtNode {
+        node_id: [7; 20],
+        addr: "1.2.3.4:6881".parse().unwrap(),
+    };
+    let peers: Vec<std::net::SocketAddrV4> = vec![
+        "5.6.7.8:9000".parse().unwrap(),
+        "9.9.9.9:1".parse().unwrap(),
+    ];
+    let krpc = [
+        encode_get_peers(b"aa", &[1; 20], &[2; 20]),
+        encode_find_node(b"bb", &[1; 20], &[3; 20]),
+        encode_announce_peer(b"cc", &[1; 20], &[2; 20], 9000, b"tok", true),
+        encode_get_peers_response(b"dd", &[4; 20], &peers, &[node, node], b"token"),
+    ];
+    for valid in &krpc {
+        assert!(decode_krpc_peers_and_nodes(valid).is_some());
+        let inputs = hostile_variants(&mut rng, valid, 6_000).chain(length_bombs(valid));
+        tried += assert_never_panics("KRPC packet", inputs, decode_krpc_peers_and_nodes);
+    }
+    // Bencode built from random tokens, so the parser goes deep and long.
+    let tokens: [&[u8]; 9] = [
+        b"d", b"l", b"e", b"i-12e", b"i0e", b"1:y", b"1:r", b"3:abc", b"0:",
+    ];
+    let nested = (0..20_000).map(|_| {
+        let mut m = Vec::new();
+        for _ in 0..rng.below(400) {
+            m.extend_from_slice(tokens[rng.below(tokens.len())]);
+        }
+        m
+    });
+    let nested: Vec<_> = nested.collect();
+    tried += assert_never_panics("bencode", nested, decode_krpc_peers_and_nodes);
+
+    let lan = LanRendezvousFrame {
+        node_address: Address::from_bytes([3; 32]),
+        static_x25519: [4; 32],
+        p2p_port: 9500,
+        nonce: 77,
+    }
+    .encode("xcr-test", 1);
+    let inputs = hostile_variants(&mut rng, &lan, 3_000).chain(length_bombs(&lan));
+    tried += assert_never_panics("LAN beacon", inputs, |b| {
+        LanRendezvousFrame::decode(b, "xcr-test", 1)
+    });
+
+    let plan = HolePunchPlan {
+        session_nonce: 1,
+        target_peer: Address::from_bytes([5; 32]),
+        target_static_x25519: [6; 32],
+        target_external_addr: "[2001:4860::1]:9501".parse().unwrap(),
+        probe_packets: 2,
+        retry_spacing_ms: 25,
+    }
+    .encode();
+    let inputs = hostile_variants(&mut rng, &plan, 3_000).chain(length_bombs(&plan));
+    tried += assert_never_panics("hole-punch plan", inputs, HolePunchPlan::decode);
+
+    let record = MultiTransportPeerRecord {
+        node_address: Address::from_bytes([8; 32]),
+        locators: vec![
+            TransportLocator::UdpIpv4 {
+                ip: [1, 2, 3, 4],
+                port: 9,
+            },
+            TransportLocator::DelayTolerantBundle {
+                endpoint_id: "dtn://relay".to_owned(),
+                one_way_light_secs: 3,
+            },
+            TransportLocator::BleLocalMesh([1; 6]),
+        ],
+    }
+    .to_bytes()
+    .unwrap();
+    let inputs = hostile_variants(&mut rng, &record, 3_000).chain(length_bombs(&record));
+    tried += assert_never_panics("peer record", inputs, MultiTransportPeerRecord::from_bytes);
+
+    let random: Vec<_> = (0..30_000).map(|_| rng.bytes_between(0, 600)).collect();
+    tried += assert_never_panics("random KRPC", random.clone(), decode_krpc_peers_and_nodes);
+    tried += assert_never_panics("random plan", random.clone(), HolePunchPlan::decode);
+    tried += assert_never_panics(
+        "random record",
+        random,
+        MultiTransportPeerRecord::from_bytes,
+    );
+    println!("{tried} hostile discovery packets handled without a panic");
+}

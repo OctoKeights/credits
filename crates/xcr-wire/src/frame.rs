@@ -75,8 +75,10 @@ impl WireFrame {
             return None;
         }
         let channel = ChannelTag::from_u8(bytes[5])?;
-        let payload_len = u32::from_le_bytes(bytes[6..10].try_into().ok()?) as usize;
-        if bytes.len() != 10 + payload_len + 8 {
+        let payload_len =
+            usize::try_from(u32::from_le_bytes(bytes[6..10].try_into().ok()?)).ok()?;
+        // Checked: on a 32-bit target a declared length near `u32::MAX` would overflow.
+        if Some(bytes.len()) != payload_len.checked_add(10 + 8) {
             return None;
         }
         let body = &bytes[..10 + payload_len];

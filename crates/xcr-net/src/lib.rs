@@ -47,6 +47,10 @@ pub mod rpc;
 pub mod serverless_bootstrap;
 pub mod transport;
 pub mod wallet_peers;
+
+mod release_probe;
+
+pub use release_probe::release_probe;
 // The hostile-input kit lives with the message formats in xcr-wire; its tests and these share it.
 #[cfg(test)]
 #[path = "../../xcr-wire/src/wire_test_kit.rs"]

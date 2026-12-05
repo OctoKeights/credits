@@ -86,6 +86,9 @@ pub mod vault_and_legacy_cli;
 pub mod wallet_file;
 pub mod wallet_safety;
 
+mod release_probe;
+pub use release_probe::release_probe;
+
 /// Compile-time source corpus of `xcr-wallet` modules whose text is shown in Desktop and
 /// Mobile UIs, allowing `xcr-ui` font-glyph tests to verify glyph coverage across repositories
 /// without relative `../../` file paths. `const` emits zero bytes into release binaries.

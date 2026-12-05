@@ -761,6 +761,9 @@ pub fn launch_blockers(ledger: &Ledger) -> Vec<&Claim> {
         .collect()
 }
 
+mod release_probe;
+pub use release_probe::release_probe;
+
 #[cfg(test)]
 mod tests {
     use super::*;

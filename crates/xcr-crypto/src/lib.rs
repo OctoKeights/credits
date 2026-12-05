@@ -124,6 +124,10 @@ pub use stealth::{
 };
 pub use x25519::{x25519, x25519_basepoint};
 
+mod release_probe;
+
+pub use release_probe::release_probe;
+
 #[cfg(test)]
 mod tests;
 

@@ -43,7 +43,7 @@ Each item lists the rule, why it matters to Credits, and the response. Status is
 - **The rule.** The EU Anti-Money Laundering Regulation (AMLR) applies from **10 July 2027**. It bars regulated exchanges and custodians (crypto-asset service providers, CASPs) from handling anonymity-enhancing coins. Exchanges began delisting Monero and Zcash in Europe well before that date.
 - **Why it matters.** Mainnet launches on 1 January 2027 (or earlier if the network is ready), before this rule applies. If Credits is classed as an anonymity-enhancing coin, EU users lose regulated ways to buy and sell it.
 - **Response.**
-  - Credits has **public pocket addresses** (`xcr1_…`) alongside private stealth addresses (`xcrstealth2_…`). Exchanges only ever need to deposit to, and withdraw from, public pockets. Other users can keep paying to stealth addresses or through the shielded pool. *(Built)*
+  - Credits has **public pocket addresses** (`address:…`) alongside private stealth addresses (`address/private:…`). Exchanges only ever need to deposit to, and withdraw from, public pockets. Other users can keep paying to stealth addresses or through the shielded pool. *(Built)*
   - Publish an **exchange integration guide** that sets out a public-pockets-only deposit and withdrawal flow, the ownership proof (2.2) and the travel-rule data (2.2). *(Planned)*
   - Whether "privacy by default, transparent at regulated exchanges" is enough under AMLR was not settled in mid-2026. It depends on how the EU's new AML authority (AMLA) and national regulators read the rule. **This is the first question for a lawyer.**
 

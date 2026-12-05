@@ -37,7 +37,7 @@
 //! arguments.
 //!
 //! ```text
-//! xcr-cli pool-pay-clean      --to xcrshield1_… --amount X --clean-set SET --out PAYMENT
+//! xcr-cli pool-pay-clean      --to address/shielded:… --amount X --clean-set SET --out PAYMENT
 //!                             [--memo TEXT]
 //! xcr-cli pool-accept-clean   --payment PAYMENT (--clean-set SET | --clean-root HEX)…
 //! xcr-cli pool-carry-forward  --payment PAYMENT --clean-set SET
@@ -205,7 +205,7 @@ fn read_set(path: &PathBuf) -> Result<CleanSet, String> {
 
 fn pay(o: &Opts) -> Result<(), String> {
     if o.to.is_empty() {
-        return Err("--to xcrshield1_… is required".into());
+        return Err("--to address/shielded:… is required".into());
     }
     let amount = o.amount.ok_or("--amount X is required")?;
     let out = o.out.as_ref().ok_or("--out PAYMENT is required")?;
@@ -276,7 +276,7 @@ mod tests {
     fn options_parse_and_only_this_files_commands_are_taken() {
         let o = Opts::parse(&args(&[
             "--to",
-            "xcrshield1_x",
+            "address/shielded:x",
             "--amount",
             "4.95",
             "--clean-set",

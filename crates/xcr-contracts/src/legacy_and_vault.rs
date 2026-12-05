@@ -143,7 +143,7 @@ pub fn open_legacy_note_512(
 }
 
 /// Builds a **stealth-blinded** [`LegacyAllocation`] from a recipient's `StealthMetaAddress`
-/// (`xcrstealth2_`), hiding who the recipient is on-chain while encrypting `personal_note`
+/// (`address/private:`), hiding who the recipient is on-chain while encrypting `personal_note`
 /// exclusively for them via ML-KEM-768 + X25519.
 pub fn build_stealth_legacy_allocation(
     recipient: &StealthMetaAddress,

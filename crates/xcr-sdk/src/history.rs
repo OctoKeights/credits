@@ -573,7 +573,7 @@ mod tests {
                 1_798_761_599,
                 "received",
                 25_000_000,
-                "xcr1_aa",
+                "address:aa",
                 "practice coins",
             ),
             entry(1_798_761_600, "sent", 1_250_000, "tx_01", "Flat White"),
@@ -583,7 +583,7 @@ mod tests {
         assert_eq!(
             all,
             "Date (UTC),Type,Direction,Amount (XCR),Reference,Memo\r\n\
-             2026-12-31 23:59:59,received,in,25.000000,xcr1_aa,practice coins\r\n\
+             2026-12-31 23:59:59,received,in,25.000000,address:aa,practice coins\r\n\
              2027-01-01 00:00:00,sent,out,-1.250000,tx_01,Flat White\r\n\
              2027-01-01 10:40:00,voucher_in,in,0.500000,Cash link,\r\n"
         );
@@ -677,7 +677,7 @@ mod tests {
         assert!(book.entries(&seed).is_empty());
 
         book.observe(&seed, xcr(35)); // someone paid us
-        book.record(&seed, KIND_SENT, xcr(5), "xcr1_aa", "lunch");
+        book.record(&seed, KIND_SENT, xcr(5), "address:aa", "lunch");
         book.observe(&seed, xcr(35)); // the send hasn't shown yet: wait, don't guess
         assert_eq!(book.entries(&seed).len(), 2);
         // The send lands, with a fee.
@@ -714,7 +714,7 @@ mod tests {
         let path = temp_history("never");
         let mut book = PocketBook::open(&path);
         book.observe(&seed, xcr(10));
-        book.record(&seed, KIND_SENT, xcr(4), "xcr1_bb", "");
+        book.record(&seed, KIND_SENT, xcr(4), "address:bb", "");
         for _ in 0..MAX_WAITS_FOR_PENDING {
             book.observe(&seed, xcr(10));
         }

@@ -98,7 +98,7 @@ impl fmt::Display for LegacyPolicyError {
 
 /// One recipient entry in a multi-recipient [`LegacySplitPolicy`].
 ///
-/// When derived from a recipient's stealth address (`xcrstealth2_`) or `@handle.xcr`, `destination`
+/// When derived from a recipient's stealth address (`address/private:`) or `@handle.xcr`, `destination`
 /// is a fresh one-time stealth address (`kem_ciphertext` = 1,088 bytes) so **nobody on-chain can
 /// tell who is in the plan or what percentage they receive while the owner is alive**, and wallets
 /// strictly ignore unfinalized policies until distribution completes.

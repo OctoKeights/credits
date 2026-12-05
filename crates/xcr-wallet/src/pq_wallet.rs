@@ -105,7 +105,7 @@ pub fn pool_spending_key(seed: &[u8; 32]) -> SpendingKey {
     SpendingKey::from_seed(&domain_hash(POOL_KEYS_TAG, &[seed]).0)
 }
 
-/// `(xcrshield1_ address, xcrivk1_ incoming viewing key, xcrfvk1_ full viewing key)`.
+/// `(address/shielded: address, xcrivk1_ incoming viewing key, xcrfvk1_ full viewing key)`.
 pub fn cli_pool_keys(wallet_path: &WalletFile) -> io::Result<(String, String, String)> {
     let key = pool_spending_key(&load_wallet_seed(wallet_path)?);
     Ok((
@@ -740,7 +740,7 @@ fn spend_picked(
         .collect();
     let mut outputs = Vec::new();
     if let Some((to, amount, memo)) = pay {
-        let addr = address_from_uri(to).ok_or_else(|| bad("invalid xcrshield1_ address"))?;
+        let addr = address_from_uri(to).ok_or_else(|| bad("invalid address/shielded: address"))?;
         outputs.push(new_note(&addr, amount.bits(), memo)?);
     }
     let change = total - need;
@@ -797,7 +797,7 @@ impl InnocentPayment {
     }
 }
 
-/// Builds a private payment of `amount` to the `xcrshield1_` address `to` that spends only notes
+/// Builds a private payment of `amount` to the `address/shielded:` address `to` that spends only notes
 /// in the clean-deposit set `clean`, with a Proof of Innocence for every note it spends. Notes
 /// are never merged first: a merged note is a new commitment that is in no clean set.
 #[allow(clippy::too_many_arguments)]
@@ -1007,7 +1007,7 @@ pub fn consolidate_until_covered(
     Ok(view)
 }
 
-/// Sends `amount` privately to an `xcrshield1_` address, auto-consolidating notes if needed.
+/// Sends `amount` privately to an `address/shielded:` address, auto-consolidating notes if needed.
 pub fn cli_pool_send(
     wallet_path: &WalletFile,
     to: &str,

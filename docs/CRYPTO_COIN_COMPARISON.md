@@ -30,7 +30,7 @@ For protocols (DeFi, bridges, staking) see [CRYPTO_PROTOCOL_COMPARISON.md](CRYPT
 | **Consensus** | Proof of Network Compute (memory-hard CPU work, with GPU proving and paid traffic forwarding defined for later) elects committees. Batched hybrid-signed BFT votes. |
 | **Finality** | About 150–250 ms for single-owner payments. Contract operations, new accounts and stealth claims confirm at the next epoch seal, within a minute. |
 | **Fees** | Sub-tenth-cent target. 70% to workers, 15% to an endurance pool, 15% burned. Three free transfers a day per Pocket. |
-| **Privacy** | Public Pockets (`xcr1_`) and private stealth addresses (`xcrstealth2_`), which hide the recipient. An optional quantum-safe shielded pool with viewing keys, which hides sender, recipient and amount. |
+| **Privacy** | Public Pockets (`address:`) and private stealth addresses (`address/private:`), which hide the recipient. An optional quantum-safe shielded pool with viewing keys, which hides sender, recipient and amount. |
 | **Quantum status** | Accounts, validator votes, multisig, transport and stealth addresses use hybrid classical + post-quantum cryptography (ML-DSA-65, ML-KEM-768). |
 | **Smart contracts** | A fixed set of built-in contract types (HTLCs, payment channels, vaults, AMM, order book, escrows, metered cheques, milestone pledges, native assets). There's no general-purpose virtual machine. |
 | **Maturity** | Pre-launch. The post-quantum cryptography and the STARK pool are written from scratch, checked against official test vectors, and **not yet externally audited**. On Mainnet the shielded pool accepts deposits only after an external audit of `xcr-stark`. |

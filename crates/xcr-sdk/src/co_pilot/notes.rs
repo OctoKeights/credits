@@ -40,7 +40,7 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CoPilot {
     pub name: String,
-    /// The co-pilot's private address (`xcrstealth2_…`): where the notes go.
+    /// The co-pilot's private address (`address/private:…`): where the notes go.
     pub stealth_uri: String,
     pub since_unix: u64,
 }
@@ -51,7 +51,7 @@ pub struct Ward {
     pub name: String,
     /// Their public address: what their shielded sends are sent from.
     pub address: Address,
-    /// Their private address (`xcrstealth2_…`): where a request to undo goes.
+    /// Their private address (`address/private:…`): where a request to undo goes.
     pub stealth_uri: String,
 }
 

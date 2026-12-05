@@ -140,7 +140,7 @@ fn every_fee_is_burned_once_and_the_rest_paid_out_by_the_seal_to_the_bit() {
 
     // A contract operation that charges a fee: Alice registers a handle.
     let (name, owner, owner_pk, handle_fee, tx_id, sig65) =
-        sign_handle_register(&crate::test_chain(), &ALICE, "@alice.xcr", "xcrstealth2_t").unwrap();
+        sign_handle_register(&crate::test_chain(), &ALICE, "@alice.xcr", "address/private:t").unwrap();
     let register = NodeRpcRequest::RegisterOrTransferHandle {
         is_transfer: false,
         tx_id,
@@ -148,7 +148,7 @@ fn every_fee_is_burned_once_and_the_rest_paid_out_by_the_seal_to_the_bit() {
         actor: owner,
         actor_pubkey: owner_pk,
         target_owner: owner,
-        stealth_uri: "xcrstealth2_t".to_owned(),
+        stealth_uri: "address/private:t".to_owned(),
         fee: handle_fee,
         salt: [0u8; 16],
         sig65,

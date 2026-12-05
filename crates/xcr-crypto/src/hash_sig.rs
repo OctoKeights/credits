@@ -44,7 +44,7 @@
 //!    **exclusively on SHA-256 / SHAKE256 preimage & second-preimage resistance**, surviving even a
 //!    hypothetical algebraic break of both Curve25519 and Module-LWE (`ML-DSA-65`).
 //! 2. **[`KeyRotationCert`]:** Cryptographically rotates an account's active spending [`PublicKey`]
-//!    in-place (`generation = 1, 2, ...`) without changing its permanent `xcr1_` [`Address`],
+//!    in-place (`generation = 1, 2, ...`) without changing its permanent `address:` [`Address`],
 //!    verified by dual signatures from both the outgoing key (or pre-committed `ForsStateless`
 //!    escape root) and the incoming key (preventing accidental rotation to an unowned address).
 
@@ -282,7 +282,7 @@ pub enum RotationAuth {
 }
 
 /// Decoupled in-place account key-rotation certificate (`docs/LONG_TERM_SUSTAINABILITY.md` #4):
-/// rotates `account` (`xcr1_...`) to `new_pubkey` at `generation` without changing `account`'s
+/// rotates `account` (`address:...`) to `new_pubkey` at `generation` without changing `account`'s
 /// address, requiring proof of possession from `new_pubkey` plus authorisation from either the
 /// outgoing spend key or a pre-registered `ForsStateless` post-lattice escape root.
 #[derive(Clone, Debug, PartialEq, Eq)]

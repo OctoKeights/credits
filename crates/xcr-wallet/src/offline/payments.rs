@@ -36,16 +36,12 @@
 
 use super::*;
 
-/// Reads who to pay offline: a full address (64 hex characters, with or without `xcr1_`) or a
-/// payment link carrying one. An `@handle`, a short id or a private address needs the network
-/// to look up, so it's refused here.
+/// Reads who to pay offline: a full payable address (`address:…`, or 64 hex) or a payment link
+/// carrying one. An `@handle`, a short id or a private address needs the network to look up, so
+/// it's refused here.
 pub fn parse_offline_recipient(to: &str) -> Result<(Address, Option<Amount>), String> {
     let t = to.trim();
-    let full = |s: &str| {
-        let s = s.trim();
-        let hex = s.strip_prefix("xcr1_").unwrap_or(s);
-        hex_decode_array::<32>(hex).map(Address::from_bytes)
-    };
+    let full = |s: &str| xcr_crypto::parse_payable_address(s.trim());
     if let Some(a) = full(t) {
         return Ok((a, None));
     }
@@ -56,13 +52,13 @@ pub fn parse_offline_recipient(to: &str) -> Result<(Address, Option<Amount>), St
     }
     Err(String::from(
         "Offline payments need the payee's full address. Scan the code on their Receive \
-         offline screen, or ask for their full xcr1_ address.",
+         offline screen, or ask for their full address: string.",
     ))
 }
 
 /// The payment link a receiver shows so a payer can pay it offline.
 pub fn offline_receive_link(me: &Address, amount: Option<Amount>) -> String {
-    let mut req = PaymentRequestUri::new(format!("xcr1_{}", hex_encode(me.as_bytes())));
+    let mut req = PaymentRequestUri::new(xcr_crypto::format_payable_address(me));
     if let Some(a) = amount {
         req = req.with_amount(a);
     }

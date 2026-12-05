@@ -1107,7 +1107,7 @@ mod tests {
             ColdSignError::WrongAccountKey
         );
         // Text that is no reply at all.
-        assert_eq!(collector.add("xcr1_hello"), Err(ColdSignError::NotAReply));
+        assert_eq!(collector.add("address:hello"), Err(ColdSignError::NotAReply));
         assert_eq!(
             collector.add(&unsigned.to_uri()),
             Err(ColdSignError::NotAReply)

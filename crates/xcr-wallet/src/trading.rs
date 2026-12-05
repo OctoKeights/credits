@@ -208,7 +208,7 @@ pub fn cli_converting_payment(
     )
 }
 
-/// Pays `recipient_str` (`@handle` or `xcr1_…`) with up to `max_in_units` of `in_asset_id`,
+/// Pays `recipient_str` (`@handle` or `address:…`) with up to `max_in_units` of `in_asset_id`,
 /// converted through the order book so they get exactly `min_out_amount_or_units` XCR bits
 /// (`out_asset_id` = `None`) or at least that many units of `out_asset_id`. The apps quote
 /// both figures with `xcr_sdk::quote_converting_payment` before calling this.

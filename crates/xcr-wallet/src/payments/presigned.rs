@@ -76,7 +76,7 @@ pub(super) fn prepare_presigned(
         .map_err(|_| format!("Couldn't find `{}` on the network.", from.trim()))?;
     let recipient = cli_resolve_pocket_address(to, ctx.node).map_err(|_| {
         format!(
-            "Couldn't find `{}` on the network. A pre-signed transfer goes to a public address (xcr1_…) or an @handle.",
+            "Couldn't find `{}` on the network. A pre-signed transfer goes to a public address (address:…) or an @handle.",
             to.trim()
         )
     })?;

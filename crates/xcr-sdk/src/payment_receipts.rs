@@ -42,7 +42,7 @@
 //! - a **one-time return address** ([`ReturnAddress`]) the shop can refund to, so the customer
 //!   never hands over an address they use again.
 //!
-//! The wallet seals the receipt to the recipient's private address (`xcrstealth2_…`) with the
+//! The wallet seals the receipt to the recipient's private address (`address/private:…`) with the
 //! same hybrid X25519 + ML-KEM exchange private payments use, then ChaCha20-Poly1305. Only the
 //! holder of that address's scanning key can open it. The sealed text (`xcrreceipt1_…`) goes
 //! straight to the shop (posted to the `receipt=` address in its payment link, or copied by
@@ -846,7 +846,7 @@ pub fn receipt_url(link: &str) -> Option<String> {
 }
 
 /// The private address to seal a receipt to, when the link pays a public pocket (`rkey=`): a
-/// full `xcrstealth2_` address or a published short code (`xcrsid1_`).
+/// full `address/private:` address or a published short code (`xcrsid1_`).
 pub fn receipt_key(link: &str) -> Option<String> {
     link_param(link, "rkey")
 }
@@ -981,7 +981,7 @@ mod tests {
         TravelRuleParty {
             primary_name: "Citizen".into(),
             secondary_name: "Alice".into(),
-            account: "xcr1_3f9a2c".into(),
+            account: "address:3f9a2c".into(),
             town: "Melbourne".into(),
             country: "AU".into(),
             date_of_birth: "1990-04-30".into(),

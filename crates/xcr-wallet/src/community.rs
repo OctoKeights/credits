@@ -665,15 +665,14 @@ impl HeldStatus {
     }
 }
 
-/// Parses a held payment's recipient: a full address (`xcr1_` + 64 hex, or 64 hex), which may
+/// Parses a held payment's recipient: a full payable address (`address:…` or 64 hex), which may
 /// not be registered yet, or an @handle / short address of a registered one.
 pub fn held_payment_recipient(text: &str, node_addr: SocketAddr) -> io::Result<Address> {
     let t = text.trim();
-    let raw = t.strip_prefix("xcr1_").unwrap_or(t);
-    match hex_decode_array::<32>(raw) {
-        Some(b) => Ok(Address::from_bytes(b)),
-        None => cli_resolve_pocket_address(t, node_addr),
+    if let Some(addr) = xcr_crypto::parse_payable_address(t) {
+        return Ok(addr);
     }
+    cli_resolve_pocket_address(t, node_addr)
 }
 
 /// Holds `amount` for `recipient` until they claim it; refundable by the sender after
@@ -1027,7 +1026,7 @@ mod tests {
         let hex = hex_encode(a.as_bytes());
         assert_eq!(held_payment_recipient(&hex, nowhere).unwrap(), a);
         assert_eq!(
-            held_payment_recipient(&format!("xcr1_{hex}"), nowhere).unwrap(),
+            held_payment_recipient(&xcr_crypto::format_payable_address(&a), nowhere).unwrap(),
             a
         );
     }

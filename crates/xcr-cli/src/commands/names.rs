@@ -55,12 +55,12 @@ pub(crate) fn cmd_alias_set(opts: &CliOpts) {
     } = opts.clone();
     {
         if handle_arg.trim().is_empty() || recipient == "merchant-default" {
-            fail("pass `--handle @name --to xcrstealth2_...`");
+            fail("pass `--handle @name --to address/private:...`");
         }
         let book_path = xcr_cli::cli_sidecar_path(&wallet_path, "aliases");
         let mut book = LocalHandleBook::load(&book_path);
         if !book.upsert(&handle_arg, &recipient) {
-            fail("`--to` must be a valid `xcrstealth2_<hex>` Stealth URI");
+            fail("`--to` must be a valid `address/private:<hex>` Stealth URI");
         }
         if let Err(e) = book.save(&book_path) {
             fail(&format!("failed saving alias book: {e}"));

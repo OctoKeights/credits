@@ -132,7 +132,7 @@ fn run(
 }
 
 fn register(seed: &[u8; 32], handle: &str) -> NodeRpcRequest {
-    let uri = "xcrstealth2_test";
+    let uri = "address/private:test";
     let (name, owner, pk, fee, tx_id, sig65) =
         sign_handle_register(&crate::test_chain(), seed, handle, uri).unwrap();
     NodeRpcRequest::RegisterOrTransferHandle {
@@ -329,7 +329,7 @@ fn an_empty_wallet_with_recent_signed_activity_keeps_its_handle() {
         .unwrap();
     let (ok, _, msg) = run(
         &mut ledger,
-        &transfer(&BOB, "@bobby.xcr", addr(&BOB), "xcrstealth2_new", 1),
+        &transfer(&BOB, "@bobby.xcr", addr(&BOB), "address/private:new", 1),
         &r,
         seal_time(year4),
     );
@@ -372,7 +372,7 @@ fn an_empty_wallet_with_recent_signed_activity_keeps_its_handle() {
     advance_to(&mut ledger, after_activity + 10, Amount::ZERO);
     let (ok, _, msg) = run(
         &mut ledger,
-        &transfer(&CAROL, "@bobby.xcr", alice.address(), "xcrstealth2_a", 2),
+        &transfer(&CAROL, "@bobby.xcr", alice.address(), "address/private:a", 2),
         &r,
         seal_time(after_activity + 10),
     );

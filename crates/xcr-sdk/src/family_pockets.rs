@@ -237,12 +237,12 @@ pub fn sign_family_spend(
     Ok((spend_id, sig))
 }
 
-/// Longest recipient text in a request: a private `xcrstealth2_` address fits.
+/// Longest recipient text in a request: a private `address/private:` address fits.
 pub const MAX_ASK_RECIPIENT_BYTES: usize = 4_096;
 
 /// A child's signed request for the parent to pay something larger than the Family Pocket
-/// allows. `recipient` is what the child typed (an @handle, an `xcr1_` address or a private
-/// `xcrstealth2_` address); the parent's app pays it the way it pays anyone.
+/// allows. `recipient` is what the child typed (an @handle, an `address:` address or a private
+/// `address/private:` address); the parent's app pays it the way it pays anyone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FamilyAsk {
     pub session_id: Hash32,

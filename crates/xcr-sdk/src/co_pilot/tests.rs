@@ -33,6 +33,7 @@
 // ============================================================================================== //
 
 use super::*;
+use xcr_types::Address;
 
 const HOUR: u64 = 3_600;
 const NOW: u64 = 1_800_000_000;
@@ -58,7 +59,7 @@ fn known(address: &str, name: Option<&str>, since_unix: u64) -> KnownParty {
 }
 
 fn pocket(byte: u8) -> String {
-    format!("xcr1_{}", hex_encode(&[byte; 32]))
+    xcr_crypto::format_payable_address(&Address::from_bytes([byte; 32]))
 }
 
 #[test]
@@ -169,7 +170,7 @@ fn look_alikes_are_shielded_whatever_the_amount() {
     let old = NOW - 90 * 24 * HOUR;
     let contacts = [
         known("@paypal", Some("PayPal"), old),
-        known("xcr1_9f2aaaaaa1aa", Some("Mum"), old),
+        known("address:9f2aaaaaa1aa", Some("Mum"), old),
     ];
     // One bit to a look-alike handle.
     let d = decide(&p, &["@paypa1"], Amount::from_bits(1), &contacts, NOW);
@@ -182,7 +183,7 @@ fn look_alikes_are_shielded_whatever_the_amount() {
     }
     // Same start and end as Mum's address, different middle.
     assert!(matches!(
-        decide(&p, &["xcr1_9f2bbbbbb1aa"], xcr(1), &contacts, NOW),
+        decide(&p, &["address:9f2bbbbbb1aa"], xcr(1), &contacts, NOW),
         ShieldDecision::Shielded {
             reason: ShieldReason::LookAlike { .. },
             ..
@@ -326,12 +327,12 @@ fn the_co_pilot_cannot_be_swapped_out_in_a_hurry() {
     b.request_policy(on(100, 4 * HOUR), NOW);
     let ann = CoPilot {
         name: "Ann".into(),
-        stealth_uri: "xcrstealth2_ann".into(),
+        stealth_uri: "address/private:ann".into(),
         since_unix: NOW,
     };
     let eve = CoPilot {
         name: "Eve".into(),
-        stealth_uri: "xcrstealth2_eve".into(),
+        stealth_uri: "address/private:eve".into(),
         since_unix: NOW + 5,
     };
     // The first co-pilot is named at once.
@@ -539,7 +540,7 @@ fn the_book_seals_opens_and_refuses_another_wallet() {
     b.request_co_pilot(
         Some(CoPilot {
             name: "Ann\tSmith\n".into(),
-            stealth_uri: "xcrstealth2_ann".into(),
+            stealth_uri: "address/private:ann".into(),
             since_unix: NOW,
         }),
         NOW,
@@ -560,7 +561,7 @@ fn the_book_seals_opens_and_refuses_another_wallet() {
         undo_requested_unix: Some(NOW + 3),
         cancelled_unix: None,
     });
-    b.add_ward("Dad", Address::from_bytes([5; 32]), " xcrstealth2_dad ")
+    b.add_ward("Dad", Address::from_bytes([5; 32]), " address/private:dad ")
         .unwrap();
     let note = ShieldedSendNote {
         send_id: Hash32::from_bytes([0xAB; 32]),

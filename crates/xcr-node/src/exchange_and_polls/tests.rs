@@ -256,7 +256,7 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
         &crate::test_chain(),
         &alice_seed,
         "@Alice.xcr",
-        "xcrstealth2_test",
+        "address/private:test",
     )
     .unwrap();
     let (_, m6) = execute_exchange_and_polls_rpc(
@@ -267,7 +267,7 @@ fn order_book_handles_lanes_atomic_deeds_and_polls_end_to_end() {
             actor: howner,
             actor_pubkey: hpk,
             target_owner: howner,
-            stealth_uri: "xcrstealth2_test".to_owned(),
+            stealth_uri: "address/private:test".to_owned(),
             fee: hfee,
             salt: [0u8; 16],
             sig65: hsig,

@@ -52,7 +52,7 @@ use crate::qr::{QrCode, QrError};
 /// Parsed `xcr:` merchant or peer-to-peer payment request URI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaymentRequestUri {
-    /// Recipient `xcrstealth2_<hex>` URI, `@handle`, or merchant tag.
+    /// Recipient `address/private:<hex>` URI, `@handle`, or merchant tag.
     pub recipient: String,
     /// Optional requested amount in `Amount` (`bits` / `chips` / `XCR`).
     pub amount: Option<Amount>,
@@ -121,7 +121,7 @@ impl PaymentRequestUri {
         out
     }
 
-    /// Parses either a full `xcr:<recipient>?...` URI or a bare `xcrstealth2_...` URI.
+    /// Parses either a full `xcr:<recipient>?...` URI or a bare `address/private:...` URI.
     pub fn parse(input: &str) -> Option<Self> {
         let trimmed = input.trim();
         if trimmed.starts_with("xcr://claim#") {

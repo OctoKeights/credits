@@ -49,7 +49,7 @@
 //! and the other's, and both apps show the same four words only if both have the right addresses.
 //! They read them aloud or compare screens.
 
-use xcr_crypto::{domain_hash, parse_payable_address};
+use xcr_crypto::domain_hash;
 
 use crate::mnemonic::word_at;
 use crate::recipient::{Recipient, parse_recipient};

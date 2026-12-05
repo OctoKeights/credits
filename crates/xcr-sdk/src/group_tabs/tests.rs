@@ -234,7 +234,10 @@ fn members_are_found_by_name_or_address() {
     assert_eq!(g.resolve_member("nobody"), Err(TabError::UnknownMember));
     let hex = crate::hex::hex_encode(addr_of(3).as_bytes());
     assert_eq!(g.resolve_member(&hex), Ok(addr_of(3)));
-    assert_eq!(g.resolve_member(&format!("xcr1_{hex}")), Ok(addr_of(3)));
+    assert_eq!(
+        g.resolve_member(&xcr_crypto::format_payable_address(&addr_of(3))),
+        Ok(addr_of(3))
+    );
     let outsider = crate::hex::hex_encode(fake(9).as_bytes());
     assert_eq!(
         g.resolve_member(&outsider),

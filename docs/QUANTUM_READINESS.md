@@ -46,7 +46,7 @@ which transaction.
 | Vault guardian keys (`WotsPlusMerkle`) | `xcr-crypto`, `xcr-contracts`, `xcr-sdk`, `xcr-node` | WOTS+ / Merkle (hash-based), 1,024 signatures per key; registered on the network by the hybrid account key | Quantum-resistant. Key reuse **fixed** (§3.1); fresh keys for restored wallets (item 12) |
 | P2P transport handshake | `xcr-crypto/src/aead.rs` | 4x X25519 plus ML-KEM-768; both peers prove a hybrid (Schnorr + ML-DSA-65) identity over the whole transcript (handshake version 2, §6.4) | Quantum-resistant (item 8) |
 | Session encryption | `xcr-crypto/src/chacha20poly1305.rs` | ChaCha20-Poly1305 (RFC 8439) with 256-bit keys | Safe (Grover only: 128-bit post-quantum security) |
-| Stealth addresses | `xcr-crypto` | X25519 plus ML-KEM-768, hybrid claim signature (`xcrstealth2_`) | Quantum-resistant (item 9). Outputs become linkable once claimed |
+| Stealth addresses | `xcr-crypto` | X25519 plus ML-KEM-768, hybrid claim signature (`address/private:`) | Quantum-resistant (item 9). Outputs become linkable once claimed |
 | Threshold custody | `xcr-crypto/src/multisig.rs`, `xcr-sdk/src/multisig.rs` | k-of-n multisig of hybrid signatures (FROST removed) | Quantum-resistant (item 10, §6.6) |
 | Backup shares | `xcr-sdk/src/shamir.rs` | GF(256) Shamir | Safe (secure against unlimited computing power) |
 | Confidential amounts | `xcr-zk` | Pedersen + Bulletproofs | Hiding is safe; **binding and soundness are not** (see §4) |
@@ -777,9 +777,9 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
 - **Wire change:** old peers can't complete the new handshake, so testnet upgrades together.
 
 **Item 9 (done 2026-11-29):** stealth addresses are hybrid end to end.
-- **Address (`xcrstealth2_`):** an X25519 scan key, an ML-KEM-768 scan key (1,184 bytes) and the
+- **Address (`address/private:`):** an X25519 scan key, an ML-KEM-768 scan key (1,184 bytes) and the
   commitment of a hybrid Schnorr + ML-DSA-65 spend key: 1,248 bytes, 2,508 URI characters.
-  `xcrstealth1_` addresses are refused. Parsing checks the ML-KEM key (FIPS 203 §7.2).
+  Legacy stealth URI prefixes are refused. Parsing checks the ML-KEM key (FIPS 203 §7.2).
 - **Outputs:** the sender combines an X25519 exchange **and** an ML-KEM-768 encapsulation
   (1,088-byte ciphertext per output) into the output's secret, over the ephemeral key, the
   ciphertext and the spend commitment. The view tag and one-time address both come from that
@@ -795,7 +795,7 @@ with no dependencies, for all three parameter sets (Credits uses ML-KEM-768).
 - **Wire and storage:** announcement RPCs, gossip and output listings carry the ciphertext
   (refused unless exactly 1,088 bytes); claims carry the hybrid signature. Nodes store
   announcements in a new `stealth_outputs_v2.bin` with fixed 1,153-byte records, so older files
-  are never misread. Handles now hold a full `xcrstealth2_` address (the limit was 200
+  are never misread. Handles now hold a full `address/private:` address (the limit was 200
   characters; the WAL now stores its length in two bytes).
 - **Tests:** unlinkability, tampering with either half of the key exchange, URI parsing and
   rejection of old or broken addresses, claim binding to pocket and output, forged and
@@ -1093,8 +1093,8 @@ verifier, the base of the quantum-safe shielded pool (§6.7).
     from its Pocket keys. Scanning downloads every note and rebuilds the tree locally, so the
     node never learns which notes are the wallet's. It checks the rebuilt root against the
     node's, decrypts with the incoming viewing key and asks which nullifiers are spent. CLI:
-    `pool-keys` (the `xcrshield1_` address and `xcrivk1_` / `xcrfvk1_` viewing keys),
-    `pool-shield`, `pool-send --to xcrshield1_...`, `pool-unshield --to <Pocket>`,
+    `pool-keys` (the `address/shielded:` address and `xcrivk1_` / `xcrfvk1_` viewing keys),
+    `pool-shield`, `pool-send --to address/shielded:...`, `pool-unshield --to <Pocket>`,
     `pool-balance`, `pool-audit --viewing-key ...` and `pool-status --to <TX_ID>` (where a
     private payment stands and what it paid this wallet; `pool-send` prints the id). Where the
     pool fast path is on (CONSENSUS_PONC.md §4.3.1), a spend is final when the node answers and

@@ -354,17 +354,17 @@ mod tests {
         apply(
             SafetyAction::AddContact {
                 name: "Maya".into(),
-                address: "xcr1_9f2c41aa0b7e".into(),
+                address: "address:9f2c41aa0b7e".into(),
             },
             &mut v,
         )
         .unwrap();
         let xcr = Amount::from_credits(5).unwrap();
-        let n = review_notes(&v, "xcr1_9f2c41aa0b7e", xcr, true);
+        let n = review_notes(&v, "address:9f2c41aa0b7e", xcr, true);
         assert!(!n.look_alike && n.warnings.is_empty());
         assert_eq!(n.lines[0].1, "Maya");
 
-        let n = review_notes(&v, "xcr1_9f2000000b7e", xcr, true);
+        let n = review_notes(&v, "address:9f2000000b7e", xcr, true);
         assert!(n.look_alike);
         assert!(n.warnings[0].contains("Maya's address"), "{:?}", n.warnings);
 
@@ -373,12 +373,12 @@ mod tests {
         assert!(n.warnings[0].starts_with("First payment"));
 
         apply(
-            SafetyAction::ConfirmContact("XCR1_9F2C41AA0B7E".into()),
+            SafetyAction::ConfirmContact("address:9F2C41AA0B7E".into()),
             &mut v,
         )
         .unwrap();
         assert!(
-            review_notes(&v, "xcr1_9f2c41aa0b7e", xcr, true).lines[0]
+            review_notes(&v, "address:9f2c41aa0b7e", xcr, true).lines[0]
                 .1
                 .contains("confirmed")
         );

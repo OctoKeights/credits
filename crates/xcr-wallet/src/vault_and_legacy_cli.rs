@@ -361,7 +361,7 @@ pub fn parse_percent_to_bps(pct_str: &str) -> Result<u16, String> {
 /// `<recipient>:<percent>[:<optional personal message>]`
 ///
 /// Example:
-/// `"xcrstealth2_...:50:All my love forever;xcrstealth2_...:30:Build the workshop;charity_hex:20"`
+/// `"address/private:...:50:All my love forever;address/private:...:30:Build the workshop;charity_hex:20"`
 pub fn parse_legacy_recipient_specs(raw: &str) -> Result<Vec<LegacyRecipientSpec>, String> {
     let mut specs = Vec::new();
     for entry in raw
@@ -454,7 +454,7 @@ pub fn build_legacy_policy_from_specs(
         } else {
             if !spec.personal_note.is_empty() {
                 return Err(bad_input(format!(
-                    "recipient `{trimmed}` is a public Pocket address, not a stealth address (`xcrstealth2_...` or `@handle`): use their stealth address to attach an encrypted personal message"
+                    "recipient `{trimmed}` is a public Pocket address, not a stealth address (`address/private:...` or `@handle`): use their stealth address to attach an encrypted personal message"
                 )));
             }
             let addr = cli_resolve_pocket_address(trimmed, node)?;
@@ -983,7 +983,7 @@ mod tests {
     #[test]
     fn parses_multi_recipient_percentages_and_personal_messages() {
         let specs = parse_legacy_recipient_specs(
-            "xcrstealth2_aaa:50:All my love forever; xcrstealth2_bbb:33.33:Build the workshop; 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:16.67%",
+            "address/private:aaa:50:All my love forever; address/private:bbb:33.33:Build the workshop; 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:16.67%",
         )
         .unwrap();
         assert_eq!(specs.len(), 3);
@@ -996,7 +996,7 @@ mod tests {
 
         // Rejects splits that don't sum to 100.00%:
         let err =
-            parse_legacy_recipient_specs("xcrstealth2_aaa:60;xcrstealth2_bbb:30").unwrap_err();
+            parse_legacy_recipient_specs("address/private:aaa:60;address/private:bbb:30").unwrap_err();
         assert!(err.contains("100.00%"), "{err}");
     }
 }

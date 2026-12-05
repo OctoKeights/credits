@@ -612,9 +612,9 @@ mod tests {
     #[test]
     fn sealed_notebook_round_trips_and_needs_its_wallet() {
         let mut nb = WalletNotebook::default();
-        nb.add_contact("Maya\tTab", "XCR1_9F2C41AA0B7E", NOW)
+        nb.add_contact("Maya\tTab", "address:9F2C41AA0B7E", NOW)
             .unwrap();
-        nb.confirm_contact("xcr1_9f2c41aa0b7e");
+        nb.confirm_contact("address:9f2c41aa0b7e");
         nb.add_envelope("Food", Some(xcr(200))).unwrap();
         nb.add_envelope("Fun", None).unwrap();
         nb.record_spend("@maya", xcr(5), Some("food"), NOW, true);
@@ -684,9 +684,9 @@ mod tests {
     #[test]
     fn paid_addresses_become_known_recipients() {
         let mut nb = WalletNotebook::default();
-        nb.record_spend("XCR1_9F2C41AA0B7E", xcr(1), None, NOW, true);
-        nb.record_spend("xcr1_9f2c41aa0b7e", xcr(1), None, NOW + 1, true);
+        nb.record_spend("address:9F2C41AA0B7E", xcr(1), None, NOW, true);
+        nb.record_spend("address:9f2c41aa0b7e", xcr(1), None, NOW + 1, true);
         assert_eq!(nb.paid_to.len(), 1);
-        assert_eq!(nb.known_recipients()[0].address, "xcr1_9f2c41aa0b7e");
+        assert_eq!(nb.known_recipients()[0].address, "address:9f2c41aa0b7e");
     }
 }

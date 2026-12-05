@@ -288,7 +288,7 @@ fn an_activated_key_change_hands_the_account_to_the_new_key_in_one_seal() {
                 name: "alice".to_owned(),
                 owner: account,
                 owner_pubkey: old,
-                stealth_uri: "xcrstealth2_demo".to_owned(),
+                stealth_uri: "address/private:demo".to_owned(),
                 owner_since_epoch: 1,
             },
             pocket_updates: Vec::new(),

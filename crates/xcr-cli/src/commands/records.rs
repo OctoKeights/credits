@@ -114,7 +114,7 @@ pub(crate) fn cmd_inspect(opts: &CliOpts) {
     } = opts.clone();
     {
         if query_arg.trim().is_empty() {
-            fail("pass `--query <xcr1_... | tx_id_hex>`");
+            fail("pass `--query <address:... | tx_id_hex>`");
         }
         match cli_inspect_query(node_addr, &query_arg) {
             Ok((

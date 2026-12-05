@@ -301,7 +301,7 @@ pub(crate) fn cmd_shield_untrust(opts: &CliOpts) {
     }
 }
 
-/// `xcr-cli copilot-set --to <xcrstealth2_…|@handle> --name <NAME>`: name the co-pilot.
+/// `xcr-cli copilot-set --to <address/private:…|@handle> --name <NAME>`: name the co-pilot.
 pub(crate) fn cmd_copilot_set(opts: &CliOpts) {
     let (seed, path) = open(opts);
     let to = given_recipient(opts, "copilot-set");
@@ -321,7 +321,7 @@ pub(crate) fn cmd_copilot_clear(opts: &CliOpts) {
     print_outcome("Removing the co-pilot", outcome, opts.now_unix);
 }
 
-/// `xcr-cli copilot-watch --to <@handle|xcr1_…> [--address <xcrstealth2_…>] --name <NAME>`:
+/// `xcr-cli copilot-watch --to <@handle|address:…> [--address <address/private:…>] --name <NAME>`:
 /// on the co-pilot's wallet, start watching over someone.
 pub(crate) fn cmd_copilot_watch(opts: &CliOpts) {
     let (seed, path) = open(opts);

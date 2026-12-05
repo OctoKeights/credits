@@ -180,7 +180,7 @@ pub fn cli_send_to_recipient_with_seed(
         NodeRpcResponse::ContractReceipt { message, .. } => Err(SafeSendError::Rejected(
             deposit_filter::explain_refusal(&message, recipient.as_str(), None).unwrap_or_else(
                 || format!(
-                    "{message}. Public addresses can only receive fee-free daily transfers; for more, ask the recipient for their @handle or private xcrstealth2_ address."
+                    "{message}. Public addresses can only receive fee-free daily transfers; for more, ask the recipient for their @handle or private address/private: address."
                 ),
             ),
         )),

@@ -100,11 +100,11 @@ pub fn parse_window(text: &str) -> Option<u64> {
     n.checked_mul(mult).filter(|&s| s > 0)
 }
 
-/// Resolves who a cancellable send goes to: a public `xcr1_` address (or 64 hex) or an @handle.
-/// A private `xcrstealth2_` address can't take one: the network must know who it settles to.
+/// Resolves who a cancellable send goes to: a public payable address (`address:…` or 64 hex) or an @handle.
+/// A private `address/private:` address can't take one: the network must know who it settles to.
 pub fn cancellable_recipient(text: &str, node_addr: SocketAddr) -> io::Result<Address> {
     let t = text.trim();
-    if t.starts_with("xcrstealth") || t.starts_with("xcrsid") {
+    if t.starts_with("address/private:") || t.starts_with("xcrsid") {
         return Err(invalid(
             "A cancellable send needs the recipient's public address or @handle, not a private address: the network has to know who it settles to.",
         ));
@@ -502,11 +502,10 @@ pub fn cancellable_book_path(dir: &Path, wallet: &Address, net: &str) -> PathBuf
 /// The key a recipient is remembered under: an address's hex, or a handle lowercased.
 pub fn recipient_key(text: &str) -> String {
     let t = text.trim();
-    let raw = t.strip_prefix("xcr1_").unwrap_or(t);
-    match hex_decode_array::<32>(raw) {
-        Some(b) => hex_encode(&b),
-        None => t.to_ascii_lowercase(),
+    if let Some(addr) = xcr_crypto::parse_payable_address(t) {
+        return addr.to_hex();
     }
+    t.to_ascii_lowercase()
 }
 
 impl CancellableBook {
@@ -601,7 +600,7 @@ mod tests {
         let me = xcr_sdk::pocket_keypair(&seed).address();
         let path = cancellable_book_path(&dir, &me, "practice");
         let to = Address::from_bytes([7; 32]);
-        let to_text = format!("xcr1_{}", hex_encode(to.as_bytes()));
+        let to_text = xcr_crypto::format_payable_address(&to);
 
         let book = CancellableBook::load(&path, &seed);
         assert_eq!(book, CancellableBook::default());

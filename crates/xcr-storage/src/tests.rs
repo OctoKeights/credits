@@ -1378,7 +1378,7 @@ fn compact_checkpoint_preserves_exact_finalized_txs_with_3000_extra_nullifiers()
                 name: "alice".to_owned(),
                 owner: addr,
                 owner_pubkey: kp.public_key(),
-                stealth_uri: "xcrstealth2_demo".to_owned(),
+                stealth_uri: "address/private:demo".to_owned(),
                 owner_since_epoch: 7,
             },
             pocket_updates: Vec::new(),

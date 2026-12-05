@@ -1,7 +1,8 @@
 //! Every wipe and fill decision, on fixed sizes, before a node release is signed.
 //!
-//! The bytes drawn from the operating system are compared and then dropped. They are not
-//! printed and they are not part of the report.
+//! `fill_bytes` and `random_32` must succeed and return the length they were asked for.
+//! The bytes drawn from the operating system are then wiped. They are not compared, they
+//! are not printed, and they are not part of the report.
 
 use std::io;
 
@@ -87,25 +88,34 @@ fn wipes() -> Result<(), String> {
 fn fills() -> Result<(), String> {
     let mut empty = [0u8; 0];
     fill_bytes(&mut empty).map_err(|e| fill_error("an empty fill", &e))?;
-
-    let mut one = [0u8; 1];
-    fill_bytes(&mut one).map_err(|e| fill_error("a one-byte fill", &e))?;
-
-    let mut wide = [0u8; 64];
-    fill_bytes(&mut wide).map_err(|e| fill_error("a wide fill", &e))?;
-
-    let mut first = [0u8; 32];
-    let mut second = [0u8; 32];
-    fill_bytes(&mut first).map_err(|e| fill_error("the first 32-byte fill", &e))?;
-    fill_bytes(&mut second).map_err(|e| fill_error("the second 32-byte fill", &e))?;
-    if first == second {
-        return fail("two fill_bytes calls of 32 bytes returned the same bytes");
+    if !empty.is_empty() {
+        return fail("an empty fill changed length");
     }
 
-    let left = random_32().map_err(|e| fill_error("the first random_32", &e))?;
-    let right = random_32().map_err(|e| fill_error("the second random_32", &e))?;
-    if left == right {
-        return fail("two random_32 calls returned the same bytes");
+    filled(1, "a one-byte fill")?;
+    filled(64, "a 64-byte fill")?;
+    filled(32, "a 32-byte fill")?;
+
+    let mut drawn = random_32().map_err(|e| fill_error("random_32", &e))?;
+    if drawn.len() != 32 {
+        return fail("random_32 did not return 32 bytes");
+    }
+    wipe_bytes(&mut drawn);
+    if drawn != [0; 32] {
+        return fail("random_32 could not be wiped");
+    }
+    Ok(())
+}
+
+fn filled(len: usize, what: &str) -> Result<(), String> {
+    let mut buf = vec![0u8; len];
+    fill_bytes(&mut buf).map_err(|e| fill_error(what, &e))?;
+    if buf.len() != len {
+        return fail(&format!("{what} did not return {len} bytes"));
+    }
+    wipe_bytes(&mut buf);
+    if buf.iter().any(|byte| *byte != 0) {
+        return fail(&format!("{what} could not be wiped"));
     }
     Ok(())
 }

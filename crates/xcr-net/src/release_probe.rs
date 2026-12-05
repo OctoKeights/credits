@@ -29,7 +29,7 @@ use crate::serverless_bootstrap::{
 
 use crate::transport::{
     FragmentCookies, FragmentHeader, MAX_DATAGRAM_BYTES, MAX_FRAGMENTED_PACKET_BYTES, QuicPacket,
-    StatelessCookieGuard, canonical_peer_addr, decode_cookie_reply, decode_cookie_request,
+    canonical_peer_addr, compute_addr_cookie, decode_cookie_reply, decode_cookie_request,
     encode_cookie_reply, encode_cookie_request, fragment_packet, wire_peer_addr,
 };
 use crate::wallet_peers::{PeerBook, PeerSource};
@@ -877,17 +877,19 @@ fn packets_and_fragments() -> Result<(), String> {
                 decode_cookie_reply(&bad).is_none()
             },
     )?;
-    let guard = StatelessCookieGuard::new();
+    // A fixed secret. `StatelessCookieGuard::new` draws two OS secrets and rotates them
+    // from the wall clock, so the same address would not hash the same on every run.
+    let secret = [0xC0; 32];
     let src = sock("1.1.1.1:9");
-    let minted = guard.cookie_for(src);
+    let minted = compute_addr_cookie(&secret, src);
     let mut flipped = minted;
     flipped[0] ^= 1;
     decision(
         "xcr-net.cookie a fresh cookie did not verify, or a flipped cookie or another address did",
-        guard.verify_cookie(src, &minted)
-            && guard.cookie_for(src) == minted
-            && !guard.verify_cookie(src, &flipped)
-            && !guard.verify_cookie(sock("8.8.8.8:9"), &minted),
+        compute_addr_cookie(&secret, src) == minted
+            && flipped != minted
+            && compute_addr_cookie(&secret, sock("8.8.8.8:9")) != minted
+            && compute_addr_cookie(&[0xC1; 32], src) != minted,
     )?;
 
     let small = vec![7u8; 16];

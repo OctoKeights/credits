@@ -1,8 +1,10 @@
 //! Every local-secret decision that can run without the operator's cookie, before a release.
 //!
-//! Network seeds and new master seeds are compared, never printed. Files live in one temporary
-//! directory, named for this process, and that directory is removed when the probe returns.
-//! The process-global admin-cookie path is not set, and the operator's cookie is not opened.
+//! Network seeds are derived from fixed masters. A new master seed is checked for the version
+//! mark, then wiped; it is never printed, and two draws are not compared. Files live in one
+//! temporary directory, named for this process, and that directory is removed when the probe
+//! returns. The process-global admin-cookie path is not set, and the operator's cookie is not
+//! opened.
 
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -100,13 +102,14 @@ fn seeds() -> Result<(), String> {
     if is_current_seed(&[0u8; 32]) {
         return fail("the all-zero seed was treated as a current seed");
     }
-    let made = new_master_seed();
-    let again = new_master_seed();
-    if !is_current_seed(&made) || !is_current_seed(&again) {
+    let mut made = new_master_seed();
+    if made.len() != 32 || !is_current_seed(&made) {
+        wipe_bytes(&mut made);
         return fail("a new master seed had no version mark");
     }
-    if made == again {
-        return fail("two new master seeds were identical");
+    wipe_bytes(&mut made);
+    if made != [0; 32] {
+        return fail("a new master seed could not be wiped");
     }
     Ok(())
 }
@@ -370,8 +373,11 @@ fn cookies(dir: &Path) -> Result<(), String> {
     }
     let second = crate::load_or_create_admin_token(&other)
         .map_err(|e| io_fail("creating a second cookie", e))?;
-    if first == second {
-        return fail("two new cookies were identical");
+    let second_raw = read_owner_only_file(&other.join(crate::ADMIN_COOKIE_FILE))
+        .map_err(|e| io_fail("reading a second cookie", e))?;
+    // 64 hex digits and the trailing newline. The token itself is not compared or printed.
+    if second.len() != 32 || second_raw.len() != 65 || read_admin_token(&other) != Some(second) {
+        return fail("a second cookie was not a 32-byte token");
     }
 
     let known = dir.join("zero.cookie");

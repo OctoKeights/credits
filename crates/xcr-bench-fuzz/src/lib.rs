@@ -376,6 +376,9 @@ pub fn run_byzantine_adversary_simulation() -> ByzantineAuditReport {
     }
 }
 
+mod release_probe;
+pub use release_probe::release_probe;
+
 #[cfg(test)]
 mod tests {
     use super::*;

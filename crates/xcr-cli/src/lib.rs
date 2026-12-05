@@ -44,5 +44,8 @@ pub mod node_update_cli;
 pub mod release_cli;
 mod release_commands;
 
+mod release_probe;
+pub use release_probe::release_probe;
+
 pub use release_commands::*;
 pub use xcr_wallet::*;

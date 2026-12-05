@@ -108,7 +108,7 @@ The workspace is kept in three layers. A crate may depend on the layers above it
 
 ### Install a release build
 
-**Launch platforms.** At launch, Credits ships as headless nodes (`xcr-node` for Linux x86-64 and ARM64), Credits Desktop for Windows and Linux (x86-64), and the command-line tools for Windows and Linux. Credits for macOS, iPhone and iPad, and Android is coming soon: its code is developed in the open, but no release is published until it has been tested.
+**Release order.** At launch, Credits publishes the node (`xcr-node` for Linux x86-64 and ARM64) and a small command-line wallet for Linux and Windows. That wallet is the desktop app cut down to what gets a person onto the network: make or restore a wallet, see the balance, send, receive, and talk to a node. The windowed desktop follows, Linux first and then Windows. Android follows those. Mac, iPhone and iPad are last, and they are looked at together. Each step waits until the one before it has been out long enough to see how people use it. The next release is not scheduled on top of the last. The later apps stay in the open repositories and are not released until their step.
 
 Take the install script from a release tag (`<tag>` as listed on the [releases page](https://github.com/xcr-org/xcr-core/releases), for example `v0.5.2-testnet`), read it, then run it. Never pipe a script from the `main` branch into a shell: `main` changes with every push, and a tag does not.
 

@@ -2,7 +2,7 @@
 
 # Getting started with Credits
 
-Welcome to Credits. This guide walks you through installing Credits Desktop, setting up your wallet, sending and receiving, trading, protecting your savings, and earning by taking part in the network.
+Welcome to Credits. At launch the published apps are the node and a small command-line wallet for Linux and Windows: make or restore a wallet, see the balance, send, receive, and talk to a node. This guide then walks through the windowed desktop, which is released after that, Linux first and then Windows, and through sending, receiving, trading, protecting your savings, and earning. Android follows the desktop apps. Mac, iPhone and iPad are last. Each of those releases waits until the one before it has been out long enough to see how people use it.
 
 Credits Desktop groups its screens in a sidebar: **Home**, **Activity**, **Pay**, **Trade**, **Grow**, **Other assets**, **Together**, **Ownership**, **Mining and proving**, **Node**, **Security and recovery**, **Settings** and **Advanced**. Credits Mobile (coming soon) has five tabs: **Home**, **Pay**, **Trade**, **Grow** and **You**. Some features are available only in the command-line wallet, `xcr-cli`; this guide says so where that is the case. Give `xcr-cli` the network with `--testnet` (or `--devnet` for a local development network); without one it uses mainnet's keys and signs for mainnet. Every signature names the network it was made for, so use the same network as the node you send to: a node refuses anything signed for another network.
 
@@ -45,7 +45,7 @@ This installs `xcr-desktop` in `~/.local/bin`. The [`xcr-org/xcr-desktop` README
 cargo run --release -p xcr-desktop
 ```
 
-Credits Desktop for macOS, and the mobile wallets for iPhone, iPad and Android, are coming soon. They are not part of the launch release, so that nobody relies on an app before it has been tested. Their code is developed in the open in [`xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop), [`xcr-org/xcr-ios`](https://github.com/xcr-org/xcr-ios) and [`xcr-org/xcr-android`](https://github.com/xcr-org/xcr-android), and the mobile apps share the interface and light-client engine in [`xcr-org/xcr-ui`](https://github.com/xcr-org/xcr-ui).
+The installers above are for the windowed desktop, which is not the launch release. Linux is published first, then Windows, with a gap between them. Android follows those. Mac, iPhone and iPad are last. Each step waits until the one before it has been out long enough to see how people use it. Their code stays in the open in [`xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop), [`xcr-org/xcr-ios`](https://github.com/xcr-org/xcr-ios) and [`xcr-org/xcr-android`](https://github.com/xcr-org/xcr-android), and the phone apps share the interface and light-client engine in [`xcr-org/xcr-ui`](https://github.com/xcr-org/xcr-ui).
 
 ---
 

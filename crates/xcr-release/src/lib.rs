@@ -57,6 +57,10 @@ pub mod release_authority;
 pub mod release_handover;
 pub mod release_succession;
 
+mod release_probe;
+
+pub use release_probe::release_probe;
+
 pub use archive_manifest::{
     ARCHIVE_MANIFEST_FORMAT, ArchiveCheckError, ArchiveExpectation, MAX_RELEASE_ARCHIVES,
     ReleaseArchive, ReleaseArchiveManifest,

@@ -47,6 +47,10 @@
 
 pub mod worker;
 
+mod release_probe;
+
+pub use release_probe::release_probe;
+
 /// OpenCL C99 8-round RFC 6234 SHA-256 `RecursiveZkState` folding kernel (bit-identical to
 /// `xcr_ponc::execute_zk_fold_from_context` and the `wgpu` WGSL desktop shader).
 pub const OPENCL_ZK_FOLD_KERNEL_SRC: &str = r#"

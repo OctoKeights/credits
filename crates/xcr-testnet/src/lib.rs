@@ -55,6 +55,9 @@ pub mod relay;
 
 pub use relay::{LinkConditions, Relay, RelayCounts};
 
+mod release_probe;
+pub use release_probe::release_probe;
+
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io;

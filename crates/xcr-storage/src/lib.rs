@@ -98,7 +98,10 @@ pub use xcr_state::state_leaves::*;
 pub use xcr_state::trade_keys::StoredTradeKey;
 pub use xcr_state::wal_record::*;
 
+mod release_probe;
+
 pub use ledger::*;
+pub use release_probe::release_probe;
 pub use wal_codec::*;
 
 #[cfg(test)]

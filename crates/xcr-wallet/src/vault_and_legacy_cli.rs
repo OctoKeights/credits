@@ -357,6 +357,24 @@ pub fn parse_percent_to_bps(pct_str: &str) -> Result<u16, String> {
     Ok(bps as u16)
 }
 
+/// Splits one `recipient:percent[:note]` entry from the right so `address/private:…` recipients
+/// keep their colons.
+fn split_legacy_recipient_entry(entry: &str) -> Option<(&str, &str, &str)> {
+    let mut parts3 = entry.rsplitn(3, ':');
+    let last = parts3.next()?.trim();
+    let mid = parts3.next()?.trim();
+    if let Some(rec) = parts3.next().map(str::trim).filter(|s| !s.is_empty())
+        && parse_percent_to_bps(mid).is_ok()
+    {
+        return Some((rec, mid, last));
+    }
+    let mut parts2 = entry.rsplitn(2, ':');
+    let pct = parts2.next()?.trim();
+    let rec = parts2.next().map(str::trim).filter(|s| !s.is_empty())?;
+    parse_percent_to_bps(pct).ok()?;
+    Some((rec, pct, ""))
+}
+
 /// Parses semicolon- or newline-separated beneficiary entries of the form:
 /// `<recipient>:<percent>[:<optional personal message>]`
 ///
@@ -369,16 +387,11 @@ pub fn parse_legacy_recipient_specs(raw: &str) -> Result<Vec<LegacyRecipientSpec
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let mut parts = entry.splitn(3, ':');
-        let Some(rec) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
-            return Err(format!("missing recipient in `{entry}`"));
-        };
-        let Some(pct_s) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
-            return Err(format!(
-                "entry `{entry}` must specify `<recipient>:<percent>[:<optional note>]`"
-            ));
-        };
-        let note = parts.next().unwrap_or("").trim().to_owned();
+        // Recipients may contain `:` (`address/private:…`), so percent and note are split from
+        // the right and the percent token is checked before accepting a three-part split.
+        let (rec, pct_s, note) = split_legacy_recipient_entry(entry).ok_or_else(|| {
+            format!("entry `{entry}` must specify `<recipient>:<percent>[:<optional note>]`")
+        })?;
         if note.len() > MAX_LEGACY_NOTE_TEXT_BYTES {
             return Err(format!(
                 "personal message for `{rec}` is {} bytes (maximum is {MAX_LEGACY_NOTE_TEXT_BYTES} UTF-8 bytes)",
@@ -389,7 +402,7 @@ pub fn parse_legacy_recipient_specs(raw: &str) -> Result<Vec<LegacyRecipientSpec
         specs.push(LegacyRecipientSpec {
             recipient: rec.to_owned(),
             share_bps,
-            personal_note: note,
+            personal_note: note.to_owned(),
         });
     }
     if specs.is_empty() {

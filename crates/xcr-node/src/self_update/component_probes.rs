@@ -1,22 +1,15 @@
 //! One accept and one refuse for every crate compiled into this binary, and for every node
-//! module whose decision can run on fixed inputs. The kernel is the exception: every decision
-//! it makes is checked, because a kernel change ships inside this binary. The mesh's socket
-//! loop is named by [`crate::mesh_node`] and is not started.
+//! module whose decision can run on fixed inputs. The kernel is checked through every decision
+//! it makes, because a kernel change ships inside this binary. The mesh's socket loop is named
+//! by [`crate::mesh_node`] and is not started.
 
 use std::collections::BTreeMap;
-use std::io;
 use std::path::PathBuf;
 
-use xcr_consensus::{EndogenousThermodynamicIndex, NetworkProfile, RuleSchedule};
-use xcr_crypto::{Keypair, Scalar, SignatureScheme};
-use xcr_ops::charge_split;
-use xcr_ponc::{ComputeShare, EpochShareDag, PoncVmConfig};
-use xcr_release::{CanaryWave, NodeReleaseManifest, chunk_leaf_hash, verify_binary_chunk};
-use xcr_state::{DailyLimitExceeded, WalRecord};
-use xcr_storage::{PersistentLedger, over_daily_limit};
-use xcr_types::{Address, Amount, EpochId, Hash32};
-use xcr_wire::{ChannelTag, WireFrame};
-use xcr_zk::BulletproofRange64;
+use xcr_consensus::{NetworkProfile, RuleSchedule};
+use xcr_crypto::{Keypair, SignatureScheme};
+use xcr_storage::PersistentLedger;
+use xcr_types::{Amount, EpochId, Hash32};
 
 use super::health::{HealthMeter, HealthWatch, NO_SEAL_ROLLBACK, rollback_reason};
 use super::settings::auto_update_mode_from_env_value;
@@ -28,276 +21,29 @@ pub(super) fn component_lines() -> Result<Vec<String>, String> {
     lines.extend(xcr_types::release_probe()?);
     lines.extend(xcr_codec::release_probe()?);
     lines.extend(xcr_os_rng::release_probe()?);
-    lines.push(crypto_line()?);
-    lines.push(ponc_line()?);
-    lines.push(zk_line()?);
-    lines.push(consensus_line()?);
-    lines.push(net_line()?);
-    lines.push(wire_line()?);
-    lines.push(state_line()?);
-    lines.push(storage_line()?);
-    lines.push(contracts_line()?);
-    lines.push(release_line()?);
+    lines.extend(xcr_crypto::release_probe()?);
+    lines.extend(xcr_ponc::release_probe()?);
+    lines.extend(xcr_zk::release_probe()?);
+    lines.extend(xcr_consensus::release_probe()?);
+    lines.extend(xcr_net::release_probe()?);
+    lines.extend(xcr_wire::release_probe()?);
+    lines.extend(xcr_state::release_probe()?);
+    lines.extend(xcr_storage::release_probe()?);
+    lines.extend(xcr_contracts::release_probe()?);
+    lines.extend(xcr_release::release_probe()?);
     lines.extend(xcr_secrets::release_probe()?);
-    lines.push(stark_line()?);
-    lines.push(gpu_line()?);
+    lines.extend(xcr_stark::release_probe()?);
+    lines.extend(xcr_gpu_sys::release_probe()?);
     lines.extend(kernel_lines()?);
-    lines.push(ops_line()?);
+    lines.extend(xcr_ops::release_probe()?);
     lines.extend(xcr_durable_fs::release_probe()?);
     lines.extend(node_lines()?);
     lines.extend(crate::mesh_node::mesh_component_lines()?);
     Ok(lines)
 }
 
-fn crypto_line() -> Result<String, String> {
-    let mut kp = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x24; 32]);
-    let msg = b"release-suite-component";
-    let sig = kp
-        .sign_publishing_key_bundle(msg)
-        .ok_or("xcr-crypto did not sign")?;
-    if !kp.public_key().verify(msg, &sig) {
-        return Err("xcr-crypto refused its own signature".to_owned());
-    }
-    let mut bad = sig.clone();
-    match &mut bad {
-        xcr_crypto::Signature::Hybrid { sig64, .. } => sig64[0] ^= 0xff,
-        _ => return Err("xcr-crypto signed with an unexpected signature".to_owned()),
-    }
-    if kp.public_key().verify(msg, &bad) {
-        return Err("xcr-crypto accepted a flipped signature".to_owned());
-    }
-    Ok("component xcr-crypto signature_accepted flipped_refused".to_owned())
-}
-
-fn ponc_line() -> Result<String, String> {
-    let kp = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x17; 32]);
-    let seed = Hash32([0x11; 32]);
-    let share = ComputeShare::mine_cpu_share(
-        EpochId(0),
-        &seed,
-        kp.address(),
-        Some(kp.address()),
-        Vec::new(),
-        0,
-        1,
-        &PoncVmConfig::devnet_profile(),
-    );
-    if share.verified_weight == 0 {
-        return Err("xcr-ponc mined a share with no weight".to_owned());
-    }
-    let mut dag = EpochShareDag::new(EpochId(0), seed, 0, PoncVmConfig::devnet_profile());
-    dag.submit_share(share.clone())
-        .map_err(|e| format!("xcr-ponc refused its own share: {e:?}"))?;
-    let mut tampered = share;
-    tampered.id = Hash32([0xff; 32]);
-    if dag.submit_share(tampered).is_ok() {
-        return Err("xcr-ponc accepted a share whose id was swapped".to_owned());
-    }
-    Ok("component xcr-ponc share_accepted swapped_id_refused".to_owned())
-}
-
-fn zk_line() -> Result<String, String> {
-    let amount = Amount::from_credits(10).ok_or("amount")?;
-    let gamma = Scalar::hash_from_parts("XCR.RELEASE_SUITE.GAMMA", &[b"ok"]);
-    let (comm, mut proof) = BulletproofRange64::prove(amount, gamma, 64, &[0x24; 32])
-        .ok_or("xcr-zk did not prove a range")?;
-    if !proof.verify(&comm, 64) {
-        return Err("xcr-zk refused its own range proof".to_owned());
-    }
-    proof.a_commit[0] ^= 0xff;
-    if proof.verify(&comm, 64) {
-        return Err("xcr-zk accepted a flipped range proof".to_owned());
-    }
-    if BulletproofRange64::prove(amount, gamma, 7, &[0x24; 32]).is_some() {
-        return Err("xcr-zk proved a range whose width is not a power of two".to_owned());
-    }
-    Ok("component xcr-zk proof_accepted flipped_refused bad_width_refused".to_owned())
-}
-
-fn consensus_line() -> Result<String, String> {
-    let mut rate = EndogenousThermodynamicIndex::new(1_000_000);
-    let stayed = rate.observe_epoch(50_000, Amount::ZERO);
-    let stepped = rate.observe_epoch(u128::MAX / 4, Amount::from_bits(1));
-    if stayed != 1_000_000 || stepped <= 1_000_000 || stepped > 1_010_000 {
-        return Err("xcr-consensus moved the work rate by more than one percent, or moved it for an epoch that paid nothing".to_owned());
-    }
-    let main = RuleSchedule::for_network(NetworkProfile::Mainnet);
-    if main.rules_at(EpochId(0)).shielded_pool_deposits {
-        return Err("xcr-consensus opened shielded deposits at Mainnet genesis".to_owned());
-    }
-    if !xcr_consensus::holder_consent::holders_refuse(0, 100_000, 1_000_000)
-        || xcr_consensus::holder_consent::holders_refuse(0, 0, 1_000_000)
-    {
-        return Err(
-            "xcr-consensus let silence refuse a change, or ignored a tenth of the pool".to_owned(),
-        );
-    }
-    Ok("component xcr-consensus rate_capped deposits_closed holders_refuse".to_owned())
-}
-
-fn net_line() -> Result<String, String> {
-    use std::net::IpAddr;
-    if xcr_net::is_public_ip(&IpAddr::from([127, 0, 0, 1])) {
-        return Err("xcr-net treated loopback as a public address".to_owned());
-    }
-    if !xcr_net::is_public_ip(&IpAddr::from([1, 1, 1, 1])) {
-        return Err("xcr-net treated a public address as private".to_owned());
-    }
-    if xcr_net::decode_krpc_peers_and_nodes(&[]).is_some() {
-        return Err("xcr-net decoded an empty DHT packet".to_owned());
-    }
-    Ok("component xcr-net loopback_private public_accepted empty_dht_refused".to_owned())
-}
-
-fn wire_line() -> Result<String, String> {
-    let frame = WireFrame {
-        channel: ChannelTag::ClientRpcRequest,
-        payload: b"ping".to_vec(),
-    };
-    let bytes = frame.encode();
-    if WireFrame::decode(&bytes) != Some(frame) {
-        return Err("xcr-wire did not decode a frame it encoded".to_owned());
-    }
-    let mut bad = bytes.clone();
-    bad[0] ^= 0xff;
-    if WireFrame::decode(&bad).is_some() {
-        return Err("xcr-wire accepted a frame with the wrong magic".to_owned());
-    }
-    if WireFrame::decode(&bytes[..bytes.len() - 1]).is_some() {
-        return Err("xcr-wire accepted a truncated frame".to_owned());
-    }
-    Ok("component xcr-wire frame_round_trip bad_magic_refused truncated_refused".to_owned())
-}
-
-fn state_line() -> Result<String, String> {
-    if WalRecord::from_tagged_bytes(&[]).is_some()
-        || WalRecord::from_tagged_bytes(&[0xff]).is_some()
-    {
-        return Err("xcr-state decoded a record that is not a record".to_owned());
-    }
-    Ok("component xcr-state empty_refused unknown_tag_refused".to_owned())
-}
-
-fn storage_line() -> Result<String, String> {
-    let address = Address::from_bytes([0x51; 32]);
-    let refused = io::Error::new(
-        io::ErrorKind::InvalidData,
-        DailyLimitExceeded {
-            address,
-            remaining_today: Amount::ZERO,
-            requested: Amount::from_bits(1),
-        },
-    );
-    if over_daily_limit(&refused) != Some(address) {
-        return Err("xcr-storage did not recognise a daily-limit refusal".to_owned());
-    }
-    let other = io::Error::other("something else");
-    if over_daily_limit(&other).is_some() {
-        return Err("xcr-storage treated an ordinary error as a daily limit".to_owned());
-    }
-    let dir = temp_dir("storage")?;
-    let path = dir.join("ledger.wal");
-    let opened = PersistentLedger::open(&path).map_err(|e| format!("xcr-storage: {e}"))?;
-    let count = opened.record_count();
-    drop(opened);
-    let again = PersistentLedger::open(&path).map_err(|e| format!("xcr-storage: {e}"))?;
-    if again.record_count() != count {
-        return Err("xcr-storage changed an untouched log when it was opened again".to_owned());
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-    Ok("component xcr-storage daily_limit_named other_error_not reopened_same".to_owned())
-}
-
-fn contracts_line() -> Result<String, String> {
-    let ok = xcr_contracts::onchain_names::normalize_xcr_handle("@Alice.xcr");
-    let short = xcr_contracts::onchain_names::normalize_xcr_handle("ab");
-    let reserved = xcr_contracts::onchain_names::normalize_xcr_handle("address-one");
-    if ok.as_deref() != Some("alice") || short.is_some() || reserved.is_some() {
-        return Err(
-            "xcr-contracts normalised a handle it should have refused, or refused a real one"
-                .to_owned(),
-        );
-    }
-    Ok("component xcr-contracts handle_accepted short_refused reserved_refused".to_owned())
-}
-
-fn release_line() -> Result<String, String> {
-    let bytes = b"xcr-release-suite-chunk";
-    let root = chunk_leaf_hash(0, bytes);
-    if !verify_binary_chunk(0, 1, bytes, &[], &root) {
-        return Err("xcr-release refused a one-chunk binary whose root matches".to_owned());
-    }
-    if verify_binary_chunk(0, 1, bytes, &[], &Hash32::ZERO) {
-        return Err("xcr-release accepted a chunk against the wrong root".to_owned());
-    }
-    if verify_binary_chunk(0, 1, &[], &[], &root) {
-        return Err("xcr-release accepted an empty chunk".to_owned());
-    }
-    let mut manifest = NodeReleaseManifest {
-        version: "suite".to_owned(),
-        build_number: 2,
-        protocol_version: 1,
-        practice_network_run: 1,
-        required_by_epoch: None,
-        rollout_window_epochs: 0,
-        notes: String::new(),
-        artifacts: BTreeMap::new(),
-        schnorr_sig: [0; 64],
-        hybrid_commitment: [0; 32],
-        hybrid_sig: Vec::new(),
-        multisig_policy_root: None,
-        multisig_sig: None,
-    };
-    let (_, immediate) = manifest.rollout_schedule_for_node(&Address::from_bytes([1; 32]), 10);
-    manifest.rollout_window_epochs = 10_000;
-    manifest.required_by_epoch = Some(11);
-    let mut saw_clamped = false;
-    for byte in 0..255u8 {
-        let (wave, unlock) =
-            manifest.rollout_schedule_for_node(&Address::from_bytes([byte; 32]), 10);
-        if wave != CanaryWave::CanaryOnePercent && unlock == 10 {
-            saw_clamped = true;
-        }
-    }
-    if immediate != 10 || !saw_clamped {
-        return Err("xcr-release did not both release a zero window at once and hold a later wave for the deadline".to_owned());
-    }
-    Ok("component xcr-release chunk_accepted wrong_root_refused empty_refused waves_ok".to_owned())
-}
-
-fn stark_line() -> Result<String, String> {
-    if xcr_stark::pool_tx::note_from_bytes(&[]).is_some()
-        || xcr_stark::pool_tx::note_from_bytes(&[0; 8]).is_some()
-    {
-        return Err("xcr-stark parsed a note that is too short to be one".to_owned());
-    }
-    Ok("component xcr-stark empty_note_refused short_note_refused".to_owned())
-}
-
-fn gpu_line() -> Result<String, String> {
-    xcr_gpu_sys::component_probe()?;
-    Ok("component xcr-gpu-sys zero_batch_refused batch_clamped kernel_present".to_owned())
-}
-
 fn kernel_lines() -> Result<Vec<String>, String> {
     xcr_kernel::release_probe()
-}
-
-fn ops_line() -> Result<String, String> {
-    let fee = Amount::from_bits(10_000);
-    let plain = charge_split(0, fee);
-    let held = charge_split(1, fee);
-    if plain.burned.is_zero() || !held.burned.is_zero() {
-        return Err(
-            "xcr-ops burned a fee the seal should burn, or burned one at the moment it was charged"
-                .to_owned(),
-        );
-    }
-    let id = Hash32([0x42; 32]);
-    if xcr_ops::opened_marker(&id) == id {
-        return Err("xcr-ops used a contract id as its own spent marker".to_owned());
-    }
-    Ok("component xcr-ops burn_now burn_at_seal marker_differs".to_owned())
 }
 
 fn node_lines() -> Result<Vec<String>, String> {

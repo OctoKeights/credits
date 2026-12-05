@@ -194,7 +194,7 @@ fn update_book<T>(
 pub struct ShieldTo<'a> {
     /// What the owner typed or scanned: an address, an @handle, a private address.
     pub text: Option<&'a str>,
-    /// The private address (`xcrstealth2_…`) it resolved to.
+    /// The private address (`address/private:…`) it resolved to.
     pub private: Option<&'a str>,
     /// The public address it resolved to.
     pub address: Option<Address>,
@@ -324,7 +324,7 @@ pub fn keep_shield(path: &Path, seed: &[u8; 32]) -> io::Result<bool> {
     })
 }
 
-/// A private address from what the owner typed: `xcrstealth2_…`, a short code or an @handle,
+/// A private address from what the owner typed: `address/private:…`, a short code or an @handle,
 /// looked up now and pinned, so a handle changing hands later can't redirect anything.
 fn pinned_stealth_uri(text: &str, node_addr: SocketAddr) -> io::Result<String> {
     let mut lookup = |name: &str| lookup_onchain_handle(name, node_addr);
@@ -452,7 +452,9 @@ pub fn shield_route_with_window(
         return Ok(None);
     }
     let text = recipient.trim();
-    let is_private = text.starts_with("xcrstealth") || text.starts_with("xcrsid");
+    let is_private = text.starts_with("address/private:")
+        || text.starts_with("address/shielded:")
+        || text.starts_with("xcrsid");
     // With the shield on, know the recipient by address too when it has a public one.
     let resolved = if is_private {
         None
@@ -948,7 +950,7 @@ pub fn add_ward(
     };
     let stealth_uri = pinned_stealth_uri(private, node_addr).map_err(|e| {
         refused(format!(
-            "couldn't find the private address to send a request to undo to ({e}); give their xcrstealth2_ address"
+            "couldn't find the private address to send a request to undo to ({e}); give their address/private: address"
         ))
     })?;
     if address == xcr_sdk::pocket_keypair(seed).address() {

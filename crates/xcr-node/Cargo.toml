@@ -9,11 +9,15 @@ description = "Unified laptop-to-server participant node, WAL-backed UDP daemon,
 
 [dependencies]
 xcr-types = { path = "../xcr-types" }
+xcr-codec = { path = "../xcr-codec" }
+xcr-os-rng = { path = "../xcr-os-rng" }
 xcr-crypto = { path = "../xcr-crypto" }
 xcr-ponc = { path = "../xcr-ponc" }
 xcr-zk = { path = "../xcr-zk" }
 xcr-consensus = { path = "../xcr-consensus" }
 xcr-net = { path = "../xcr-net" }
+xcr-wire = { path = "../xcr-wire", features = ["release-suite"] }
+xcr-state = { path = "../xcr-state", features = ["release-suite"] }
 xcr-storage = { path = "../xcr-storage" }
 xcr-contracts = { path = "../xcr-contracts" }
 xcr-release = { path = "../xcr-release" }

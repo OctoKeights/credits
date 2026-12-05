@@ -518,7 +518,7 @@ mod tests {
     #[test]
     fn travel_rule_file_is_read() {
         let t = parse_travel_rule_file(
-            "# me\noriginator.family_name = Citizen\noriginator.given_names = Alice\noriginator.account = xcr1_abc\noriginator.town = Hobart\noriginator.country = AU\nbeneficiary.primary_name = Citizen\nbeneficiary.account = EX-1\nbeneficiary_vasp = Example\n",
+            "# me\noriginator.family_name = Citizen\noriginator.given_names = Alice\noriginator.account = address:abc\noriginator.town = Hobart\noriginator.country = AU\nbeneficiary.primary_name = Citizen\nbeneficiary.account = EX-1\nbeneficiary_vasp = Example\n",
         )
         .unwrap();
         t.check().unwrap();

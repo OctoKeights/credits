@@ -86,11 +86,17 @@ pub enum RecipientCheck {
 }
 
 /// The form an address is compared in: a recipient as `parse_recipient` classifies it, with a
-/// full 64-hex pocket address shortened to the `xcr1_` id the network pays. Unrecognised text
-/// is trimmed and lower-cased.
+/// full payable pocket compared by its raw 64-hex value (labeled `address:…` forms included).
+/// Unrecognised text is trimmed and lower-cased.
 pub fn canonical_address(input: &str) -> String {
     match parse_recipient(input).map(|p| p.recipient) {
-        Ok(Recipient::Pocket(p)) if p.len() == 64 => format!("xcr1_{}", &p[..12]),
+        Ok(Recipient::Pocket(p)) => {
+            if let Some(addr) = xcr_crypto::parse_payable_address(&p) {
+                addr.to_hex()
+            } else {
+                p
+            }
+        }
         Ok(r) => r.as_str().to_owned(),
         Err(_) => input.trim().to_ascii_lowercase(),
     }
@@ -98,10 +104,21 @@ pub fn canonical_address(input: &str) -> String {
 
 /// Splits a canonical address into a kind (its prefix) and the part that varies.
 fn split_kind(a: &str) -> (&str, &str) {
-    for prefix in ["xcr1_", "xcrsid1_", "xcrstealth2_", "@"] {
+    for prefix in [
+        "address/private:",
+        "address/shielded:",
+        "address:",
+        "node:",
+        "xcrsid1_",
+        "@",
+    ] {
         if let Some(rest) = a.strip_prefix(prefix) {
             return (prefix, rest);
         }
+    }
+    // Raw 64-hex pockets share one kind so look-alike checks compare the hex body.
+    if a.len() == 64 && a.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return ("", a);
     }
     match a.find(['_', ':']) {
         Some(i) => a.split_at(i + 1),
@@ -231,9 +248,11 @@ mod tests {
 
     #[test]
     fn a_known_recipient_matches_in_any_form() {
-        let known = [contact("xcr1_9f2c41aa0b7e", "Maya")];
-        let full = format!("9F2C41AA0B7E{}", "0".repeat(52));
-        for to in ["xcr1_9f2c41aa0b7e", " XCR1_9F2C41AA0B7E ", full.as_str()] {
+        let hex = format!("9f2c41aa0b7e{}", "00".repeat(26));
+        let addr = xcr_crypto::parse_payable_address(&hex).unwrap();
+        let labeled = xcr_crypto::format_payable_address(&addr);
+        let known = [contact(&labeled, "Maya")];
+        for to in [labeled.as_str(), hex.as_str(), &hex.to_ascii_uppercase()] {
             assert!(
                 matches!(check_recipient(to, &known), RecipientCheck::Known(k) if k.name.as_deref() == Some("Maya")),
                 "{to}"
@@ -243,16 +262,19 @@ mod tests {
 
     #[test]
     fn same_start_and_end_with_a_new_middle_is_flagged() {
-        let known = [paid("xcr1_9f2c41aa0b7e")];
-        match check_recipient("xcr1_9f2d00000b7e", &known) {
+        // 64-hex bodies that share the first and last three hex digits.
+        let a = format!("9f2{}b7e", "c".repeat(58));
+        let b = format!("9f2{}b7e", "d".repeat(58));
+        let known = [paid(&a)];
+        match check_recipient(&b, &known) {
             RecipientCheck::LookAlike { like, how } => {
-                assert_eq!(like.address, "xcr1_9f2c41aa0b7e");
-                assert!(how.contains("xcr1_9f2") && how.contains("b7e"), "{how}");
+                assert_eq!(like.address, a);
+                assert!(how.contains("9f2") && how.contains("b7e"), "{how}");
             }
             other => panic!("{other:?}"),
         }
         assert_eq!(
-            check_recipient("xcr1_123456789abc", &known),
+            check_recipient(&format!("123{}abc", "0".repeat(58)), &known),
             RecipientCheck::New
         );
     }
@@ -273,32 +295,32 @@ mod tests {
 
     #[test]
     fn a_planted_copy_warns_even_beside_the_real_contact() {
-        // The real contact is known; the look-alike is not, so it still warns.
-        let known = [contact("xcr1_9f2c41aa0b7e", "Maya")];
+        let real = format!("9f2{}b7e", "c".repeat(58));
+        let fake = format!("9f2{}b7e", "f".repeat(58));
+        let known = [contact(&real, "Maya")];
         assert!(matches!(
-            check_recipient("xcr1_9f2ffffffb7e", &known),
+            check_recipient(&fake, &known),
             RecipientCheck::LookAlike { .. }
         ));
-        // Once both are known (paid on purpose), neither warns.
-        let both = [
-            contact("xcr1_9f2c41aa0b7e", "Maya"),
-            paid("xcr1_9f2ffffffb7e"),
-        ];
+        let both = [contact(&real, "Maya"), paid(&fake)];
         assert!(matches!(
-            check_recipient("xcr1_9f2ffffffb7e", &both),
+            check_recipient(&fake, &both),
             RecipientCheck::Known(_)
         ));
     }
 
     #[test]
     fn check_words_agree_only_when_both_addresses_are_right() {
-        let me = "xcr1_aaaaaaaaaaaa";
-        let maya = "xcr1_9f2c41aa0b7e";
-        let w = check_words(me, maya);
+        let me = format!("{}{}", "aa".repeat(6), "00".repeat(26));
+        let maya = format!("9f2c41aa0b7e{}", "00".repeat(26));
+        let w = check_words(&me, &maya);
         assert_eq!(w.split(' ').count(), CHECK_WORDS);
-        assert_eq!(w, check_words(maya, me));
-        assert_eq!(w, check_words(" XCR1_AAAAAAAAAAAA", maya));
-        assert_ne!(w, check_words(me, "xcr1_9f2c41aa0b7f"));
+        assert_eq!(w, check_words(&maya, &me));
+        assert_eq!(w, check_words(&me.to_ascii_uppercase(), &maya));
+        assert_ne!(
+            w,
+            check_words(&me, &format!("9f2c41aa0b7f{}", "00".repeat(26)))
+        );
         assert!(check_words_match(&w, &w.to_uppercase().replace(' ', "   ")));
         assert!(!check_words_match(&w, "amber amber amber amber"));
     }

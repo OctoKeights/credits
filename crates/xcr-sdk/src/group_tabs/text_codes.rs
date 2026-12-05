@@ -160,9 +160,7 @@ pub fn join_code_parts(text: &str) -> Vec<String> {
     out
 }
 
-/// Reads an address as full hex, with or without `xcr1_`.
+/// Reads a payable address: `address:…` text or raw 64 hex.
 pub(super) fn parse_address(text: &str) -> Option<Address> {
-    let t = text.trim();
-    let raw = t.strip_prefix("xcr1_").unwrap_or(t);
-    crate::hex::hex_decode_array::<32>(raw).map(Address::from_bytes)
+    xcr_crypto::parse_payable_address(text.trim())
 }

@@ -221,7 +221,7 @@ pub enum ColdReviewRecipient {
         contact: Option<String>,
         /// Its short code (`xcrsid1_` and 64 hex), which the recipient's own app shows.
         short_code: String,
-        /// The whole private address (`xcrstealth2_...`).
+        /// The whole private address (`address/private:...`).
         private_address: String,
     },
     /// Only a one-time address: who it belongs to was not checked.

@@ -32,10 +32,10 @@
 //                            :::::::::::                                                         //
 // ============================================================================================== //
 
-//! `xcr-release-verify`: checks a signed release manifest and, optionally, a downloaded file
+//! `xcr-release-verify`: checks a signed manifest for an updated version and, optionally, a downloaded file
 //! against it, before an install script unpacks or installs anything. Two kinds of manifest:
 //!
-//! - a release archive manifest (`XCR_ARCHIVES_V1`), for the node and CLI archives of xcr-core;
+//! - an archive manifest (`XCR_ARCHIVES_V1`), for the node and CLI archives of an updated version of xcr-core;
 //! - with `--desktop-update`, a Credits Desktop update manifest (`XCR_UPDATE_V1`), for the
 //!   desktop installers.
 //!

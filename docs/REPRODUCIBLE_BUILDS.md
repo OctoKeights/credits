@@ -177,12 +177,14 @@ Windows and Linux with the `xcr-cli` it carries, its CI builds twice, and
 manifest. Desktop builders sign the same way, on the `build-attestations` branch of
 `xcr-org/xcr-desktop`.
 
-**Phase 2.** Once the release keys retire, nodes install only a build that 85% of compute
-signalled for, named by its reproducible build hash ([UPGRADES.md](UPGRADES.md) §11). Miners who
-signal are builders too: each rebuilds the release as in §3 before signalling for it. The signal
-names the toolchain it was built with (`toolchain_digest`); that will be the SHA-256 of
-`contrib/repro/Dockerfile` at the tag, which pins the whole environment. The tool that makes
-these signals is not built yet.
+**Install rule, from epoch 0.** The keys still sign the release. There is no second phase.
+While a node's window is too small or too concentrated, compute cannot veto a signed release
+whose shadow run agreed. Once the window is full and no author holds more than 15%, a node
+installs it only when 85% of compute has signalled for that reproducible build hash
+([UPGRADES.md](UPGRADES.md) §11). A signal counts only when it names a source tree and a
+toolchain. `xcr-cli node-release-signal --built-binary <path>` refuses to sign unless that
+file is the binary the manifest names for this machine. The signal's `toolchain_digest` is the
+SHA-256 of `contrib/repro/Dockerfile` at the tag.
 
 ## 7. Changing the environment
 

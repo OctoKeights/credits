@@ -334,3 +334,6 @@ pub fn to_svg(title: &str, rows: &[YearRow]) -> String {
         line(&|r| r.pool_bits),
     )
 }
+
+mod release_probe;
+pub use release_probe::release_probe;

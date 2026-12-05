@@ -14,8 +14,11 @@ force today and parts are not active yet:
   two approvals, code-owner review). Until it is switched on, the maintainer commits directly to
   `main`. §10 lists the exact GitHub settings that switch it on.
 - **In force since December 2026:** reproducible builds checked by several builders (§7,
-  [REPRODUCIBLE_BUILDS.md](REPRODUCIBLE_BUILDS.md)), and the Phase 2 release rule (§8,
-  [UPGRADES.md](UPGRADES.md) §11): the ledger records the handover and nodes enforce it.
+  [REPRODUCIBLE_BUILDS.md](REPRODUCIBLE_BUILDS.md)), and the release rule (§8,
+  [UPGRADES.md](UPGRADES.md) §11): the keys decide when an update can be sent. While a node's
+  window is too small or too concentrated, it installs after the shadow run and compute cannot
+  veto. Once the window is full and broad, it installs only with 85% of compute, a 30-day grace,
+  and a shadow run that agrees.
 - **In force since December 2026:** the safeguards that keep any upgrade away from the money
   (§8, [UPGRADES.md](UPGRADES.md) §12): the money-rule check, the shadow run, automatic
   rollback and the notice period.
@@ -37,9 +40,12 @@ first place.
    node more slowly. Each release candidate runs on the practice network before it ships.
 4. Changes to the rules layer get an **outside review**, and every node release is
    **rebuilt by several people**, who must get the same bytes.
-5. Releases are **signed** by `k` of `n` release keyholders today and **chosen by 85% of
-   compute** from Phase 2 ([UPGRADES.md](UPGRADES.md) §11). A consensus change only ever
-   activates at an epoch.
+5. Releases are **signed** by more than half of the key custodians, and a change to
+   the core maintainers takes one more authorisation key than that. The founder stays in spot 0.
+   A node installs a signed release after the shadow run agrees. Once its compute window is full
+   and no author holds more than 15%, it also waits for 85% of that compute and the 30-day grace
+   ([UPGRADES.md](UPGRADES.md) §11). A consensus change only
+   ever activates at an epoch.
 6. **Security fixes** are prepared in private and disclosed once users are protected.
 
 ---
@@ -53,8 +59,8 @@ first place.
    exception is an unfixed vulnerability (§9), and that is disclosed afterwards.
 3. **The more nodes must agree on it, the slower it moves.** A website fix can ship the same day.
    A rule change takes months.
-4. **No single person can ship a release.** Not a maintainer, not a keyholder, not a build
-   machine. This holds from launch in Phase 1 (§8) and permanently in Phase 2.
+4. **No single person can ship an updated version.** It takes more than half of the key
+   custodians, from launch on (§8). The founder has one vote, in spot 0, the same as each custodian.
 5. **The code is the specification only after review.** Documents, the claims ledger
    ([CLAIMS.md](CLAIMS.md)) and the tests are updated in the same change as the code.
 
@@ -64,16 +70,22 @@ first place.
 
 | Role | Who | What they do |
 | :--- | :--- | :--- |
-| **Contributor** | Anyone | Opens issues, proposals and pull requests from their own fork. |
-| **Maintainer** | Members of the `xcr-org` maintainers team | Reviews and merges pull requests, cuts release branches, runs the release order. Today this is the founder alone. |
+| **Maintainer** | Anyone working on the project | Writes code, reviews changes, and proposes what the project should do. |
+| **Core maintainer** | The people who steer the project with the founder. There can be many. | Decide the quality, the direction, and the features. A core maintainer may also be a key custodian. |
+| **Key custodian** | A person who holds an authentication key. The group is 2 to 8 people. | Produces an authorisation key. More than half of the custodians approve an updated version. One more than that adds, removes, or updates a core maintainer. A key custodian may also be a core maintainer. |
+| **Trusted community representative** | People from the broader technical community. There can be many. | Represent the broader technical community. |
+| **Founder** | The one person who started the project. Spot 0 on the list. | Steers with the core maintainers and the trusted community representatives. There is no second founder. The founder still sits in spot 0. When the founder leaves, spot 0 stays empty. It is not filled. |
 | **Consensus reviewer** | Maintainers named in `.github/CODEOWNERS` for the rules layer | Must approve every change to the rules layer and to the formats nodes exchange or store (§4). |
 | **Outside reviewer** | Someone with no commit access, chosen per release | Reviews rules-layer changes before a release that contains them ships (§7). |
 | **Builder** | At least three people on separate machines | Rebuild each node and desktop release from source and publish the hashes they get (§7). |
-| **Release keyholder** | `n` signers of the `k`-of-`n` release policy | Sign a release once its builders agree (§8). They retire for good at Phase 2. |
-| **Node operator** | Anyone running `xcr-node` | Decides whether to run a release, and signals for or against a rule change with compute. |
+| **Contributor** | Anyone | Opens issues, proposals and pull requests from their own fork. |
+| **Node operator** | Anyone running `xcr-node` | Decides whether to run an updated version, and signals for or against a rule change with compute. |
 
-One person may hold several roles, except that the author of a change never counts as one of
-its approvers, and a release needs signatures from `k` different keyholders.
+The founder, the core maintainers, and the trusted community representatives steer the project together. No one has all the answers. Every contribution counts, however small.
+
+The founder is spot 0. There is one founder. There are many core maintainers. The founder still sits in spot 0. When the founder leaves, spot 0 stays empty and is not filled, and the core maintainers steer. A core maintainer may also be a key custodian. A key custodian holds an authentication key and may also be a core maintainer. Trusted community representatives represent the broader technical community.
+
+A node release, and an add, remove, or update of a core maintainer, each need authorisation keys from the key custodians. A screen change does not: a button, a website, a phone screen, or the desktop app ships without those keys ([UPGRADES.md](UPGRADES.md) §10). One person may hold several roles. The author of a change never counts as one of its approvers.
 
 ---
 
@@ -86,7 +98,8 @@ its approvers, and a release needs signatures from `k` different keyholders.
 | Anything that is **Tier 3** in [UPGRADES.md](UPGRADES.md) §10: state root, share validity, what a contract operation does, a ZK or STARK verifier, the meaning of a log record, or a changed line in a `tests/vectors/` file | **Required** |
 | A new message, RPC tag or log record that other implementations must understand | **Required** |
 | A change to a parameter, to the release rule or to this document | **Required** |
-| Tier 1 and Tier 2 changes: apps, websites, gateway, node performance, denial-of-service guards, CLI and SDK | Not needed. An issue or the pull request itself is enough. |
+| A screen change, Tier 1 in [UPGRADES.md](UPGRADES.md) §10: a button, a website, a phone screen, the gateway, the desktop app, the CLI, or the SDK | Not needed. An issue or the pull request itself is enough. No release keys. |
+| A node binary that does not change consensus, Tier 2 | Not needed as a proposal. It still needs the release keys and the shadow run. |
 | A fix for a consensus bug that is still secret | Written privately and published with the disclosure (§9). |
 
 ### How a proposal works
@@ -232,7 +245,7 @@ implements. Their findings and the answers go in the release notes. The project 
 independent audit before Mainnet carries significant value ([SECURITY.md](SECURITY.md) §4).
 
 **Reproducible builds.** For every node and desktop release, at least three builders on
-separate machines rebuild the tagged source and publish the SHA-256 of each binary. Keyholders
+separate machines rebuild the tagged source and publish the SHA-256 of each binary. Key custodians
 sign only when all published hashes match. This was adopted in December 2026, following
 Bitcoin's practice ([UPGRADES.md](UPGRADES.md) §11, *Why not do it Bitcoin's way*), and is
 built: releases are built in a locked environment (`contrib/repro/`) that gives the same bytes
@@ -241,43 +254,46 @@ builders sign their `SHA256SUMS` with SSH keys listed in `contrib/repro/builders
 and `scripts/publish-node-release.sh` and `publish-desktop-release.ps1` sign nothing until at
 least three listed builders agree with the release's files. Windows executables are compared
 before their Authenticode signature. [REPRODUCIBLE_BUILDS.md](REPRODUCIBLE_BUILDS.md) has the
-details and the steps for builders and users. Reproducible builds are a condition of Phase 2
-([UPGRADES.md](UPGRADES.md) §11).
+details and the steps for builders and users. Reproducible builds are a condition of every
+release ([UPGRADES.md](UPGRADES.md) §11).
 
 ---
 
 ## 8. Signing and activation
 
-**Phase 1 (from launch).** A release installs by itself only with `k` valid signatures from the
-`k`-of-`n` release policy ([UPGRADES.md](UPGRADES.md) §11). Keyholders sign after the builders'
-hashes agree, each on their own offline machine. The keys are 3 of 5 hybrid keys, made once in
-an offline key ceremony and stored apart, with Shamir backups ([UPGRADES.md](UPGRADES.md) §11,
-*Making the Phase 1 keys*). The ceremony has not been held yet, so the release authority is
-still a placeholder that no update can match
+**From launch.** An updated version is sent only when the pinned authentication
+key and the release key have both approved it ([KEY_CEREMONY.md](KEY_CEREMONY.md) §7). The
+publish script checks the builders' hashes and stops if they disagree. More than half of the
+key custodians then each approve it on their own offline machine. The ceremony starts with five, so
+that is three. The founder is spot 0 and keeps that vote. The keys are made once in an offline key ceremony and stored apart, with Shamir
+backups ([UPGRADES.md](UPGRADES.md) §11, *Making the keys*). The ceremony has not been
+held yet, so the release authority is still a placeholder that no update can match
 ([RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) §5).
 
-**Phase 2 (automatic, at the economic Phase 2 thresholds).** The keys retire. A release installs
-only when 85% of verified compute has signalled for the hash of its reproducible build, followed
-by a grace period of 30 days ([UPGRADES.md](UPGRADES.md) §11). Nodes enforce this. The
-thresholds are measured from seals and the ledger records when they were met, so the handover
-starts by itself: at least 10,000 miners counted to half of each day's compute, no miner above
-15% of it, and fees settled in every epoch at a level that is not fading, for 30 days (decided
-by Sam Keightley on 2026-12-04, [UPGRADES.md](UPGRADES.md) §11 item 4). Miners signal for a
-build with `xcr-cli node-release-signal`.
+While the compute a node has seen is too small or too concentrated, it installs a signed update
+after the shadow run agrees, and compute cannot veto. Once that window is full, every author
+holds at most 15%, and at least 7 authors make half the compute, a node installs only when 85%
+of that compute has signalled for one rebuilt source, the grace period of 30 days has passed,
+and the shadow run agrees ([UPGRADES.md](UPGRADES.md) §11). Those install rules apply from
+epoch 0. The keys do not retire.
+The ledger still records the epoch the size thresholds were met (at least 10,000 authors counted
+to half of each day's compute, no author above 15% of it, and fees settled in every epoch at a
+level that is not fading, for 30 days). That record does not take the keys off the decision to
+send an update. Miners signal for a build with `xcr-cli node-release-signal`.
 
-**In both phases: upgrades that can't touch the money** (decided by Sam, 4 December 2026;
-[UPGRADES.md](UPGRADES.md) §12; points 1, 2, 4 and 5 are in force, point 3 is being built). Signatures and signalling decide which release is
+**Upgrades that can't touch the money** (decided by Sam, 4 December 2026;
+[UPGRADES.md](UPGRADES.md) §12; points 1, 2, 4 and 5 are in force, point 3 is being built). Signatures and signalling decide which updated version is
 offered, never what it may do to the money. Every running node:
 
-1. checks each release against the money rules (emission, issuance only at seals, no premine,
+1. checks each updated version against the money rules (emission, issuance only at seals, no premine,
    balances, the pool turnstile, unchanged history) and refuses one that breaks them, whoever
    signed it and however the vote went;
 2. runs it in a shadow beside itself on its own live ledger for a day, and refuses it on any
    difference before its new rules activate;
-3. in Phase 2, and for every signalled rule change, needs holders' consent as well as 85% of
+3. for every signalled rule change, needs holders' consent as well as 85% of
    compute: holders signal privately with zero-knowledge proofs over coins they already held 30
    days before signalling opened, and can refuse a change but never start one;
-4. goes back to its previous release by itself if seals or confirmations get clearly slower
+4. goes back to its previous updated version by itself if seals or confirmations get clearly slower
    after the switch;
 5. installs and activates nothing without a public notice period and countdown.
 
@@ -285,7 +301,7 @@ offered, never what it may do to the money. Every running node:
 (`xcr-cli release-policy --replaces`), and every node checks the chain of replacements from the
 authority pinned in its build ([UPGRADES.md](UPGRADES.md) §11, items 2 and 3).
 
-**Activation.** In both phases, installing a release never changes a rule by itself. A rule
+**Activation.** Installing a release never changes a rule by itself. A rule
 change activates at an epoch: after 85% compute signalling and 30 days of grace for a feature
 ([UPGRADES.md](UPGRADES.md) §3), or at a fixed epoch announced in advance for a consensus-bug fix
 (§4 there).

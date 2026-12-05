@@ -580,8 +580,9 @@ fn pay(
             fee().format_display()
         ));
     }
-    let recipient = crate::cli_resolve_pocket_address(to, ctx.node)
-        .map_err(|_| String::from("Pay an @handle or an xcr1_ address that's on the network."))?;
+    let recipient = crate::cli_resolve_pocket_address(to, ctx.node).map_err(|_| {
+        String::from("Pay an @handle or an address: address that's on the network.")
+    })?;
     let salt = xcr_sdk::random_salt16("XCR.FAMILY.SPEND_SALT.V1");
     let (spend_id, sig) = sign_family_spend(
         &crate::cli_chain(),

@@ -342,7 +342,7 @@ fn charge_every_late_path(name: &str, rules: &ProtocolRules) -> Vec<Charge> {
             &chain,
             &ALICE,
             "@alice.xcr",
-            "xcrstealth2_t",
+            "address/private:t",
         )
         .unwrap();
     let register = NodeRpcRequest::RegisterOrTransferHandle {
@@ -352,7 +352,7 @@ fn charge_every_late_path(name: &str, rules: &ProtocolRules) -> Vec<Charge> {
         actor,
         actor_pubkey: actor_pk,
         target_owner: actor,
-        stealth_uri: "xcrstealth2_t".to_owned(),
+        stealth_uri: "address/private:t".to_owned(),
         fee: handle_fee,
         salt: [0u8; 16],
         sig65: h_sig,

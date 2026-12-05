@@ -47,6 +47,10 @@
 
 pub mod worker;
 
+mod release_probe;
+
+pub use release_probe::release_probe;
+
 /// OpenCL C99 8-round RFC 6234 SHA-256 `RecursiveZkState` folding kernel (bit-identical to
 /// `xcr_ponc::execute_zk_fold_from_context` and the `wgpu` WGSL desktop shader).
 pub const OPENCL_ZK_FOLD_KERNEL_SRC: &str = r#"
@@ -190,6 +194,25 @@ pub(crate) fn clamp_work_sizes(
         .div_ceil(local_work_size)
         * local_work_size;
     Some((clamped_threads, global_work_size, local_work_size))
+}
+
+/// The GPU bridge's own decisions, for the release suite. A zero batch is refused. A real
+/// batch is clamped into the sizes the kernel can run. The fold kernel this binary ships is
+/// the one the CPU prover matches. Whether a GPU is present is not part of the result.
+pub fn component_probe() -> Result<(), String> {
+    if clamp_work_sizes(0, 64).is_some() {
+        return Err("a zero GPU batch was accepted".to_owned());
+    }
+    let Some((threads, global, local)) = clamp_work_sizes(1_000, 64) else {
+        return Err("a GPU batch was refused".to_owned());
+    };
+    if threads == 0 || local == 0 || global < local || !global.is_multiple_of(local) {
+        return Err("GPU work sizes were empty".to_owned());
+    }
+    if !OPENCL_ZK_FOLD_KERNEL_SRC.contains("__kernel void zk_fold_search") {
+        return Err("the fold kernel is missing its entry point".to_owned());
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]

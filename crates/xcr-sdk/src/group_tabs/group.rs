@@ -120,7 +120,7 @@ impl Group {
             .map_or_else(|| address.short_hex(), str::to_owned)
     }
 
-    /// Finds a member by full address (hex, with or without `xcr1_`) or by name, ignoring case.
+    /// Finds a member by full address (hex, with or without `address:`) or by name, ignoring case.
     pub fn resolve_member(&self, text: &str) -> Result<Address, TabError> {
         if let Some(address) = parse_address(text) {
             return if self.is_member(&address) {

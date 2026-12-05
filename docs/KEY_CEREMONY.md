@@ -1,8 +1,11 @@
 # The release key ceremony
 
 This is the step-by-step script and checklist for making the release authority's keys. It
-assumes you have never held a key ceremony before. The rule it carries out is in
-[UPGRADES.md](UPGRADES.md) §11, *Making the Phase 1 keys*: a 3-of-5 policy of hybrid keys, made
+assumes you have never held a key ceremony before. The smallest list is the founder and one
+key custodian. Both approve every updated version, and both approve every add, remove, and
+update. The steps below are written for five key custodians; stop after the people you have.
+The rule is in
+[UPGRADES.md](UPGRADES.md) §11, *Making the keys*. The keys are made
 on a computer that is never online. The full list of what the ceremony must produce, and where
 each value is pinned, is in [RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) §1, *Turning
 it on*.
@@ -15,28 +18,33 @@ run.
 
 ## 1. What you will end up with
 
-- **Five signer keys.** Each is a release wallet holding a `HybridSchnorr25519MlDsa65` key
-  (Curve25519 Schnorr plus ML-DSA-65). Each is encrypted with its keyholder's passphrase and
-  stored on its own USB stick, `KEY-1` to `KEY-5`. Each keyholder keeps their stick in a
+- **Five authentication keys.** Each is a release wallet holding a `HybridSchnorr25519MlDsa65` key
+  (Curve25519 Schnorr plus ML-DSA-65). Each is encrypted with its key custodian's passphrase and
+  stored on its own USB stick, `KEY-1` to `KEY-5`. Each key custodian keeps their stick in a
   different place. No person or place ever holds three keys.
-- **One classical key.** A sixth release wallet, on stick `KEY-C`, held by the release
-  coordinator. Its Curve25519 Schnorr key makes the classical signature on every release. It is
-  not a member of the policy, so it can't sign a release on its own.
-- **The release policy.** Any 3 of the 5 signer keys. Its key is 66 hex characters starting
-  `05`, and it is pinned in `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX`.
+- **One pinned authentication key.** The launch key the founder already made, on stick `KEY-C`.
+  It is `595bf972fe2a4284ec08efe0715245a8d94ad00857c6e0cb352937ba4508cff9`, already pinned in
+  `OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX`. The ceremony does not make another one. Its
+  signature authenticates every updated version, and so do the key custodians' authentication keys.
+  An updated version is accepted only when this signature and 3 of the 5 key custodian signatures
+  are both present. This key cannot publish an updated version on its own.
+- **The release key.** The people on the list make it from their authentication keys. The smallest
+  list is the founder at spot 0 and one key custodian, and both of them approve. More than half
+  approve an updated version once the list is longer. When the
+  group grows or shrinks, the next release key uses more than half of the new size. It is 66
+  hex characters starting `05`, and it is pinned in `OFFICIAL_RELEASE_AUTHORITY_KEY_HEX`.
 - **Succession shares.** For each of the six wallets, three Shamir shares, any two of which
   rebuild that wallet (`split-backup --threshold 2 --shares 3`). Each set is held by three people
-  that keyholder trusts. Each share holder holds shares of one keyholder only.
+  that the key custodian trusts. Each share holder holds shares of one key custodian only.
 - **The public record.** The public keys, the policy and their fingerprints, on stick `PUBLIC`.
   Nothing secret is ever copied to it.
 
 ## 2. Roles
 
-- **Keyholders 1 to 5.** Each brings a passphrase they can remember, and the names of three
+- **Key custodians 1 to 5.** Each brings a passphrase they can remember, and the names of three
   share holders.
-- **Release coordinator** (Sam). Holds `KEY-C` and runs the commands in *After the ceremony*.
-  The coordinator may also be one of the keyholders.
-- **Reader and checker.** Two people, keyholders or not, who read the fingerprints aloud and
+- **Founder.** Spot 0 on the list. The one person who started the project. Steers with the core maintainers and the trusted community representatives, and holds one authentication key. There are many core maintainers, and a core maintainer may also be a key custodian. Trusted community representatives represent the broader technical community. Brings the launch key already made, keeps it on `KEY-C`, and runs the commands in *After the ceremony*. There is no second founder. The founder still sits in spot 0. When the founder leaves, spot 0 stays empty. It is not filled. The roles are set out in [GOVERNANCE.md](GOVERNANCE.md) §2.
+- **Reader and checker.** Two people, key custodians or not, who read the fingerprints aloud and
   check them.
 
 ## 3. What to bring
@@ -47,7 +55,8 @@ run.
 - **USB sticks, new, labelled with a permanent marker:**
   - `LIVE`: the Linux system to boot;
   - `TOOLS`: `xcr-cli`;
-  - `KEY-1` to `KEY-5` and `KEY-C`: the wallets, one per stick;
+  - `KEY-1` to `KEY-5` and `KEY-C`: one stick each. `KEY-1` to `KEY-5` start empty. `KEY-C`
+    receives the launch key wallet the founder already made;
   - `PUBLIC`: the public record.
 
   Buy them FAT32-formatted and don't reformat them.
@@ -95,10 +104,26 @@ run.
    - Write the last SHA-256 on the printed copy of this document, as "xcr-cli SHA-256".
 3. Copy `credits-$TAG-linux-x86_64/xcr-cli` to the `TOOLS` stick. Nothing else goes on it.
 
+### 4.3 The public key a key custodian uses at home
+
+The launch key stays the founder's. A key custodian makes their own authentication key the same way, and the founder gives them a different public key while they do it.
+
+1. The founder runs this once, from the phrase that made the launch key, and sends the line it prints.
+   ```
+   xcr-keys enroll-key
+   ```
+   The line is `Public key :` followed by 66 hex characters starting `04`.
+2. The key custodian turns the network off and runs:
+   ```
+   xcr-keys authentication-key --public-key <those 66 hex characters> --wallet <their wallet file>
+   ```
+   Pasting the launch key stops the command. It prints `Authentication key :` followed by 66 hex characters starting `04`. They send that line back. That line is their authentication key in the release key (`release-policy --members`).
+3. They keep the wallet offline, the same way §5.3 keeps a key stick. A key custodian who is in the room for §5.3 uses `release-keygen` there instead.
+
 ## 5. The ceremony
 
 Tick each box on the printed copy as you go. One person types; everyone else watches the
-screen, except while a keyholder types their passphrase.
+screen, except while a key custodian types their passphrase.
 
 ### 5.1 Start the offline computer
 
@@ -131,30 +156,31 @@ screen, except while a keyholder types their passphrase.
       stop.
 - [ ] Unplug `TOOLS`.
 
-### 5.3 Make each wallet
+### 5.3 Make each key custodian's wallet
 
-Do this six times: for keyholders 1 to 5 with `KEY-1` to `KEY-5`, then for the coordinator with
-`KEY-C` (use `N=C`). Only one key stick is plugged in at a time.
+Do this five times, for key custodians 1 to 5 with `KEY-1` to `KEY-5`. Only one key stick is
+plugged in at a time. The founder's authentication key is the launch key already made; it is copied
+in §5.3.1 and is not generated here.
 
 - [ ] Plug in `KEY-N`, find its partition with `lsblk`, and mount it:
       ```bash
-      N=1    # 1 to 5, then C
+      N=1    # 1 to 5
       sudo mount -o uid=$(id -u),gid=$(id -g) /dev/sdb1 /mnt/key
       ./xcr-cli release-keygen --wallet /mnt/key/release-$N.wallet | tee public-$N.txt
       ```
-      It prints `Release Signing PubKey : <64 hex>` and `Quantum-Safe Key : <66 hex starting
-      04>`.
-- [ ] **The keyholder alone** sets the wallet's passphrase. Everyone else looks away.
+      It prints `Authentication key : <64 hex>` and `Key custodian authentication key : <66 hex
+      starting 04>`.
+- [ ] **The key custodian alone** sets the wallet's passphrase. Everyone else looks away.
       ```bash
       ./xcr-cli encrypt-wallet --wallet /mnt/key/release-$N.wallet
       ```
-- [ ] The keyholder checks the passphrase: the keys printed must be the ones in
+- [ ] The key custodian checks the passphrase: the keys printed must be the ones in
       `public-$N.txt`.
       ```bash
       ./xcr-cli release-keygen --wallet /mnt/key/release-$N.wallet
       cat public-$N.txt
       ```
-- [ ] **Succession shares.** The keyholder types the passphrase once more.
+- [ ] **Succession shares.** The key custodian types the passphrase once more.
       ```bash
       ./xcr-cli split-backup --wallet /mnt/key/release-$N.wallet --threshold 2 --shares 3 > shares-$N.txt
       grep 'Share URI' shares-$N.txt
@@ -175,21 +201,39 @@ Do this six times: for keyholders 1 to 5 with `KEY-1` to `KEY-5`, then for the c
       ```bash
       sync && sudo umount /mnt/key
       ```
-      - Unplug `KEY-N` and put it in an envelope labelled with the keyholder's name and the
-        first 8 characters of their `Quantum-Safe Key`.
-      - Seal the envelope; the keyholder signs across the seal and keeps it.
+      - Unplug `KEY-N` and put it in an envelope labelled with the key custodian's name and the
+        first 8 characters of their key custodian authentication key.
+      - Seal the envelope; the key custodian signs across the seal and keeps it.
       - Seal the three share cards in three envelopes for the three share holders.
+
+### 5.3.1 The founder's authentication key is the launch key
+
+- [ ] Plug in the stick that holds the launch key wallet, copy that file to `KEY-C` as
+      `release-C.wallet`, and unplug the source stick. Do not run `release-keygen` to make a
+      new key.
+- [ ] On `KEY-C`, check the wallet and save what it prints:
+      ```bash
+      ./xcr-cli release-keygen --wallet /mnt/key/release-C.wallet | tee public-C.txt
+      ```
+      The line `Authentication key` must be
+      `595bf972fe2a4284ec08efe0715245a8d94ad00857c6e0cb352937ba4508cff9`.
+      If it is anything else, stop.
+- [ ] Encrypt it, check the passphrase, make the three succession shares, test two of them, and
+      seal the stick and the cards, using the same steps as §5.3 with `N=C`.
 
 ### 5.4 Make the policy
 
 - [ ] With all five `public-1.txt` … `public-5.txt` made:
       ```bash
-      m() { sed -n 's/^Quantum-Safe Key *: //p' public-$1.txt; }
-      C=$(sed -n 's/^Release Signing PubKey *: //p' public-C.txt)
+      m() { sed -n 's/^Key custodian authentication key *: //p' public-$1.txt; }
+      C=$(sed -n 's/^Authentication key *: //p' public-C.txt)
       ./xcr-cli release-policy --threshold 3 --members "$(m 1),$(m 2),$(m 3),$(m 4),$(m 5)" --pubkey "$C" | tee policy.txt
       ```
-      It prints the policy text (`xcrmsig1_…`), the classical release key, and the release
-      authority key to pin, which starts `05`. Keep the members in the order 1 to 5.
+      It prints the policy text (`xcrmsig1_…`), the pinned authentication key, and the release
+      key, which starts `05`. Keep the members in the order 1 to 5.
+      A key custodian who made their key at home (§4.3) already has their member: the
+      `Authentication key` line, 66 hex characters starting `04`. Use that line in `--members`
+      in their place.
 
 ### 5.5 The public stick
 
@@ -205,9 +249,9 @@ Do this six times: for keyholders 1 to 5 with `KEY-1` to `KEY-5`, then for the c
 
 ### 5.6 Read the fingerprints aloud, twice
 
-- [ ] Show `policy.txt`. The reader reads the release authority key (`05…`, 66 characters)
+- [ ] Show `policy.txt`. The reader reads the release key (`05…`, 66 characters)
       aloud in groups of four. The checker writes it on the printed copy, then reads it back.
-- [ ] Do the same for the classical release key (64 characters).
+- [ ] Do the same for the pinned authentication key (64 characters).
 - [ ] **Swap roles and do both again.** Both written copies must match the screen and each
       other.
 - [ ] Write the first 16 characters of the `SHA256SUMS` line for `policy.txt` on the paper too.
@@ -219,9 +263,9 @@ Do this six times: for keyholders 1 to 5 with `KEY-1` to `KEY-5`, then for the c
       erases the wallets' copies, the shares file and the shell history.
 - [ ] Unplug the power for a minute. Take out the `LIVE` stick.
 - [ ] Count the sticks: `KEY-1` to `KEY-5` and `KEY-C` in sealed envelopes with their holders,
-      and `PUBLIC` with the coordinator.
+      and `PUBLIC` with the founder.
 
-## 6. After the ceremony: on the coordinator's computer
+## 6. After the ceremony: on the founder's computer
 
 Do this in a checkout of `xcr-core`, with `xcr-desktop` checked out beside it. On Windows, use
 Git Bash. Plug in `PUBLIC`; it is called `/e` below, so use its real drive letter.
@@ -230,12 +274,12 @@ Git Bash. Plug in `PUBLIC`; it is called `/e` below, so use its real drive lette
    ```bash
    cd /e && sha256sum -c SHA256SUMS && cat policy.txt && cd -
    ```
-   Read the `05…` key and the classical key aloud against both written copies once more.
+   Read the release key (`05…`) and the pinned authentication key aloud against both written copies once more.
 2. Pin the keys everywhere.
    ```bash
    cd ~/src/xcr-core && git switch main && git pull
-   C=$(sed -n 's/^Classical release key *: //p' /e/policy.txt)
-   A=$(sed -n 's/^Release authority key (pin this) *: //p' /e/policy.txt)
+   C=$(sed -n 's/^Authentication key *: //p' /e/policy.txt)
+   A=$(sed -n 's/^Release key *: //p' /e/policy.txt)
    scripts/pin-release-authority.sh keys "$C" "$A" --desktop ../xcr-desktop
    ```
 3. Pin the verifier from the testnet release of §4.2:
@@ -251,7 +295,7 @@ Git Bash. Plug in `PUBLIC`; it is called `/e` below, so use its real drive lette
      crates/xcr-release/src/release_authority.rs scripts/install.sh scripts/install.ps1 scripts/redeploy-testnet-node.sh
    git push origin HEAD:main
    ```
-5. Tag `xcr-core` for the apps, and make its first signed release. Follow
+5. Tag `xcr-core` for the apps, and make its first signed updated version. Follow
    [RELEASE_AND_OPERATIONS.md](RELEASE_AND_OPERATIONS.md) §1, *Release tagging and push order*,
    for the version bump, then:
    ```bash
@@ -259,7 +303,7 @@ Git Bash. Plug in `PUBLIC`; it is called `/e` below, so use its real drive lette
    git tag vX.Y.Z-testnet && git push origin vX.Y.Z-testnet
    ```
    - Create the `release-channels` branch once (§1, *Turning it on*).
-   - When `release.yml` has published the release, run:
+   - When `release.yml` has published the updated version, approve it as in §7:
      ```bash
      scripts/publish-node-release.sh vX.Y.Z-testnet --policy "$(sed -n 's/^Release policy (share with every member): //p' /e/policy.txt)" --wallet <KEY-C stick>/release-C.wallet
      ```
@@ -272,40 +316,60 @@ Git Bash. Plug in `PUBLIC`; it is called `/e` below, so use its real drive lette
      Cargo.toml Cargo.lock crates/xcr-desktop/Cargo.toml scripts/install-desktop.sh scripts/install-desktop.ps1
    git push origin HEAD:main
    ```
-   Then publish a desktop release:
+   Then publish an updated version of Credits Desktop, as in §7:
    - `scripts\publish-desktop-release.ps1 -BumpBuild`, then commit, and push the tag
      `desktop-X.Y.N`;
    - `scripts\publish-desktop-release.ps1 -ReleaseTag desktop-X.Y.N -Policy <xcrmsig1_…> -ClassicalWallet <KEY-C>\release-C.wallet`;
-   - once the keyholders have signed, `-Signed desktop-update-desktop-X.Y.N.manifest`.
+   - when three key custodians have replied, the same script with `-AuthorisationKeys` their three lines.
    The `desktop-binaries` branch keeps serving installed apps; don't delete it.
-7. Send every keyholder the `xcrmsig1_` policy text from `policy.txt`, which is public.
-8. Put `KEY-C` back where it is kept. It is plugged in only to sign a release.
+7. Send every key custodian the `xcrmsig1_` policy text from `policy.txt`, which is public.
+8. Put `KEY-C` back where it is kept. It is plugged in only to approve an updated version.
 
-## 7. Signing a release, for each keyholder
+## 7. Approving an updated version
 
-Each release needs three keyholders. Each one signs on their own offline machine (the same
-Debian live stick, network off).
+The release key already exists. An updated version does not make it again. Three key custodians
+approve it, and so does the pinned authentication key.
 
-1. **Sign only after `scripts/publish-node-release.sh` reports that at least 3 independent
-   builders reproduced the same bytes** for this release, and the hashes it shows match the
-   ones the coordinator sent. The script stops by itself when they don't
-   ([REPRODUCIBLE_BUILDS.md](REPRODUCIBLE_BUILDS.md) §6); never sign a manifest it didn't get to.
-2. Copy the manifest file the coordinator sent onto the offline machine, and run:
+1. The publish script checks that three builders made the same files. It stops if they did not.
+   For the node and `xcr-cli`:
    ```bash
-   ./xcr-cli release-cosign --wallet /mnt/key/release-N.wallet --policy <xcrmsig1_…> \
-     --pubkey <classical release key> --manifest <manifest file>
+   scripts/publish-node-release.sh <tag> --policy <xcrmsig1_…> --wallet <KEY-C>/release-C.wallet
    ```
-3. Read what it prints: the release, every file and every SHA-256. If anything is not what
-   you expected, don't send the reply.
-4. Send the coordinator the line `Member signature (send to the combiner): xcrshare1_…`. It is
-   not secret. The coordinator combines three replies with `xcr-cli release-combine`.
+   For Credits Desktop, after the draft exists:
+   ```powershell
+   scripts\publish-desktop-release.ps1 -ReleaseTag desktop-X.Y.N -Policy <xcrmsig1_…> -ClassicalWallet <KEY-C>\release-C.wallet
+   ```
+2. You approve it with your authentication key. The script does that and writes the manifest.
+3. Send that file to three key custodians. Each one, on their own offline machine, reads the
+   updated version, every file and every SHA-256, and runs the `release-cosign` line the script
+   printed. If anything is not what they expected, they send nothing back. If it is, they send
+   you the line `Authorisation key (send to the combiner): xcrshare1_…`. It is not secret.
+4. You publish with those three lines. The same script puts them on the manifest and publishes:
+   ```bash
+   scripts/publish-node-release.sh <tag> --policy <xcrmsig1_…> --manifest <file> --authorisation-keys <line,line,line>
+   ```
+   ```powershell
+   scripts\publish-desktop-release.ps1 -ReleaseTag desktop-X.Y.N -Policy <xcrmsig1_…> -AuthorisationKeys <line,line,line>
+   ```
 
-## 8. If a key is lost
+## 8. If the group changes
 
-- A keyholder who loses their stick or passphrase, or who can no longer act, is replaced by a
-  new policy. It needs 3 signatures of the current policy: `xcr-cli release-policy --replaces
-  <classical>:<policy key> ...`, then `release-cosign` and `release-combine`
-  ([UPGRADES.md](UPGRADES.md) §11, item 3).
-- Two of that keyholder's share holders rebuild the wallet with `combine-backup` only to
-  co-sign that replacement, on an offline machine, and then destroy the rebuilt copy.
-- A suspected theft is handled the same way, at once.
+Add, remove, and update of a core maintainer use the same functions as an updated version. A key custodian does the action by producing an authorisation key with `release-cosign`. `release-combine` puts those keys on the new release key. Spot 0 is the founder. When the founder leaves, that spot stays empty and is not filled. It takes one more authorisation key than an updated version. With the five from this ceremony, an updated version needs 3 and a change to the group needs 4.
+
+1. Write the change. One key custodian authentication key is created, updated, or removed. Spot 0, the founder's key, stays as it is.
+   ```bash
+   xcr-cli release-key-create --members <current keys> --key <new 66 hex> \
+     --replaces <current authentication key>:<current release key> --out change.txt
+   xcr-cli release-key-update --members <current keys> --key <old 66 hex> --new-key <new 66 hex> \
+     --replaces <current authentication key>:<current release key> --out change.txt
+   xcr-cli release-key-remove --members <current keys> --key <old 66 hex> \
+     --replaces <current authentication key>:<current release key> --out change.txt
+   ```
+2. Send `change.txt` to the people who must sign. Each one, on their own offline machine, reads the old list and the new list and runs `release-cosign` on `change.txt`. If the change is not what they expected, they send nothing back. If it is, they send the line `Authorisation key (send to the combiner): xcrshare1_…`. It is not secret. That line is the key for this add, remove, or update.
+3. Wait 30 days. A person who changes their mind is left out.
+4. Combine the lines that are still in. The same command that finishes an updated version finishes this change:
+   ```bash
+   xcr-cli release-combine --policy <current xcrmsig1_…> --manifest change.txt --signatures <line,line,...>
+   ```
+
+They do not hold the ceremony again. In a group of 2, 3, or 4 every key has to produce an authorisation key, so two share holders of an empty seat rebuild that wallet only long enough to produce the key, then destroy the rebuilt copy. From 5 people upward the others can change one key custodian seat without that person's key ([UPGRADES.md](UPGRADES.md) §11, item 3).

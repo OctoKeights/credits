@@ -36,7 +36,7 @@
 //!
 //! A bundle is up to 16 steps (XCR payments, token sends, buys and sells) that all happen or
 //! none do. [`BundleStep`] is what the apps let people build, with recipients still as typed
-//! (`@maya`, `xcr1_…`). [`check_bundle`] walks the steps in order with the worst case at every
+//! (`@maya`, `address:…`). [`check_bundle`] walks the steps in order with the worst case at every
 //! step, catches a step that would run short, and gives the most XCR the bundle can take
 //! (`max_xcr_debit`, signed into the bundle so the node enforces it). Buys and sells carry
 //! their own price limits, from [`buy_price_limit`] and [`sell_price_limit`].
@@ -52,7 +52,7 @@ use crate::{BookLevel, BundleOp, LimitOrder};
 pub const MAX_BUNDLE_STEPS: usize = 16;
 
 /// One step of a bundle as the apps build it. Recipients are kept as typed (`@maya`,
-/// `xcr1_…`) and resolved to addresses only when the bundle is signed.
+/// `address:…`) and resolved to addresses only when the bundle is signed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BundleStep {
     PayXcr {
@@ -378,7 +378,7 @@ pub fn draft_step(
             Ok(crate::Recipient::Pocket(_) | crate::Recipient::Handle(_))
         );
         if !ok {
-            return Err(String::from("Use an @handle or xcr1_ address"));
+            return Err(String::from("Use an @handle or address: address"));
         }
     }
     if kind == StepKind::PayXcr {

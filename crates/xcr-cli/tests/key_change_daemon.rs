@@ -196,7 +196,7 @@ fn the_wallet_builds_a_key_change_and_a_devnet_node_refuses_it_until_switched_on
     assert!(stdout.contains("its key never changed"), "{stdout}");
 
     // A wallet that does not hold the account's key builds nothing.
-    let account_arg = format!("xcr1_{}", xcr_sdk::hex_encode(account.as_bytes()));
+    let account_arg = xcr_sdk::format_payable_address(&account);
     let old_arg = old_w.to_string_lossy().into_owned();
     let (ok, _, stderr) = try_cli(
         &new_w,

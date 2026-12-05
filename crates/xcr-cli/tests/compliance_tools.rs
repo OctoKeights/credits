@@ -93,13 +93,13 @@ fn tax_export_reads_the_encrypted_history() {
         &keys,
         "received",
         Amount::from_chips(150).unwrap(),
-        "xcr1_00",
+        "address:00",
         "",
     );
     let (csv, rows) = cli_tax_export(&WalletFile::new(&wallet), None).unwrap();
     assert_eq!(rows, 2);
     assert!(csv.contains(",sent,out,-2.000000,tx_1,\"rent, March\"\r\n"));
-    assert!(csv.contains(",received,in,1.500000,xcr1_00,\r\n"));
+    assert!(csv.contains(",received,in,1.500000,address:00,\r\n"));
 
     let (_, rows) = cli_tax_export(&WalletFile::new(&wallet), Some(1999)).unwrap();
     assert_eq!(rows, 0);

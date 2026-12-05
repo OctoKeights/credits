@@ -156,6 +156,14 @@ pub fn cli_release_policy(
             xcr_crypto::MAX_MULTISIG_MEMBERS
         ))
     })?;
+    let votes = xcr_sdk::release_approval_threshold(policy.members().len())
+        .ok_or_else(|| invalid_input("a release key needs between 2 and 8 members"))?;
+    if policy.threshold() != votes {
+        return Err(invalid_input(format!(
+            "a group of {} approves an updated version with {votes} keys",
+            policy.members().len()
+        )));
+    }
     if usize::from(policy.threshold()) > MAX_RELEASE_POLICY_THRESHOLD {
         return Err(invalid_input(format!(
             "a release policy may require at most {MAX_RELEASE_POLICY_THRESHOLD} signatures"
@@ -170,6 +178,78 @@ pub fn cli_release_policy(
     let authority = ReleaseAuthority::threshold(classical, &policy)
         .ok_or_else(|| invalid_input("--pubkey is not a valid classical release key"))?;
     Ok((policy_to_uri(&policy), authority))
+}
+
+/// What a key custodian is doing to the list of authentication keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CustodianKeyAction {
+    /// Add one key custodian authentication key.
+    Create,
+    /// Replace one key custodian authentication key with another.
+    Update,
+    /// Drop one key custodian authentication key.
+    Remove,
+}
+
+/// The member list after `action`. Create appends `key`. Update replaces `key` with `new_key`.
+/// Remove drops `key`. The result is 2 to 8 distinct keys, one seat different from `members_csv`.
+pub fn custodian_member_list(
+    action: CustodianKeyAction,
+    members_csv: &str,
+    key: &str,
+    new_key: &str,
+) -> io::Result<String> {
+    let mut members = members_csv
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(canonical_member_key)
+        .collect::<io::Result<Vec<_>>>()?;
+    let key = canonical_member_key(key)?;
+    match action {
+        CustodianKeyAction::Create => {
+            if members.iter().any(|m| m == &key) {
+                return Err(invalid_input("that key is already on the list"));
+            }
+            members.push(key);
+        }
+        CustodianKeyAction::Update => {
+            let new_key = canonical_member_key(new_key)?;
+            if new_key == key {
+                return Err(invalid_input("the updated key is the same key"));
+            }
+            if members.iter().any(|m| m == &new_key) {
+                return Err(invalid_input("the updated key is already on the list"));
+            }
+            let Some(slot) = members.iter_mut().find(|m| *m == &key) else {
+                return Err(invalid_input("that key is not on the list"));
+            };
+            *slot = new_key;
+        }
+        CustodianKeyAction::Remove => {
+            let before = members.len();
+            members.retain(|m| m != &key);
+            if members.len() == before {
+                return Err(invalid_input("that key is not on the list"));
+            }
+        }
+    }
+    if xcr_sdk::release_approval_threshold(members.len()).is_none() {
+        return Err(invalid_input(
+            "the list needs between 2 and 8 key custodian authentication keys",
+        ));
+    }
+    Ok(members.join(","))
+}
+
+fn canonical_member_key(hex: &str) -> io::Result<String> {
+    let hex = hex.trim().to_ascii_lowercase();
+    if parse_member_key(&hex).is_none() {
+        return Err(invalid_input(
+            "a key custodian authentication key is 66 hex characters and starts with 04",
+        ));
+    }
+    Ok(hex)
 }
 
 /// A replacement for the release authority named by `replaces` (`<64-hex classical>:<66-hex
@@ -194,10 +274,9 @@ pub fn cli_release_policy_rotation(
     let mut rotation =
         ReleasePolicyRotation::draft(previous, *next.classical_pubkey(), policy, reason)
             .ok_or_else(|| {
-                invalid_input(format!(
-                    "a replacement must need {} to {MAX_RELEASE_POLICY_THRESHOLD} signatures and differ from the current authority",
-                    xcr_sdk::release_authority::MIN_RELEASE_POLICY_THRESHOLD
-                ))
+                invalid_input(
+                    "a replacement approves updated versions with more than half the new group",
+                )
             })?;
     if !previous.is_threshold() && !rotation.sign_as_single_signer(&load_release_seed(wallet_path)?)
     {
@@ -233,7 +312,10 @@ impl AnyManifest {
             .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("{} is not a release manifest", path.display()),
+                    format!(
+                        "{} is not a manifest for an updated version",
+                        path.display()
+                    ),
                 )
             })
     }
@@ -391,12 +473,18 @@ pub fn cli_release_combine(
             Ok((share.member_index, share.signature))
         })
         .collect::<io::Result<Vec<_>>>()?;
-    let combined = policy.combine(&shares, digest.as_bytes()).ok_or_else(|| {
-        refused(format!(
-            "need valid signatures from {} different members of the release policy",
-            policy.threshold()
-        ))
-    })?;
+    let required = match &manifest {
+        AnyManifest::Rotation(_) => xcr_sdk::release_group_change_threshold(policy.members().len())
+            .ok_or_else(|| refused("a release key needs between 2 and 8 members"))?,
+        _ => policy.threshold(),
+    };
+    let combined = policy
+        .combine_at(&shares, digest.as_bytes(), required)
+        .ok_or_else(|| {
+            refused(format!(
+                "need valid signatures from {required} different members of the release policy"
+            ))
+        })?;
     let attached = match &mut manifest {
         AnyManifest::Desktop(m) => m.attach_authority_signature(&authority, &combined),
         AnyManifest::Node(m) => m.attach_authority_signature(&authority, &combined),
@@ -416,4 +504,48 @@ pub fn cli_release_combine(
         AnyManifest::Archives(m) => m.to_manifest_text(),
         AnyManifest::Rotation(r) => r.to_text(),
     })
+}
+
+#[cfg(test)]
+mod custodian_key_tests {
+    use super::*;
+
+    fn key(n: u8) -> String {
+        format!("04{n:064x}")
+    }
+
+    fn list(ns: &[u8]) -> String {
+        ns.iter().map(|n| key(*n)).collect::<Vec<_>>().join(",")
+    }
+
+    #[test]
+    fn create_appends_one_key_and_update_and_remove_change_that_seat() {
+        let current = list(&[1, 2]);
+        let created =
+            custodian_member_list(CustodianKeyAction::Create, &current, &key(3), "").unwrap();
+        assert_eq!(created, list(&[1, 2, 3]));
+        let updated =
+            custodian_member_list(CustodianKeyAction::Update, &created, &key(2), &key(4)).unwrap();
+        assert_eq!(updated, list(&[1, 4, 3]));
+        let removed =
+            custodian_member_list(CustodianKeyAction::Remove, &updated, &key(4), "").unwrap();
+        assert_eq!(removed, list(&[1, 3]));
+    }
+
+    #[test]
+    fn a_key_change_refuses_a_duplicate_a_missing_key_and_a_list_outside_2_to_8() {
+        let current = list(&[1, 2]);
+        assert!(custodian_member_list(CustodianKeyAction::Create, &current, &key(1), "").is_err());
+        assert!(
+            custodian_member_list(CustodianKeyAction::Update, &current, &key(9), &key(3)).is_err()
+        );
+        assert!(
+            custodian_member_list(CustodianKeyAction::Update, &current, &key(1), &key(2)).is_err()
+        );
+        assert!(custodian_member_list(CustodianKeyAction::Remove, &current, &key(9), "").is_err());
+        assert!(custodian_member_list(CustodianKeyAction::Remove, &current, &key(2), "").is_err());
+        assert!(custodian_member_list(CustodianKeyAction::Create, &current, "ab", "").is_err());
+        let eight = list(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        assert!(custodian_member_list(CustodianKeyAction::Create, &eight, &key(9), "").is_err());
+    }
 }

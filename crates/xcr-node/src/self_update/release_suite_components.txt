@@ -1,0 +1,193 @@
+component xcr-types amounts_0_1_overflow fee_conserved settle_unburned charged_for_seal supply_guard endurance_drip
+types.amount checked_arith saturating_max display_keeps_one_bit
+types.fee 0_1_max guard_below guard_at_floor guard_above
+types.endurance empty_zero nonempty_at_least_one
+types.accounts pocket_vault_both_sides
+types.legacy conserves refuses
+types.ids commitment_round_trip
+component xcr-codec hex_both_cases odd_refused bad_digit_refused len_mismatch_refused nibble percent b64_0_1_2_3 whitespace_ignored bad_char_refused mod4_eq_1_refused stray_refused take_n
+codec.hex lower_upper_mixed empty
+codec.b64 canonical stray_low_bits
+codec.wire ints flags bytes text lists opt unique sampler tables
+component xcr-os-rng wiped_bytes wiped_slice wiped_vec empty_fill fills_differ random_32_differ
+component xcr-crypto hybrid=accept address=accept stealth=round_trip
+crypto.address payable=accept truncated=refuse checksum=refuse raw64=accept node=separated
+crypto.hash sha256=separated blake2b=separated keccak=separated argon2=gated
+crypto.edwards scalar=gated point=torsion-gated schnorr=accept flipped=refuse
+crypto.x25519 agree=accept low-order=zero
+crypto.aead open=accept flipped-tag=refuse replay=refuse nonce0=refuse
+crypto.account fast=accept wots=accept fors=accept store=refuse
+crypto.hybrid sign=accept flipped=refuse other-bytes=refuse spend=gated
+crypto.stealth meta=round-trip short=refuse output=open claim=accept memo=accept
+crypto.ml_dsa sign=accept flipped=refuse crypto.ml_kem agree=accept tamper=diverges
+crypto.aead handshake=accept wrong-network=refuse low-order=refuse replay=refuse
+component xcr-ponc cpu=devnet-1bit dag=accept earn_only=refuse
+ponc.difficulty zero_digest_q8=65536 ff_digest_q8=0 cap_q8=64000 silence=emergency
+ponc.vm devnet=stable nonce=changes signal=changes rounds=0-and-1
+ponc.weights zero_digest=high ff_digest=low zk_tx=0-refused cap=10000
+ponc.share mine=accept weight=nonzero id-flip=refuse low-difficulty=refuse earn-only=refuse edge=refuse zk=accept
+component xcr-zk bulletproof=accept commitment-flip=refuse width=gated
+zk.commit open=accept wrong=refuse pedersen=torsion-gated
+zk.range width=1-and-64 accept illegal=none flipped=refuse
+zk.bulletproof prove=accept flipped=refuse illegal-width=none batch=accept
+zk.transfer conserve=accept mismatch=none fee-flip=refuse
+zk.memo round-trip=accept truncated=refuse wrong-key=refuse
+zk.light tree=accept missing=none epoch=accept quorum=gated
+component xcr-consensus work_credit rules holder_consent btc_genesis governance seal_vote clock lifecycle committee vote_batch bft_dag fast_path sharding signing
+consensus.work_credit stays_at_zero_work stays_at_zero_credits moves step_le_1pct unit_step=2
+consensus.rules mainnet_supply_floor=5000 mainnet_shielded_deposits=false testnet_supply_floor=0_to_5000_at_1000000 testnet_shielded_deposits=true signal_lock=accept signal_fail=refuse
+consensus.holder_consent refuse=tenth_and_more_no accept=silence accept=under_tenth accept=yes_ge_no
+consensus.btc_genesis empty=refuse short=refuse min_constructor=accept unpinned=refuse chain=accept
+consensus.governance weight=full_then_half proposal=lock_and_reject grace=holds activation=accept
+consensus.seal_bft vote=accept vote=refuse certificate=accept certificate=refuse handover=accept engine=accept
+consensus.clock quorum=accept short=refuse step_le_180 seed=accept seed=refuse
+consensus.lifecycle standby=countdown ready=accept premine=accept premine=refuse empty_epoch=rate_stays
+consensus.committee zero_weight=drop bundle=accept bundle=refuse cap=under_one_third empty_directory=refuse
+consensus.vote_batch empty=refuse one=accept proof=accept tampered=refuse quorum=both_sides
+consensus.bft_dag insert=accept forged=refuse missing_parent=refuse commit=both_sides
+consensus.fast_path vault=refuse fee=refuse unknown=refuse signature=refuse nonce=refuse balance=refuse daily=refuse quorum=both_sides equivocation=refuse
+consensus.sharding prefix=0_to_8 empty_root=zero wave=accept vault=refuse
+consensus.signing same=stable nonce=differs kind=differs
+component xcr-net loopback_private unspecified_refused link_local_refused public_accepted empty_krpc_refused krpc_round_trip truncated_krpc_refused peer_one garbage_refused
+component xcr-wire frame_round_trip bad_magic_refused short_refused bad_version_refused unknown_channel_refused bad_checksum_refused length_overclaim_refused rpc_round_trip rpc_unknown_tag_refused rpc_truncated_refused rpc_length_overclaim_refused rpc_bound_refused p2p_round_trip p2p_unknown_tag_refused p2p_truncated_refused p2p_length_overclaim_refused p2p_rule_refused hello_trailing_kept handshake_exact retired_refused socket_family_refused
+component xcr-state empty_refused bad_tag_refused truncated_refused length_overclaim_refused noncanonical_count_refused sample_round_trip leaf_stable limit_boundary vault_exempt free_transfer_day merkle_proof
+component xcr-storage daily_limit_named other_error_not reopened_same bad_magic_refused truncated_header_refused torn_tail_cut intact_bad_payload_refused middle_damage_refused parity_healed parity_over_two_refused group_commit pending_restored
+component xcr-contracts modules=28 accept=1 refuse=1
+contracts.cancel_copilot register=accept sig_flip=refuse window=expired no_copilot=refuse
+contracts.cancellable_sends amount=accept zero=refuse window=boundary sig_flip=refuse
+contracts.checks issue=accept zero=refuse sig_flip=refuse status=open,cashed,cancelled
+contracts.credscript script=accept empty=refuse preimage=accept,refuse window=open,expired witness=accept,refuse
+contracts.deeds_and_endorsements issue=accept empty=refuse sig_flip=refuse proof=valid,mismatch,revoked,expired
+contracts.free_transfers transfer=accept zero=refuse slot=refuse sig_flip=refuse
+contracts.group_pledges deadline=accept,refuse total=accept overflow=refuse create=accept empty=refuse
+contracts.guardian_keys start=accept,refuse record=accept empty=refuse sig_flip=refuse auth=accept,early
+contracts.held_payments_and_drops held=accept zero=refuse drop=accept,refuse burn=accept zero=refuse uri=accept,empty
+contracts.htlc_offers preimage=accept,refuse btc=open eth=closed offer=accept zero=refuse lock_sig_flip=refuse
+contracts.key_rotation may_act=accept,refuse rotate=accept same_key=refuse expired=refuse escape=accept empty_sig=refuse
+contracts.keys verify=accept sig_flip=refuse empty=refuse wrong_key=refuse legacy=accept
+contracts.lanes_and_bundles window=open,early seq=accept,overflow advance=accept,refuse bundle=accept empty=refuse sig_flip=refuse
+contracts.legacy_and_vault note=accept,damaged share=accept,zero scan=accept,direct owner_sig_flip=refuse guardian=accept,not_wots
+contracts.limited_keys grant=accept zero=refuse sig_flip=refuse spend=accept wrong_recipient=refuse adjust_flip=refuse
+contracts.liquidity_pools swap=accept,zero quote=accept,zero pool_sig=accept,flip
+contracts.metered_checks issue=accept zero=refuse cash=accept expired=refuse cancel=accept empty_sig=refuse
+contracts.milestone_pledges schedule=accept,empty deadline=accept,passed veto=pass,half refund=accept,unsorted create=accept empty=refuse
+contracts.offline_allowance open=accept sig_flip=refuse pay=accept wrong_owner=refuse window=closed text=accept,refuse
+contracts.onchain_names normalize=alice short=refuse reserved=refuse register=accept sig_flip=refuse transfer=accept release=accept
+contracts.order_book quote=accept,overflow order=accept zero=refuse sig_flip=refuse fee_transfer=accept,overflow
+contracts.paychan tick=accept over_deposit=refuse settle=accept,wrong_channel subbit=accept,stale reclaim_flip=refuse
+contracts.pocket_registration register=accept sig_flip=refuse empty=refuse other_limit=refuse
+contracts.polls_and_deposit_filter param=accept,low,unconstitutional poll=accept empty=refuse vote=accept,bad_choice filter=accept,too_long sig_flip=refuse
+contracts.price_feeds feed=accept,refuse median=accept,empty fiat=accept,zero,overflow report=accept sig_flip=refuse local=accept,zero
+contracts.restricted_keys band=accept,no_floor bind=accept,flip order=accept empty=refuse overflow=refuse fee_cap=refuse
+contracts.tokens ticker=accept,refuse issue=accept zero_supply=refuse decimals=refuse sig_flip=refuse
+contracts.wire addr=accept,short amt=accept,short scheme=accept,unknown zero_slot=accept,refuse bundle=accept,bad_point sig=accept,empty
+component xcr-release chunk_accepted zero_root_refused empty_chunk_refused wave_unlocks_at_first_seen wave_clamped_to_deadline_minus_one flipped_byte_refused empty_manifest_refused archive_parsed desktop_parsed
+component xcr-secrets networks_differ seed_mark key_file_refuses backup_width owner_only_round_trip
+secrets.network stable_three_networks
+secrets.seed zero_refused fresh_marked
+secrets.key_file current_ok newer_err foreign_none
+secrets.owner missing_fails written_private
+component xcr-stark full_prove_not_in_suite field merkle fri poly transcript pool pool_tx holder_signal clean_origin verifier
+stark.field p_reduces canonical=both_sides inv_zero=zero batch_inv=accept
+stark.merkle empty=refuse one_leaf=accept tampered=refuse
+stark.fri fold=depends_on_input empty=empty stark.poly eval=boundary ntt=roundtrip
+stark.transcript pow=both_sides stark.layout accept=small refuse=bad_params stark.verifier malformed=refuse full_prove_not_in_suite
+stark.pool note=max_accept note=over_refuse decrypt=both_sides tree=accept tampered=refuse era=boundary
+stark.pool_tx empty=refuse short=refuse well_formed=accept uri=both_sides balance=boundary proof=refuse
+stark.holder_signal choice=both_sides path=refuse stark.clean_origin path=refuse root=refuse empty_proof=malformed full_prove_not_in_suite
+stark.pool_air shape=refuse empty_proof=malformed stark.pool_innocence count=refuse stark.pq_reserves tree=both_sides full_prove_not_in_suite
+component xcr-gpu-sys zero_batch_refused batch_clamped kernel_present protocol_round_trip malformed_refused no_device_without_probe
+component xcr-kernel money_epochs=1051201 seal_chain_cases=11
+kernel.money cap_matches_emission empty_and_issued zero_mint_ok exact_ok over_emission_refused twice_refused mainnet_schedule_refused other_networks_ok restated_ok
+kernel.epoch seed_fixed_then_follows reward_four_ways share_refused_then_taken difficulty_floor=768 difficulty_raised=33152
+kernel.shares order_by_work_then_address caps_leave_the_rest_out orphan_dropped keys_required
+kernel.seal time_bounded shares_checked verdicts_both_ways both_fee_splits signals_once body_and_id_change
+kernel.seal_chain checkpoints unreachable_refused empty_ok cases=11
+kernel.constitution same_ok challenge_refused dropped_refused rules_shrink_refused fees_conserved new_entries restart_skips_rules
+component xcr-ops modules=36 accept=1 refuse=1
+ops.account_ops register=accept+empty_sig_refuse claim_stealth=reserved+zero_reserved_refuse
+ops.best_price_swap swap=buy_accept+zero_in_refuse
+ops.burns burn_with_receipt=xcr_accept+zero_refuse
+ops.cancel_copilot register=accept+empty_sig_refuse cancel=empty_sig_refuse live_cancel_accept=not_built
+ops.cancellable_sends create=accept+zero_refuse cancel=empty_sig_refuse live_cancel_accept=not_built
+ops.checks cash_or_cancel=cash_accept+empty_bytes_refuse
+ops.deeds_and_endorsements issue_or_transfer_deed=accept+empty_refuse
+ops.deposit_filter set=accept+empty_sig_refuse
+ops.drops create=accept+zero_refuse
+ops.free_transfers transfer=accept+zero_refuse
+ops.group_pledges create=accept+empty_title_refuse
+ops.guardian_and_family register_guardian_key=accept+empty_sig_refuse
+ops.handles register_or_transfer=alice_accept+short_name_refuse
+ops.held_payments create=accept+zero_refuse
+ops.htlc lock=accept+empty_sig_refuse claim=preimage_accept+wrong_preimage_refuse refund=unknown_refuse
+ops.key_rotation rotate=accept+malformed_refuse register_escape_key=accept+empty_sig_refuse
+ops.lanes_and_bundles lane_pay=accept+lane0_refuse lane_advance=empty_refuse live_advance_accept=not_built bundle=transfer_accept+empty_refuse
+ops.legacy_policy set_policy=accept+empty_sig_refuse heartbeat=accept+empty_sig_refuse begin_claim=no_plan_refuse live_claim_accept=not_built
+ops.limited_keys execute=spend_accept+empty_grant_refuse
+ops.liquidity_pools pool_liquidity=add_accept+zero_refuse
+ops.metered_checks cash_or_cancel=cancel_accept+empty_bytes_refuse
+ops.milestone_pledges create=accept+empty_refuse
+ops.offline_allowance open=accept+zero_refuse
+ops.orders place=bid_accept+zero_units_refuse cancel=empty_sig_refuse live_cancel_accept=not_built
+ops.paychan open=accept+zero_refuse
+ops.polls action=create_accept+empty_refuse
+ops.pq_pool transact=malformed_bytes_refuse frontier=empty_accept+corrupt_refuse notes=accept nullifier_status=accept live_proof=not_built
+ops.prices submit_report=accept+bad_feed_refuse local_currency_payment=accept+zero_refuse
+ops.restricted_keys bind_trade_key=accept+empty_band_refuse
+ops.script_vaults lock=accept+empty_sig_refuse spend=push_true_accept+missing_refuse
+ops.staged_ledger debit=missing_refuse+funded_accept credit=missing_refuse+funded_accept+overflow_refuse
+ops.summary supply_and_contracts=accept refuse=none_read_only
+ops.token_payments converting_payment=accept+zero_refuse token_fee_transfer=accept+zero_refuse
+ops.tokens issue=accept+zero_supply_refuse send=accept+zero_units_refuse
+ops.vault deposit=accept+zero_refuse queue_withdrawal=accept+zero_refuse emergency_cancel=owner_accept+empty_sig_refuse
+ops.root execute=none+malformed_lock charge_split=burn_now+deferred opened_marker=distinct reject=refused unchanged=accepted
+component xcr-durable-fs sibling_tmp write_round_trip replace_no_tmp rename_moves sync_parent_ok
+durable.fs truncate failed_rename_keeps failed_tmp_keeps
+node.account_ops wrong_limit_refused owner_opened
+node.contracts offer_list_accepted junk_offer_refused
+node.exchange_and_polls summary_accepted unsigned_cancel_refused
+node.genesis_unlock empty_refused verifier_refused
+node.guardian_and_family grant_used stored_limit_used
+node.pq_pool notes_accepted bad_tx_refused
+node.pools_and_onboarding prices_accepted unsigned_report_refused
+node.cancel_copilot none_in_force
+node.cancellable_sends none_due unsigned_cancel_refused
+node.vault_and_legacy vault_read_is_read status_is_not
+node.self_update shadow_day=1440 shadow_deadline=60 mode_parsed side_document health_rollback
+mesh.anchors bad=0 good=1
+mesh.client_rpc socket-loop
+mesh.commits missing=none day=19675
+mesh.contract_ops socket-loop
+mesh.contract_routing pay_channels=true status=false
+mesh.data_folder fresh=accepted other_network=refused
+mesh.epoch_shares missing=empty damaged=empty
+mesh.epoch_state missing=none saved=3
+mesh.fast_pay vault=refused unknown_sender=refused
+mesh.frames known=true stranger=false short=false
+mesh.genesis socket-loop
+mesh.gossip_outbox socket-loop
+mesh.gpu_prover read
+mesh.handovers socket-loop
+mesh.identity reload=same other_folder=different damaged_wallet=refused
+mesh.mine_and_vote socket-loop
+mesh.payment_guards empty=ready pocket_ahead_of_ledger=not_ready
+mesh.payment_handlers socket-loop
+mesh.payment_verify proof_ok=true proof_bad=true
+mesh.peer_handlers socket-loop
+mesh.peers missing=0 parsed=1 heard_empty=0
+mesh.ponc_miner one_core=1 many_cores=32
+mesh.pool_spend_handlers socket-loop
+mesh.pool_spends empty_refused=true cap_one=3072 cap_eight=384 digest_stable=true
+mesh.rate_limits allowed=12 cap=12
+mesh.seal_agreement grace_short=1s grace_long=2s
+mesh.seal_apply empty_circulating=0 empty_burned=0
+mesh.seal_chain_store finalized_tx_is_link=false
+mesh.seal_snapshot_store empty_refused=true garbage_refused=true
+mesh.side_log bad_magic=empty append=read_back
+mesh.startup socket-loop
+mesh.stealth_handlers socket-loop
+mesh.stealth_store empty=refused first=stored second=already
+mesh.sync_handlers socket-loop
+mesh.tick socket-loop
+mesh.votes this_epoch=true no_committee=true
+mesh.wan_sync empty=Some(0) bad_record_refused=true

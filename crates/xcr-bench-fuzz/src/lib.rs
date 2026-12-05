@@ -43,10 +43,10 @@
 //!    verifier (`BulletproofRange64`, `EpochStateHeader`, `StateInclusionProof`).
 //! 2. **Byzantine Safety Under Active `f < N/3` Attack (`3f + 1 = 7, f = 2`):** Proves double-spend
 //!    equivocation fails, split-brain BFT DAG proposals cannot commit two histories, Sybil PoNC
-//!    floods gain zero weight, and `2/7` malicious basket oracle spikes cannot distort Phase-2 pricing.
+//!    floods gain zero weight, and a forged work spike cannot move the work rate by more than 1%.
 
 use xcr_consensus::{
-    BasketObservation, BftDagEngine, ConsensusError, DagVertex, FastPathEngine, GlobalBasketOracle,
+    BftDagEngine, ConsensusError, DagVertex, EndogenousThermodynamicIndex, FastPathEngine,
     QuorumCommittee, QuorumMember, ShardConfig, ShardedFastPathCluster,
     assign_validators_to_shards, tx_signing_digest,
 };
@@ -201,7 +201,7 @@ pub struct ByzantineAuditReport {
     pub minority_collusion_blocked: bool,
     pub split_brain_dag_blocked: bool,
     pub sybil_share_flood_blocked: bool,
-    pub oracle_manipulation_blocked: bool,
+    pub rate_spike_clamped: bool,
 }
 
 /// Simulates a 7-validator network (`700` total weight, quorum threshold `467`) where `2` Byzantine
@@ -358,55 +358,10 @@ pub fn run_byzantine_adversary_simulation() -> ByzantineAuditReport {
     }
     let sybil_share_flood_blocked = forged_accepted == 0;
 
-    // 5. Phase-2 Global Basket Oracle Poisoning: 5 honest nodes report ~1,000,000; 2 Byzantine
-    //    attackers report extreme `1` (crash) and `999,999,999` (hyperinflation):
-    let mut oracle = GlobalBasketOracle::new(1_000_000, EpochId(0));
-    let mut obs = Vec::new();
-    for v in &vals[0..5] {
-        obs.push(BasketObservation {
-            validator: v.address(),
-            weight: 100,
-            shelter_materials_micros: 1_000_500,
-            food_staples_micros: 1_000_500,
-            energy_kwh_micros: 1_000_500,
-            healthcare_micros: 1_000_500,
-            education_micros: 1_000_500,
-            compute_bandwidth_micros: 1_000_500,
-            scientific_research_micros: 1_000_500,
-            emergency_resilience_micros: 1_000_500,
-            entertainment_micros: 1_000_500,
-        });
-    }
-    obs.push(BasketObservation {
-        validator: vals[5].address(),
-        weight: 100,
-        shelter_materials_micros: 1,
-        food_staples_micros: 1,
-        energy_kwh_micros: 1,
-        healthcare_micros: 1,
-        education_micros: 1,
-        compute_bandwidth_micros: 1,
-        scientific_research_micros: 1,
-        emergency_resilience_micros: 1,
-        entertainment_micros: 1,
-    });
-    obs.push(BasketObservation {
-        validator: vals[6].address(),
-        weight: 100,
-        shelter_materials_micros: 999_999_999,
-        food_staples_micros: 999_999_999,
-        energy_kwh_micros: 999_999_999,
-        healthcare_micros: 999_999_999,
-        education_micros: 999_999_999,
-        compute_bandwidth_micros: 999_999_999,
-        scientific_research_micros: 999_999_999,
-        emergency_resilience_micros: 999_999_999,
-        entertainment_micros: 999_999_999,
-    });
-    let next_basket = oracle
-        .update_from_quorum(EpochId(1), &obs, committee.quorum_threshold())
-        .unwrap();
-    let oracle_manipulation_blocked = next_basket == 1_000_500;
+    // 5. A forged mountain of work cannot move the sealed rate by more than 1% in one epoch.
+    let mut rate = EndogenousThermodynamicIndex::new(1_000_000);
+    let spiked = rate.observe_epoch(u128::MAX / 4, Amount::from_bits(1));
+    let rate_spike_clamped = spiked > 1_000_000 && spiked <= 1_010_000;
 
     let _ = ShardConfig::new(0);
     let _ = ShardedFastPathCluster::new;
@@ -417,9 +372,12 @@ pub fn run_byzantine_adversary_simulation() -> ByzantineAuditReport {
         minority_collusion_blocked,
         split_brain_dag_blocked,
         sybil_share_flood_blocked,
-        oracle_manipulation_blocked,
+        rate_spike_clamped,
     }
 }
+
+mod release_probe;
+pub use release_probe::release_probe;
 
 #[cfg(test)]
 mod tests {
@@ -441,7 +399,7 @@ mod tests {
                 minority_collusion_blocked: true,
                 split_brain_dag_blocked: true,
                 sybil_share_flood_blocked: true,
-                oracle_manipulation_blocked: true,
+                rate_spike_clamped: true,
             }
         );
     }

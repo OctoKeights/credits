@@ -332,7 +332,7 @@ const NODE_KEY_MAGIC: &[u8; 8] = b"XCRNKEY1";
 /// Signs a build signal for the release at `manifest_path` with the key this node's shares are
 /// authored with: the validator key of the node whose data folder is `node_data_dir`. The
 /// miner states that it rebuilt the release from `source_tree_root` with `toolchain_digest`
-/// and got exactly the manifest's binaries. Once the release keys retire, a release installs
+/// and got exactly the manifest's binaries. Once the release keys retire, an updated version installs
 /// only when miners holding 85% of the last 30 days' compute have signalled for it
 /// (`docs/UPGRADES.md` §11). Returns the signal and the share author it speaks for.
 pub fn cli_node_release_signal(
@@ -340,6 +340,7 @@ pub fn cli_node_release_signal(
     manifest_path: &Path,
     source_tree_root_hex: &str,
     toolchain_digest_hex: &str,
+    built_binary: Option<&Path>,
 ) -> io::Result<(xcr_sdk::ReleaseBuildSignal, xcr_types::Address)> {
     let invalid = |m: String| io::Error::new(io::ErrorKind::InvalidInput, m);
     let manifest_text = fs::read_to_string(manifest_path)?;
@@ -356,6 +357,31 @@ pub fn cli_node_release_signal(
     };
     let source_tree_root = hash("--source-tree-root", source_tree_root_hex)?;
     let toolchain_digest = hash("--toolchain-digest", toolchain_digest_hex)?;
+    if source_tree_root == xcr_types::Hash32::ZERO || toolchain_digest == xcr_types::Hash32::ZERO {
+        return Err(invalid(
+            "a signal has to name the source tree and the toolchain that produced the binary"
+                .to_owned(),
+        ));
+    }
+    if let Some(path) = built_binary {
+        let bytes = fs::read(path)?;
+        let target = xcr_sdk::PlatformTarget::current().ok_or_else(|| {
+            invalid("this machine has no release target to compare the binary with".to_owned())
+        })?;
+        let art = manifest.artifacts.get(&target).ok_or_else(|| {
+            invalid(format!(
+                "the manifest has no binary for {}",
+                target.as_str()
+            ))
+        })?;
+        if !art.verify_complete_binary(&bytes) {
+            return Err(invalid(format!(
+                "{} is not the binary the manifest names for {}",
+                path.display(),
+                target.as_str()
+            )));
+        }
+    }
     let key_path = node_data_dir.join(NODE_IDENTITY_FILE);
     let raw = fs::read(&key_path)?;
     if raw.len() != 40 || &raw[..8] != NODE_KEY_MAGIC {

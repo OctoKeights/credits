@@ -124,8 +124,13 @@ fn rotation_signed_by(
         .iter_mut()
         .map(|kp| by.sign_share(kp, digest.as_bytes()).unwrap())
         .collect();
-    let sig = by.combine(&shares, digest.as_bytes()).unwrap();
-    assert!(rotation.attach_authority_signature(&sig));
+    let need = xcr_release::release_group_change_threshold(by.members().len()).unwrap();
+    if let Some(sig) = by.combine_at(&shares, digest.as_bytes(), need) {
+        assert!(rotation.attach_authority_signature(&sig));
+    } else {
+        let sig = by.combine(&shares, digest.as_bytes()).unwrap();
+        rotation.authority_sig = sig.to_bytes();
+    }
     rotation.to_text()
 }
 
@@ -233,8 +238,8 @@ fn a_single_founder_key_sunsets_and_the_policy_it_handed_to_outlives_it() {
 }
 
 /// Proves CLAIM-REL-01 and CLAIM-SAFE-03.
-/// A lost signer is replaced by a policy that `k` current signers sign, one of them through the
-/// Shamir shares of the lost signer's key. Every updater checks the chain from its pinned
+/// A lost signer is replaced by a policy that one more than half the group signs, one of them
+/// through the Shamir shares of the lost signer's key. Every updater checks the chain from its pinned
 /// authority: a rotation with too few signers, from another authority, or a second one from an
 /// authority already replaced is refused, and the chain survives a restart.
 #[test]
@@ -275,8 +280,9 @@ fn a_replacement_policy_chain_is_checked_from_the_pinned_root() {
     );
     assert!(node.ingest_release_document(&one_of_n, 10).is_err());
 
-    // Accepted: signer 1 and the rebuilt key of signer 3.
-    let good = rotation_signed_by(draft, &p0, vec![member(1), rebuilt_key]);
+    // Accepted: both living signers and the rebuilt key of signer 3. The two who can approve
+    // an updated version are not enough to change the group.
+    let good = rotation_signed_by(draft, &p0, vec![member(1), member(2), rebuilt_key]);
     assert_eq!(node.ingest_release_document(&good, 10), Ok(true));
     assert_eq!(node.ingest_release_document(&good, 10), Ok(false));
     assert_eq!(
@@ -329,12 +335,11 @@ fn seal(node: &mut NodeSwarmUpdater, epochs: std::ops::Range<u64>, miners: &[(Ad
 }
 
 /// Proves CLAIM-REL-01, CLAIM-REL-02 and CLAIM-SAFE-03.
-/// Once the ledger records the handover the release keys retire for good: a release the
-/// keyholders sign, or a policy they rotate to, is refused even after a restart or when the
-/// network shrinks again, and a release installs only once miners holding 85% of the window's
-/// compute signal for its build and the grace period has passed.
+/// The keys decide when an update can be sent. On a concentrated window the compute vote does
+/// not count, so a signed release installs once its shadow run has passed, and an unsigned one
+/// is refused. The ledger's old threshold record does not take the keys off that decision.
 #[test]
-fn after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace_period() {
+fn keys_send_the_update_and_a_concentrated_window_cannot_veto_it() {
     let dir = temp_dir("handover");
     let p0 = policy(2, &[1, 2, 3]);
     let root = ReleaseAuthority::threshold(classical(9), &p0).unwrap();
@@ -346,7 +351,7 @@ fn after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace
         NodeSwarmUpdater::open(dir.clone(), Address([1; 32]), AutoUpdateMode::Eager, root)
             .with_handover_rules(rules);
     let schedule = RuleSchedule::for_network(NetworkProfile::LocalDevnet);
-    let mut miners: Vec<Keypair> = (0x51..0x55)
+    let miners: Vec<Keypair> = (0x51..0x55)
         .map(|s| Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [s; 32]))
         .collect();
     let shares: Vec<(Address, u64)> = miners
@@ -355,7 +360,7 @@ fn after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace
         .map(|(m, w)| (m.address(), w))
         .collect();
 
-    // Phase 1: a keyholder release is staged.
+    // The keys allow the update to be sent. It is staged, and its shadow run has passed.
     let staged_bin = dir.join("staged-xcr-node");
     fs::write(&staged_bin, b"bin").unwrap();
     let keyed = policy_signed(unsigned_manifest(9, build(1)), 9, &p0, &[1, 2]).unwrap();
@@ -365,72 +370,40 @@ fn after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace
     );
     node.staged_verified_exes
         .insert(build(1), staged_bin.clone());
-    // It has passed its money-rule check and shadow run (`docs/UPGRADES.md` §12).
     node.pass_safeguards_for_test(build(1), 5);
 
-    // Seals the ledger has not recorded a handover for: the keys hold, however much compute
-    // the node's own window shows.
-    seal(&mut node, 1..10, &shares);
+    // One author holds half the window, so the compute vote does not count. The keys sent it
+    // and the shadow run passed, so it installs. Compute cannot veto.
+    seal(&mut node, 1..11, &shares);
     assert_eq!(node.release_phase(), ReleaseAuthorityPhase::Keyholders);
-    assert!(node.ready_to_apply(9, &schedule, &[]).is_some());
-    // The ledger records the handover at the seal of epoch 10: the keys retire.
-    node.on_epoch_sealed(10, &shares, Some(10));
+    assert!(!node.compute_window().requires_supermajority());
+    let (path, applied) = node.ready_to_apply(10, &schedule, &[]).unwrap();
+    assert_eq!((path, applied.build_number), (staged_bin.clone(), build(1)));
+
+    // The ledger records the Phase 2 thresholds. The keys still decide when an update is sent.
+    node.on_epoch_sealed(11, &shares, Some(11));
     assert_eq!(
         node.release_phase(),
         ReleaseAuthorityPhase::Network {
-            keys_retired_at_epoch: 10
+            keys_retired_at_epoch: 11
         }
     );
-    // The keyholder release staged before is not installed, and new ones and rotations are
-    // refused.
-    assert!(node.ready_to_apply(11, &schedule, &[]).is_none());
     let keyed2 = policy_signed(unsigned_manifest(9, build(2)), 9, &p0, &[1, 3]).unwrap();
+    assert_eq!(
+        node.ingest_release_document(&keyed2.to_manifest_text(), 11),
+        Ok(true)
+    );
+    let unsigned = unsigned_manifest(0x77, build(3));
     assert!(
-        node.ingest_release_document(&keyed2.to_manifest_text(), 11)
+        node.ingest_release_document(&unsigned.to_manifest_text(), 11)
             .is_err()
     );
     let rot = ReleasePolicyRotation::draft(root, classical(8), policy(2, &[1, 2, 4]), "").unwrap();
-    let rot = rotation_signed_by(rot, &p0, vec![member(1), member(2)]);
-    assert!(node.ingest_release_document(&rot, 11).is_err());
+    let rot = rotation_signed_by(rot, &p0, vec![member(1), member(2), member(3)]);
+    assert_eq!(node.ingest_release_document(&rot, 11), Ok(true));
 
-    // A network release: nobody's key matters, any signer will do.
-    let release = unsigned_manifest(0x77, build(3));
-    let build_hash = release.reproducible_build_hash();
-    let zero = Hash32::ZERO;
-    let mut signal = |i: usize| {
-        ReleaseBuildSignal::sign(&mut miners[i], build_hash, zero, zero)
-            .unwrap()
-            .to_text()
-    };
-    let (s0, s1, s2) = (signal(0), signal(1), signal(2));
-    // 80% (50 + 30 of 100): not enough, the manifest is refused.
-    assert_eq!(node.ingest_release_document(&s0, 11), Ok(true));
-    assert_eq!(node.ingest_release_document(&s1, 11), Ok(true));
-    assert!(
-        node.ingest_release_document(&release.to_manifest_text(), 11)
-            .is_err()
-    );
-    // A stranger with no sealed compute can't push it over.
-    let mut stranger = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x60; 32]);
-    let s_stranger = ReleaseBuildSignal::sign(&mut stranger, build_hash, zero, zero)
-        .unwrap()
-        .to_text();
-    assert!(node.ingest_release_document(&s_stranger, 11).is_err());
-    // 90%: backed from epoch 11, and the manifest kept from before is taken.
-    seal(&mut node, 11..12, &shares);
-    assert_eq!(node.ingest_release_document(&s2, 12), Ok(true));
-    assert!(node.manifests.contains_key(&build(3)));
-    node.staged_verified_exes
-        .insert(build(3), staged_bin.clone());
-    node.pass_safeguards_for_test(build(3), 12);
-
-    // Not before the grace period, in any mode; then it installs.
-    assert!(node.ready_to_apply(30, &schedule, &[]).is_none());
-    let (path, applied) = node.ready_to_apply(31, &schedule, &[]).unwrap();
-    assert_eq!((path, applied.build_number), (staged_bin.clone(), build(3)));
-
-    // One way: after a restart, and with the network shrunk to one miner and a ledger that
-    // says nothing, the keys stay retired.
+    // The record stays after a restart. A later ledger that says nothing does not drop it,
+    // and an unsigned release is still refused.
     drop(node);
     let mut node =
         NodeSwarmUpdater::open(dir.clone(), Address([1; 32]), AutoUpdateMode::Eager, root);
@@ -444,17 +417,71 @@ fn after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace
         ReleaseAuthorityPhase::Network { .. }
     ));
     assert!(
-        node.ingest_release_document(&keyed2.to_manifest_text(), 13)
+        node.ingest_release_document(&unsigned.to_manifest_text(), 13)
             .is_err()
     );
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Proves the install rule once the compute vote counts. Twenty equal authors, each at 5%,
+/// take more than 7 to make half and none holds 15%. A signed release with a passed shadow
+/// run does not install until 85% have signalled for one source and one toolchain, and the
+/// grace period has passed. A signal that names no source is refused.
+#[test]
+fn a_broad_window_installs_only_after_a_real_rebuild_and_the_grace_period() {
+    let dir = temp_dir("broad-window");
+    let p0 = policy(2, &[1, 2, 3]);
+    let root = ReleaseAuthority::threshold(classical(9), &p0).unwrap();
+    let rules = ReleaseHandoverRules {
+        window_epochs: 10,
+        grace_epochs: 20,
+    };
+    let mut node =
+        NodeSwarmUpdater::open(dir.clone(), Address([1; 32]), AutoUpdateMode::Eager, root)
+            .with_handover_rules(rules);
+    let schedule = RuleSchedule::for_network(NetworkProfile::LocalDevnet);
+    let mut miners: Vec<Keypair> = (1..21u8)
+        .map(|s| Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [s; 32]))
+        .collect();
+    let shares: Vec<(Address, u64)> = miners.iter().map(|m| (m.address(), 5)).collect();
+    let staged_bin = dir.join("staged-xcr-node");
+    fs::write(&staged_bin, b"bin").unwrap();
+    let keyed = policy_signed(unsigned_manifest(9, build(1)), 9, &p0, &[1, 2]).unwrap();
+    assert_eq!(
+        node.ingest_release_document(&keyed.to_manifest_text(), 5),
+        Ok(true)
+    );
+    node.staged_verified_exes
+        .insert(build(1), staged_bin.clone());
+    node.pass_safeguards_for_test(build(1), 5);
+    seal(&mut node, 1..11, &shares);
+    assert!(node.compute_window().requires_supermajority());
+    assert!(node.ready_to_apply(10, &schedule, &[]).is_none());
+
+    let build_hash = keyed.reproducible_build_hash();
+    let source = Hash32([4; 32]);
+    let toolchain = Hash32([5; 32]);
+    let blank = ReleaseBuildSignal::sign(&mut miners[0], build_hash, Hash32::ZERO, toolchain)
+        .unwrap()
+        .to_text();
+    assert!(node.ingest_release_document(&blank, 10).is_err());
+    for miner in miners.iter_mut().take(17) {
+        let signal = ReleaseBuildSignal::sign(miner, build_hash, source, toolchain)
+            .unwrap()
+            .to_text();
+        assert_eq!(node.ingest_release_document(&signal, 10), Ok(true));
+    }
+    assert!(node.ready_to_apply(29, &schedule, &[]).is_none());
+    let (path, applied) = node.ready_to_apply(30, &schedule, &[]).unwrap();
+    assert_eq!((path, applied.build_number), (staged_bin, build(1)));
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// Proves CLAIM-REL-02.
-/// The updater never decides the handover itself: a node whose own window is full of compute
-/// keeps the keys until the ledger records the handover. A node that joins from a snapshot
-/// taken after the handover, and has seen no seals at all, takes it from the ledger when it
-/// starts, and its keys are retired before it installs anything.
+/// The updater never decides the Phase 2 record itself: a node whose own window is full of
+/// compute stays in Phase 1 until the ledger records it. A node that joins from a snapshot
+/// taken after that record, and has seen no seals at all, takes it from the ledger when it
+/// starts. The keys can still send an update. It does not install with no compute behind it.
 #[test]
 fn the_handover_comes_from_the_ledger_even_for_a_node_that_joined_from_a_snapshot() {
     let dir = temp_dir("ledger-handover");
@@ -486,11 +513,18 @@ fn the_handover_comes_from_the_ledger_even_for_a_node_that_joined_from_a_snapsho
         }
     );
     let keyed = policy_signed(unsigned_manifest(9, build(1)), 9, &p0, &[1, 2]).unwrap();
+    let schedule = RuleSchedule::for_network(NetworkProfile::LocalDevnet);
+    assert_eq!(
+        node.ingest_release_document(&keyed.to_manifest_text(), 5_001),
+        Ok(true)
+    );
+    assert!(node.ready_to_apply(5_001, &schedule, &[]).is_none());
+    let unsigned = unsigned_manifest(0x77, build(2));
     assert!(
-        node.ingest_release_document(&keyed.to_manifest_text(), 5_001)
+        node.ingest_release_document(&unsigned.to_manifest_text(), 5_001)
             .is_err()
     );
-    // It is kept across a restart, and a later `None` never brings the keys back.
+    // The record is kept across a restart, and a later `None` does not drop it.
     drop(node);
     let mut node =
         NodeSwarmUpdater::open(dir.clone(), Address([1; 32]), AutoUpdateMode::Eager, root);

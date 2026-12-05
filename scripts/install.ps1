@@ -37,22 +37,22 @@
 #   Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/xcr-org/xcr-core/<tag>/scripts/install.ps1 -OutFile install.ps1
 #   $env:XCR_VERSION = "<tag>"; powershell -ExecutionPolicy Bypass -File .\install.ps1
 #
-# Installs xcr-node and xcr-cli from a release of xcr-core: the newest release on a channel
-# ($env:XCR_CHANNEL, default testnet), or the release named in $env:XCR_VERSION (a tag).
+# Installs xcr-node and xcr-cli from an updated version of xcr-core: the newest updated version on a channel
+# ($env:XCR_CHANNEL, default testnet), or the updated version named in $env:XCR_VERSION (a tag).
 #
-# What it checks. Each release has a signed archive manifest (XCR_ARCHIVES_V1): every archive's
-# name and SHA-256, the tag and the channel, signed by the release authority (a classical and a
-# quantum-safe signature). The newest release of a channel is the manifest on the
-# `release-channels` branch, so this script never asks GitHub which release is "latest". The
+# What it checks. Each updated version has a signed archive manifest (XCR_ARCHIVES_V1): every archive's
+# name and SHA-256, the tag and the channel, approved with the authentication key and the release key.
+# The newest updated version on a channel is the manifest on the
+# `release-channels` branch, so this script never asks GitHub which updated version is "latest". The
 # manifest is checked by xcr-release-verify.exe, a small program this script downloads and checks
-# against the SHA-256 pinned below, with the release keys pinned below. A manifest or archive
+# against the SHA-256 pinned below, with the authentication key and the release key pinned below. A manifest or archive
 # that fails is refused and nothing is installed.
 #
-# Until the release authority key is pinned there is no signature to check. For a testnet
-# release the script then says so and checks the archive only against the .sha256 file published
-# next to it, which catches a damaged download but not a forged release. A Mainnet release
+# Until the release key is pinned there is no authorisation key to check. For a testnet
+# updated version the script then says so and checks the archive only against the .sha256 file published
+# next to it, which catches a damaged download but not a forged updated version. A Mainnet updated version
 # ($env:XCR_CHANNEL = "mainnet", or a tag without "testnet" in it, the rule release.yml uses) is
-# never installed that way: without a verified signature the script stops with exit code 1.
+# never installed that way: without the authentication key and the release key the script stops with exit code 1.
 #
 # Settings: $env:XCR_VERSION (a tag), $env:XCR_CHANNEL (testnet or mainnet), $env:XCR_INSTALL_DIR.
 # For tests: $env:XCR_RELEASE_URL, a directory URL holding the release files and its
@@ -67,7 +67,7 @@ $InstallDir = if ($env:XCR_INSTALL_DIR) { $env:XCR_INSTALL_DIR } else { Join-Pat
 $Target     = "windows-x86_64"
 
 # The release authority (crates/xcr-release/src/release_authority.rs; a test keeps these equal).
-$ReleaseClassicalKey = "5209f3b372912a03d185bfa8c0523bd38dc09d5c7b62a73574ae380fa0f79902"
+$ReleaseClassicalKey = "595bf972fe2a4284ec08efe0715245a8d94ad00857c6e0cb352937ba4508cff9"
 $ReleaseAuthorityKey = "040000000000000000000000000000000000000000000000000000000000000000"
 # xcr-release-verify.exe: the release it is downloaded from and its SHA-256
 # (docs/RELEASE_AND_OPERATIONS.md, "Signed release archives").
@@ -77,7 +77,7 @@ $VerifierSha256 = ""
 # A tag, channel or file name is letters, digits, '.', '_' and '-' only.
 function Test-Plain([string]$Name) { return $Name -cmatch '^[A-Za-z0-9_][A-Za-z0-9._-]*$' }
 if (-not (Test-Plain $Channel)) { throw "XCR_CHANNEL '$Channel' is not a channel name" }
-if ($Tag -and -not (Test-Plain $Tag)) { throw "XCR_VERSION '$Tag' is not a release tag" }
+if ($Tag -and -not (Test-Plain $Tag)) { throw "XCR_VERSION '$Tag' is not a tag" }
 
 function Get-Url([string]$Url, [string]$OutFile) {
     if ($Url.StartsWith("file://")) {
@@ -105,7 +105,7 @@ New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
 try {
     if ($Pinned) {
         if (-not $VerifierTag -or -not $VerifierSha256) {
-            throw "This installer pins the release authority but not the xcr-release-verify program, so it can't check a release. Nothing was installed. Use the install.ps1 of a later release tag (https://github.com/$Repo/releases)."
+            throw "This installer pins the authentication key and the release key but not the xcr-release-verify program, so it can't check an updated version. Nothing was installed. Use the install.ps1 of a later tag (https://github.com/$Repo/releases)."
         }
         $Verifier = Join-Path $TmpDir "xcr-release-verify.exe"
         Write-Host "==> Downloading the release verifier (xcr-release-verify, $VerifierTag)..."
@@ -122,7 +122,7 @@ try {
         $Expect = if ($Tag) { @("--tag", $Tag) } else { @("--channel", $Channel) }
         $Keys = @("--pubkey", $ReleaseClassicalKey, "--authority", $ReleaseAuthorityKey)
         $Listing = & $Verifier $Manifest --target $Target @Expect @Keys
-        if ($LASTEXITCODE -ne 0) { throw "The release archive manifest was refused (see above); nothing was installed." }
+        if ($LASTEXITCODE -ne 0) { throw "The archive manifest was refused (see above); nothing was installed." }
         $ResolvedTag = ($Listing | Where-Object { $_ -like "tag=*" } | Select-Object -First 1).Substring(4)
         $Archive     = ($Listing | Where-Object { $_ -like "file=*" } | Select-Object -First 1).Substring(5)
         if (-not (Test-Plain $ResolvedTag) -or -not (Test-Plain $Archive)) { throw "Unexpected verifier output." }
@@ -130,20 +130,20 @@ try {
         $ArchivePath = Join-Path $TmpDir $Archive
         Write-Host "==> Downloading $Archive..."
         Get-Url "$(Get-ReleaseBase $ResolvedTag)/$Archive" $ArchivePath
-        # A Mainnet release must be signed by a k-of-n release policy, never a single key.
+        # A Mainnet updated version must be signed by a k-of-n release policy, never a single key.
         $Mainnet = if ($Channel -eq "mainnet" -or $ResolvedTag -notlike "*testnet*") { @("--mainnet") } else { @() }
         & $Verifier $Manifest --target $Target @Expect --archive $ArchivePath @Mainnet @Keys | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "$Archive doesn't match the signed release manifest; nothing was installed." }
-        Write-Host "==> Verified: signed by the release authority."
+        if ($LASTEXITCODE -ne 0) { throw "$Archive doesn't match the signed manifest; nothing was installed." }
+        Write-Host "==> Verified: the authentication key and the release key match."
     } else {
         # Mainnet fails closed: no pinned key means no verified signature, so nothing is installed.
         function Stop-UnsignedMainnet([string]$What) {
             # Like every refusal here, a terminating error: exit code 1 under -File.
-            throw "$What is a Mainnet release, and Mainnet is installed only with a verified release signature. This installer doesn't pin the release authority key yet, so it can't check one. Nothing was installed. Use the install.ps1 of a later release tag, or build from source."
+            throw "$What is a Mainnet updated version, and Mainnet installs one only when the authentication key and the release key both match. This installer doesn't pin the release key yet, so it can't check one. Nothing was installed. Use the install.ps1 of a later tag, or build from source."
         }
         if ($Channel -eq "mainnet") { Stop-UnsignedMainnet "Channel mainnet" }
-        if ($Tag -and $Tag -notlike "*testnet*") { Stop-UnsignedMainnet "Release $Tag" }
-        Write-Warning "The Credits release authority key is not pinned yet, so this installer can't check a release signature. The archive is checked only against the SHA-256 file published next to it: that catches a damaged download, not a forged release. Testnet only: a Mainnet release is refused until the key is pinned."
+        if ($Tag -and $Tag -notlike "*testnet*") { Stop-UnsignedMainnet "Updated version $Tag" }
+        Write-Warning "The Credits release key is not pinned yet, so this installer can't check an updated version. The archive is checked only against the SHA-256 file published next to it: that catches a damaged download, not a forged updated version. Testnet only: a Mainnet updated version is refused until the key is pinned."
         $ResolvedTag = $Tag
         if (-not $ResolvedTag) {
             try {
@@ -161,13 +161,13 @@ try {
                 if ($Newest -and $Newest[0].tag_name) { $ResolvedTag = $Newest[0].tag_name }
             } catch {}
         }
-        if (-not (Test-Plain $ResolvedTag)) { throw "Couldn't find a release to install; set XCR_VERSION to a release tag." }
+        if (-not (Test-Plain $ResolvedTag)) { throw "Couldn't find an updated version to install; set XCR_VERSION to a tag." }
         if ($ResolvedTag -notlike "*testnet*") { Stop-UnsignedMainnet "Release $ResolvedTag" }
         $Archive     = "credits-$ResolvedTag-$Target.tar.gz"
         $ArchivePath = Join-Path $TmpDir $Archive
         $ShaPath     = Join-Path $TmpDir "$Archive.sha256"
         $BaseUrl     = Get-ReleaseBase $ResolvedTag
-        Write-Host "==> Downloading $Archive and its SHA-256 checksum (release $ResolvedTag)..."
+        Write-Host "==> Downloading $Archive and its SHA-256 checksum (updated version $ResolvedTag)..."
         Get-Url "$BaseUrl/$Archive" $ArchivePath
         Get-Url "$BaseUrl/$Archive.sha256" $ShaPath
         $ExpectedSha = ((Get-Content -Raw $ShaPath).Trim() -split '\s+')[0].ToLowerInvariant()
@@ -201,7 +201,7 @@ try {
     Write-Host "=========================================================================="
     Write-Host "  Credits (∀ / XCR) $ResolvedTag installed to $InstallDir"
     Write-Host "=========================================================================="
-    Write-Host "  1. Check a release manifest yourself, offline:"
+    Write-Host "  1. Check an updated version's manifest yourself, offline:"
     Write-Host "     xcr-cli release-verify --manifest credits-archives.manifest"
     Write-Host ""
     Write-Host "  2. Join the Live Global Public Testnet (solo PoNC rewards every 60s):"

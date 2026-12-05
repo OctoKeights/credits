@@ -81,6 +81,9 @@ pub mod restricted_keys;
 pub mod tokens;
 pub mod wire;
 
+mod release_probe;
+pub use release_probe::release_probe;
+
 /// The network the contract unit tests sign for.
 #[cfg(test)]
 pub(crate) const TEST_CHAIN: xcr_types::ChainDomain =

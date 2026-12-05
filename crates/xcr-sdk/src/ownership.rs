@@ -279,7 +279,7 @@ mod tests {
             Err(OwnershipError::Malformed)
         );
         assert_eq!(
-            read_ownership_proof(&crate::TEST_CHAIN, "xcr1_abcdef012345"),
+            read_ownership_proof(&crate::TEST_CHAIN, "address:abcdef012345"),
             Err(OwnershipError::Malformed)
         );
     }

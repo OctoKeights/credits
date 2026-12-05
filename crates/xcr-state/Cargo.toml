@@ -16,6 +16,8 @@ xcr-contracts = { path = "../xcr-contracts" }
 [features]
 # Sample records of every kind, for other crates' tests.
 samples = []
+# Compiles the pinned log checks into the library so `xcr-node --release-suite` can run them.
+release-suite = ["samples"]
 
 [lints]
 workspace = true

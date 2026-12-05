@@ -140,16 +140,16 @@ check() { # <file> <path in SHA256SUMS> <plain|strip>
 }
 for arch in x86_64 aarch64; do
     f="$FILES/xcr-node-linux-$arch.tar.gz"
-    [ -f "$f" ] || die "the release has no xcr-node-linux-$arch.tar.gz"
+    [ -f "$f" ] || die "the updated version has no xcr-node-linux-$arch.tar.gz"
     check "$f" "xcr-node-linux-$arch.tar.gz" plain
     f="$FILES/xcr-release-verify-linux-$arch"
     [ ! -f "$f" ] || check "$f" "linux-$arch/xcr-release-verify" plain
 done
 f="$FILES/credits-$TAG-linux-x86_64.tar.gz"
-[ -f "$f" ] || die "the release has no credits-$TAG-linux-x86_64.tar.gz"
+[ -f "$f" ] || die "the updated version has no credits-$TAG-linux-x86_64.tar.gz"
 check "$f" "credits-$TAG-linux-x86_64.tar.gz" plain
 f="$FILES/credits-$TAG-windows-x86_64.tar.gz"
-[ -f "$f" ] || die "the release has no credits-$TAG-windows-x86_64.tar.gz"
+[ -f "$f" ] || die "the updated version has no credits-$TAG-windows-x86_64.tar.gz"
 mkdir -p "$WORK/win"
 tar -xzf "$f" -C "$WORK/win"
 for exe in xcr-node.exe xcr-cli.exe; do

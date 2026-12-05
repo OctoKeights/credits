@@ -53,7 +53,7 @@ use xcr_types::{Address, Amount};
 use crate::node_rpc::DEFAULT_RPC_TIMEOUT;
 use crate::wallet_file::{cli_sidecar_path, load_wallet_seed};
 
-/// Exports the wallet's `Pocket` address and shareable `xcrstealth2_...` Stealth Meta-Address URI.
+/// Exports the wallet's `Pocket` address and shareable `address/private:...` Stealth Meta-Address URI.
 pub fn cli_stealth_address(wallet_path: &WalletFile) -> io::Result<(Address, String)> {
     let master = load_wallet_seed(wallet_path)?;
     let pocket_seed = xcr_sdk::pocket_secret(&master);

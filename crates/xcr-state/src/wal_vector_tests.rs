@@ -32,6 +32,8 @@
 //                            :::::::::::                                                         //
 // ============================================================================================== //
 
+#![cfg_attr(not(test), allow(dead_code))]
+
 //! The bytes of every kind of write-ahead log record, pinned in
 //! `tests/vectors/wal_records.txt`.
 //!
@@ -39,6 +41,7 @@
 //! node holds a log written with them. The file was written by the original hand-written
 //! encoder, before the record table replaced it.
 
+#[cfg(test)]
 use std::collections::BTreeSet;
 
 use crate::archival::ArchiveRecord;
@@ -114,7 +117,7 @@ const KIND_COUNT: usize = 46;
 
 /// One line per sample: its name, size, tag, length and the SHA-256 of `tag ‖ payload`, and
 /// the bytes themselves when there are few.
-fn vector_lines() -> String {
+pub(super) fn vector_lines() -> String {
     let mut out = String::new();
     let mut line = |sample: &Sample, bytes: Vec<u8>| {
         let digest = hex(&xcr_crypto::sha256(&bytes));
@@ -208,12 +211,8 @@ fn the_decoder_returns_every_sample_and_refuses_the_refused_ones() {
     }
 }
 
-/// The state-root leaves of Pockets, legacy states and offline allowances are hashes of the same bytes
-/// their log records hold, so they are pinned too, in `tests/vectors/wal_leaf_hashes.txt`
-/// (also written before the record table replaced the hand-written encoder). A changed line
-/// means nodes would disagree about the state root.
-#[test]
-fn state_leaves_built_from_record_bytes_match_the_pinned_vectors() {
+/// One line per record that has a state-root leaf: the leaf this build hashes from that record.
+pub(super) fn leaf_lines() -> String {
     let mut actual = String::new();
     for sample in wal_samples::all() {
         let leaf = match &sample.record {
@@ -239,6 +238,67 @@ fn state_leaves_built_from_record_bytes_match_the_pinned_vectors() {
         let leaf = leaf.map_or("none".to_owned(), |h| hex(h.as_bytes()));
         actual.push_str(&format!("{} {} leaf={leaf}\n", sample.name, sample.mode));
     }
+    actual
+}
+
+#[allow(dead_code)]
+fn pinned_matches(name: &str, actual: &str, pinned: &str) -> Result<usize, String> {
+    let pinned = pinned.replace("\r\n", "\n");
+    let want: Vec<&str> = pinned.lines().collect();
+    let got: Vec<&str> = actual.lines().collect();
+    if want.len() != got.len() || want.iter().zip(got.iter()).any(|(a, b)| a != b) {
+        let mismatch = want
+            .iter()
+            .zip(got.iter())
+            .enumerate()
+            .find(|(_, (a, b))| a != b)
+            .map(|(i, (a, b))| format!("line {}: expected {a:?} got {b:?}", i + 1))
+            .unwrap_or_else(|| {
+                format!("{} pinned lines, {} from this build", want.len(), got.len())
+            });
+        return Err(format!("{name}: {mismatch}"));
+    }
+    Ok(want.len())
+}
+
+/// Log records, the ones the decoder must refuse, and the state leaves those records produce.
+/// `(record lines, refused records, leaf lines)`.
+#[cfg(feature = "release-suite")]
+pub fn check_release_suite() -> Result<(usize, usize, usize), String> {
+    let records = pinned_matches(
+        "wal records",
+        &vector_lines(),
+        include_str!("../tests/vectors/wal_records.txt"),
+    )?;
+    let mut refused = 0usize;
+    for sample in wal_samples::refused() {
+        let bytes = tagged_unchecked(&sample.record);
+        if WalRecord::from_tagged_bytes(&bytes).is_some() {
+            return Err(format!("{} should be refused", sample.name));
+        }
+        refused += 1;
+    }
+    for sample in wal_samples::all() {
+        let bytes = sample.record.to_tagged_bytes();
+        if WalRecord::from_tagged_bytes(&bytes).as_ref() != Some(&sample.record) {
+            return Err(format!("{} did not round-trip", sample.name));
+        }
+    }
+    let leaves = pinned_matches(
+        "state leaves",
+        &leaf_lines(),
+        include_str!("../tests/vectors/wal_leaf_hashes.txt"),
+    )?;
+    Ok((records, refused, leaves))
+}
+
+/// The state-root leaves of Pockets, legacy states and offline allowances are hashes of the same bytes
+/// their log records hold, so they are pinned too, in `tests/vectors/wal_leaf_hashes.txt`
+/// (also written before the record table replaced the hand-written encoder). A changed line
+/// means nodes would disagree about the state root.
+#[test]
+fn state_leaves_built_from_record_bytes_match_the_pinned_vectors() {
+    let actual = leaf_lines();
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/vectors/wal_leaf_hashes.txt"

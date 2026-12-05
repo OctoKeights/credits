@@ -38,23 +38,20 @@
 //! Drives the continuous progression of Credits (`XCR`) from `Block 0` (`Supply == 0.000000 XCR`)
 //! across PoNC Share-DAG epochs, dynamic micro-fee updates, closed-loop `70/15/15`
 //! `SecurityEndurancePool` + `15%` fee-burn accounting, `>= 85%` compute governance, and the
-//! deterministic **Option C `Phase 1 -> Phase 2` Global Cost-of-Living Basket crossover**.
+//! sealed work-per-credit rate (`EndogenousThermodynamicIndex`).
 
 use xcr_crypto::{PublicKey, domain_hash};
 use xcr_ponc::{EpochSettlement, EpochShareDag};
 use xcr_types::{
-    Address, Amount, ChainDomain, DynamicFeeController, EpochId, Hash32, MaturityMetrics,
-    MonetaryPhase, SecurityEndurancePool,
+    Address, Amount, ChainDomain, DynamicFeeController, EpochId, Hash32, MonetaryPhase,
+    SecurityEndurancePool,
 };
 
 use crate::btc_genesis::{
     BitcoinCheckpoint, BitcoinGenesisChainProof, BitcoinHeaderRules, GenesisCrossing,
     verify_mainnet_genesis_chain,
 };
-use crate::{
-    BasketObservation, MIN_MINT_COLLATERAL_BPS, QuorumCommittee, ReserveVaultEngine,
-    UpgradeGovernanceEngine,
-};
+use crate::{EndogenousThermodynamicIndex, QuorumCommittee, UpgradeGovernanceEngine};
 
 /// Canonical Mainnet `Epoch 0` Fair-Launch unlock timestamp:
 /// **Friday, 1 January 2027 at `00:00:00 UTC` (`1,798,761,600` Unix seconds)** — New Year's Day 2027 (`∀` — "For All").
@@ -330,11 +327,12 @@ pub struct EpochTransitionReport {
     pub circulating_supply: Amount,
     pub total_burned: Amount,
     pub next_base_fee: Amount,
-    pub phase2_just_unlocked: bool,
+    /// The sealed work-per-credit rate after this epoch, in micro-units of work per credit.
+    pub work_rate_micros: u64,
     pub active_phase: MonetaryPhase,
 }
 
-/// Autonomous multi-epoch protocol state coordinator managing Phase 1 -> Phase 2 evolution.
+/// Autonomous multi-epoch protocol state. One monetary phase from epoch 0.
 pub struct EpochLifecycleEngine {
     pub beacon: VerifiableGenesisBeacon,
     pub current_epoch: EpochId,
@@ -345,13 +343,13 @@ pub struct EpochLifecycleEngine {
     pub governance: UpgradeGovernanceEngine,
     pub phase: MonetaryPhase,
     pub fee_controller: DynamicFeeController,
-    pub reserve_engine: ReserveVaultEngine,
+    pub work_rate: EndogenousThermodynamicIndex,
     pub active_committee: Option<QuorumCommittee>,
 }
 
 impl EpochLifecycleEngine {
     /// Initializes a brand-new network at `Epoch 0` with `0.000000 XCR` circulating supply.
-    pub fn from_fair_genesis(beacon: VerifiableGenesisBeacon, initial_basket_micros: u64) -> Self {
+    pub fn from_fair_genesis(beacon: VerifiableGenesisBeacon) -> Self {
         let current_epoch_seed = beacon.derive_epoch0_seed();
         let phase = MonetaryPhase::Phase1Bootstrap {
             epoch: EpochId(0),
@@ -372,25 +370,21 @@ impl EpochLifecycleEngine {
             governance: UpgradeGovernanceEngine::new(),
             phase,
             fee_controller: DynamicFeeController::new_default(),
-            reserve_engine: ReserveVaultEngine::new(initial_basket_micros),
+            work_rate: EndogenousThermodynamicIndex::new(1_000_000),
             active_committee: None,
         }
     }
 
     /// Finalizes `share_dag` for `current_epoch`, distributes pool-free PoNC + `70%` fee +
     /// `SecurityEndurancePool` drip rewards, deposits `15%` into `endurance_pool`, burns `15%` of
-    /// fees, updates dynamic base fees, elects the `E_{k+1}` committee, and triggers the
-    /// irreversible **Phase 1 -> Phase 2 Global Basket crossover** once `metrics` mature.
-    #[allow(clippy::too_many_arguments)]
+    /// fees, updates dynamic base fees, elects the `E_{k+1}` committee, and folds this seal's
+    /// verified work and worker payout into the work-per-credit rate.
     pub fn advance_epoch(
         &mut self,
         share_dag: &EpochShareDag,
         collected_epoch_fees: Amount,
         utilization_bps: u32,
         validator_directory: &[(Address, PublicKey, u16)],
-        metrics: &MaturityMetrics,
-        phase2_basket_obs: &[BasketObservation],
-        phase2_market_price_micros: Option<u64>,
     ) -> EpochTransitionReport {
         assert_eq!(share_dag.epoch, self.current_epoch);
 
@@ -432,41 +426,19 @@ impl EpochLifecycleEngine {
 
         let committee =
             QuorumCommittee::elect_from_settlement(next_epoch, &settlement, validator_directory);
-        let quorum_threshold = committee.quorum_threshold();
         self.active_committee = Some(committee);
         self.current_epoch = next_epoch;
         self.current_epoch_seed = next_epoch_seed;
 
-        let was_unlocked = self.reserve_engine.phase2_unlocked;
-        let now_unlocked = self.reserve_engine.try_unlock_phase2(metrics);
-        let phase2_just_unlocked = !was_unlocked && now_unlocked;
-
-        if now_unlocked {
-            if !phase2_basket_obs.is_empty() {
-                let _ = self.reserve_engine.oracle.update_from_quorum(
-                    next_epoch,
-                    phase2_basket_obs,
-                    quorum_threshold,
-                );
-            }
-            if let Some(mkt) = phase2_market_price_micros {
-                let _ = self
-                    .reserve_engine
-                    .pid
-                    .step(self.reserve_engine.oracle.basket_target_micros, mkt);
-            }
-            self.phase = MonetaryPhase::Phase2GlobalBasket {
-                epoch: next_epoch,
-                basket_index_micros: self.reserve_engine.oracle.basket_target_micros,
-                min_collateral_ratio_bps: MIN_MINT_COLLATERAL_BPS,
-            };
-        } else {
-            self.phase = MonetaryPhase::Phase1Bootstrap {
-                epoch: next_epoch,
-                circulating_supply: self.circulating_supply,
-                total_burned: self.total_burned,
-            };
-        }
+        let verified_work: u128 = settlement.payouts.iter().map(|(_, _, w)| u128::from(*w)).sum();
+        let paid_bits: u128 = settlement.payouts.iter().map(|(_, paid, _)| paid.bits() as u128).sum();
+        let distributed = Amount::from_bits(u64::try_from(paid_bits).unwrap_or(u64::MAX));
+        let work_rate_micros = self.work_rate.observe_epoch(verified_work, distributed);
+        self.phase = MonetaryPhase::Phase1Bootstrap {
+            epoch: next_epoch,
+            circulating_supply: self.circulating_supply,
+            total_burned: self.total_burned,
+        };
 
         EpochTransitionReport {
             closed_epoch,
@@ -476,7 +448,7 @@ impl EpochLifecycleEngine {
             circulating_supply: self.circulating_supply,
             total_burned: self.total_burned,
             next_base_fee: self.fee_controller.base_fee(),
-            phase2_just_unlocked,
+            work_rate_micros,
             active_phase: self.phase,
         }
     }
@@ -513,7 +485,7 @@ mod tests {
         else {
             panic!("Genesis timestamp with valid public beacon must unlock Epoch 0");
         };
-        let mut lifecycle = EpochLifecycleEngine::from_fair_genesis(beacon, 1_000_000);
+        let mut lifecycle = EpochLifecycleEngine::from_fair_genesis(beacon);
         assert_eq!(lifecycle.circulating_supply, Amount::ZERO);
 
         let v1 = Keypair::from_seed(SignatureScheme::Ed25519, [1; 32]);
@@ -544,21 +516,13 @@ mod tests {
             );
             dag0.submit_share(sh).unwrap();
         }
-        let early_metrics = MaturityMetrics {
-            active_compute_nodes: 50,
-            distinct_autonomous_systems: 12,
-            consecutive_deep_epochs: 1,
-        };
         let r0 = lifecycle.advance_epoch(
             &dag0,
             Amount::from_bits(10_000), // 3,000 bits burned!
             5_000,
             &dir,
-            &early_metrics,
-            &[],
-            None,
         );
-        assert!(!r0.phase2_just_unlocked);
+        assert!(r0.work_rate_micros > 0);
         assert_eq!(r0.total_burned, Amount::from_bits(1_500));
         assert_eq!(lifecycle.endurance_pool.balance, Amount::from_bits(1_500));
         assert_eq!(
@@ -570,7 +534,7 @@ mod tests {
             MonetaryPhase::Phase1Bootstrap { .. }
         ));
 
-        // Epoch 1: Network crosses global decentralization maturity -> Phase 2 unlocks automatically!
+        // Epoch 1: the work rate moves with this seal.
         let mut dag1 = EpochShareDag::new(EpochId(1), lifecycle.current_epoch_seed, 3, vm_cfg);
         for (i, addr) in [v1.address(), v2.address(), v3.address()]
             .into_iter()
@@ -588,69 +552,16 @@ mod tests {
             );
             dag1.submit_share(sh).unwrap();
         }
-        let mature_metrics = MaturityMetrics {
-            active_compute_nodes: 12_500,
-            distinct_autonomous_systems: 640,
-            consecutive_deep_epochs: 45_000,
-        };
-        let obs = vec![
-            BasketObservation {
-                validator: v1.address(),
-                weight: 800,
-                shelter_materials_micros: 1_001_000,
-                food_staples_micros: 1_001_000,
-                energy_kwh_micros: 1_001_000,
-                healthcare_micros: 1_001_000,
-                education_micros: 1_001_000,
-                compute_bandwidth_micros: 1_001_000,
-                scientific_research_micros: 1_001_000,
-                emergency_resilience_micros: 1_001_000,
-                entertainment_micros: 1_001_000,
-            },
-            BasketObservation {
-                validator: v2.address(),
-                weight: 800,
-                shelter_materials_micros: 1_001_000,
-                food_staples_micros: 1_001_000,
-                energy_kwh_micros: 1_001_000,
-                healthcare_micros: 1_001_000,
-                education_micros: 1_001_000,
-                compute_bandwidth_micros: 1_001_000,
-                scientific_research_micros: 1_001_000,
-                emergency_resilience_micros: 1_001_000,
-                entertainment_micros: 1_001_000,
-            },
-            BasketObservation {
-                validator: v3.address(),
-                weight: 800,
-                shelter_materials_micros: 1_001_000,
-                food_staples_micros: 1_001_000,
-                energy_kwh_micros: 1_001_000,
-                healthcare_micros: 1_001_000,
-                education_micros: 1_001_000,
-                compute_bandwidth_micros: 1_001_000,
-                scientific_research_micros: 1_001_000,
-                emergency_resilience_micros: 1_001_000,
-                entertainment_micros: 1_001_000,
-            },
-        ];
         let r1 = lifecycle.advance_epoch(
             &dag1,
             Amount::from_bits(20_000),
             6_200, // Slightly elevated utilization -> dynamic base fee nudges gently
             &dir,
-            &mature_metrics,
-            &obs,
-            Some(995_000),
         );
-        assert!(r1.phase2_just_unlocked);
+        assert!(r1.work_rate_micros > 0);
         assert!(matches!(
             r1.active_phase,
-            MonetaryPhase::Phase2GlobalBasket {
-                basket_index_micros: 1_001_000,
-                min_collateral_ratio_bps: 20_000,
-                ..
-            }
+            MonetaryPhase::Phase1Bootstrap { .. }
         ));
     }
 

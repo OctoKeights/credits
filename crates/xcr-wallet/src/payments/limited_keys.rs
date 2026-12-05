@@ -146,7 +146,7 @@ pub(super) fn issue_limited_key(
     } else {
         Some(cli_resolve_pocket_address(recipient, ctx.node).map_err(|_| {
             format!(
-                "Couldn't find `{}` on the network. A limited key pays a public address (xcr1_…) or an @handle.",
+                "Couldn't find `{}` on the network. A limited key pays a public address (address:…) or an @handle.",
                 recipient.trim()
             )
         })?)

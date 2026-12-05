@@ -151,6 +151,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use xcr_crypto::format_payable_address;
 use xcr_net::NodeRpcResponse;
 use xcr_storage::PersistentLedger;
 use xcr_types::{Address, Amount, EpochId, Hash32};
@@ -314,8 +315,9 @@ fn hex_prefix_bounds_32(hex_part: &str) -> Option<([u8; 32], [u8; 32])> {
     Some((low, high))
 }
 
-/// Resolves an Explorer/CLI `InspectQuery` (`xcr1_<prefix>` Pocket or `64-hex` `Tx ID`) into a
-/// cryptographically verifiable `<256B` Merkle account proof or finalized transaction confirmation.
+/// Resolves an Explorer/CLI `InspectQuery` (`address:…`, hex prefix Pocket, or `64-hex` `Tx ID`)
+/// into a cryptographically verifiable `<256B` Merkle account proof or finalized transaction
+/// confirmation.
 pub fn handle_inspect_query(
     ledger: &PersistentLedger,
     active_epoch: EpochId,
@@ -334,21 +336,42 @@ pub fn handle_inspect_query(
     }
 
     let q = raw_query.trim().to_ascii_lowercase();
-    let hex_part = q.strip_prefix("xcr1_").unwrap_or(&q);
+    if let Some(addr) = xcr_crypto::parse_payable_address(&q)
+        && let Some(result) =
+            pocket_inspect_result(ledger, addr, format_payable_address(&addr), active_epoch)
+    {
+        return result;
+    }
+    // Hex prefix lookup (raw hex only; labeled `address:` forms need a full checksum).
+    let hex_part = q
+        .strip_prefix("address:")
+        .map(|rest| {
+            if rest.len() > 8 {
+                &rest[..rest.len().saturating_sub(8)]
+            } else {
+                rest
+            }
+        })
+        .unwrap_or(&q);
     if hex_part.len() >= 6
+        && hex_part.bytes().all(|b| b.is_ascii_hexdigit())
         && let Some((low, high)) = hex_prefix_bounds_32(hex_part)
     {
         if let Some((&found_addr, _)) = ledger
             .pockets
             .range(Address::from_bytes(low)..=Address::from_bytes(high))
             .next()
-            && let Some(result) =
-                pocket_inspect_result(ledger, found_addr, found_addr.short_hex(), active_epoch)
+            && let Some(result) = pocket_inspect_result(
+                ledger,
+                found_addr,
+                format_payable_address(&found_addr),
+                active_epoch,
+            )
         {
             return result;
         }
 
-        if !q.starts_with("xcr1_")
+        if !q.starts_with("address:")
             && hex_part.len() >= 12
             && let Some(&tx_id) = ledger
                 .finalized_txs

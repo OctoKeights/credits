@@ -608,8 +608,9 @@ fn a_two_of_three_archive_manifest_needs_two_members() {
 }
 
 /// A single founder key hands over to a 2-of-3 policy with `release-policy --replaces`, and that
-/// policy hands over to the next with two members' `release-cosign` and `release-combine`. The
-/// chain checks from the founder's key; a replacement co-signed by one member is refused.
+/// policy hands over to the next with all three members' `release-cosign` and `release-combine`.
+/// Two members can approve an updated version. Changing the group takes the third. The chain
+/// checks from the founder's key.
 #[test]
 fn release_policies_hand_over_through_the_command_line() {
     let dir = test_dir("rotation");
@@ -665,7 +666,8 @@ fn release_policies_hand_over_through_the_command_line() {
         chain.head().authority_key_hex()
     );
 
-    // Member 2 is replaced by member 3: an unsigned draft, which needs two co-signers.
+    // Member 2 is replaced by member 3. An updated version needs two of these three.
+    // Changing the group needs all three.
     let draft = cli_release_policy_rotation(
         &current,
         2,
@@ -686,6 +688,13 @@ fn release_policies_hand_over_through_the_command_line() {
     )
     .unwrap();
     assert!(seen.contains("member 2 retired"));
+    let (_, share1) = cli_release_cosign(
+        &WalletFile::new(&members[1]),
+        &policy,
+        &file,
+        Some(&classical),
+    )
+    .unwrap();
     let (_, share2) = cli_release_cosign(
         &WalletFile::new(&members[2]),
         &policy,
@@ -693,10 +702,18 @@ fn release_policies_hand_over_through_the_command_line() {
         Some(&classical),
     )
     .unwrap();
-    assert!(cli_release_combine(&policy, &share0, &file, Some(&classical)).is_err());
+    assert!(
+        cli_release_combine(
+            &policy,
+            &format!("{share0},{share2}"),
+            &file,
+            Some(&classical),
+        )
+        .is_err()
+    );
     let signed = cli_release_combine(
         &policy,
-        &format!("{share0},{share2}"),
+        &format!("{share0},{share1},{share2}"),
         &file,
         Some(&classical),
     )
@@ -744,7 +761,7 @@ fn a_miner_signals_a_build_with_its_node_key() {
 
     let (root, toolchain) = ("11".repeat(32), "22".repeat(32));
     let (signal, signer) =
-        cli_node_release_signal(&node_dir, &manifest, &root, &toolchain).unwrap();
+        cli_node_release_signal(&node_dir, &manifest, &root, &toolchain, None).unwrap();
     assert_eq!(signer, author);
     assert_eq!(signal.signer_address(), author);
     assert_eq!(
@@ -755,7 +772,7 @@ fn a_miner_signals_a_build_with_its_node_key() {
     let parsed = xcr_sdk::ReleaseBuildSignal::from_text(&signal.to_text()).unwrap();
     assert_eq!(parsed, signal);
 
-    assert!(cli_node_release_signal(&dir, &manifest, &root, &toolchain).is_err());
-    assert!(cli_node_release_signal(&node_dir, &manifest, "abc", &toolchain).is_err());
+    assert!(cli_node_release_signal(&dir, &manifest, &root, &toolchain, None).is_err());
+    assert!(cli_node_release_signal(&node_dir, &manifest, "abc", &toolchain, None).is_err());
     let _ = fs::remove_dir_all(&dir);
 }

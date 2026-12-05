@@ -64,8 +64,14 @@ mod seal_limits;
 mod sync_item;
 mod sync_item_table;
 mod wire;
-#[cfg(test)]
+#[cfg(any(test, feature = "release-suite"))]
 mod wire_tests;
+
+#[cfg(any(test, feature = "release-suite"))]
+#[allow(dead_code)]
+pub(crate) fn check_pinned_vectors() -> Result<usize, String> {
+    wire_tests::check_pinned_vectors()
+}
 
 pub(crate) use fields::BtcHeaders;
 pub use handshake::*;

@@ -117,7 +117,7 @@ fn a_key_record_moves_the_pocket_bundle_and_handles_to_the_new_key_and_travels()
                 name: "alice".to_owned(),
                 owner: addr,
                 owner_pubkey: first.public_key(),
-                stealth_uri: "xcrstealth2_demo".to_owned(),
+                stealth_uri: "address/private:demo".to_owned(),
                 owner_since_epoch: 7,
             },
             pocket_updates: Vec::new(),

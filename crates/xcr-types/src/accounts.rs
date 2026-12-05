@@ -355,11 +355,13 @@ impl VaultState {
             .iter()
             .position(|w| w.id == withdrawal_id)
             .ok_or(AccountError::WithdrawalNotFound(withdrawal_id))?;
-        let cancelled = self.pending.remove(pos);
-        self.balance = self
+        // Add first. Removing the withdrawal and then failing the add would drop the escrowed bits.
+        let next_balance = self
             .balance
-            .checked_add(cancelled.amount)
+            .checked_add(self.pending[pos].amount)
             .ok_or(AccountError::AmountOverflow)?;
+        let cancelled = self.pending.remove(pos);
+        self.balance = next_balance;
         Ok(cancelled.amount)
     }
 

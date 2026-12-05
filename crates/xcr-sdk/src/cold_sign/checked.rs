@@ -132,7 +132,7 @@ pub struct ColdTransferRequest {
 
 impl ColdTransferRequest {
     pub const PREFIX: &'static str = "xcrunsigned2_";
-    /// Recipient kind byte for a private (`xcrstealth2_`) address, the only kind a
+    /// Recipient kind byte for a private (`address/private:`) address, the only kind a
     /// `FastTransfer` pays. Other values are reserved and refused.
     pub const RECIPIENT_PRIVATE: u8 = 1;
     /// Shortest body: no note.

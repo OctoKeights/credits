@@ -50,10 +50,11 @@
 //! 4. **Pre-Flight + Watchdog Rollback:** Every staged binary must pass `<bin> --self-check` in a
 //!    subprocess before swapping `<exe>` -> `<exe>.prev`, and `update_boot_guard.txt` reverts to
 //!    `<exe>.prev` automatically if the new binary crashes twice before reaching a healthy mesh loop.
-//! 5. **Who May Publish (`docs/UPGRADES.md` §11):** a release must be signed by the current
-//!    release authority (the pinned one, followed through the replacement policies it signed)
-//!    until the handover; after it, for good, only by 85% of the window's compute signalling for
-//!    its reproducible build, and only once the grace period has passed (`handover`).
+//! 5. **Who May Publish (`docs/UPGRADES.md` §11):** the release keys decide when an update can
+//!    be sent. There is no second phase. While the compute vote is too small or too concentrated
+//!    to mean a network, the keys and the shadow run are enough and compute cannot veto. Once
+//!    the window is full and no author holds more than 15%, a node installs only after 85% have
+//!    signalled for a real rebuild and the grace period has passed (`handover`, `shadow`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -87,10 +88,12 @@ const CHUNK_REQUEST_TIMEOUT: Duration = Duration::from_millis(600);
 const BOOT_GUARD_FILE: &str = "update_boot_guard.txt";
 
 mod binary_swap;
+mod component_probes;
 pub mod constitution;
 mod handover;
 pub mod health;
 mod https_fallback;
+mod release_suite;
 mod rollout;
 mod safeguards;
 mod self_check;
@@ -98,9 +101,11 @@ mod settings;
 pub mod shadow;
 mod swarm;
 mod swarm_chunks;
+mod trial;
 
 pub use binary_swap::*;
 pub use handover::is_release_side_document;
+pub use release_suite::run_release_suite;
 pub use self_check::*;
 pub use settings::*;
 pub use swarm::*;

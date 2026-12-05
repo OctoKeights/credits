@@ -82,6 +82,9 @@ pub mod soundness;
 pub mod transcript;
 pub mod verifier;
 
+mod release_probe;
+pub use release_probe::release_probe;
+
 pub use air::{Air, Boundary};
 pub use clean_origin::{
     CleanOriginProof, CleanOriginStatement, CleanOriginWitness, compute_exclusion_nullifier,

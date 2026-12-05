@@ -48,7 +48,7 @@
 //! Solana, XRP Ledger) are frozen in `xcr-ui` (`crates/xcr-multichain/tests/frozen_seed_derivation.rs`).
 
 use xcr_consensus::NetworkProfile;
-use xcr_crypto::sha256;
+use xcr_crypto::{format_payable_address, sha256};
 use xcr_sdk::key_rotation::{ESCAPE_KEY_TAG, escape_keypair};
 use xcr_sdk::{
     CreditWallet, NETWORK_SEED_TAG, POCKET_KEY_TAG, PQ_GUARDIAN_TAG, STEALTH_KEY_TAG,
@@ -85,20 +85,14 @@ fn derive_all(master: &[u8; 32], network: NetworkProfile) -> Vec<(&'static str, 
     let pool = pool_spending_key(&keys);
     vec![
         ("network seed", hex_encode(&keys)),
-        (
-            "pocket address",
-            format!("xcr1_{}", hex_encode(pocket.address().as_bytes())),
-        ),
+        ("pocket address", format_payable_address(&pocket.address())),
         (
             "pocket key commitment",
             hex_encode(pocket.public_key().merkle_root.as_bytes()),
         ),
         (
             "legacy pocket address",
-            format!(
-                "xcr1_{}",
-                hex_encode(legacy_pocket_keypair(&keys).address().as_bytes())
-            ),
+            format_payable_address(&legacy_pocket_keypair(&keys).address()),
         ),
         ("stealth scan key", hex_encode(&stealth.scan_pub)),
         ("stealth spend key", hex_encode(&stealth.spend_pub)),
@@ -139,7 +133,7 @@ const MAINNET: [(&str, &str); 13] = [
     ),
     (
         "pocket address",
-        "xcr1_0c7d9e8581a8cdba1db4825c9b15498128aaf5ced57494210d048be45b7c3c9e",
+        "address:0c7d9e8581a8cdba1db4825c9b15498128aaf5ced57494210d048be45b7c3c9e941cc793",
     ),
     (
         "pocket key commitment",
@@ -147,7 +141,7 @@ const MAINNET: [(&str, &str); 13] = [
     ),
     (
         "legacy pocket address",
-        "xcr1_73ca76113a6f9cac74ba986da83d29ea66dc90bc74fe664e198065a15886fff7",
+        "address:73ca76113a6f9cac74ba986da83d29ea66dc90bc74fe664e198065a15886fff771c5be40",
     ),
     (
         "stealth scan key",
@@ -159,7 +153,7 @@ const MAINNET: [(&str, &str); 13] = [
     ),
     (
         "stealth URI sha256",
-        "d4b90c82a4274e3e41a513c344611c0a3f52082734d007beaf06eee1624e6331",
+        "6213fa1a17b1c0400c1fee92192dd8b3167582a29b9903b644abf0e3c5de586c",
     ),
     (
         "stealth view key URI sha256",
@@ -175,7 +169,7 @@ const MAINNET: [(&str, &str); 13] = [
     ),
     (
         "shielded address sha256",
-        "15f5f1e72573729c7cf789b334ab9e58cecd72c1dca66a75c8b4ca3b560d77ae",
+        "1f9dc70c61588eb90f5d466c74638b95f75cc734bccf57c54436c95e8ee85a7e",
     ),
     (
         "shielded incoming viewing key sha256",
@@ -195,7 +189,7 @@ const PRACTICE: [(&str, &str); 13] = [
     ),
     (
         "pocket address",
-        "xcr1_3f42256ac6d7e8b9516035ef697261c4063ef9fe70c6afd38074ba9b4946b153",
+        "address:3f42256ac6d7e8b9516035ef697261c4063ef9fe70c6afd38074ba9b4946b153c3443484",
     ),
     (
         "pocket key commitment",
@@ -203,7 +197,7 @@ const PRACTICE: [(&str, &str); 13] = [
     ),
     (
         "legacy pocket address",
-        "xcr1_aad31f0e9859099b08089db409f4080bb19401a6f17c4c59901e49b40b1c853e",
+        "address:aad31f0e9859099b08089db409f4080bb19401a6f17c4c59901e49b40b1c853e5214ea79",
     ),
     (
         "stealth scan key",
@@ -215,7 +209,7 @@ const PRACTICE: [(&str, &str); 13] = [
     ),
     (
         "stealth URI sha256",
-        "fe6f9ee414f8784e90dd46cd1704eb61d51e1e902025b32920746a6889a5b75a",
+        "41d35f37bf50e427852fbffbbca8bb4b977364fd84c70835c05b80af8fa88831",
     ),
     (
         "stealth view key URI sha256",
@@ -231,7 +225,7 @@ const PRACTICE: [(&str, &str); 13] = [
     ),
     (
         "shielded address sha256",
-        "fa8bf7f41e78c8a1d54b4a4a75283ef279d81996ec8bc525db5643a503fd10ca",
+        "24bd8488f69e8d72f6f9cd28a037722de18a13841b1a31aea5e1b8dd2d443b04",
     ),
     (
         "shielded incoming viewing key sha256",

@@ -189,6 +189,10 @@ fn read_lp_str(bytes: &[u8], pos: &mut usize) -> Option<String> {
     Some(s)
 }
 
+mod release_probe;
+
+pub use release_probe::release_probe;
+
 #[cfg(test)]
 mod tests {
     use super::*;

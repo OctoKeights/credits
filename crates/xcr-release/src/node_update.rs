@@ -157,12 +157,12 @@ impl PlatformTarget {
 /// Epochs (`10 years` = `5,256,000` 1-minute epochs) after which a single founder release key
 /// is no longer accepted, for releases or for handing over to a replacement policy
 /// (`docs/LONG_TERM_SUSTAINABILITY.md` #3). A `k`-of-`n` policy is not affected: its signers are
-/// replaced through signed replacement policies (`release_succession`), and it retires only at
-/// the handover to the network (`docs/UPGRADES.md` §11).
+/// replaced through signed replacement policies (`release_succession`). The policy keeps
+/// deciding when an update can be sent (`docs/UPGRADES.md` §11).
 pub const FOUNDER_RELEASE_KEY_SUNSET_EPOCHS: u64 = 5_256_000;
 
-/// Share of the window's compute (`85.00% = 8,500 bps`) that must signal for a build before it
-/// installs, once the release keys have retired.
+/// Share of the window's compute (`85.00% = 8,500 bps`) that must signal for a build before a
+/// node installs it, in both phases. The keys still decide when the update can be sent.
 pub const REPRODUCIBLE_BUILD_SUPERMAJORITY_BPS: u64 = 8_500;
 
 const BUILD_HASH_DOMAIN: &str = "XCR.NODE_RELEASE.BUILD_HASH.V1";
@@ -176,8 +176,9 @@ pub struct ReproducibleBuildAttestation {
     pub signature: Vec<u8>,
 }
 
-/// A release together with the miners' signals for its reproducible build: the form a release
-/// takes once the release keys have retired (`docs/UPGRADES.md` §11, Phase 2).
+/// A release together with the miners' signals for its reproducible build. A node installs it
+/// only when the keys have allowed it to be sent and these signals cover 85% of compute
+/// (`docs/UPGRADES.md` §11).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ComputeAttestedRelease {
     pub manifest: NodeReleaseManifest,
@@ -257,13 +258,14 @@ impl ComputeAttestedRelease {
 /// Whether `manifest` may be installed at `current_epoch` in `phase`, apart from the grace
 /// period (which the updater keeps, from the epoch it first saw the build backed):
 ///
-/// - **Keyholders** (Phase 1): the manifest must verify under `authority`, the head of the
-///   release authority chain. A single founder key is refused from
-///   [`FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`] on. Compute signals are not accepted: in Phase 1 a
-///   small network's compute is not a safe authority.
-/// - **Network** (Phase 2, for good): key signatures count for nothing; only
-///   `compute_attested`, for this manifest's reproducible build, backed by at least 85% of
-///   `total_eligible_weight`, is accepted.
+/// The keys decide when an update can be sent, in both phases. The manifest must verify under
+/// `authority`. A single founder key is refused from [`FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`] on.
+/// Compute signals never stand in for that signature.
+///
+/// - **Keyholders:** the signature is enough for this check. The updater still requires 85% of
+///   compute and the grace period before it installs, in this phase as well as the next.
+/// - **Network:** the signature is still required, and `compute_attested` must back this
+///   manifest's reproducible build with at least 85% of `total_eligible_weight`.
 pub fn verify_release_authority_at_epoch(
     current_epoch: u64,
     manifest: &NodeReleaseManifest,
@@ -279,10 +281,15 @@ pub fn verify_release_authority_at_epoch(
             manifest.verify_signatures(authority)
         }
         ReleaseAuthorityPhase::Network { .. } => {
-            compute_attested.is_some_and(|(bundle, eligible, total_w)| {
-                bundle.manifest.reproducible_build_hash() == manifest.reproducible_build_hash()
-                    && bundle.verify_compute_supermajority(eligible, total_w)
-            })
+            if current_epoch >= FOUNDER_RELEASE_KEY_SUNSET_EPOCHS && !authority.is_threshold() {
+                return false;
+            }
+            manifest.verify_signatures(authority)
+                && compute_attested.is_some_and(|(bundle, eligible, total_w)| {
+                    bundle.manifest.reproducible_build_hash()
+                        == manifest.reproducible_build_hash()
+                        && bundle.verify_compute_supermajority(eligible, total_w)
+                })
         }
     }
 }
@@ -1140,7 +1147,7 @@ mod tests {
         let network = ReleaseAuthorityPhase::Network {
             keys_retired_at_epoch: 1_000,
         };
-        // Before the handover, compute signals don't stand in for an expired key.
+        // Compute signals don't stand in for an expired founder key, in either phase.
         assert!(!verify_release_authority_at_epoch(
             FOUNDER_RELEASE_KEY_SUNSET_EPOCHS,
             &parsed,
@@ -1148,13 +1155,20 @@ mod tests {
             keys,
             Some((&attested, &eligible, 1_000)),
         ));
-        // After the handover the key signature counts for nothing, and 900 / 1,000 = 90% of
-        // the window's compute does.
+        assert!(!verify_release_authority_at_epoch(
+            FOUNDER_RELEASE_KEY_SUNSET_EPOCHS + 100_000_000,
+            &parsed,
+            &authority,
+            network,
+            Some((&attested, &eligible, 1_000)),
+        ));
+        // The keys still have to allow the update to be sent. 900 / 1,000 = 90% of compute
+        // with no key signature is not enough, and with the signature it is.
         assert!(!verify_release_authority_at_epoch(
             2_000, &parsed, &authority, network, None
         ));
         assert!(verify_release_authority_at_epoch(
-            FOUNDER_RELEASE_KEY_SUNSET_EPOCHS + 100_000_000,
+            2_000,
             &parsed,
             &authority,
             network,

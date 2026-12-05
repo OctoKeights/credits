@@ -384,10 +384,15 @@ fn hybrid_stealth_needs_both_secrets_and_a_hybrid_claim() {
 
     // URI round trip; old Schnorr-only addresses and broken ML-KEM keys are refused.
     let uri = meta.to_uri();
-    assert!(uri.starts_with("xcrstealth2_"));
-    assert_eq!(uri.len(), 12 + 2 * STEALTH_META_ADDRESS_BYTES);
+    assert!(uri.starts_with("address/private:"));
+    assert_eq!(
+        uri.len(),
+        "address/private:".len() + 2 * STEALTH_META_ADDRESS_BYTES + 8
+    );
     assert_eq!(StealthMetaAddress::from_uri(&uri), Some(meta.clone()));
-    assert!(StealthMetaAddress::from_uri(&format!("xcrstealth1_{}", "ab".repeat(64))).is_none());
+    assert!(
+        StealthMetaAddress::from_uri(&format!("address/private:{}", "ab".repeat(64))).is_none()
+    );
     let mut bad = meta.to_bytes();
     bad[32..34].copy_from_slice(&[0xff, 0xff]);
     assert!(StealthMetaAddress::from_bytes(&bad).is_none());

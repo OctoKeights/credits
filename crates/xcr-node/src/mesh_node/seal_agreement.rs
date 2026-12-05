@@ -117,6 +117,15 @@ mod known_work;
 mod messages;
 mod own_votes;
 
+/// The grace a seal gives gossip, for the release suite. A short epoch uses a quarter of
+/// itself. A long epoch stops at the cap, so a quiet author is not credited hours late.
+pub(super) fn release_known_work_grace() -> (u64, u64) {
+    (
+        known_work::known_work_grace(std::time::Duration::from_secs(4)).as_secs(),
+        known_work::known_work_grace(std::time::Duration::from_secs(3_600)).as_secs(),
+    )
+}
+
 pub(in crate::mesh_node) use judging::{SealPlace, epoch_interval_ms, header_of};
 use judging::{Verdict, *};
 use known_work::*;

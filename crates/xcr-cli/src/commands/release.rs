@@ -35,7 +35,8 @@
 //! Release signing, verification and node update commands.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use xcr_cli::{ReleaseArtifact, ReleaseDetails, cli_release_sign_manifest};
 
@@ -134,6 +135,73 @@ pub(crate) fn cmd_release_archives_sign(opts: &CliOpts) {
     }
 }
 
+/// `xcr-cli release-key-create|release-key-update|release-key-remove`.
+///
+/// Writes the one-seat change. Key custodians then run `release-cosign` and send back one
+/// authorisation key each. `release-combine` puts those keys on the new release key. The
+/// founder's key, spot 0, is copied from `--replaces` and is not replaced.
+pub(crate) fn cmd_release_key_change(
+    opts: &CliOpts,
+    action: xcr_cli::release_cli::CustodianKeyAction,
+) {
+    let members = match xcr_cli::release_cli::custodian_member_list(
+        action,
+        &opts.multisig_members_csv,
+        &opts.custodian_key,
+        &opts.new_custodian_key,
+    ) {
+        Ok(members) => members,
+        Err(e) => fail(&format!("release key change failed: {e}")),
+    };
+    let count = members.split(',').filter(|s| !s.is_empty()).count();
+    let threshold = xcr_sdk::release_approval_threshold(count)
+        .unwrap_or_else(|| fail("release key change failed: the list needs between 2 and 8 keys"));
+    let classical = opts
+        .replaces_authority
+        .split_once(':')
+        .map(|(c, _)| c.trim().to_owned())
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(|| opts.pubkey_hex.clone());
+    let memo = if opts.memo.trim().is_empty() {
+        match action {
+            xcr_cli::release_cli::CustodianKeyAction::Create => "create key",
+            xcr_cli::release_cli::CustodianKeyAction::Update => "update key",
+            xcr_cli::release_cli::CustodianKeyAction::Remove => "remove key",
+        }
+        .to_owned()
+    } else {
+        opts.memo.clone()
+    };
+    let current = opts
+        .multisig_members_csv
+        .split(',')
+        .filter(|s| !s.trim().is_empty())
+        .count();
+    let need = xcr_sdk::release_group_change_threshold(current).unwrap_or(threshold);
+    match xcr_cli::release_cli::cli_release_policy_rotation(
+        &opts.replaces_authority,
+        threshold,
+        &members,
+        Some(&classical),
+        &memo,
+        &opts.wallet_path,
+    ) {
+        Ok(text) => match &opts.out_path {
+            Some(path) => {
+                std::fs::write(path, &text)
+                    .unwrap_or_else(|e| fail(&format!("failed writing {}: {e}", path.display())));
+                println!("Key change saved : {}", path.display());
+                println!("Authorisation keys required : {need}");
+                println!(
+                    "Each key custodian runs release-cosign and sends back one authorisation key. release-combine puts those keys on this create, update, or remove."
+                );
+            }
+            None => print!("{text}"),
+        },
+        Err(e) => fail(&format!("release key change failed: {e}")),
+    }
+}
+
 /// `xcr-cli release-policy --threshold <k> --members <key,key,...> [--pubkey <64-hex>]
 /// [--replaces <64-hex>:<66-hex> --memo <reason> --out <file> [--wallet <file>]]`.
 pub(crate) fn cmd_release_policy(opts: &CliOpts) {
@@ -164,7 +232,7 @@ pub(crate) fn cmd_release_policy(opts: &CliOpts) {
                     println!("Replacement release policy saved : {}", path.display());
                     if !text.contains("authority_sig=") {
                         println!(
-                            "Members of the current policy now run `release-cosign` and `release-combine` on it."
+                            "Each key custodian runs release-cosign and sends back one authorisation key. release-combine puts those keys on this add, remove, or update."
                         );
                     }
                 }
@@ -181,16 +249,10 @@ pub(crate) fn cmd_release_policy(opts: &CliOpts) {
     ) {
         Ok((policy_uri, authority)) => {
             println!("Release policy (share with every member): {policy_uri}");
+            println!("Authentication key : {}", authority.classical_pubkey_hex());
+            println!("Release key : {}", authority.authority_key_hex());
             println!(
-                "Classical release key                   : {}",
-                authority.classical_pubkey_hex()
-            );
-            println!(
-                "Release authority key (pin this)        : {}",
-                authority.authority_key_hex()
-            );
-            println!(
-                "Every release needs {threshold} members to run `release-cosign` on its manifest."
+                "Every updated version needs {threshold} members to run `release-cosign` on its manifest."
             );
         }
         Err(e) => fail(&format!("release-policy failed: {e}")),
@@ -217,7 +279,7 @@ pub(crate) fn cmd_release_cosign(opts: &CliOpts) {
         Ok((description, share_uri)) => {
             println!("Signed as a member of the release policy:");
             println!("{description}");
-            println!("Member signature (send to the combiner): {share_uri}");
+            println!("Authorisation key (send to the combiner): {share_uri}");
         }
         Err(e) => fail(&format!("release-cosign failed: {e}")),
     }
@@ -242,7 +304,76 @@ pub(crate) fn cmd_release_combine(opts: &CliOpts) {
     }
 }
 
+/// Binaries this signing names. A list of `platform=path` uses those paths. Otherwise the
+/// one bundle path.
+fn binaries_to_sign(target: &str, default_binary: &Path) -> Vec<PathBuf> {
+    let trimmed = target.trim();
+    if trimmed.contains('=') {
+        trimmed
+            .split(',')
+            .filter_map(|item| {
+                item.split_once('=')
+                    .map(|(_, path)| PathBuf::from(path.trim()))
+            })
+            .filter(|path| !path.as_os_str().is_empty())
+            .collect()
+    } else {
+        vec![default_binary.to_path_buf()]
+    }
+}
+
+/// The release suite must pass on a binary before its bytes are signed.
+fn release_suite_must_pass(binary: &Path) -> Result<(), String> {
+    let mut command = Command::new(binary);
+    // The same short list the node's trial uses (`xcr-node` `self_update::trial`). The signing
+    // tool does not link the node.
+    command.env_clear();
+    for key in [
+        "PATH",
+        "PATHEXT",
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "TEMP",
+        "TMP",
+        "HOME",
+        "USERPROFILE",
+        "LANG",
+        "LC_ALL",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    let output = command
+        .arg("--release-suite")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| {
+            format!(
+                "the release suite must pass before this binary is signed, and {} did not start: {e}",
+                binary.display()
+            )
+        })?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if output.status.success() && stdout.lines().any(|line| line == "RELEASE_SUITE_OK") {
+        return Ok(());
+    }
+    Err(format!(
+        "the release suite failed for {}:\n{stdout}{stderr}",
+        binary.display()
+    ))
+}
+
 pub(crate) fn cmd_node_release_sign(opts: &CliOpts) {
+    for binary in binaries_to_sign(&opts.target_arg, &opts.bundle_path) {
+        if let Err(err) = release_suite_must_pass(&binary) {
+            fail(&err);
+        }
+    }
     let CliOpts {
         wallet_path,
         bundle_path,
@@ -291,8 +422,8 @@ pub(crate) fn cmd_node_release_sign(opts: &CliOpts) {
                 std::fs::write(&path, &summary.manifest_text)
                     .unwrap_or_else(|e| fail(&format!("failed writing {}: {e}", path.display())));
                 println!("Signed Manifest Saved : {}", path.display());
-                println!("Classical PubKey      : {}", summary.classical_pubkey_hex);
-                println!("Quantum-Safe Key      : {}", summary.authority_key_hex);
+                println!("Authentication key : {}", summary.classical_pubkey_hex);
+                println!("Release key : {}", summary.authority_key_hex);
                 println!(
                     "Version / Build       : {} (build {}, protocol v{})",
                     summary.manifest.version,
@@ -375,11 +506,13 @@ pub(crate) fn cmd_node_release_seed(opts: &CliOpts) {
 }
 
 /// `node-release-signal --data-dir <node folder> --manifest <XCR_NODE_RELEASE_V1 file>
-/// --source-tree-root <hex> --toolchain-digest <hex> [--out <file>]`: a miner's signal that it
-/// rebuilt this release from that source with that toolchain and got the same binaries, signed
-/// with the key its node's shares are authored with. Once the release keys have retired, a
-/// release installs only when miners holding 85% of the last 30 days' compute have signalled
-/// for it (`docs/UPGRADES.md` §11). Hand the signal to your node with `node-release-seed
+/// --source-tree-root <hex> --toolchain-digest <hex> [--built-binary <path>] [--out <file>]`:
+/// a miner's signal that it rebuilt this release from that source with that toolchain, signed
+/// with the key its node's shares are authored with. `--built-binary` is checked against the
+/// manifest before the signal is signed. A node counts the signal only when the source and the
+/// toolchain are named. The keys decide when an update can be sent. On a wide window, a node
+/// installs it only when miners holding 85% of the window's compute have signalled for that
+/// same rebuild (`docs/UPGRADES.md` §11). Hand the signal to your node with `node-release-seed
 /// --manifest <signal file>`; it passes it on to its peers.
 pub(crate) fn cmd_node_release_signal(opts: &CliOpts) {
     let (Some(data_dir), Some(mpath)) = (&opts.node_data_dir, &opts.manifest_path) else {
@@ -392,6 +525,7 @@ pub(crate) fn cmd_node_release_signal(opts: &CliOpts) {
         mpath,
         &opts.source_tree_root_hex,
         &opts.toolchain_digest_hex,
+        opts.built_binary.as_deref(),
     ) {
         Ok((signal, author)) => {
             let text = signal.to_text();

@@ -44,7 +44,7 @@ use xcr_sdk::{
     decode_drop_uri, sign_burn_receipt, sign_drop_claim, sign_drop_create, sign_drop_reclaim,
     sign_held_payment_claim, sign_held_payment_create,
 };
-use xcr_types::{Address, Amount, Hash32, MIN_BASE_FEE_BITS};
+use xcr_types::{Amount, Hash32, MIN_BASE_FEE_BITS};
 
 use crate::helpers::decode_hex32_cli;
 use crate::node_rpc::DEFAULT_RPC_TIMEOUT;
@@ -61,12 +61,8 @@ pub fn cli_held_payment_create(
     node_addr: SocketAddr,
 ) -> io::Result<NodeRpcResponse> {
     let seed = load_wallet_seed(wallet_path)?;
-    let raw_hex = recipient_str
-        .trim()
-        .strip_prefix("xcr1_")
-        .unwrap_or(recipient_str.trim());
-    let recipient = if let Some(arr) = decode_hex32_cli(raw_hex) {
-        Address::from_bytes(arr)
+    let recipient = if let Some(addr) = xcr_crypto::parse_payable_address(recipient_str.trim()) {
+        addr
     } else {
         cli_resolve_pocket_address(recipient_str, node_addr)?
     };

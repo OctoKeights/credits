@@ -85,6 +85,9 @@ pub mod token_payments;
 pub mod tokens;
 pub mod vault;
 
+mod release_probe;
+pub use release_probe::release_probe;
+
 use xcr_consensus::{
     CancelWindowRules, HandleExpiryRules, KeyRotationRules, LegacyWindowRules, ProtocolRules,
 };

@@ -52,7 +52,7 @@ pub fn normalize_xcr_handle(raw: &str) -> Option<String> {
     if let Some(stripped) = s.strip_suffix(".xcr") {
         s = stripped.to_owned();
     }
-    if !(3..=24).contains(&s.len()) || s.starts_with("xcr1_") || s.starts_with("xcrstealth") {
+    if !(3..=24).contains(&s.len()) || s.starts_with("address") || s.starts_with("node") {
         return None;
     }
     if !s
@@ -261,7 +261,8 @@ mod tests {
             Some("bob_2027")
         );
         assert!(normalize_xcr_handle("ab").is_none());
-        assert!(normalize_xcr_handle("xcr1_deadbeef").is_none());
+        assert!(normalize_xcr_handle("address").is_none());
+        assert!(normalize_xcr_handle("node").is_none());
 
         assert_eq!(
             registration_fee_for_handle("dao"),
@@ -272,13 +273,12 @@ mod tests {
             Amount::from_chips(10).unwrap()
         );
 
-        let (name, owner, pk, _fee, digest, sig) = sign_handle_register(
-            &crate::TEST_CHAIN,
-            &[0x77; 32],
-            "@Sam.xcr",
-            "xcrstealth2_demo",
-        )
-        .unwrap();
+        let stealth_uri = xcr_crypto::StealthKeypair::from_seed(&[0x77; 32])
+            .meta_address()
+            .to_uri();
+        let (name, owner, pk, _fee, digest, sig) =
+            sign_handle_register(&crate::TEST_CHAIN, &[0x77; 32], "@Sam.xcr", &stealth_uri)
+                .unwrap();
         assert_eq!(name, "sam");
         assert!(verify_handle_sig(&pk, &owner, &digest, &sig));
 

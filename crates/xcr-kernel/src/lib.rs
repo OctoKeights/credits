@@ -49,5 +49,7 @@ pub mod seal;
 pub mod seal_chain;
 pub mod seal_shares;
 
-#[cfg(test)]
+mod release_probe;
 mod seal_chain_tests;
+
+pub use release_probe::release_probe;

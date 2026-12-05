@@ -32,31 +32,33 @@
 //                            :::::::::::                                                         //
 // ============================================================================================== //
 
-//! Who signs releases next: a release policy hands over to a replacement policy that it signed
-//! itself, and every updater checks the whole chain from the authority it has pinned
-//! (`docs/UPGRADES.md` §11, Phase 1).
+//! Who approves updated versions next. The keyholders use their authentication keys to name the next
+//! release key and the next authentication key, and every node checks that chain from the keys
+//! pinned in its build (`docs/UPGRADES.md` §11, Phase 1).
 //!
-//! The release authority is a `k`-of-`n` policy. When a signer is lost or a key may be stolen,
-//! the remaining signers sign a [`ReleasePolicyRotation`] naming the next policy and the next
-//! classical key. A signer who has died is replaced through the Shamir shares of their release
-//! wallet (`xcr-cli split-backup`): the share holders rebuild the key only to co-sign the
-//! rotation that names a successor, so nobody holds it whole in the meantime.
+//! The keyholders make the release key from their authentication keys. When a keyholder is lost or a key may be stolen,
+//! the remaining keyholders approve a [`ReleasePolicyRotation`] naming the next release key and
+//! the next authentication key. A keyholder who has died is replaced through the Shamir shares
+//! of their authentication key (`xcr-cli split-backup`): the share holders rebuild the key only
+//! to approve the replacement that names a successor, so nobody holds it whole in the meantime.
 //!
-//! The rules a rotation must keep:
+//! The rules a rotation must keep. Decided by Sam Keightley on 2026-12-05: the group has no
+//! fixed size, and the size sets the vote. More than half of the current group approve an
+//! updated version ([`release_approval_threshold`]). Changing the group takes one more than
+//! that ([`release_group_change_threshold`]), and the change adds, removes, or replaces one
+//! member. A single key and a 1-of-n policy are refused, so one person never has the group.
 //!
-//! - it is signed by the **current** quantum-safe authority: `k` members of the current policy,
-//!   or the single founder key before it sunsets ([`FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`]). The
-//!   classical key is not needed, so a lost or unwilling holder of the classical key can't block
-//!   a rotation: each member's hybrid signature already includes a Curve25519 Schnorr signature;
-//! - it names a `k`-of-`n` policy with `2 <= k <=` [`MAX_RELEASE_POLICY_THRESHOLD`]: never a
-//!   single key and never a 1-of-`n` policy, so no one person can publish a release afterwards;
+//! - it carries that larger set of authorisation keys from the **current** release key, or the
+//!   single founder key before it sunsets ([`FOUNDER_RELEASE_KEY_SUNSET_EPOCHS`]);
+//! - the next group approves updated versions with more than half its members, and at most
+//!   [`MAX_RELEASE_POLICY_THRESHOLD`] signatures;
 //! - it names an authority that has never appeared in the chain, so an old rotation can never
 //!   become valid again;
 //! - the first rotation seen from an authority wins: a second, different rotation signed by the
 //!   same authority is refused as a conflict, because only a stolen key or a split among the
 //!   signers produces one.
 //!
-//! Rotations are not consensus. They travel between nodes as text, like a release manifest.
+//! Rotations are not consensus. They travel between nodes as text, like a manifest for an updated version.
 
 use std::collections::BTreeSet;
 
@@ -72,6 +74,23 @@ use crate::release_authority::{MAX_RELEASE_POLICY_THRESHOLD, ReleaseAuthority};
 pub const RELEASE_POLICY_ROTATION_FORMAT: &str = "XCR_RELEASE_POLICY_ROTATION_V1";
 /// Fewest signatures a replacement policy may require: one person alone may never publish.
 pub const MIN_RELEASE_POLICY_THRESHOLD: u8 = 2;
+
+/// How many of `members` approve an updated version: more than half. A group smaller than 2,
+/// or one whose majority would exceed [`MAX_RELEASE_POLICY_THRESHOLD`], has no threshold.
+pub fn release_approval_threshold(members: usize) -> Option<u8> {
+    if !(2..=xcr_crypto::MAX_MULTISIG_MEMBERS).contains(&members) {
+        return None;
+    }
+    let votes = members / 2 + 1;
+    (votes <= MAX_RELEASE_POLICY_THRESHOLD).then_some(votes as u8)
+}
+
+/// How many of `members` must approve a change to the group: one more than
+/// [`release_approval_threshold`], and never more than the group itself.
+pub fn release_group_change_threshold(members: usize) -> Option<u8> {
+    let approve = usize::from(release_approval_threshold(members)?);
+    Some(members.min(approve + 1) as u8)
+}
 /// Longest rotation text accepted. A rotation travels between nodes in the same message as a
 /// release manifest, so it has the same limit.
 pub const MAX_RELEASE_POLICY_ROTATION_BYTES: usize = 88 * 1024;
@@ -168,8 +187,8 @@ impl ReleasePolicyRotation {
 
     /// The authority this rotation hands over to, if it is an allowed one.
     fn checked_next_authority(&self) -> Option<ReleaseAuthority> {
-        if self.next_policy.threshold() < MIN_RELEASE_POLICY_THRESHOLD
-            || usize::from(self.next_policy.threshold()) > MAX_RELEASE_POLICY_THRESHOLD
+        if self.next_policy.threshold()
+            != release_approval_threshold(self.next_policy.members().len())?
             || self.reason.len() > MAX_RELEASE_POLICY_ROTATION_REASON
             || self.reason.contains(['\r', '\n'])
         {
@@ -203,11 +222,28 @@ impl ReleasePolicyRotation {
     }
 
     /// `true` when the rotation is signed by `previous` and names an allowed authority.
+    /// A group signs a change of one member with [`release_group_change_threshold`] signatures.
     pub fn verify(&self) -> bool {
-        self.checked_next_authority().is_some()
-            && self
+        if self.checked_next_authority().is_none()
+            || !self
                 .previous
                 .verify_quantum_safe(self.signing_digest().as_bytes(), &self.authority_sig)
+        {
+            return false;
+        }
+        if !self.previous.is_threshold() {
+            return true;
+        }
+        let Some(xcr_crypto::Signature::Multisig { policy, shares }) =
+            xcr_crypto::Signature::from_bytes(&self.authority_sig)
+        else {
+            return false;
+        };
+        let Some(need) = release_group_change_threshold(policy.members().len()) else {
+            return false;
+        };
+        shares.len() >= usize::from(need)
+            && one_member_change(policy.members(), self.next_policy.members())
     }
 
     /// Attaches the previous policy's combined signature (`MultisigPolicy::combine` of `k`
@@ -320,6 +356,13 @@ impl ReleasePolicyRotation {
         };
         rotation.checked_next_authority().map(|_| rotation)
     }
+}
+
+/// `true` when `next` adds one member, removes one member, or replaces one member.
+fn one_member_change(previous: &[xcr_crypto::PublicKey], next: &[xcr_crypto::PublicKey]) -> bool {
+    let removed = previous.iter().filter(|m| !next.contains(m)).count();
+    let added = next.iter().filter(|m| !previous.contains(m)).count();
+    matches!((removed, added), (0, 1) | (1, 0) | (1, 1))
 }
 
 /// The release authorities in order, from the one this build pinned to the one that signs now.
@@ -451,7 +494,8 @@ mod tests {
             .iter()
             .map(|s| by.sign_share(&mut member(*s), digest.as_bytes()).unwrap())
             .collect();
-        let sig = by.combine(&shares, digest.as_bytes()).unwrap();
+        let need = release_group_change_threshold(by.members().len()).unwrap();
+        let sig = by.combine_at(&shares, digest.as_bytes(), need).unwrap();
         assert!(rotation.attach_authority_signature(&sig));
     }
 
@@ -476,7 +520,39 @@ mod tests {
         );
         assert!(!rotation.attach_authority_signature(&one.1));
 
-        signed_by(&mut rotation, &current, &[1, 2]);
+        // Two signers can approve an updated version. Changing the group takes the third.
+        let two = current
+            .combine_at(
+                &[
+                    current
+                        .sign_share(&mut member(1), digest.as_bytes())
+                        .unwrap(),
+                    current
+                        .sign_share(&mut member(2), digest.as_bytes())
+                        .unwrap(),
+                ],
+                digest.as_bytes(),
+                2,
+            )
+            .unwrap();
+        assert!(!rotation.attach_authority_signature(&two));
+        let mut two_seats =
+            ReleasePolicyRotation::draft(root, classical(8), policy(2, &[1, 5, 6]), "two seats")
+                .unwrap();
+        let wide = two_seats.signing_digest();
+        let wide_shares: Vec<_> = [1u8, 2, 3]
+            .iter()
+            .map(|s| {
+                current
+                    .sign_share(&mut member(*s), wide.as_bytes())
+                    .unwrap()
+            })
+            .collect();
+        let wide_sig = current
+            .combine_at(&wide_shares, wide.as_bytes(), 3)
+            .unwrap();
+        assert!(!two_seats.attach_authority_signature(&wide_sig));
+        signed_by(&mut rotation, &current, &[1, 2, 3]);
         let parsed = ReleasePolicyRotation::from_text(&rotation.to_text()).unwrap();
         assert_eq!(parsed, rotation);
         assert!(parsed.verify());
@@ -502,5 +578,33 @@ mod tests {
         assert!(ReleasePolicyRotation::draft(root, classical(8), policy(1, &[1, 2]), "").is_none());
         let rotation = ReleasePolicyRotation::draft(root, classical(8), policy(2, &[1, 2]), "");
         assert!(rotation.is_some());
+        assert!(
+            ReleasePolicyRotation::draft(root, classical(8), policy(2, &[1, 2, 3, 4, 5]), "")
+                .is_none()
+        );
+        assert!(
+            ReleasePolicyRotation::draft(root, classical(8), policy(3, &[1, 2, 3, 4, 5]), "")
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn the_group_size_sets_both_votes() {
+        assert_eq!(release_approval_threshold(1), None);
+        assert_eq!(release_approval_threshold(2), Some(2));
+        assert_eq!(release_group_change_threshold(2), Some(2));
+        assert_eq!(release_approval_threshold(3), Some(2));
+        assert_eq!(release_group_change_threshold(3), Some(3));
+        assert_eq!(release_approval_threshold(4), Some(3));
+        assert_eq!(release_group_change_threshold(4), Some(4));
+        assert_eq!(release_approval_threshold(5), Some(3));
+        assert_eq!(release_group_change_threshold(5), Some(4));
+        assert_eq!(release_approval_threshold(6), Some(4));
+        assert_eq!(release_group_change_threshold(6), Some(5));
+        assert_eq!(release_approval_threshold(7), Some(4));
+        assert_eq!(release_group_change_threshold(7), Some(5));
+        assert_eq!(release_approval_threshold(8), Some(5));
+        assert_eq!(release_group_change_threshold(8), Some(6));
+        assert_eq!(release_approval_threshold(9), None);
     }
 }

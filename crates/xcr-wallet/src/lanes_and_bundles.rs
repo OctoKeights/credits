@@ -217,7 +217,7 @@ pub fn cli_execute_bundle(
 }
 
 /// Signs and submits a bundle built in an app: resolves each step's recipient (`@handle`
-/// or `xcr1_…`) to its Pocket, then signs the steps in order with `max_xcr_debit`, which the
+/// or `address:…`) to its Pocket, then signs the steps in order with `max_xcr_debit`, which the
 /// apps take from `xcr_sdk::check_bundle`.
 pub fn cli_run_bundle_steps_with_seed(
     seed: &[u8; 32],

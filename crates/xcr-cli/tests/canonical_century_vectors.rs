@@ -63,7 +63,7 @@ fn canonical_century_reimplementation_vectors_are_bit_exact() {
         "813ad590f63edef9d9278bad3c34fe620665313d67c353e8b0e7abe8547f13d7"
     );
 
-    // 2. Hybrid Schnorr25519 + ML-DSA-65 bundle commitment & `xcr1_` address:
+    // 2. Hybrid Schnorr25519 + ML-DSA-65 bundle commitment & `address:` address:
     let hybrid_kp = Keypair::from_seed(
         SignatureScheme::HybridSchnorr25519MlDsa65,
         CANONICAL_SEED_32,

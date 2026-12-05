@@ -76,11 +76,27 @@ fn no_release_installs_without_its_notice_and_the_countdown_is_public() {
             mode,
             ReleaseAuthority::single_signer(&rel_seed),
         )
-        .with_network(NetworkProfile::LocalDevnet);
+        .with_network(NetworkProfile::LocalDevnet)
+        .with_handover_rules(ReleaseHandoverRules {
+            window_epochs: 1,
+            grace_epochs: 0,
+        });
         assert_eq!(
             node.ingest_manifest(&manifest.to_manifest_text(), 3),
             Ok(true)
         );
+        // The keys sent it. One miner signals for the build, so the install rule is met.
+        // The shadow run has not passed, so it still does not install.
+        let mut miner = Keypair::from_seed(SignatureScheme::HybridSchnorr25519MlDsa65, [0x41; 32]);
+        node.on_epoch_sealed(1, &[(miner.address(), 1)], None);
+        let signal = xcr_release::ReleaseBuildSignal::sign(
+            &mut miner,
+            manifest.reproducible_build_hash(),
+            Hash32([4; 32]),
+            Hash32([5; 32]),
+        )
+        .unwrap();
+        assert_eq!(node.ingest_release_document(&signal.to_text(), 1), Ok(true));
         node.staged_verified_exes.insert(build, staged.clone());
 
         // Checked and staged, but its shadow run has not passed: it does not install, however

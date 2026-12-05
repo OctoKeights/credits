@@ -50,14 +50,14 @@ The framework has five layers. Each change to the code or the documents must kee
    - catch-up sync that adopts a ledger without a seal certificate;
    - spoofed handshakes that force expensive key exchanges;
    - forged or colluding forwarding receipts, and deliberately slowing the network to raise forwarding pay;
-   - a release signed by too few keyholders, or a release the network has not backed after the Phase 2 handover.
+   - a release signed by too few keyholders, or a release that 85% of compute has not backed.
 2. Randomised fuzzing covers every wire format, request handler and stored record, so that inputs nobody thought of are tried too.
 3. A weakness that is known but not yet fixed is recorded in the ledger as an open claim with its attack test marked expected to fail, so it cannot be forgotten.
 4. The attack tests run against a test network of real nodes, in `crates/xcr-testnet/tests/attacks.rs`.
 
 ## 5. Long-horizon simulations: 1,000 years and more
 
-1. A fast, deterministic simulator runs the economic and permanent rules over at least 1,000 years of epochs: issuance and the tail, the fee burn and the supply line, the Security Endurance Pool, the forwarding thermostat with its self-adjusting target, floor and ceiling, handle expiry, and the Phase 2 thresholds and release handover.
+1. A fast, deterministic simulator runs the economic and permanent rules over at least 1,000 years of epochs: issuance and the tail, the fee burn and the supply line, the Security Endurance Pool, the forwarding thermostat with its self-adjusting target, floor and ceiling, handle expiry, and the release rule that keeps the keys on the send decision and requires 85% of compute before a node installs.
 2. Each rule is run under growth, collapse, sudden shocks, sustained attack and extreme latency, and checked for overflow, drift and stuck states.
 3. Results, including charts, are kept with the release as evidence. A permanent rule is not activated until its simulations pass, because it cannot be corrected later.
 

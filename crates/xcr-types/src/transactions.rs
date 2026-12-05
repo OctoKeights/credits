@@ -36,40 +36,15 @@
 
 use super::*;
 
-/// Objective on-chain decentralization metrics gating Phase 1 -> Phase 2 activation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MaturityMetrics {
-    pub active_compute_nodes: u32,
-    pub distinct_autonomous_systems: u32,
-    pub consecutive_deep_epochs: u32,
-}
-
-impl MaturityMetrics {
-    pub const MIN_NODES_FOR_PHASE2: u32 = 10_000;
-    pub const MIN_ASNS_FOR_PHASE2: u32 = 500;
-    pub const MIN_DEEP_EPOCHS: u32 = 43_200; // ~30 days of 1-minute epochs
-
-    pub const fn can_activate_phase2(&self) -> bool {
-        self.active_compute_nodes >= Self::MIN_NODES_FOR_PHASE2
-            && self.distinct_autonomous_systems >= Self::MIN_ASNS_FOR_PHASE2
-            && self.consecutive_deep_epochs >= Self::MIN_DEEP_EPOCHS
-    }
-}
-
-/// Option C Phased Monetary Policy state.
+/// The monetary phase. There is one, from epoch 0. Purchasing power is the sealed work rate,
+/// not a basket of prices, and not a loan between people.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MonetaryPhase {
-    /// Phase 1: Zero-oracle scarce sound money earned 100% via PoNC from Genesis (`0 XCR` premine).
+    /// Credits earned through Proof of Network Compute from genesis, with no premine.
     Phase1Bootstrap {
         epoch: EpochId,
         circulating_supply: Amount,
         total_burned: Amount,
-    },
-    /// Phase 2: Unlocks >=200% over-collateralized Reserve Vaults tracking a Global CPI Basket.
-    Phase2GlobalBasket {
-        epoch: EpochId,
-        basket_index_micros: u64,
-        min_collateral_ratio_bps: u32,
     },
 }
 

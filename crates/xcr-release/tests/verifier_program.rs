@@ -170,7 +170,7 @@ fn the_verifier_refuses_a_tampered_archive_or_manifest() {
     .unwrap();
     refused(
         &r.verify(&["--target", "linux-x86_64"]),
-        "not signed by the release authority",
+        "does not match the authentication key and the release key",
     );
     std::fs::write(&r.manifest, text.replace("\nauthority_sig=", "\nx=")).unwrap();
     refused(
@@ -185,7 +185,7 @@ fn the_verifier_refuses_another_authority_target_channel_or_release() {
     let other = ReleaseAuthority::single_signer(&[4; 32]);
     refused(
         &r.verify_under(&other, &["--target", "linux-x86_64"]),
-        "not signed by the release authority",
+        "does not match the authentication key and the release key",
     );
     // The official authority (a placeholder until pinned) did not sign it either.
     let official = Command::new(env!("CARGO_BIN_EXE_xcr-release-verify"))
@@ -193,7 +193,10 @@ fn the_verifier_refuses_another_authority_target_channel_or_release() {
         .args(["--target", "linux-x86_64"])
         .output()
         .unwrap();
-    refused(&official, "not signed by the release authority");
+    refused(
+        &official,
+        "does not match the authentication key and the release key",
+    );
     refused(
         &r.verify(&["--target", "linux-aarch64"]),
         "no archive for this target",

@@ -241,9 +241,15 @@ mod tests {
 
     #[test]
     fn short_codes_stay_whole_and_sms_parts_fit_one_message() {
-        assert_eq!(split_into_parts("xcr1_ab", 100).unwrap(), vec!["xcr1_ab"]);
+        assert_eq!(
+            split_into_parts("address:ab", 100).unwrap(),
+            vec!["address:ab"]
+        );
         let mut c = PartCollector::new();
-        assert_eq!(c.add(" xcr1_ab "), PartProgress::Whole("xcr1_ab".into()));
+        assert_eq!(
+            c.add(" address:ab "),
+            PartProgress::Whole("address:ab".into())
+        );
         let code = "A".repeat(7_400);
         let parts = split_into_parts(&code, SMS_PART_CHARS).unwrap();
         assert!(parts.iter().all(|p| p.len() <= 160), "{}", parts[0].len());

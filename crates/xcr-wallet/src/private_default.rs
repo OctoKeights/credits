@@ -67,11 +67,11 @@ pub const PUBLIC_UNTIL_POOL_OPENS: &str = "Public: the shielded pool does not ta
      this network yet, so payments are public until it does (docs/ZK_COMPLIANCE.md §2).";
 /// Why a payment to a public address is refused by default once the pool is open.
 pub const ASK_FOR_PRIVATE_ADDRESS: &str = "payments are private by default: ask the payee for \
-     their private address (xcrshield1_..., shown by `xcr-cli pool-keys`), or pass --public to \
+     their private address (address/shielded:..., shown by `xcr-cli pool-keys`), or pass --public to \
      pay this address publicly";
 /// Why `--public` is refused for a private address.
 pub const PRIVATE_ADDRESS_ONLY_PRIVATE: &str =
-    "a private address (xcrshield1_...) can only be paid privately: leave out --public";
+    "a private address (address/shielded:...) can only be paid privately: leave out --public";
 
 /// What the payer asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -348,7 +348,7 @@ pub fn cli_pay(
 mod tests {
     use super::*;
 
-    const SHIELDED: &str = "xcrshield1_00";
+    const SHIELDED: &str = "address/shielded:00";
     const PUBLIC: &str = "xcr:stealth:00";
 
     /// Proves CLAIM-PRIV-01: once the pool takes deposits a payment is private unless the payer

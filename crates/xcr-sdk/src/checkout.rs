@@ -775,9 +775,10 @@ mod tests {
 
     #[test]
     fn links_carry_the_cover_url() {
-        let link = "xcr:xcr1_0123456789ab?amount=4.95&memo=Coffee";
-        assert_eq!(fee_cover_url(link), None);
-        let covered = with_fee_cover(link, "http://shop.example:8080/api/cover-fee");
+        let pay = xcr_crypto::format_payable_address(&xcr_types::Address::from_bytes([0x01; 32]));
+        let link = format!("xcr:{pay}?amount=4.95&memo=Coffee");
+        assert_eq!(fee_cover_url(&link), None);
+        let covered = with_fee_cover(&link, "http://shop.example:8080/api/cover-fee");
         assert_eq!(
             fee_cover_url(&covered).as_deref(),
             Some("http://shop.example:8080/api/cover-fee")

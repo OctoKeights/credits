@@ -149,7 +149,7 @@ fn xcr(n: u64) -> u64 {
 const FEE: u64 = MIN_BASE_FEE_BITS;
 
 fn hex(a: &Address) -> String {
-    format!("xcr1_{}", xcr_sdk::hex_encode(a.as_bytes()))
+    xcr_sdk::format_payable_address(a)
 }
 
 /// Runs `xcr-cli <args> --wallet <wallet> --node <node>` and returns `(succeeded, stdout, stderr)`.

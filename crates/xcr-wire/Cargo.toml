@@ -15,5 +15,9 @@ xcr-contracts = { path = "../xcr-contracts" }
 xcr-ponc = { path = "../xcr-ponc" }
 xcr-consensus = { path = "../xcr-consensus" }
 
+[features]
+# Compiles the pinned message checks into the library so `xcr-node --release-suite` can run them.
+release-suite = []
+
 [lints]
 workspace = true

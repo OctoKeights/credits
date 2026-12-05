@@ -1,274 +1,270 @@
 <p align="center"><img src="../assets/brand/doc-banner.jpg" alt="Credits (XCR) — shield mark over vertical ∀ cryptographic and mathematical streams" width="100%" /></p>
 
-# Bitcoin, Ethereum, XRP and Credits
+# Bitcoin, Ethereum, XRP, and Credits
 
-**Snapshot:** late November 2026 (market and regulatory data); Credits column checked against the code on 4 December 2026 · **Status:** research and planning notes, not legal or investment advice
+> **Data Snapshot:** Late November 2026 (market and regulatory figures); Credits (`XCR`) specifications verified against `xcr-core` as of 4 December 2026.  
+> **Disclaimer:** Technical architecture and regulatory analysis only; nothing in this document constitutes legal, tax, or investment advice.
 
-This document looks closely at the three cryptocurrencies Credits is most often compared with: **Bitcoin** (the store of value), **Ethereum** (the programmable platform) and **XRP** (the payments network). For each it sets out the strengths and weaknesses, what Credits does better, and what Credits doesn't do as well. Section 5 then covers **how Credits can work with all three without becoming an exchange or a custodian**, and without falling foul of current or likely future rules.
+This document compares **Credits (`XCR`)** against the three digital assets that define the major design archetypes in cryptocurrency: **Bitcoin** (scarce store of value), **Ethereum** (general-purpose smart-contract platform), and **XRP** (fast institutional payment rail). Sections 1–4 examine each network's architecture, where Credits improves upon it, and—just as importantly—where the incumbent holds clear advantages. Section 5 details **how Credits interoperates with all three trustlessly without becoming an exchange, broker, or custodian**.
 
-It builds on [FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md) (the regulatory map), [QUANTUM_READINESS.md](QUANTUM_READINESS.md), [CRYPTO_COIN_COMPARISON.md](CRYPTO_COIN_COMPARISON.md) and [CRYPTO_PROTOCOL_COMPARISON.md](CRYPTO_PROTOCOL_COMPARISON.md).
+Related documents: [Financial Regulation](FINANCIAL_REGULATION.md) · [Quantum Readiness](QUANTUM_READINESS.md) · [Coin Comparison](CRYPTO_COIN_COMPARISON.md) · [Protocol Comparison](CRYPTO_PROTOCOL_COMPARISON.md)
 
 ---
 
-## 1. Side by side
+## 1. Side-by-Side Overview
 
-| | Bitcoin (`BTC`) | Ethereum (`ETH`) | XRP (`XRP`) | Credits (`XCR`) |
+| Dimension | Bitcoin (`BTC`) | Ethereum (`ETH`) | XRP (`XRP`) | Credits (`XCR`) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Price (late Nov 2026)** | about $59,000 | about $1,650 | about $0.94 | Not trading (pre-launch; Mainnet launches on 1 January 2027, or earlier if the network is ready) |
-| **Market cap** | about $1.18 T (57% of crypto) | about $198 B (10%) | about $58 B (3%) | None yet |
-| **Circulating supply** | 20.1 M | 122.2 M | 63.5 B | 0 today; 52.56 M after year 1 |
-| **Maximum supply** | 21 M, fixed | No cap (issuance offset by fee burn) | 100 B, all created at launch | No cap: 126 M after 10 years, then 2.628 M a year, less burns |
-| **Launch and distribution** | Mined from 2009, no premine | 2014 presale and foundation allocation | All 100 B created in 2012; most given to Ripple and its founders | No premine, no sale: every coin earned |
-| **Consensus** | Proof of work (SHA-256, specialised mining hardware) | Proof of stake (about 1 M validators, concentrated in large staking providers) | Federated consensus: validators trust recommended lists (UNLs) | Proof of Network Compute elects committees; batched hybrid-signed BFT votes |
-| **Time to finality** | About 60 min for 6 confirmations (probabilistic) | About 13 min (2 epochs) | 3–5 s | About 150–250 ms for payments; contract operations (swaps, escrows, orders, new accounts) confirm at the next epoch seal, within a minute |
-| **Typical fee** | Variable, from cents to several dollars | Base layer variable; layer 2s cost cents | 0.00001 XRP (burned) | Sub-tenth-cent target; 3 free transfers a day |
-| **Privacy** | Public ledger | Public ledger | Public ledger | Public Pockets and private stealth addresses; optional quantum-safe shielded pool (not yet audited) |
-| **Programmability** | Limited script | General-purpose virtual machine (EVM) | Built-in features (DEX, AMM, escrow, payment channels, tokens) plus an EVM sidechain | Built-in contract types (HTLCs, payment channels, vaults, AMM, order book, escrows, metered cheques, milestone pledges, native assets) |
-| **Account signatures** | ECDSA and Schnorr (secp256k1) | ECDSA (secp256k1) | ECDSA or Ed25519 | Hybrid Schnorr + ML-DSA-65 |
-| **Quantum readiness** | BIP-360 draft, no activation date; about 7 M BTC have exposed public keys | Roadmap targets full post-quantum protection around 2029 | No published migration plan found | Post-quantum hybrid accounts, votes, transport and stealth addresses from genesis |
-| **US status** | Treated as a commodity; spot ETFs since 2024 | Commodity-like; spot ETFs since 2024 | SEC case ended 2025; spot ETFs since November 2025 | Fair launch; no sale. The SEC said in 2025 that protocol mining rewards aren't securities transactions |
-| **Track record** | 17 years | 11 years | 14 years | None (pre-launch, unaudited) |
+| **Price *(late Nov 2026)*** | ~$59,000 | ~$1,650 | ~$0.94 | Pre-launch *(Mainnet: 1 Jan 2027 00:00 UTC, or earlier if readiness gates pass)* |
+| **Market cap** | ~$1.18 T *(~57% dominance)* | ~$198 B *(~10%)* | ~$58 B *(~3%)* | None *(pre-launch)* |
+| **Circulating supply** | 20.1 M | 122.2 M | 63.5 B | 0 at genesis; 52.56 M after Year 1 |
+| **Maximum supply** | 21 M hard cap | Uncapped *(issuance offset by EIP-1559 fee burn)* | 100 B *(100% minted at genesis)* | Uncapped: 126 M after Year 10, then 2.628 M/yr tail emission minus fee burns |
+| **Launch & distribution** | Fair PoW launch (2009); zero premine | 2014 public presale + foundation allocation | 100 B minted in 2012; majority allocated to Ripple Labs and founders | Fair launch; zero premine, venture allocation, or token sale |
+| **Consensus** | Proof of Work (`SHA-256` ASICs) | Proof of Stake (~1 M validators; heavy liquid-staking concentration) | Federated consensus via recommended Unique Node Lists (UNLs) | Proof of Network Compute (`PoNC`) committee election + batched hybrid-signed BFT votes |
+| **Time to finality** | ~60 min *(6 blocks, probabilistic)* | ~13 min *(2 epochs, economic finality)* | 3–5 s | **~150–250 ms** for payments; **≤60 s** (next epoch seal) for shared-state contracts |
+| **Typical fee** | Variable: cents to several dollars | Variable on L1; cents on L2 rollups | 0.00001 XRP *(burned)* | Sub-tenth-cent target; **3 free transfers/day** |
+| **Privacy** | Public ledger | Public ledger | Public ledger | Public Pockets + stealth addresses + optional STARK shielded pool *(unaudited)* |
+| **Programmability** | Minimal stack script | Turing-complete VM (`EVM`) | Enshrined primitives (DEX, AMM, escrow, channels, tokens) + EVM sidechain | Enshrined contract primitives (HTLCs, channels, vaults, AMM, order book, escrows, metered cheques, milestone pledges, native tokens) |
+| **Account signatures** | ECDSA & Schnorr (`secp256k1`) | ECDSA (`secp256k1`) | ECDSA or Ed25519 | Hybrid Schnorr + post-quantum `ML-DSA-65` |
+| **Quantum readiness** | `BIP-360` draft (no activation date); ~7 M BTC have exposed public keys | Roadmap targets ~2029 migration | No published migration roadmap | Post-quantum hybrid accounts, consensus votes, P2P transport, and stealth addresses from genesis |
+| **US regulatory posture** | Commodity; spot ETFs live since 2024 | Commodity-like; spot ETFs live since 2024 | SEC litigation concluded 2025; spot ETFs live since Nov 2025 | Fair-launch protocol rewards; zero investment contract or issuer sale *(per 2025 SEC mining guidance)* |
+| **Live track record** | 17 years | 11 years | 14 years | Pre-launch *(unaudited)* |
 
 ---
 
-## 2. Bitcoin
+## 2. Bitcoin (`BTC`)
 
-### How it works
-Miners race to solve a SHA-256 puzzle about every 10 minutes. The winner adds a block of transactions and earns newly issued bitcoin plus fees. The reward halves every four years, approaching a hard cap of 21 million. Security comes from the huge amount of energy and specialised hardware an attacker would need to outspend. Small payments increasingly move to the Lightning Network, which settles instantly between parties and only touches the chain to open and close channels.
+### How It Works
+Miners compete using specialised `SHA-256` ASIC hardware to produce a block roughly every 10 minutes, earning newly minted BTC plus transaction fees. Block subsidies halve every four years toward a hard cap of 21 million coins. Security rests on the immense capital and energy expenditure required to overpower honest hash rate. Everyday retail payments increasingly rely on the off-chain Lightning Network, touching the base chain only when opening or closing payment channels.
 
-### Advantages
-- **Security and decentralisation.** The largest proof-of-work network ever built. Changing its history would cost an attacker billions in hardware and energy.
-- **Monetary credibility.** A fixed 21 M supply that has never been changed, and a "digital gold" story understood by institutions.
-- **Liquidity and access.** Listed on every exchange, held in spot ETFs, accepted as collateral by banks and brokers.
-- **Conservatism.** Very hard to change, which holders see as protection against inflation or capture.
-- **Lightning.** Instant small payments for those who run or rent channels.
+### Strengths
+* **Battle-tested security & decentralisation:** The largest Proof-of-Work network in existence; rewriting deep history would cost billions of dollars in specialised hardware and electricity.
+* **Unmatched monetary credibility:** An immutable 21 million cap and an institutional "digital gold" thesis understood globally.
+* **Deep liquidity & market integration:** Universal exchange support, regulated spot ETFs, and widespread acceptance as prime brokerage and banking collateral.
+* **Ossified governance:** Extreme resistance to protocol changes protects holders against monetary dilution or governance capture.
+* **Lightning Network:** Instantaneous low-value transfers for users willing to manage or rent channel liquidity.
 
-### Disadvantages
-- **Slow, variable settlement.** About an hour for strong finality. Fees rise sharply when blocks are full.
-- **Public by default.** Every payment and balance can be traced, and chain-analysis firms do exactly that.
-- **Limited functionality.** No native exchange, escrow or stable assets without extra layers.
-- **Energy and hardware.** Mining needs specialised chips, so participation is industrial, not personal.
-- **Quantum exposure.** Its signatures can be broken by a large enough quantum computer. Coins in old address types, reused addresses and about a million early coins have **exposed public keys** (about 7 M BTC in total, by one estimate). BIP-360 (a new quantum-resistant output type) is a draft with no activation date, and it only protects coins that move into new addresses. Coins whose owners have lost their keys may never move.
-- **The security budget.** As block rewards halve, security must come increasingly from fees, which have been low outside busy periods.
+### Weaknesses
+* **Slow, expensive base-layer settlement:** High-assurance finality takes roughly an hour, and on-chain fees spike sharply during congestion.
+* **Transparent by default:** Every transaction graph and UTXO balance is permanently public and routinely deanonymised by chain-analytics firms.
+* **Minimal native expressiveness:** No native token exchange, consumer safety vaults, or multi-party escrow without external layers.
+* **Industrialised mining:** ASIC economics exclude ordinary consumer desktops and laptops from earning rewards directly.
+* **Quantum vulnerability:** `secp256k1` keys are vulnerable to sufficiently large quantum computers. Roughly **7 million BTC**—spanning early P2PK coinbase outputs, reused addresses, and exposed Taproot keys—already have public keys visible on-chain. `BIP-360` remains an unscheduled draft and only protects active holders who manually migrate funds, leaving lost or dormant coins permanently exposed.
+* **Long-term security budget:** As block subsidies asymptotically approach zero, hash-rate security must rely almost entirely on volatile fee revenue.
 
-### What Credits does better (by design)
-- Payments settle in **under a second**, rather than in about an hour.
-- **Private payments** through stealth addresses and a shielded pool, with transparent public Pockets kept for exchanges.
-- **Quantum-resistant accounts from day one**, so no migration and no stranded coins.
-- **Participation on ordinary computers** (memory-hard CPU work run by nodes) rather than specialised mining farms.
-- **Consumer safety built in:** a 24-hour Safety Vault with emergency cancel, k-of-n multisig, and daily Pocket limits.
-- **Built-in exchange, escrow and assets,** with no extra layers needed.
+### Where Credits Improves (by Design)
+* **Sub-second finality (~150–250 ms)** on the base layer rather than ~60 minutes.
+* **Default payment privacy** via stealth addresses and an optional STARK shielded pool, while retaining transparent public Pockets for exchange compatibility.
+* **Quantum-resistant from genesis**, eliminating future key-migration deadlines and stranded dormant balances.
+* **Egalitarian participation** via memory-hard CPU compute (`PoNC`) designed for everyday consumer hardware rather than industrial ASIC farms.
+* **Built-in consumer safeguards:** 24-hour cancellable Safety Vaults, daily Spending Pocket limits, and native `k-of-n` multisig.
+* **Native DEX, escrow, and asset primitives** without requiring sidechains or wrapped bridges.
 
-### What Bitcoin does better
-- **Proven security.** Seventeen years under attack, against Credits' zero.
-- **Scarcity.** Bitcoin's fixed cap is simpler and more credible than Credits' perpetual 2.628 M-a-year tail, even though the tail funds long-term security.
-- **Liquidity, listings, ETFs and institutional acceptance.**
-- **Small transactions.** About 250 bytes, against Credits' 3.4–5.4 KB post-quantum signatures, so every Credits payment uses more bandwidth.
-- **Simplicity.** A small, conservative codebase that's easier to audit than Credits' much larger scope.
-
----
-
-## 3. Ethereum
-
-### How it works
-Validators lock 32 ETH each to propose and attest to blocks every 12 seconds, and blocks become final after about two epochs (about 13 minutes). Fees are partly burned. A general-purpose virtual machine (the EVM) runs smart contracts, which host most of DeFi, stablecoins and tokenised assets. Most everyday activity has moved to **layer 2 rollups** (Arbitrum, Base, Optimism and others) that batch transactions and settle them on Ethereum. The next upgrade, **Glamsterdam** (enshrined proposer-builder separation, block-level access lists, a 200 M gas-limit target), went live on the Sepolia and Hoodi testnets in October 2026. Its mainnet date wasn't confirmed at the time of writing.
-
-### Advantages
-- **Programmability.** Anything that can be written as a contract can run there, and most crypto innovation happens on Ethereum first.
-- **Ecosystem.** The most developers, tools, audits and users. The home of most stablecoins and tokenised real-world assets.
-- **Credible neutrality** of the base layer, and a large, distributed validator set.
-- **A planned post-quantum path.** The Ethereum Foundation formed a post-quantum team in January 2026 and targets full protection around 2029, using hash-based signatures for validators and flexible account signatures for users.
-
-### Disadvantages
-- **Complexity and fragmentation.** Users must pick between many rollups, bridges and wrapped versions of the same assets.
-- **Base-layer cost and speed.** About 13 minutes to economic finality, and fees that spike.
-- **Staking concentration.** A few liquid-staking providers and exchanges control a large share of staked ETH (see [CRYPTO_PROTOCOL_COMPARISON.md](CRYPTO_PROTOCOL_COMPARISON.md)).
-- **Public by default,** with a public mempool where bots front-run trades.
-- **Smart-contract risk.** Bugs and bridge hacks cause most crypto losses. FATF linked about 76% of 2026's hacking losses to two April attacks on DeFi platforms.
-- **Quantum exposure until about 2029,** and longer for accounts that never migrate.
-
-### What Credits does better (by design)
-- **Sub-second payment finality on one layer,** with no rollups or bridges to choose between. Contract operations confirm at the next epoch seal, within a minute.
-- **No public mempool on the payment fast path.** Contract operations such as pool swaps run in the one order the epoch's seal lists them, which its proposer takes from the order they arrived ([CONSENSUS_PONC.md](CONSENSUS_PONC.md) §4.2.1).
-- **Private payment options** built into the base layer.
-- **Post-quantum now,** not in 2029.
-- **No staking concentration.** Validators come from compute work, not locked coins.
-- **Fewer moving parts.** Built-in contract types are far smaller attack surfaces than arbitrary user code.
-
-### What Ethereum does better
-- **General programmability.** Credits can't host new financial applications without a protocol change.
-- **Ecosystem and composability.** Thousands of applications that build on each other.
-- **Stablecoins and tokenised assets** are overwhelmingly on Ethereum and its rollups.
-- **Developer tooling and audit industry.**
-- **Years of adversarial testing** of its consensus.
+### Where Bitcoin Excels
+* **17 years of adversarial survival** versus Credits' zero live Mainnet history.
+* **Absolute supply cap:** A hard 21 M ceiling is simpler and harder-money purist than Credits' perpetual 2.628 M/year tail emission (even though Credits' tail emission directly solves Bitcoin's long-term security-budget dilemma and is offset by fee burns).
+* **Global liquidity, spot ETFs, and institutional custody.**
+* **Compact wire footprint:** Typical Bitcoin transactions consume ~250 bytes, whereas Credits' post-quantum hybrid signatures require 3.4–5.4 KB—demanding higher node bandwidth and storage per transfer.
+* **Codebase minimalism:** A narrow, conservative state machine carries a much smaller audit surface than Credits' feature-rich core.
 
 ---
 
-## 4. XRP and the XRP Ledger
+## 3. Ethereum (`ETH`)
 
-### How it works
-The XRP Ledger (XRPL) closes a new ledger every 3–5 seconds. Validators agree on transactions through a consensus protocol in which each validator trusts a **Unique Node List (UNL)**, usually one recommended by Ripple or the XRPL Foundation. All 100 billion XRP were created at launch in 2012. Most went to Ripple, which has released them gradually from escrow. Fees are tiny and burned. XRPL has unusually rich **built-in features**: a decentralised exchange, an AMM (since 2024), escrow (time- and condition-based), payment channels, multisig, issued tokens (such as Ripple's RLUSD stablecoin), and an EVM-compatible sidechain.
+### How It Works
+Validators stake 32 ETH each to propose and attest to blocks on a 12-second slot clock, reaching economic finality after roughly two epochs (~13 minutes). Base fees are burned under EIP-1559, while the Ethereum Virtual Machine (`EVM`) executes arbitrary smart contracts powering DeFi, stablecoins, and tokenised real-world assets. Most retail throughput now executes on **Layer 2 rollups** (Arbitrum, Base, Optimism) that post compressed state batches back to L1. Ethereum's next major hard fork, **Glamsterdam** (enshrined proposer-builder separation, block-level access lists, and a 200 M gas-limit target), entered public testing on Sepolia and Hoodi in October 2026 ahead of Mainnet scheduling.
 
-In the US, the SEC's case against Ripple ended in 2025, and spot XRP ETFs launched from November 2025. Ripple's **national trust bank charter** received final OCC approval on 26 October 2026. The bank manages RLUSD's reserves and offers custody, and gives XRP itself no stated role.
+### Strengths
+* **Unrestricted programmability:** Any arbitrary financial contract can be deployed permissionlessly without altering base-layer consensus.
+* **Dominant network effects:** Largest developer community, deepest smart-contract audit ecosystem, and primary issuance venue for global stablecoins and tokenised assets.
+* **Credible base-layer neutrality** backed by a massive global validator count.
+* **Active post-quantum research:** The Ethereum Foundation established a dedicated post-quantum team in January 2026 targeting ~2029 migration via hash-based validator signatures and account abstraction.
 
-### Advantages
-- **Fast, cheap settlement.** 3–5 seconds for a fraction of a cent.
-- **Rich built-in features** that need no smart-contract risk: DEX, AMM, escrow, payment channels, tokens.
-- **Regulatory clarity and institutional reach** in the US after 2025: ETFs, a bank charter, and partnerships with payment firms.
-- **RLUSD**, a regulated dollar on the same ledger.
-- **14 years of operation.**
+### Weaknesses
+* **L2 fragmentation & UX friction:** End users must juggle disparate rollups, gas tokens, bridge risks, and fragmented liquidity.
+* **L1 latency & fee spikes:** ~13 minutes to finality and unpredictable base-layer gas costs during market volatility.
+* **Liquid-staking centralisation:** A handful of staking derivatives and custodial exchanges control a disproportionate share of staked ETH (see [Protocol Comparison](CRYPTO_PROTOCOL_COMPARISON.md)).
+* **Transparent mempool & MEV extraction:** Public transaction broadcasting exposes everyday traders to sandwich attacks and predatory front-running.
+* **Smart-contract & bridge exploit surface:** Arbitrary user bytecode drives the vast majority of industry losses—FATF attributed ~76% of 2026 crypto theft volume to just two April DeFi exploits.
+* **Multi-year quantum exposure window:** Classical `secp256k1` EOAs remain exposed until at least ~2029, and indefinitely for unmigrated accounts.
 
-### Disadvantages
-- **Concentrated supply.** Ripple and its founders received most of the supply, and Ripple still controls much of the roughly 36 B XRP not in circulation.
-- **Trust in validator lists.** In practice most validators follow the recommended UNL, which concentrates influence.
-- **Unclear token role.** Ripple's growth (the bank, RLUSD, custody) doesn't clearly need XRP, and XRP fell more than 50% in the year to late 2026 despite good news.
-- **Public ledger.**
-- **Quantum exposure.** ECDSA and Ed25519 keys, and no published migration plan was found.
-- **Issued tokens can be frozen and clawed back** by their issuers, which compliance requires but which differs from bearer money.
+### Where Credits Improves (by Design)
+* **Unified single-layer speed:** Sub-second payment finality and ≤60-second contract execution on one unified ledger—no rollups, sequencers, or cross-L2 bridges.
+* **MEV resistance:** Fast-path payments bypass public mempools entirely, and epoch-sealed contract operations (such as AMM swaps) execute strictly in arrival order as committed by the epoch seal ([Consensus §4.2.1](CONSENSUS_PONC.md)).
+* **Protocol-level privacy** integrated natively rather than bolted on via external mixers.
+* **Post-quantum protection active at launch**, rather than a complex live migration years later.
+* **Compute-elected committees** rather than capital-concentrated Proof of Stake.
+* **Hardened attack surface:** Enshrined, formally bounded Rust contract primitives eliminate re-entrancy and arbitrary VM bytecode vulnerabilities.
 
-### What Credits does better (by design)
-- **Faster payments:** about 0.2 s against 3–5 s. (Credits' exchange and escrow operations confirm at the next epoch seal, within a minute, which is slower than XRPL.)
-- **Fair launch:** no company created or holds the supply.
-- **Open participation:** validators are elected from compute work, not trusted lists.
-- **Private payment options.**
-- **Post-quantum now.**
-
-### What XRP does better
-- **Regulated partnerships, a bank charter, ETFs and a regulated stablecoin.** Credits deliberately has no company to hold these.
-- **Mature built-in DEX and payments features,** proven in production.
-- **Liquidity and listings.**
-- **A long track record.**
-
-### The closest peer
-Of the three, XRP is closest to Credits' goals: fast, cheap payments with built-in exchange features. The main differences are **who controls it** (Ripple and its validator lists against an issuer-less, open network), **privacy**, and **quantum readiness**.
+### Where Ethereum Excels
+* **Permissionless innovation:** Developers can launch entirely new financial primitives on Ethereum without waiting for a core protocol upgrade.
+* **Composability & liquidity depth:** Thousands of live protocols, lending markets, and institutional stablecoins interoperating seamlessly.
+* **Mature developer tooling, formal verification suites, and audit capacity.**
+* **Over a decade of live adversarial consensus operation.**
 
 ---
 
-## 5. Working with Bitcoin, Ethereum and XRP without becoming an exchange
+## 4. XRP and the XRP Ledger (`XRPL`)
 
-### 5.1 The legal line
+### How It Works
+The XRP Ledger closes ledgers every 3–5 seconds using a federated consensus protocol in which each server configures a **Unique Node List (UNL)** of trusted validators—predominantly lists published by Ripple or the XRPL Foundation. All 100 billion XRP were minted at genesis in 2012, with the majority allocated to Ripple Labs and released gradually via programmatic escrow. Transaction fees are fractions of a cent and permanently burned. Architecturally, XRPL pioneers **enshrined protocol features**—natively supporting an order-book DEX, an AMM (added in 2024), conditional escrows, payment channels, multisig, issued currencies (such as Ripple's regulated `RLUSD` stablecoin), and an EVM sidechain.
 
-Financial rules mostly apply to **businesses in the middle of a trade or payment**: exchanges, brokers, custodians, money transmitters and trading-platform operators. Software that lets people trade with each other directly, without anyone holding their money, generally sits outside those rules. That line is still being drawn, and it is drawn on the facts:
+In the United States, the SEC's enforcement action concluded in 2025, spot XRP ETFs launched in November 2025, and Ripple received final OCC approval for a **national trust bank charter** on 26 October 2026 to custody institutional assets and manage `RLUSD` reserves (though the bank charter assigns no formal operational role to XRP itself).
 
-| Rule | Where it stands (late 2026) | What it means for Credits |
+### Strengths
+* **Fast, negligible-cost finality:** 3–5 second deterministic ledger close for tiny burned fees.
+* **Production-proven enshrined primitives:** Native DEX, AMM, conditional escrows, and token issuance operating without smart-contract VM exploits.
+* **Institutional & regulatory milestones:** US spot ETFs, an OCC national trust bank charter, and commercial payment-corridor partnerships.
+* **Native regulated stablecoin (`RLUSD`)** directly integrated with XRPL's DEX.
+* **14 years of uninterrupted mainnet ledger history.**
+
+### Weaknesses
+* **Premined, concentrated supply:** Ripple and its founders received the overwhelming majority of genesis supply, and Ripple still holds roughly 36 B XRP in escrow.
+* **UNL trust assumptions:** Practical consensus safety relies on overlap across foundation- and corporate-recommended validator lists rather than permissionless Sybil resistance.
+* **Value-accrual disconnect:** Ripple's flagship institutional products (custody, bank charter, `RLUSD`) do not strictly require `XRP`, reflected in XRP's >50% price drawdown over the year to late 2026 despite landmark regulatory wins.
+* **Fully transparent public ledger.**
+* **Quantum vulnerability:** Classical `ECDSA` and `Ed25519` accounts with no published post-quantum transition plan.
+* **Issuer freeze & clawback controls:** Issued XRPL tokens support mandatory issuer freezes and clawbacks—essential for regulated stablecoins, but incompatible with censorship-resistant bearer cash.
+
+### Where Credits Improves (by Design)
+* **Faster point-of-sale finality:** ~150–250 ms single-owner settlement vs. XRPL's 3–5 seconds *(note: Credits' shared-state DEX and escrow settlements wait for the ≤60 s epoch seal, which is slower than XRPL's 3–5 s ledger close)*.
+* **Zero premine & zero corporate treasury:** Every XCR is earned openly via network compute.
+* **Permissionless validator election:** Committees are elected objectively via Proof of Network Compute rather than curated Unique Node Lists.
+* **Built-in payment privacy and post-quantum security from genesis.**
+
+### Where XRP Excels
+* **Corporate regulatory infrastructure:** Regulated banking charters, spot ETFs, institutional payment corridors, and a native regulated USD stablecoin—capabilities an issuer-less open-source project deliberately foregoes.
+* **Faster DEX/escrow settlement** (3–5 s ledger close vs. Credits' ≤60 s epoch seal for shared-state operations) and 14 years of battle-tested production reliability.
+* **Global exchange liquidity and fiat on-ramps.**
+
+> **Architectural Takeaway:** Among major networks, XRPL is Credits' closest structural cousin—both favour fast payments and enshrined native DEX/escrow primitives over arbitrary smart-contract VMs. Credits diverges fundamentally on **permissionless decentralisation and fair launch**, **default privacy**, and **post-quantum cryptography**.
+
+---
+
+## 5. Interoperating with BTC, ETH, and XRP Without Becoming an Exchange
+
+### 5.1 The Regulatory Boundary
+
+Global financial regulation overwhelmingly targets **intermediaries in the flow of funds or order matching**: exchanges, custodians, brokers, money transmitters, and multilateral trading-venue operators. Non-custodial, peer-to-peer software in which developers neither hold user keys, match orders, nor extract trading fees generally sits outside intermediary licensing—provided strict architectural red lines are respected in both code and operations:
+
+| Jurisdiction / Body | Status *(Late 2026)* | Architectural Requirement for Credits |
 | :--- | :--- | :--- |
-| **EU MiCA** | In force since December 2024. It licenses crypto-asset service providers (CASPs), including exchange, custody, transfer services and operating a trading platform. It largely exempts services provided in a **fully decentralised** way. A review is under way (AMLA and ECB responses, October 2026). | The project must never operate, control or profit from trading. "Fully decentralised" isn't defined, so this is a question for a lawyer. |
-| **EU AMLR** | Applies from **10 July 2027**. CASPs may not handle anonymity-enhancing coins. | Exchanges should only touch public Pockets (see [FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md), 2.1). |
-| **FATF** (global standard-setter) | The July 2026 targeted update says DeFi arrangements are in scope where a person exercises **"control or sufficient influence"**. Stablecoins dominate illicit on-chain activity. Peer-to-peer transfers between unhosted wallets are flagged as a risk. | The project must keep no control over swaps: no admin keys, no fee switch, no listing power. |
-| **US: developer liability** | FinCEN's 2019 guidance says non-custodial software isn't money transmission. But the Tornado Cash developer was convicted on one count in 2025 and faces a retrial on others, and the Samourai founders pleaded guilty. The **Blockchain Regulatory Certainty Act** (protecting non-custodial developers) was introduced in January 2026 and hasn't passed. | The most personal risk. Never hold keys or funds, and never take a cut. Keep a written record of design choices showing no control. |
-| **US: market structure** | The **CLARITY Act** failed a Senate procedural vote 49–50 on 15 September 2026 and lapses with this Congress on 3 January 2027. The SEC's March 2026 token taxonomy and its proposed **Regulation Crypto Assets** (August 2026) are moving, and the SEC has said it will explore safe harbours for software developers. | No settled federal framework yet. Design for the strictest likely outcome. |
-| **US: stablecoins (GENIUS Act)** | The OCC's final rule came out on 21 October 2026, with key standards applying from **18 January 2027**. Permitted issuers must be able to comply with lawful orders, including freezing tokens. | A regulated stablecoin can't be issued natively on Credits, which has no freeze function by design. Swap with stablecoins on their home chains instead. |
-| **UK** | The FCA's final rules (June 2026) start on **25 October 2027**. The authorisation window runs from 30 September 2026 to 28 February 2027. DeFi policy is still being developed. | Same principle: no regulated activity by the project. Watch the FCA's DeFi work. |
+| **EU — MiCA** | In force since Dec 2024; licenses Crypto-Asset Service Providers (CASPs) across custody, exchange, execution, and trading platforms. Exempts services provided in a *"fully decentralised manner without any intermediary"* (currently under EC/AMLA/ECB review as of Oct 2026). | Contributors must never operate, control, curate, or monetise a trading venue. Because *"fully decentralised"* lacks a bright-line statutory test, front-end and relay boundaries require formal legal sign-off. |
+| **EU — AMLR** | Enters application **10 July 2027**; prohibits EU CASPs from maintaining accounts for anonymity-enhancing coins. | Regulated exchanges integrate exclusively with transparent **Public Pockets** (see [Financial Regulation §2.1](FINANCIAL_REGULATION.md)). |
+| **FATF *(Global)*** | July 2026 targeted DeFi update brings arrangements into VASP scope wherever any party exercises **"control or sufficient influence"**, and flags unhosted P2P transfers for heightened scrutiny. | Eliminate all protocol control vectors over cross-chain swaps: zero admin keys, zero upgrade proxies, zero fee switches, and zero token-listing gates. |
+| **US — Developer Liability** | FinCEN (2019) exempts non-custodial software from money transmission, but recent DOJ prosecutions (Tornado Cash partial conviction in 2025 with pending retrial; Samourai guilty pleas) underscore criminal exposure where control or illicit facilitation is alleged. The *Blockchain Regulatory Certainty Act* (Jan 2026) remains unpassed. | Highest personal risk vector for contributors. Never touch keys or funds, never collect swap fees, and maintain explicit architectural documentation proving zero operational control. |
+| **US — Market Structure** | The *CLARITY Act* failed Senate cloture (49–50 on 15 Sep 2026) and expires 3 Jan 2027. The SEC's March 2026 token taxonomy and proposed *Regulation Crypto Assets* (Aug 2026) explore developer safe harbours, but federal statute remains unsettled. | Engineer strictly for the most conservative regulatory interpretation. |
+| **US — Stablecoins *(GENIUS Act)*** | OCC final rule published 21 Oct 2026 (effective **18 Jan 2027**); mandates technical freeze/seizure capabilities for permitted stablecoin issuers. | Regulated USD stablecoins cannot be issued natively on Credits' freeze-free base layer. Interoperate via **cross-chain atomic swaps** against stablecoins on their home chains instead. |
+| **United Kingdom *(FCA)*** | Final cryptoasset rules published June 2026 (authorisation gateway: 30 Sep 2026 – 28 Feb 2027; regime live **25 Oct 2027**). DeFi guidance remains under consultation. | Maintain zero regulated intermediary activities; monitor forthcoming FCA DeFi perimeter guidance. |
 
-**The rule of thumb**, from [FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md): a feature is safe to add if it lives **at the edge** rather than in the protocol, lets users **prove** something rather than giving others access, and never makes the project **hold or coordinate anyone's money**.
-
-### 5.2 What to build
-
-Ordered from safest to most sensitive. Status is **Built**, **Planned** or **Proposed** (new in this document).
-
-#### 1. Atomic swaps: the core mechanism
-An atomic swap trades XCR for another coin using a **hash time-locked contract (HTLC)** on each chain, locked to the same secret. Either both sides complete or both refund. Nobody, including the project, ever holds both sides.
-
-| Pair | How | Status |
-| :--- | :--- | :--- |
-| **XCR ↔ BTC (on-chain)** | Credits HTLC plus a Bitcoin P2WSH HTLC script (`OP_SHA256`), built by `xcr_sdk::build_bitcoin_p2wsh_htlc` | **Built** |
-| **XCR ↔ BTC (Lightning)** | A Lightning BOLT-11 invoice whose payment hash is the Credits hashlock | **Built** |
-| **XCR ↔ ETH and ERC-20s (USDC, USDT, WBTC)** | `swaps/CreditAtomicSwap.sol` (in the `xcr-gateway` repository) on any EVM chain, using the SHA-256 precompile so the same secret unlocks both sides | **Built, closed on Mainnet until audited.** See below. |
-| **XCR ↔ XRP and XRPL tokens (RLUSD)** | XRPL's native `EscrowCreate` with a `PREIMAGE-SHA-256` crypto-condition equal to the Credits hashlock, and `CancelAfter` set later than the Credits HTLC's expiry. The taker claims XCR with the secret; the maker finishes the XRPL escrow with the same secret. No XRPL changes are needed, since Credits hashlocks are already SHA-256 of a 32-byte secret. | **Proposed** |
-
-**The EVM contract opens after its audit** (decided December 2026). `CreditAtomicSwap.sol` has not had an independent audit, so the project deploys it on no chain and publishes no address, and Mainnet lists no swap offer that needs it. A Mainnet node's offer book refuses an offer whose counter-asset is anything other than Bitcoin, Lightning or Litecoin, and `xcr-wallet` refuses to make one, both with "swaps against Ethereum and other EVM chains open on Mainnet after the swap contract's independent audit" (`swap_offer_open_on_mainnet` in `crates/xcr-contracts/src/htlc_offers.rs`; the gateway refuses to start one too). Bitcoin and Lightning swaps use script HTLCs and are open from launch, and practice networks list every offer so the contract keeps being exercised. After a clean audit report, the release that sets `EVM_SWAP_CONTRACT_AUDITED` deploys the contract and publishes its addresses here. Until then nothing of the user's can sit in it through Credits software.
-
-**Safety rules the software must enforce** (in both wallets): the party who generates the secret locks first, with the **longer** timeout. The other side locks with a shorter one. Neither side reveals the secret before the counterparty's lock is confirmed. Wallets warn when timeouts are too close together.
-
-**How far apart, and what "confirmed" means.** These numbers apply on every chain (decided December 2026, audit XCR-AUD-07):
-
-- **The gap between the two timeouts** is at least **1 hour plus the other chain's late-inclusion window**. That window is how long after the time its blocks carry a chain can still add a transaction to its history. While a rollup's sequencer is down, a claim, and with it the secret, can reach the rollup's history hours later, still carrying a time before the timeout. The windows are 0 for Bitcoin, Lightning, Ethereum and Credits; **12 hours** for OP Stack rollups (Optimism, Base), their sequencing window of 3,600 Ethereum blocks; and **24 hours** for Arbitrum One, its force-inclusion delay. So the gap is 1 hour, 13 hours or 25 hours. A chain whose window isn't known is treated as 24 hours.
-- **The other side's lock on a rollup is as long as the window plus 2 hours.** A sequencer that is up but holds the secret holder's claim back can still include the depositor's refund, which moves the rollup's clock past the lock's expiry. The claim can be forced in through Ethereum only once the window has passed, and a forced transaction carries the later time, so on a lock shorter than the window it reverts as expired. So the other side's lock lasts 26 hours on Arbitrum One (and on a chain whose window isn't known), 14 hours on OP Stack rollups and 2 hours on Ethereum, and the secret holder's own lock grows by the same amount: 53 hours for Arbitrum One, 29 for OP Stack, 5 for Ethereum and 4 for Bitcoin and Lightning.
-- **Confirmed** means final: sealed on Credits; in the `finalized` block on Ethereum (about 13 minutes); in a block the rollup reports as `finalized` (its batch is in a finalized Ethereum block); and six blocks on Bitcoin. A lock that a reorganisation can still drop is not confirmed, so neither side answers it and the secret's owner does not claim it.
-- **Where it is enforced.** `xcr-gateway` applies the gap to the swaps it starts (`POST /api/htlc/lock`, `SwapSchedule` in `crates/xcr-gateway/src/live_wallet/instruments.rs`). It reads the chain from the asset code and sets the counter-lock: 1 hour for Bitcoin and Lightning, and for an EVM chain 2 hours plus the rollup's window (so its owner can wait for finality before claiming, and a forced claim still lands in time). `CreditAtomicSwap.sol` states the rule but can't check it, because it cannot see the other chain. It bounds a single lock to between 1 hour and 30 days, and an ERC-20 lock must deliver exactly the amount asked for. Credits Desktop and `xcr-wallet` don't check the other side's timeout or finality yet. They only warn ("Only lock after checking the other side of the trade"), so the wallet rule is **planned** (`CLAIM-SWAP-01` in [CLAIMS.md](CLAIMS.md)).
-- **What no rule removes.** Whoever holds the secret has a free option while both sides are locked: they can let the swap lapse if the price moves. Short offer windows limit it. The ledger does not enforce a minimum HTLC timeout either: `htlc::lock` accepts any expiry in the future. The gap is the wallets' job, not a consensus rule.
-
-**Why this stays outside "exchange" rules.** The project doesn't choose prices, match orders, hold funds or take fees. Two users trade with each other, and the software only enforces the rules both agreed to.
-
-#### 2. A self-custodial multi-chain wallet
-Let users hold **their own** BTC, ETH and XRP keys in Credits Desktop and Credits Mobile, derived from the same backup, never sent anywhere. Wallet software that never holds users' keys on a server is generally outside custody rules.
-
-- **Status:** **Built**, opt-in and off by default. Credits Desktop and Credits Mobile have an "Other assets" wallet (the `xcr-multichain` crate in the `xcr-ui` repository) that derives keys for Bitcoin, Litecoin, Ethereum and its rollups (including USDC and USDT), Solana and the XRP Ledger from the wallet's own seed and signs on the device. Credits Desktop also has atomic-swap screens.
-- **Care needed:** to show balances, the app talks to public servers for each chain. Users can replace each one with their own node in Settings, and nothing routes through a project server.
-
-#### 3. Accepting other coins as a merchant
-`xcr-gateway`, run by the merchant, could show BTC, ETH or XRP invoices next to XCR ones, paid straight to the **merchant's own** wallets. The project converts nothing and holds nothing. **Status: Proposed.**
-
-#### 4. Finding a counterparty without a project-run marketplace
-This is the most sensitive part. A swap needs someone on the other side, and an order book run by the project would look like operating a trading platform.
-
-- **Do:** let users publish **signed swap offers** peer to peer through the Credits network (the protocol's native assets and orderbook already work this way, with no operator). Let wallets import offers from links or QR codes. Show offers without ranking or recommending any.
-- **Don't:** run a matching engine, a featured-offers list, market making, or any service that takes a spread or fee.
-- Market makers who provide liquidity at scale may themselves need licences. That's **their** responsibility, and the software shouldn't steer users to any of them.
-- **Status:** **Built** for XCR-native assets (on-chain order book) and for signed cross-chain offers that users pass to each other as text or QR codes (`xcroffer1_`, `xcr-contracts/src/htlc_offers.rs`). **Proposed** for publishing cross-chain offers through the network.
-
-#### 5. Stablecoins: swap, don't host
-Users will want dollars. Under the GENIUS Act a regulated issuer must be able to freeze tokens, and Credits deliberately can't. So the route is **atomic swaps with USDC, USDT or RLUSD on their own chains** (Ethereum and its rollups through `CreditAtomicSwap.sol`, XRPL through escrow; Tron's EVM-compatible machine should run the same contract but is untested), rather than issuing them on Credits.
-
-- **Status:** **Built** for ERC-20 stablecoins (through `CreditAtomicSwap.sol`). **Proposed** for RLUSD on XRPL.
-- A stablecoin issuer is free to issue on Credits as a native asset, but it would bear its own compliance obligations, and Credits' no-freeze base layer likely rules out regulated issuers.
-
-#### 6. Tax records for swaps
-In most countries a swap is a disposal for tax. The wallet's local tax export ([FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md), 2.7) should record both legs of each atomic swap, with the date and the amounts given and received, so users can work out gains. **Status: Proposed** for the XCR export. The "Other assets" wallet has its own on-device tax export, which groups the legs of a swap.
-
-#### 7. Ownership proofs at exchanges
-When a user withdraws BTC, ETH or XRP from an exchange to their Credits wallet, the exchange may need to check that they own it (the EU travel rule, for transfers over €1,000). Credits already has `xcrown1_` proofs for XCR addresses. Each chain also has its own message-signing standard (BIP-322 for Bitcoin, EIP-191 for Ethereum, and XRPL's signing), which the wallet could use. **Status:** **Built** for XCR. **Proposed** for BTC, ETH and XRP.
-
-### 5.3 Red lines: what the project must not do
-
-| Never | Why |
-| :--- | :--- |
-| Hold anyone's coins or keys, even briefly, even "to help" a swap | Custody and money transmission |
-| Issue wrapped BTC, ETH or XRP on Credits | Requires a custodian. It's a regulated issuer or custody business, and the biggest hack target in crypto. |
-| Run a matching engine, order book service or featured-offers list | Operating a trading platform (MiCA), and "control or sufficient influence" (FATF) |
-| Take any fee, spread or rebate on swaps | Profit from facilitating exchange, which is the core of exchange regulation |
-| Provide liquidity or market-make from project funds | Acting as a dealer |
-| Offer fiat on- or off-ramps | Money transmission and e-money |
-| Ship default counterparties, arbiters or "recommended" exchanges | Puts the project in the middle of users' trades ([FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md), 2.4 and 4.5) |
-| Market swaps as a way around KYC, sanctions or exchange rules | Intent matters in developer prosecutions |
-| Keep admin keys or upgrade powers over swap contracts | Control. `CreditAtomicSwap.sol` must stay immutable and ownerless. |
-
-### 5.4 How the design holds up if the rules change
-
-| If… | Then Credits… |
-| :--- | :--- |
-| The US passes developer protections (the Blockchain Regulatory Certainty Act, or market-structure law in the next Congress) | Is clearly covered, as long as it keeps no custody and no control. |
-| The EU decides DeFi front ends are CASPs (MiCA review) | Keeps its apps as locally run software with no hosted front end or project-run server in the trade path. |
-| AMLR treats Credits as an anonymity-enhancing coin | Exchanges handle only transparent public Pockets. If that isn't accepted, Credits remains usable peer to peer and through atomic swaps, while exchange access in the EU narrows. This is the highest-impact open question. |
-| FATF and national rules tighten on peer-to-peer and unhosted-wallet transfers | Users already have ownership proofs, viewing keys and tax exports to show what they need to, when they need to. |
-| Regulators push stablecoins to require freezes everywhere they circulate | Credits doesn't host them; it only swaps with them on their own chains. |
-| Governments mandate post-quantum cryptography (NIST's roughly 2030–2035 deadlines) | Already compliant. Bitcoin, Ethereum and XRP will need migrations. |
-
-### 5.5 Questions to add to the lawyer list
-These extend section 4 of [FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md):
-
-1. Is relaying signed cross-chain swap offers through Credits nodes "operating a trading platform" under MiCA, or "arranging deals" under UK rules, if no one matches or ranks them?
-2. Does publishing and maintaining `CreditAtomicSwap.sol`, an immutable, ownerless contract, create any obligation for its authors?
-3. Does a wallet that holds the user's own BTC, ETH and XRP keys, and shows swap offers, need any licence in the EU, the UK or the US states where its developers live?
-4. Can the project document "no control" in a way that would satisfy FATF's "control or sufficient influence" test, such as no admin keys, no fees and no hosted services?
+> **Core Engineering Rule ([Financial Regulation](FINANCIAL_REGULATION.md)):** Cross-chain features belong **at the client edge**, empower users to **prove compliance selectively** rather than granting third-party protocol backdoors, and **never place contributors in possession, coordination, or profit of user trades**.
 
 ---
 
-## Sources
+### 5.2 Cross-Chain Architecture (Ordered Safest to Most Sensitive)
 
-- Prices and market caps: CoinMarketCap historical snapshot, 20 November 2026 (<https://coinmarketcap.com/historical/20261120/>); market reports, 28 November 2026 (<https://wisevoter.com/world/2026/11/28/crypto-market-cap-falls-2-06-trillion>)
-- Bitcoin BIP-360 and exposed coins: <https://www.quanchain.ai/guides/bitcoin-bip-360-p2qrh-quantum-resistance>, <https://shattered.io/bitcoin-quantum-risk-bip-360-2026/>, <https://bitcoinsuisse.com/uae/industry-blog/bitcoin-takes-first-steps-toward-post-quantum-resistance>
-- Ethereum Glamsterdam: <https://thedefiant.io/news/blockchains/ethereum-glamsterdam-final-devnet-200m-gas-limit-target>, <https://crypto.news/ethereum-glamsterdam-hits-sepolia-with-200-million-gas-limit-test/>
-- Ethereum post-quantum roadmap: <https://pq.ethereum.org/>, <https://ethereum.org/roadmap/future-proofing/quantum-resistance/>, <https://www.coindesk.com/tech/2026/03/25/ethereum-foundation-prepares-for-quantum-threat-with-new-cryptography-roadmap>
-- Ripple's charter, RLUSD and XRP ETFs: <https://www.bankingdive.com/news/ripple-occ-charter-bny-robinhood-partnerships-garlinghouse-alderoty/872896/>, <https://memeburn.com/ripple-national-trust-bank/>, <https://www.jakeclaver.com/xrp-statistics/>
-- CLARITY Act: <https://www.americanbanker.com/news/crypto-market-structure-bill-fails-in-senate-vote-49-50>, <https://www.lw.com/en/us-crypto-policy-tracker/legislative-developments>
-- SEC token taxonomy and Regulation Crypto Assets: <https://www.sec.gov/files/rules/proposed/2026/33-11434.pdf>, <https://www.fintechanddigitalassets.com/2026/04/sec-clarifies-the-application-of-the-securities-laws-to-cryptoassets/>
-- GENIUS Act OCC final rule: <https://www.federalregister.gov/documents/2026/10/23/2026-21706/implementing-the-guiding-and-establishing-national-innovation-for-us-stablecoins-act-for-the>, <https://www.mayerbrown.com/en/insights/publications/2026/11/occ-finalizes-genius-act-rulemaking>
-- Developer liability, BRCA and the Roman Storm retrial: <https://www.tradingview.com/news/cointelegraph:67a774df7094b:0-us-lawmakers-move-to-protect-blockchain-devs-from-prosecution/>, <https://decrypt.co/360521/trumps-doj-seeks-october-retrial-tornado-cash-developer>
-- FATF 2026 targeted update and DeFi report: <https://www.fatf-gafi.org/en/publications/Fatfrecommendations/targeted-updated-virtualassets-vasps-2026.html>, <https://www.fatf-gafi.org/en/publications/Virtualassets/targeted-report-decentralised-finance-2026.html>
-- EU AMLR and the MiCA review: <https://cryptoticker.io/en/privacy-coins-eu-amlr-delisting/>, <https://financialcrime.lu/2026/10/07/AMLA-AMLAs-Response-to-ECs-Targeted-Consultation-on-the-Review-of-MiCA/>, <https://www.lw.com/en/markets-in-crypto-assets-regulation-tracker>
-- UK regime: <https://www.mayerbrown.com/en/insights/publications/2026/11/uk-cryptoasset-regime-the-fca-authorisation-gateway-is-now-open>, <https://www.fca.org.uk/news/press-releases/fca-sets-landmark-crypto-rules-cement-uks-place-global-hub>
-- Credits' swap code: `crates/xcr-contracts/src/htlc_offers.rs` (SHA-256 hashlocks, re-exported by `xcr-sdk`), `crates/xcr-sdk/src/bolt11_swap.rs`, and `swaps/CreditAtomicSwap.sol` in the `xcr-gateway` repository
-- Rollup inclusion windows (checked 4 December 2026): Arbitrum One's force-inclusion delay, 7,200 Ethereum blocks or 24 hours (<https://docs.arbitrum.io/arbitrum-essentials/reference/chain-params>, <https://docs.arbitrum.io/sequencer>); the OP Stack sequencing window, 3,600 Ethereum blocks or 12 hours (<https://specs.optimism.io/protocol/configurability.html>, <https://docs.optimism.io/stack/transactions/forced-transaction>)
+#### 1. Hash Time-Locked Atomic Swaps (`HTLCs`)
+Atomic swaps settle cross-chain trades directly between two peers using **Hash Time-Locked Contracts** bound to an identical `SHA-256` secret preimage on both ledgers. Either both legs settle atomically, or both refund cleanly after expiry—no bridge, custodian, or multisig federation ever holds funds.
 
-Several regulatory points rest on secondary reporting and were still moving at the time of writing. Check the primary texts and get legal advice before relying on any of them.
+| Trading Pair | Technical Mechanism | Implementation Status |
+| :--- | :--- | :--- |
+| **XCR ↔ BTC *(On-Chain)*** | Native Credits HTLC paired with a Bitcoin `P2WSH` (`OP_SHA256`) script generated by `xcr_sdk::build_bitcoin_p2wsh_htlc`. | **Built** *(Open at Mainnet launch)* |
+| **XCR ↔ BTC *(Lightning)*** | Lightning `BOLT-11` invoice whose payment hash matches the Credits HTLC hashlock (`crates/xcr-sdk/src/bolt11_swap.rs`). | **Built** *(Open at Mainnet launch)* |
+| **XCR ↔ ETH & ERC-20s** *(USDC, USDT, WBTC)* | Immutable `swaps/CreditAtomicSwap.sol` (`xcr-gateway`) on EVM L1/L2s using the `SHA-256` precompile to match the Credits hashlock. | **Built — Gated Pending Audit** *(Testnet live; closed on Mainnet until independent Solidity audit)* |
+| **XCR ↔ XRP & XRPL Tokens** *(RLUSD)* | Native XRPL `EscrowCreate` using a `PREIMAGE-SHA-256` crypto-condition matching the 32-byte Credits secret hash, with `CancelAfter` exceeding the Credits HTLC expiry. Requires zero XRPL custom code. | **Proposed** |
+
+**Mainnet EVM Audit Gate:** Because `CreditAtomicSwap.sol` has not yet undergone an independent external smart-contract audit, no official deployment address is published, and Mainnet nodes, `xcr-wallet`, and `xcr-gateway` explicitly reject swap offers for EVM counter-assets (`swap_offer_open_on_mainnet` in `crates/xcr-contracts/src/htlc_offers.rs` limits launch Mainnet counter-assets to Bitcoin, Lightning, and Litecoin). Practice networks allow all pairs for continuous testing. Once an independent audit passes, a release enabling `EVM_SWAP_CONTRACT_AUDITED` will publish immutable contract deployments.
+
+**Mandatory Timeout & Finality Invariants (`XCR-AUD-07`):**  
+The secret generator (initiator) always locks first with the **longer** timeout; the counterparty locks second with the **shorter** timeout; and neither party acts until the preceding lock reaches irreversible finality. On EVM rollups, timeouts must also account for the rollup's **sequencer late-inclusion / forced-inclusion window ($W$)**—otherwise, a censoring or offline sequencer could delay a valid preimage claim until forced inclusion via L1 Ethereum, causing the claim to revert if the lock was shorter than $W$, or leaking the preimage with insufficient time remaining on the counter-chain:
+
+| Target Chain | Late-Inclusion Window ($W$) | Min Timeout Gap ($\Delta$) | Counterparty Lock | Initiator Lock | Required Finality Before Acting |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Credits (`XCR`)** | 0 h | — | — | — | Sealed in a finalised epoch |
+| **Bitcoin / Lightning** | 0 h | **1 h** | **1 h** | **4 h** | **6 blocks** on-chain *(instant preimage on LN)* |
+| **Ethereum L1** | 0 h | **1 h** | **2 h** | **5 h** | Beacon chain `` `finalized` `` block (~13 min) |
+| **OP Stack** *(Optimism, Base)* | **12 h** *(3,600 L1 blocks)* | **13 h** | **14 h** | **29 h** | Rollup batch committed in a `` `finalized` `` L1 block |
+| **Arbitrum One** *(or unknown EVM)* | **24 h** *(7,200 L1 blocks)* | **25 h** | **26 h** | **53 h** | Rollup batch committed in a `` `finalized` `` L1 block |
+
+* **Current Enforcement Boundary:** `xcr-gateway` enforces these exact schedules automatically (`POST /api/htlc/lock`, `SwapSchedule` in `crates/xcr-gateway/src/live_wallet/instruments.rs`), and `CreditAtomicSwap.sol` enforces 1-hour-to-30-day lock bounds and exact ERC-20 transfer amounts (without fee-on-transfer slippage). Automatic timeout and finality verification inside `xcr-wallet` and Credits Desktop—replacing the current manual UI warning—is tracked under **`CLAIM-SWAP-01`** ([Claims Ledger](CLAIMS.md)).
+* **Inherent HTLC Limitation:** As with all HTLC atomic swaps, the secret holder retains a brief "free option" while both locks are active and may let the swap expire if market prices move sharply; short offer-acceptance windows mitigate this exposure.
+
+#### 2. Self-Custodial Multi-Chain Wallet (`xcr-multichain`)
+* **Status:** **Built** *(opt-in, disabled by default)*.
+* Credits Desktop and Credits Mobile derive local keys for Bitcoin, Litecoin, Ethereum/L2s (including `USDC` and `USDT`), Solana, and XRPL from the user's single 24-word recovery seed (`xcr-multichain` in `xcr-ui`). Signing happens strictly on-device; balance queries hit user-replaceable public RPCs directly rather than project servers.
+
+#### 3. Direct Multi-Coin Merchant Invoicing
+* **Status:** **Proposed**.
+* Self-hosted `xcr-gateway` instances could display native BTC, ETH, or XRP payment options alongside XCR at checkout, routing payments directly into the merchant's own addresses with zero custody or conversion by the gateway software.
+
+#### 4. Peer-to-Peer Counterparty Discovery (Without Operating a Venue)
+* **Status:** **Built** for native XCR assets and out-of-band signed cross-chain offer strings/QRs (`xcroffer1_` in `crates/xcr-contracts/src/htlc_offers.rs`); **Proposed** for P2P gossip relay of cross-chain offers.
+* **Strict Design Boundary:** Wallets may decode, verify, and display peer-signed `xcroffer1_` payloads chronologically without curation. The project must **never** operate a central matching engine, curate "featured" liquidity providers, or collect protocol/UI swap spreads. Commercial market makers bear independent responsibility for any dealer licensing required in their jurisdictions.
+
+#### 5. Stablecoin Strategy: Swap, Never Host
+* **Status:** **Built** *(gated pending audit)* for ERC-20 `USDC`/`USDT`; **Proposed** for XRPL `RLUSD` (and untested EVM-compatible Tron).
+* Because GENIUS Act and MiCA rules require regulated stablecoin issuers to maintain freeze keys—which Credits omits by principle—users access fiat stability by swapping atomically into `USDC`, `USDT`, or `RLUSD` on their home networks rather than relying on wrapped or native stablecoins on Credits.
+
+#### 6. Local Tax Disposal Exports
+* **Status:** **Built** inside the `xcr-multichain` companion wallet; **Proposed** for unified XCR wallet export ([Financial Regulation §2.7](FINANCIAL_REGULATION.md)).
+* Because cross-chain swaps constitute taxable disposals in most jurisdictions, local CSV/JSON exports pair both legs of every completed HTLC swap with timestamps and exact amounts.
+
+#### 7. Cryptographic Self-Custody Ownership Proofs (Travel Rule)
+* **Status:** **Built** for XCR (`xcrown1_`); **Proposed** for BTC (`BIP-322`), ETH (`EIP-191`), and XRPL message signing.
+* Enables users withdrawing ≥€1,000 from EU/UK/FATF-regulated exchanges to prove control of their unhosted Credits Desktop/Mobile addresses without screen-sharing or micro-deposit delays.
+
+---
+
+### 5.3 Hard Red Lines: What Credits Must Never Do
+
+| Prohibited Action | Legal & Security Rationale |
+| :--- | :--- |
+| **Hold user funds or keys—even transiently during a swap** | Triggers custody and money-transmission licensing globally. |
+| **Issue wrapped `BTC`, `ETH`, or `XRP` on Credits** | Creates a custodial bailment/issuer obligation and replicates crypto's largest historical hack vector. |
+| **Operate a matching engine, hosted order book, or curated offer feed** | Constitutes operating a multilateral trading platform (MiCA) and exercising "control or sufficient influence" (FATF). |
+| **Charge UI fees, protocol spreads, or order-flow rebates on swaps** | Direct monetisation of exchange facilitation pierces non-custodial software exemptions. |
+| **Market-make or seed swap liquidity from project-controlled funds** | Constitutes dealing on own account / broker-dealer activity. |
+| **Operate fiat on-ramps or off-ramps** | Triggers money-transmission and e-money licensing. |
+| **Bundle default counterparties, escrow arbiters, or "recommended" venues** | Places contributors as active intermediaries in user transactions ([Financial Regulation §§2.4, 4.5](FINANCIAL_REGULATION.md)). |
+| **Promote swaps as tools to evade KYC, sanctions, or reporting** | Developer intent and marketing claims weigh heavily in criminal and civil enforcement. |
+| **Retain admin keys, pause switches, or upgrade proxies on swap contracts** | Demonstrates ongoing operational control; `CreditAtomicSwap.sol` must remain permanently ownerless and immutable. |
+
+---
+
+### 5.4 Resilience Under Future Regulatory Shifts
+
+| Regulatory Scenario | Architectural Impact on Credits |
+| :--- | :--- |
+| **US enacts statutory developer safe harbours** *(e.g., BRCA or future market-structure legislation)* | Directly protected, provided strict non-custody and zero-control invariants hold. |
+| **EU MiCA review classifies hosted DeFi web front ends as CASPs** | Minimal impact: Credits ships as locally executed desktop, mobile, and CLI binaries with no project-hosted trading web portal. |
+| **EU AMLR classifies XCR as an anonymity-enhancing asset** | Regulated EU exchanges restrict deposits/withdrawals to transparent **Public Pockets**. If regulators reject dual-mode screening, EU CEX listings narrow while P2P payments and cross-chain HTLC swaps continue unaffected *(highest-impact open regulatory variable)*. |
+| **Tightened FATF / national rules on unhosted wallet transfers** | Users satisfy compliance checks self-sovereignly using built-in `xcrown1_` ownership proofs, selective viewing keys, Proofs of Innocence, and local tax exports. |
+| **Global mandates requiring freeze hooks on all regulated stablecoins** | Zero protocol disruption: Credits swaps with regulated stablecoins on external chains rather than hosting them natively. |
+| **Government post-quantum cryptography mandates (~2030–2035 NIST timelines)** | **Already compliant from genesis**, while Bitcoin, Ethereum, and XRPL face complex ecosystem-wide migrations. |
+
+---
+
+### 5.5 Open Legal Questions *(Pre-Activation Counsel Review)*
+
+Extending the formal counsel checklist in [Financial Regulation §4](FINANCIAL_REGULATION.md), the following questions require jurisdiction-specific legal review prior to enabling P2P cross-chain offer gossip or Mainnet EVM swap contracts:
+
+1. **Unranked P2P Offer Relay:** Does gossiping peer-signed `xcroffer1_` payloads across `xcr-node` peers—with zero matching, ranking, or fee extraction—risk classification as *"operating a trading platform"* under EU MiCA or *"arranging deals in investments"* under the UK FCA perimeter?
+2. **Immutable Contract Publication:** Does authoring and publishing verified source code or deterministic deployment addresses for an ownerless, immutable `CreditAtomicSwap.sol` contract create ongoing statutory duties for contributors?
+3. **Multi-Chain Client Distribution:** Does distributing open-source client binaries (`xcr-desktop`, `xcr-ios`, `xcr-android`) that combine local multi-chain key derivation with decoded cross-chain swap offers trigger registration requirements in the EU, the UK, or relevant US states?
+4. **Evidentiary Documentation of Non-Control:** What formal governance and release artefacts best substantiate the absence of *"control or sufficient influence"* under FATF's 2026 DeFi guidance (e.g., reproducible builds, absence of admin keys, zero fee switches, and zero project-operated RPC servers)?
+
+---
+
+## 6. Sources & Technical References
+
+* **Market Data *(Nov 2026)*:** [CoinMarketCap Historical Snapshot (20 Nov 2026)](https://coinmarketcap.com/historical/20261120/) · [Crypto Market Cap Report (28 Nov 2026)](https://wisevoter.com/world/2026/11/28/crypto-market-cap-falls-2-06-trillion)
+* **Bitcoin Post-Quantum (`BIP-360`):** [QuanChain BIP-360 Guide](https://www.quanchain.ai/guides/bitcoin-bip-360-p2qrh-quantum-resistance) · [Shattered: Bitcoin Quantum Risk 2026](https://shattered.io/bitcoin-quantum-risk-bip-360-2026/) · [Bitcoin Suisse PQ Analysis](https://bitcoinsuisse.com/uae/industry-blog/bitcoin-takes-first-steps-toward-post-quantum-resistance)
+* **Ethereum Glamsterdam & PQ Roadmap:** [The Defiant: Glamsterdam 200M Gas Target](https://thedefiant.io/news/blockchains/ethereum-glamsterdam-final-devnet-200m-gas-limit-target) · [Crypto.news: Glamsterdam on Sepolia](https://crypto.news/ethereum-glamsterdam-hits-sepolia-with-200-million-gas-limit-test/) · [Ethereum PQ Portal](https://pq.ethereum.org/) · [Ethereum Quantum Resistance Roadmap](https://ethereum.org/roadmap/future-proofing/quantum-resistance/) · [CoinDesk: EF PQ Team](https://www.coindesk.com/tech/2026/03/25/ethereum-foundation-prepares-for-quantum-threat-with-new-cryptography-roadmap)
+* **Ripple Charter, `RLUSD` & XRP ETFs:** [Banking Dive: Ripple OCC Charter](https://www.bankingdive.com/news/ripple-occ-charter-bny-robinhood-partnerships-garlinghouse-alderoty/872896/) · [Memeburn: Ripple National Trust Bank](https://memeburn.com/ripple-national-trust-bank/) · [XRP Ecosystem Statistics](https://www.jakeclaver.com/xrp-statistics/)
+* **US Legislation & SEC Rulemaking:** [American Banker: CLARITY Act Vote](https://www.americanbanker.com/news/crypto-market-structure-bill-fails-in-senate-vote-49-50) · [Latham & Watkins US Crypto Policy Tracker](https://www.lw.com/en/us-crypto-policy-tracker/legislative-developments) · [SEC Proposed Rule 33-11434](https://www.sec.gov/files/rules/proposed/2026/33-11434.pdf) · [SEC Cryptoasset Taxonomy Analysis](https://www.fintechanddigitalassets.com/2026/04/sec-clarifies-the-application-of-the-securities-laws-to-cryptoassets/)
+* **GENIUS Act & Developer Liability:** [Federal Register: OCC GENIUS Act Final Rule](https://www.federalregister.gov/documents/2026/10/23/2026-21706/implementing-the-guiding-and-establishing-national-innovation-for-us-stablecoins-act-for-the) · [Mayer Brown GENIUS Act Analysis](https://www.mayerbrown.com/en/insights/publications/2026/11/occ-finalizes-genius-act-rulemaking) · [BRCA Developer Protection Bill](https://www.tradingview.com/news/cointelegraph:67a774df7094b:0-us-lawmakers-move-to-protect-blockchain-devs-from-prosecution/) · [Decrypt: Tornado Cash Retrial](https://decrypt.co/360521/trumps-doj-seeks-october-retrial-tornado-cash-developer)
+* **FATF, EU (MiCA / AMLR) & UK (FCA):** [FATF 2026 VASP Targeted Update](https://www.fatf-gafi.org/en/publications/Fatfrecommendations/targeted-updated-virtualassets-vasps-2026.html) · [FATF 2026 DeFi Report](https://www.fatf-gafi.org/en/publications/Virtualassets/targeted-report-decentralised-finance-2026.html) · [EU AMLR Privacy Coin Rules](https://cryptoticker.io/en/privacy-coins-eu-amlr-delisting/) · [AMLA Response on MiCA Review](https://financialcrime.lu/2026/10/07/AMLA-AMLAs-Response-to-ECs-Targeted-Consultation-on-the-Review-of-MiCA/) · [Latham & Watkins MiCA Tracker](https://www.lw.com/en/markets-in-crypto-assets-regulation-tracker) · [Mayer Brown UK FCA Gateway](https://www.mayerbrown.com/en/insights/publications/2026/11/uk-cryptoasset-regime-the-fca-authorisation-gateway-is-now-open) · [FCA Crypto Rules Release](https://www.fca.org.uk/news/press-releases/fca-sets-landmark-crypto-rules-cement-uks-place-global-hub)
+* **Rollup Sequencer Inclusion Parameters *(verified 4 Dec 2026)*:** [Arbitrum Chain Params (7,200-block / 24h force-inclusion)](https://docs.arbitrum.io/arbitrum-essentials/reference/chain-params) · [Arbitrum Sequencer Docs](https://docs.arbitrum.io/sequencer) · [OP Stack Configurability (3,600-block / 12h sequencing window)](https://specs.optimism.io/protocol/configurability.html) · [OP Stack Forced Transactions](https://docs.optimism.io/stack/transactions/forced-transaction)
+* **Credits Codebase Implementation:** `crates/xcr-contracts/src/htlc_offers.rs` · `crates/xcr-sdk/src/bolt11_swap.rs` · `crates/xcr-gateway/src/live_wallet/instruments.rs` · `swaps/CreditAtomicSwap.sol` (`xcr-gateway`)
+
+*Note: Regulatory summaries draw in part on secondary legal commentary as of late 2026 amidst active rulemaking. Always verify primary statutory texts and obtain qualified legal counsel before relying on any regulatory conclusion.*

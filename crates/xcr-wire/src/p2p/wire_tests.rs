@@ -32,6 +32,8 @@
 //                            :::::::::::                                                         //
 // ============================================================================================== //
 
+#![cfg_attr(not(test), allow(dead_code))]
+
 //! Checks on the P2P tables: every message and sync item survives a round trip, its size is
 //! exact, a corrupted one is refused or decodes to something that itself round-trips, and the
 //! bytes of each match the pinned vectors.
@@ -45,8 +47,10 @@ use xcr_contracts::wire::{Codec, SampleMode, Sampler};
 
 use super::fields::SealShares;
 use super::*;
+use crate::wire_test_kit::hex;
+#[cfg(test)]
 use crate::wire_test_kit::{
-    XorShift, assert_never_panics, hex, hostile_variants, length_bombs, mutations,
+    XorShift, assert_never_panics, hostile_variants, length_bombs, mutations,
 };
 
 const MODES: [SampleMode; 3] = [
@@ -181,7 +185,7 @@ fn every_sync_item_round_trips_and_survives_corruption() {
 }
 
 /// One line per sample: what it is, how long it is and the SHA-256 of its bytes.
-fn vector_lines() -> String {
+pub(super) fn vector_lines() -> String {
     let mut out = String::new();
     let mut line = |kind: &str, name: &str, bytes: &[u8]| {
         let digest = hex(&xcr_crypto::sha256(bytes));
@@ -203,6 +207,16 @@ fn vector_lines() -> String {
         line("item", &name, &framed);
     }
     out
+}
+
+/// This build's peer-message bytes against the pins compiled into it.
+#[allow(dead_code)]
+pub(super) fn check_pinned_vectors() -> Result<usize, String> {
+    crate::release_suite::pinned_matches(
+        "p2p",
+        &vector_lines(),
+        include_str!("../../tests/vectors/p2p_wire.txt"),
+    )
 }
 
 /// The bytes of every P2P message and framed sync item are pinned in

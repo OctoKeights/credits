@@ -306,6 +306,8 @@ enum Flow {
     UpgradeRestart(PathBuf),
 }
 
+include!("mesh_node/mesh_component_lines.rs");
+
 #[cfg(test)]
 mod epoch_state_tests;
 #[cfg(test)]

@@ -160,7 +160,7 @@ fn fee() -> Amount {
 }
 
 fn hex(a: &Address) -> String {
-    format!("xcr1_{}", xcr_sdk::hex_encode(a.as_bytes()))
+    xcr_sdk::format_payable_address(a)
 }
 
 fn stealth_uri(seed: &[u8; 32]) -> String {

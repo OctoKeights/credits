@@ -51,7 +51,7 @@ pub(super) fn build_fee_cover_request(
     }
     let recipient = cli_resolve_pocket_address(to, ctx.node).map_err(|_| {
         format!(
-            "Couldn't find `{}` on the network. A covered-fee payment goes to a public address (xcr1_…) or an @handle.",
+            "Couldn't find `{}` on the network. A covered-fee payment goes to a public address (address:…) or an @handle.",
             to.trim()
         )
     })?;

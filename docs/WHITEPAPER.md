@@ -31,7 +31,7 @@ Credits (`XCR`, symbol `∀`) aims to bring these qualities together in one prot
    - Fees are split 70% to active workers, 15% to a one-year **Security Endurance Pool** and 15% burned.
    - Inactive accounts are archived into compact Merkle proofs, and never expire.
    - Upgrades need at least 85% of compute support. There is no coin-weighted voting on mainnet. See [UPGRADES.md](UPGRADES.md).
-   - Phase 2 adds over-collateralised **Reserve Vaults** that track a basket of nine everyday price categories.
+   - A sealed **work rate** says how much verified compute one credit paid for. It moves no credits between people. There is no basket of prices.
 
 ---
 
@@ -82,7 +82,7 @@ $$R_i(E_k) = \left( M(E_k) + F_{\text{worker}}(E_k) + D_{\text{endurance}}(E_k) 
 ## 3. Cryptography and edge compliance
 
 1. **Accounts and signatures.** Accounts use hybrid **Schnorr (edwards25519) + ML-DSA-65** signatures. A signature is valid only if both halves verify. An address is a hash of the account's key bundle, which is published once, on first spend. Validators sign with the same hybrid scheme. Multisig accounts (`HybridMultisig`) require k separate hybrid signatures. Vault guardian keys use hash-based WOTS+ one-time signatures. Key rotation is built but not active yet: every node carries the rule that lets an account change its key without changing its address, the ledger record it writes and the requests that run it, dormant until a signalled upgrade switches it on. Until then it is not available on any network, and each Pocket's 32-byte slot for it (`PocketState::aux_commitment`) stays zero ([KEY_ROTATION_PLAN.md](KEY_ROTATION_PLAN.md)).
-2. **Stealth addresses.** The sender combines an X25519 key exchange **and** an ML-KEM-768 encapsulation into a shared secret. That secret produces a one-time address, a one-byte view tag (a quick check once the wallet has recomputed the secret, which takes one ML-KEM decapsulation per output) and the key for an encrypted memo. Addresses are shared as `xcrstealth2_…`, or as a short `xcrsid1_…` code that wallets look up and check against its hash.
+2. **Stealth addresses.** The sender combines an X25519 key exchange **and** an ML-KEM-768 encapsulation into a shared secret. That secret produces a one-time address, a one-byte view tag (a quick check once the wallet has recomputed the secret, which takes one ML-KEM decapsulation per output) and the key for an encrypted memo. Addresses are shared as `address/private:…`, or as a short `xcrsid1_…` code that wallets look up and check against its hash.
 3. **Pedersen commitments and Bulletproofs.** Each payment commits to its amount on Curve25519 as $C = vB + \gamma H$. `BulletproofRange64` proves $v \in [0, 2^{64})$ in **672 bytes** (six inner-product folding rounds), and `ConfidentialTransferProof` checks $\sum C_{\text{in}} - \sum C_{\text{out}} - \text{fee}\cdot B = r_{\text{excess}} H$. Commitment hiding is safe against quantum computers; binding isn't (see [QUANTUM_READINESS.md](QUANTUM_READINESS.md), section 4). An ordinary payment also shows its amount in clear, and the ledger moves that amount with checked arithmetic; no node yet checks that the commitment opens to it ([ZK_COMPLIANCE.md](ZK_COMPLIANCE.md) §2.2).
 4. **Shielded pool.**
    - **The pool** (`xcr-stark`) uses zero-knowledge STARKs with RPO and SHA-256 commitments. Spends are authorised by the proof itself, so no public key is revealed. Notes are encrypted to recipients with ML-KEM-768. Incoming (`xcrivk1_`) and full (`xcrfvk1_`) viewing keys let auditors see activity without being able to spend.
@@ -132,29 +132,16 @@ Every fee is divided by `FeeSplit` and `SecurityEndurancePool`:
 ### 5.2 Archiving and governance
 - **Dormant accounts.** Accounts inactive for at least two years (1,051,200 epochs) are never taxed or forfeited. They move out of validators' memory into a 32-byte `ArchiveRoot`, and revive in one round trip with an inclusion proof of under 256 bytes.
 - **Upgrades.** A protocol upgrade activates only after at least **85% of compute** supports it over a 30-day signalling window, followed by a 30-day review period for users. The one exception is a fix for a consensus bug, which may activate at a fixed epoch under a published policy. Features and economic changes never may. The emission schedule, the 0% premine and the absence of freeze or clawback can never change. Mainnet has no coin-weighted parameter voting. See [UPGRADES.md](UPGRADES.md).
-- **Upgrades can't touch the money.** Whoever signs or votes for a release decides only which release is offered, never what it may do to the money (decided by Sam, December 2026; in force, except holder consent, which is being built). Every running node checks each release against the money rules (emission, issuance only at seals, no premine, balances, the pool turnstile) and refuses one that breaks them; runs it beside itself on live traffic for a day and refuses it on any difference; goes back to the previous release by itself if the network gets slower; and installs nothing without a public notice period. Holders consent too, privately, with zero-knowledge proofs over coins held before the proposal: they can refuse a change but never start one. See [UPGRADES.md](UPGRADES.md) §12.
+- **Upgrades can't touch the money.** Whoever signs or votes for an updated version decides only which updated version is offered, never what it may do to the money (decided by Sam, December 2026; in force, except holder consent, which is being built). Every running node checks each updated version against the money rules (emission, issuance only at seals, no premine, balances, the pool turnstile) and refuses one that breaks them; runs it beside itself on live traffic for a day and refuses it on any difference; goes back to the previous updated version by itself if the network gets slower; and installs nothing without a public notice period. Holders consent too, privately, with zero-knowledge proofs over coins held before the proposal: they can refuse a change but never start one. See [UPGRADES.md](UPGRADES.md) §12.
 
-### 5.3 Phase 1 and Phase 2
-- **Phase 1 (bootstrap).**
-  - Issuance starts at 100 XCR per epoch, and the part above a 5 XCR tail halves every year.
-  - That gives about 52.56 M XCR in year 1, 80.15 M by the end of year 2, 109.9 M by year 5 and 126.1 M by year 10.
-  - After that the tail adds 2.628 M XCR a year, before fee burns. That is about 2.1% of supply in year 10, falling slowly as supply grows: roughly 1% around year 60 and 0.5% only after about 160 years. Fee burns can offset this tail but never take supply below the supply line (§5.1).
-- **Phase 2 (basket stability).**
-  - **When it starts:** once the network's own seals show that it is broadly held and used, on every day of a 30-day window: it takes at least 10,000 miners, counted from the largest down, to make up half of each day's compute; no single miner holds more than 15% of it; and every epoch settles fees, with the last 30 days' fees at least those of the 30 days before. Every node measures this from the same seals and the ledger records when it happened. These measures were decided by Sam Keightley on 2026-12-04, in place of "500 autonomous systems" and "deep liquidity", which nothing on chain can measure ([UPGRADES.md](UPGRADES.md) §11 item 4).
-  - **What it adds:** `EpochLifecycleEngine` enables over-collateralised `ReserveVault`s, minted at no less than 200% collateral and liquidated at 150%. These rules are implemented and tested in `xcr-consensus`; the node does not enable them today.
-  - **How it's steered:** an integer `PidRateController` tracks a trimmed-median price index of nine pillars.
-  - **Software releases:** at the same thresholds the release keyholders retire for good, and new releases install only when 85% of the network's compute signals for them, after a 30-day grace period. Nodes enforce this, and follow the keyholders' signed replacement policies until then ([UPGRADES.md](UPGRADES.md) §11). On Mainnet the ledger measures the thresholds from genesis, so the handover starts by itself.
+### 5.3 Issuance and the work rate
 
-| Pillar | Weight | Scope |
-| :--- | :---: | :--- |
-| Shelter and materials | 20% | Housing, infrastructure and construction inputs |
-| Food and clean water | 17% | Essential nutrition and drinking water |
-| Energy | 15% | Electricity and clean fuel for homes, industry, robotics and compute |
-| Healthcare and medicine | 13% | Diagnostics, clinical care and essential medicines |
-| Education and open knowledge | 9% | Schooling, vocational skills and open data |
-| Compute, robotics and bandwidth | 9% | Standardised compute-hours, inference and data transit |
-| Science and research | 6% | Laboratory equipment, materials and biological research, open science |
-| Emergency services and resilience | 6% | Emergency response, public safety and disaster recovery |
-| Culture and recreation | 5% | Arts, media, sport and community leisure |
+There is one monetary phase, from epoch 0.
 
-A basket-referencing token may count as an asset-referenced token under EU rules. Phase 2 therefore needs a legal opinion before it unlocks (see [FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md), section 2.6).
+- Issuance starts at 100 XCR per epoch, and the part above a 5 XCR tail halves every year.
+- That gives about 52.56 M XCR in year 1, 80.15 M by the end of year 2, 109.9 M by year 5 and 126.1 M by year 10.
+- After that the tail adds 2.628 M XCR a year, before fee burns. That is about 2.1% of supply in year 10, falling slowly as supply grows: roughly 1% around year 60 and 0.5% only after about 160 years. Fee burns can offset this tail but never take supply below the supply line (§5.1).
+- **Work rate.** Each seal publishes how much verified work one credit paid for that epoch, smoothed, and stepping by at most 1% in one seal (`EndogenousThermodynamicIndex`, `crates/xcr-consensus/src/work_credit.rs`). The lifecycle engine folds each seal into that rate. People do not lend credits to each other. The nine-pillar price basket is withdrawn.
+- **Software releases.** The release keys decide when an update can be sent. There is no second phase. While the compute a node has seen is too small or too concentrated for one author to be unable to block a vote, the node installs a signed release after the shadow run agrees, and compute cannot veto. Once that node has a full window and every author holds 15% or less, it installs only when 85% have signalled for a rebuild of one source with one toolchain and the grace period has passed. The trial process inherits no secrets. A shadow run that opens a socket, opens the node identity, or prints anything other than a checkpoint is refused. Nodes follow the keyholders' signed replacement policies ([UPGRADES.md](UPGRADES.md) §11).
+
+The work rate is not a promise that a credit will buy the same goods next year. It is the compute the network proved. See [FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md) section 2.6.

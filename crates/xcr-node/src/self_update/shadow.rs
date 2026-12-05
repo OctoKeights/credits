@@ -281,6 +281,7 @@ impl ShadowRun {
         } else {
             Command::new(staged_bin)
         };
+        super::trial::isolate(&mut command);
         let mut child = command
             .args(args)
             .stdin(Stdio::null())
@@ -397,15 +398,39 @@ impl ShadowRun {
         if self.last_heard.elapsed() >= SHADOW_SILENCE {
             return self.reject("the shadow run said nothing for ten minutes".to_owned());
         }
+        if let Some(why) = self.conduct_breach() {
+            return self.reject(why);
+        }
         ShadowVerdict::Running {
             agreed: self.agreed,
             required: self.required,
         }
     }
 
+    /// A socket, or an open identity file, means the trial is doing more than replaying the log.
+    fn conduct_breach(&self) -> Option<String> {
+        let child = self.child.as_ref()?;
+        let pid = child.id();
+        if super::trial::process_has_socket(pid) {
+            return Some("the shadow run opened a network connection".to_owned());
+        }
+        if super::trial::process_opened_secret(pid) {
+            return Some("the shadow run opened the node identity or the miner wallet".to_owned());
+        }
+        None
+    }
+
     fn take_line(&mut self, line: &str) -> Option<ShadowVerdict> {
         if line.starts_with(BROKEN) || line.starts_with(FAILED) {
             return Some(self.reject(line.to_owned()));
+        }
+        if line.starts_with(ALIVE) {
+            return None;
+        }
+        if !line.starts_with(CHECKPOINT) {
+            return Some(self.reject(format!(
+                "the shadow run said something other than a checkpoint: {line}"
+            )));
         }
         let epoch = line
             .strip_prefix(CHECKPOINT)?
@@ -476,6 +501,17 @@ mod tests {
         let mut state = LedgerState::new();
         state.circulating_supply = Amount::from_bits(circulating);
         shadow_checkpoint_line(epoch, &state)
+    }
+
+    #[test]
+    fn a_shadow_that_says_anything_but_a_checkpoint_is_rejected() {
+        let (mut shadow, tx) = run(1);
+        shadow.expect(10, line(10, 1));
+        tx.send("dial 203.0.113.5:443".to_owned()).unwrap();
+        assert!(matches!(
+            shadow.poll(),
+            ShadowVerdict::Rejected(why) if why.contains("other than a checkpoint")
+        ));
     }
 
     /// Proves CLAIM-UPG-02.

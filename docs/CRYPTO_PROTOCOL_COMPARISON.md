@@ -35,7 +35,7 @@ This document compares Credits (`XCR`) with the 50 largest DeFi and infrastructu
 | 12 | Binance Bitcoin | Bridge (wrapped BTC) | Bitcoin → BNB Chain | $4.08B | By design: no. Swap instead |
 | 13 | USDT0 | Bridge (Tether omnichain) | Ethereum | $3.54B | By design: no |
 | 14 | ether.fi Stake | Liquid staking | Ethereum (+5) | $3.20B | None: no staking |
-| 15 | Sky Lending | CDP (collateral-backed stablecoin) | Ethereum | $3.06B | Design: Phase 2 Reserve Vaults |
+| 15 | Sky Lending | CDP (collateral-backed stablecoin) | Ethereum | $3.06B | None. The vault idea is withdrawn |
 | 16 | SparkLend | Lending | Ethereum, Gnosis | $3.05B | None |
 | 17 | JustLend sTRX | Liquid staking | TRON | $2.96B | None: no staking |
 | 18 | JustLend V1 | Lending | TRON | $2.88B | None |
@@ -63,7 +63,7 @@ This document compares Credits (`XCR`) with the 50 largest DeFi and infrastructu
 | 40 | Obol | Distributed validators | Ethereum | $1.02B | Not applicable |
 | 41 | Spark Savings | Yield | Ethereum (+7) | $1.00B | None |
 | 42 | Curve DEX | DEX (stable swaps) | Ethereum (+31) | $0.99B | **Built** (constant-product only) |
-| 43 | USDD | CDP | TRON, Ethereum, BNB | $0.97B | Design: Phase 2 Reserve Vaults |
+| 43 | USDD | CDP | TRON, Ethereum, BNB | $0.97B | None. The vault idea is withdrawn |
 | 44 | Uniswap V4 | DEX | Ethereum (+22) | $0.97B | **Built** |
 | 45 | Jupiter Lend | Lending | Solana | $0.96B | None |
 | 46 | Aave V4 | Lending | Ethereum (+3) | $0.91B | None |
@@ -101,7 +101,7 @@ This document compares Credits (`XCR`) with the 50 largest DeFi and infrastructu
 - **Disadvantages:** Oracle manipulation and smart-contract bugs. Forced liquidations in crashes. Mostly circular leverage on crypto collateral. Maple's institutional loans add credit risk and real-world counterparties.
 - **Aave (#2, plus #46 for V4):** **Advantage:** the deepest, most trusted market, across many chains. **Disadvantage:** its complexity and size make it a systemic dependency.
 - **Morpho (#3):** **Advantage:** isolated, minimal markets that outside "curators" package. **Disadvantage:** depositors depend on curators' judgement (see 3.7).
-- **Credits.** **None.** Credits has no lending market and no general smart contracts to build one. The closest planned feature is Phase 2 **Reserve Vaults** (at least 200% over-collateralised, liquidated at 150%), which mint stability units rather than lend deposits. That's **Design**, not active. A lending market on Credits would raise securities and credit-regulation questions that Credits currently avoids.
+- **Credits.** **None.** Credits has no lending market and no general smart contracts to build one. People do not lend credits to each other. A lending market on Credits would raise securities and credit-regulation questions that Credits currently avoids. Adding one later would be a signalled upgrade, and it is not planned.
 
 ### 3.3 Bridges and cross-chain messaging
 **WBTC, LayerZero, Coinbase Bridge, Hyperliquid Bridge, Binance Bitcoin, USDT0, JustCryptos, CCIP, Portal (Wormhole), Unit, and the canonical Arbitrum, Base and Polygon bridges**
@@ -127,7 +127,7 @@ This document compares Credits (`XCR`) with the 50 largest DeFi and infrastructu
 - **What it is.** Dollar-like tokens created against collateral (Sky, USDD), or against crypto hedged with short futures positions (Ethena, Falcon, known as "basis trading").
 - **Advantages:** Dollar exposure without a bank-backed issuer (in Sky's original design). Ethena pays holders the futures funding rate.
 - **Disadvantages:** Sky came to rely heavily on USDC and real-world assets, reintroducing central dependencies. USDD has lost its peg before. Basis-trading designs depend on positive funding rates and on centralised exchanges holding the hedges. All risk being treated as regulated stablecoins.
-- **Credits.** **Design: Phase 2 Reserve Vaults.** Users open their own over-collateralised vaults, guided by a purchasing-power index rather than the dollar, and no company stands behind redemption. Sky's experience is the closest guide to the risks. Under MiCA a basket-referencing token can be an asset-referenced token, so this needs a legal opinion before Phase 2 unlocks (see [FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md), 2.6).
+- **Credits.** **None.** The over-collateralised vault and the price basket are withdrawn. Credits publishes verified work per credit and does not mint a second coin (see [FINANCIAL_REGULATION.md](FINANCIAL_REGULATION.md), 2.6).
 
 ### 3.6 Decentralised exchanges
 **Uniswap V3 and V4, PancakeSwap, Curve**

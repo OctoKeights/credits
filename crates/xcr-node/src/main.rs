@@ -67,8 +67,9 @@ Commands:
   compact-wal     Rewrite a node's log as one checkpoint (--data-dir <dir>)
   repair-wal      Cut a log damaged in the middle at the damage, keeping a copy (--data-dir <dir>)
   self-check      Check that this binary can start on this machine
+  release-suite   Recompute every pinned message, log record, fee split and refusal
   constitution-report <hex>
-                  (internal) Print this release's money rules for a running node to check
+                  (internal) Print this updated version's money rules for a running node to check
   shadow-replay <wal> --network <name> --from-epoch <n>
                   (internal) Replay a running node's log read-only, as a release's shadow run
   version         Print the version
@@ -105,6 +106,21 @@ fn main() {
     ) {
         println!("xcr-node {}", xcr_types::FULL_VERSION);
         return;
+    }
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--release-suite" | "release-suite")
+    ) {
+        match xcr_node::self_update::run_release_suite() {
+            Ok(report) => {
+                print!("{report}");
+                return;
+            }
+            Err(err) => {
+                eprintln!("RELEASE_SUITE_FAILED: {err}");
+                process::exit(1);
+            }
+        }
     }
     if matches!(
         args.first().map(String::as_str),

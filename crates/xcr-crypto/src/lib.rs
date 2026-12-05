@@ -49,6 +49,7 @@
 #![forbid(unsafe_code)]
 
 pub mod account_keys;
+pub mod address_text;
 pub mod aead;
 pub mod argon2;
 pub mod blake2b;
@@ -70,6 +71,12 @@ pub mod x25519;
 pub use account_keys::{
     EphemeralLeafStore, Keypair, OneTimeLeafStore, OneTimeSignError, PublicKey, Signature,
     SignatureScheme, WOTS_MAX_SIGNATURES, WOTS_MERKLE_HEIGHT, WOTS_SIGNATURE_BYTES,
+};
+pub use address_text::{
+    WORD_ADDRESS, WORD_NODE, WORD_PRIVATE, WORD_SHIELDED, address_text_checksum,
+    format_address_text, format_node_address, format_payable_address, format_private_address,
+    format_shielded_address, is_node_address_text, parse_address_text, parse_node_address,
+    parse_payable_address,
 };
 pub use aead::{
     AuthenticatedPeer, HANDSHAKE_VERSION, HandshakeAuth, HandshakeAuthError, HandshakeInit,
@@ -116,6 +123,10 @@ pub use stealth::{
     verify_stealth_claim,
 };
 pub use x25519::{x25519, x25519_basepoint};
+
+mod release_probe;
+
+pub use release_probe::release_probe;
 
 #[cfg(test)]
 mod tests;

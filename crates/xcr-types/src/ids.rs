@@ -102,11 +102,18 @@ impl Address {
         &self.0
     }
 
+    /// First 12 lowercase hex characters of the address (logs and abbreviated UI).
+    /// User-facing copy/paste forms use `xcr_crypto::format_payable_address` /
+    /// `format_node_address` so the word and checksum bind.
     pub fn short_hex(&self) -> String {
-        let mut out = String::with_capacity(17);
-        out.push_str("xcr1_");
+        let mut out = String::with_capacity(12);
         hex_encode_into(&mut out, &self.0[..6]);
         out
+    }
+
+    /// Full 64 lowercase hex characters (raw value; still accepted as a payable string).
+    pub fn to_hex(&self) -> String {
+        hex_encode(&self.0)
     }
 }
 
@@ -118,7 +125,7 @@ impl fmt::Debug for Address {
 
 impl fmt::Display for Address {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.short_hex())
+        f.write_str(&self.to_hex())
     }
 }
 

@@ -108,6 +108,9 @@ pub mod wallet_keys;
 pub mod wallet_notebook;
 pub mod wots_leaf_store;
 
+mod release_probe;
+pub use release_probe::release_probe;
+
 pub use address_check::{
     CHECK_WORDS, KnownRecipient, RecipientCheck, canonical_address, check_recipient, check_words,
     check_words_match,
@@ -341,6 +344,7 @@ pub use release_authority::{
     MAX_RELEASE_POLICY_THRESHOLD, OFFICIAL_RELEASE_AUTHORITY_KEY_HEX,
     OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX, RELEASE_POLICY_ROTATION_FORMAT, ReleaseArchive,
     ReleaseArchiveManifest, ReleaseAuthority, ReleaseAuthorityChain, ReleasePolicyRotation,
+    release_approval_threshold, release_group_change_threshold,
 };
 pub use seed_version::{
     MOVE_TO_NEW_WALLET_MEMO, SEED_MARK, is_current_seed, keystore_leaks_seed, new_master_seed,
@@ -368,7 +372,11 @@ pub use wallet_notebook::{
     AlertSettings, Contact, Envelope, LimitStatus, PaidTo, Spend, WalletNotebook, month_of,
 };
 pub use wots_leaf_store::FileLeafStore;
-pub use xcr_crypto::{OneTimeLeafStore, OneTimeSignError, WOTS_MAX_SIGNATURES};
+pub use xcr_crypto::{
+    OneTimeLeafStore, OneTimeSignError, WOTS_MAX_SIGNATURES, format_node_address,
+    format_payable_address, format_private_address, format_shielded_address, is_node_address_text,
+    parse_node_address, parse_payable_address,
+};
 /// A miner's signal for a reproducible build, which releases need once the release keys retire
 /// (`docs/UPGRADES.md` §11).
 pub use xcr_release::{RELEASE_SIGNAL_FORMAT, ReleaseBuildSignal};

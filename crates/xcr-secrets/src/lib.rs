@@ -69,3 +69,7 @@ pub use passphrase::ZeroizingPassphrase;
 pub use seed_version::{MOVE_TO_NEW_WALLET_MEMO, SEED_MARK, is_current_seed, new_master_seed};
 pub use wipe::{wipe_bytes, wipe_vec};
 pub use zeroizing_seed::ZeroizingSeed;
+
+mod release_probe;
+
+pub use release_probe::release_probe;

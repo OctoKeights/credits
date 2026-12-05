@@ -48,8 +48,8 @@
 
 use xcr_types::{Address, decode_hex_array, decode_hex_vec, hex_encode_into};
 
-use crate::domain_hash;
 use crate::ct::ct_eq_slice;
+use crate::domain_hash;
 
 /// Word for a public payable Pocket address.
 pub const WORD_ADDRESS: &str = "address";
@@ -209,7 +209,10 @@ mod tests {
     fn node_strings_are_detected_for_payment_refusal() {
         let addr = Address::from_bytes([0xef; 32]);
         assert!(is_node_address_text(&format_node_address(&addr)));
-        assert!(is_node_address_text(&format!("node_{}", xcr_types::hex_encode(addr.as_bytes()))));
+        assert!(is_node_address_text(&format!(
+            "node_{}",
+            xcr_types::hex_encode(addr.as_bytes())
+        )));
         assert!(!is_node_address_text(&format_payable_address(&addr)));
     }
 

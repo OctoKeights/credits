@@ -13,7 +13,7 @@ Related specifications: [Whitepaper](WHITEPAPER.md) · [Consensus (`PoNC`)](CONS
 ## Core Design Commitments
 
 1. **Verifiable Fair Launch:** Zero premine, venture allocation, or founder reserve. Mainnet epoch 0 (`xcr-mainnet-2027`) anchors deterministically to the first Bitcoin block timestamped at or after genesis (`2027-01-01T00:00:00Z`, Unix `1,798,761,600`—or an earlier readiness timestamp) once buried under six subsequent Bitcoin confirmations.
-2. **Two-Phase Monetary Policy:** Phase 1 issues XCR on a fixed, declining schedule with zero reliance on external price oracles. Once objective network-decentralisation thresholds are met, Phase 2 introduces optional, over-collateralised (≥200%) Reserve Vaults tracking a nine-pillar basket of everyday goods and services.
+2. **One issuance schedule:** From epoch 0, XCR is issued on a fixed, declining schedule with no price oracle, no basket, and no loan between people. Each seal publishes verified compute per credit. That rate is a measure. It does not move credits.
 3. **Participation from Everyday Hardware:** Consumer laptops and desktops participate from genesis via a memory-hard CPU workload, while GPUs and dedicated servers supply zero-knowledge proving capacity strictly when transaction demand requires it.
 4. **Post-Quantum Security from Genesis:** Accounts, validator votes, multisig, P2P transport encryption, and stealth addresses combine battle-tested classical primitives with NIST-standardised post-quantum cryptography (`ML-DSA-65` and `ML-KEM-768`).
 
@@ -30,7 +30,7 @@ Related specifications: [Whitepaper](WHITEPAPER.md) · [Consensus (`PoNC`)](CONS
 | **Custody & censorship** | Bearer | Custodial | Self-custody | Self-custody | Self-custody | Issuer freeze keys | **Self-custody; zero freeze keys** |
 | **Privacy** | Private in person | Identity-linked | Public ledger | Public ledger | Opaque by default | Public ledger | **Stealth + STARK pool + selective compliance proofs** |
 | **Quantum safety** | N/A | Institution-dependent | Draft (`BIP-360`) | Roadmapped | None | Chain-dependent | **Hybrid PQ from genesis** |
-| **Purchasing power** | Local fiat | Local fiat | Fixed 21 M cap | Variable issuance | Tail emission | Pegged to 1 fiat | **Declining schedule → 9-pillar basket** |
+| **Purchasing power** | Local fiat | Local fiat | Fixed 21 M cap | Variable issuance | Tail emission | Pegged to 1 fiat | **Declining schedule; work per credit** |
 
 For granular evaluations against top networks and DeFi infrastructure, see [Coin Comparison](CRYPTO_COIN_COMPARISON.md) and [Protocol Comparison](CRYPTO_PROTOCOL_COMPARISON.md).
 

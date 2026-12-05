@@ -109,7 +109,14 @@ struct CliOpts {
     /// `node-release-signal --source-tree-root` and `--toolchain-digest` (64 hex each).
     source_tree_root_hex: String,
     toolchain_digest_hex: String,
+    /// `node-release-signal --built-binary`: the binary this miner rebuilt, checked against the manifest.
+    built_binary: Option<PathBuf>,
     multisig_members_csv: String,
+    /// `release-key-create`, `release-key-update`, and `release-key-remove`: the key custodian
+    /// authentication key to add, replace, or drop.
+    custodian_key: String,
+    /// `release-key-update --new-key`: the replacement key custodian authentication key.
+    new_custodian_key: String,
     multisig_signatures_csv: String,
     hashlock_hex: String,
     preimage_hex: String,
@@ -302,8 +309,11 @@ fn main() {
     let mut replaces_authority = String::new();
     let mut node_data_dir: Option<PathBuf> = None;
     let mut source_tree_root_hex = String::new();
+    let mut built_binary = None;
     let mut toolchain_digest_hex = String::new();
     let mut multisig_members_csv = String::new();
+    let mut custodian_key = String::new();
+    let mut new_custodian_key = String::new();
     let mut multisig_signatures_csv = String::new();
     let mut hashlock_hex = String::new();
     let mut preimage_hex = String::new();
@@ -577,8 +587,20 @@ fn main() {
                 toolchain_digest_hex = args[i + 1].clone();
                 i += 2;
             }
+            "--built-binary" if i + 1 < args.len() => {
+                built_binary = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
             "--members" if i + 1 < args.len() => {
                 multisig_members_csv = args[i + 1].clone();
+                i += 2;
+            }
+            "--key" if i + 1 < args.len() => {
+                custodian_key = args[i + 1].clone();
+                i += 2;
+            }
+            "--new-key" if i + 1 < args.len() => {
+                new_custodian_key = args[i + 1].clone();
                 i += 2;
             }
             "--signatures" if i + 1 < args.len() => {
@@ -988,7 +1010,10 @@ fn main() {
         node_data_dir: node_data_dir.clone(),
         source_tree_root_hex: source_tree_root_hex.clone(),
         toolchain_digest_hex: toolchain_digest_hex.clone(),
+        built_binary: built_binary.clone(),
         multisig_members_csv: multisig_members_csv.clone(),
+        custodian_key: custodian_key.clone(),
+        new_custodian_key: new_custodian_key.clone(),
         multisig_signatures_csv: multisig_signatures_csv.clone(),
         hashlock_hex: hashlock_hex.clone(),
         preimage_hex: preimage_hex.clone(),
@@ -1269,13 +1294,13 @@ fn main() {
             .and_then(|_| xcr_cli::release_cli::cli_release_authority(&wallet))
         {
             Ok(authority) => {
+                println!("Authentication key : {}", authority.classical_pubkey_hex());
                 println!(
-                    "Release Signing PubKey : {}",
-                    authority.classical_pubkey_hex()
+                    "Key custodian authentication key : {}",
+                    authority.authority_key_hex()
                 );
-                println!("Quantum-Safe Key       : {}", authority.authority_key_hex());
                 println!(
-                    "Pin the quantum-safe key as the release authority for a single signer, or give it to `release-policy --members` as this signer's member key."
+                    "Give the key custodian authentication key to `release-policy --members`."
                 );
             }
             Err(e) => fail(&format!("release-keygen failed: {e}")),
@@ -1284,13 +1309,19 @@ fn main() {
         "release-archives-sign" => cmd_release_archives_sign(&opts),
         "release-authority" => {
             let authority = xcr_sdk::ReleaseAuthority::official();
-            println!(
-                "Release Signing PubKey : {}",
-                authority.classical_pubkey_hex()
-            );
-            println!("Quantum-Safe Key       : {}", authority.authority_key_hex());
+            println!("Authentication key : {}", authority.classical_pubkey_hex());
+            println!("Release key : {}", authority.authority_key_hex());
         }
         "release-policy" => cmd_release_policy(&opts),
+        "release-key-create" => {
+            cmd_release_key_change(&opts, xcr_cli::release_cli::CustodianKeyAction::Create)
+        }
+        "release-key-update" => {
+            cmd_release_key_change(&opts, xcr_cli::release_cli::CustodianKeyAction::Update)
+        }
+        "release-key-remove" => {
+            cmd_release_key_change(&opts, xcr_cli::release_cli::CustodianKeyAction::Remove)
+        }
         "release-cosign" => cmd_release_cosign(&opts),
         "release-combine" => cmd_release_combine(&opts),
         "liquidity-add" | "liquidity-remove" => cmd_liquidity_add(&opts),

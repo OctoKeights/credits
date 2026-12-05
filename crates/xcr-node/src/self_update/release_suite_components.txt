@@ -1,0 +1,73 @@
+component xcr-types fee_conserved overflow_refused
+component xcr-codec hex_round_trip bad_hex_refused
+component xcr-os-rng wiped differed
+component xcr-crypto signature_accepted flipped_refused
+component xcr-ponc share_accepted swapped_id_refused
+component xcr-zk proof_accepted flipped_refused bad_width_refused
+component xcr-consensus rate_capped deposits_closed holders_refuse
+component xcr-net loopback_private public_accepted empty_dht_refused
+component xcr-wire frame_round_trip bad_magic_refused truncated_refused
+component xcr-state empty_refused unknown_tag_refused
+component xcr-storage daily_limit_named other_error_not reopened_same
+component xcr-contracts handle_accepted short_refused reserved_refused
+component xcr-release chunk_accepted wrong_root_refused empty_refused waves_ok
+component xcr-secrets networks_differ repeat_stable
+component xcr-stark empty_note_refused short_note_refused
+component xcr-gpu-sys zero_batch_refused batch_clamped kernel_present
+component xcr-kernel money_epochs=1051201 seal_chain_cases=11
+kernel.money cap_matches_emission empty_and_issued zero_mint_ok exact_ok over_emission_refused twice_refused mainnet_schedule_refused other_networks_ok restated_ok
+kernel.epoch seed_fixed_then_follows reward_four_ways share_refused_then_taken difficulty_floor=768 difficulty_raised=33152
+kernel.shares order_by_work_then_address caps_leave_the_rest_out orphan_dropped keys_required
+kernel.seal time_bounded shares_checked verdicts_both_ways both_fee_splits signals_once body_and_id_change
+kernel.seal_chain checkpoints unreachable_refused empty_ok cases=11
+kernel.constitution same_ok challenge_refused dropped_refused rules_shrink_refused fees_conserved new_entries restart_skips_rules
+component xcr-ops burn_now burn_at_seal marker_differs
+component xcr-durable-fs write_read_back
+node.account_ops wrong_limit_refused owner_opened
+node.contracts offer_list_accepted junk_offer_refused
+node.exchange_and_polls summary_accepted unsigned_cancel_refused
+node.genesis_unlock empty_refused verifier_refused
+node.guardian_and_family grant_used stored_limit_used
+node.pq_pool notes_accepted bad_tx_refused
+node.pools_and_onboarding prices_accepted unsigned_report_refused
+node.cancel_copilot none_in_force
+node.cancellable_sends none_due unsigned_cancel_refused
+node.vault_and_legacy vault_read_is_read status_is_not
+node.self_update shadow_day=1440 shadow_deadline=60 mode_parsed side_document health_rollback
+mesh.anchors bad=0 good=1
+mesh.client_rpc socket-loop
+mesh.commits missing=none day=19675
+mesh.contract_ops socket-loop
+mesh.contract_routing pay_channels=true status=false
+mesh.data_folder fresh=accepted other_network=refused
+mesh.epoch_shares missing=empty damaged=empty
+mesh.epoch_state missing=none saved=3
+mesh.fast_pay vault=refused unknown_sender=refused
+mesh.frames known=true stranger=false short=false
+mesh.genesis socket-loop
+mesh.gossip_outbox socket-loop
+mesh.gpu_prover read
+mesh.handovers socket-loop
+mesh.identity reload=same other_folder=different damaged_wallet=refused
+mesh.mine_and_vote socket-loop
+mesh.payment_guards empty=ready pocket_ahead_of_ledger=not_ready
+mesh.payment_handlers socket-loop
+mesh.payment_verify proof_ok=true proof_bad=true
+mesh.peer_handlers socket-loop
+mesh.peers missing=0 parsed=1 heard_empty=0
+mesh.ponc_miner one_core=1 many_cores=32
+mesh.pool_spend_handlers socket-loop
+mesh.pool_spends empty_refused=true cap_one=3072 cap_eight=384 digest_stable=true
+mesh.rate_limits allowed=12 cap=12
+mesh.seal_agreement grace_short=1s grace_long=2s
+mesh.seal_apply empty_circulating=0 empty_burned=0
+mesh.seal_chain_store finalized_tx_is_link=false
+mesh.seal_snapshot_store empty_refused=true garbage_refused=true
+mesh.side_log bad_magic=empty append=read_back
+mesh.startup socket-loop
+mesh.stealth_handlers socket-loop
+mesh.stealth_store empty=refused first=stored second=already
+mesh.sync_handlers socket-loop
+mesh.tick socket-loop
+mesh.votes this_epoch=true no_committee=true
+mesh.wan_sync empty=Some(0) bad_record_refused=true

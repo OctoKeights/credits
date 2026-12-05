@@ -1008,8 +1008,8 @@ mod tests {
         assert_eq!(specs[2].personal_note, "");
 
         // Rejects splits that don't sum to 100.00%:
-        let err =
-            parse_legacy_recipient_specs("address/private:aaa:60;address/private:bbb:30").unwrap_err();
+        let err = parse_legacy_recipient_specs("address/private:aaa:60;address/private:bbb:30")
+            .unwrap_err();
         assert!(err.contains("100.00%"), "{err}");
     }
 }

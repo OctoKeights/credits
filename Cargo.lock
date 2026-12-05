@@ -130,6 +130,7 @@ dependencies = [
 name = "xcr-node"
 version = "0.5.6"
 dependencies = [
+ "xcr-codec",
  "xcr-consensus",
  "xcr-contracts",
  "xcr-crypto",
@@ -138,13 +139,16 @@ dependencies = [
  "xcr-kernel",
  "xcr-net",
  "xcr-ops",
+ "xcr-os-rng",
  "xcr-ponc",
  "xcr-release",
  "xcr-sdk",
  "xcr-secrets",
  "xcr-stark",
+ "xcr-state",
  "xcr-storage",
  "xcr-types",
+ "xcr-wire",
  "xcr-zk",
 ]
 

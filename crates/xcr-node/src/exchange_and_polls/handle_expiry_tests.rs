@@ -372,7 +372,13 @@ fn an_empty_wallet_with_recent_signed_activity_keeps_its_handle() {
     advance_to(&mut ledger, after_activity + 10, Amount::ZERO);
     let (ok, _, msg) = run(
         &mut ledger,
-        &transfer(&CAROL, "@bobby.xcr", alice.address(), "address/private:a", 2),
+        &transfer(
+            &CAROL,
+            "@bobby.xcr",
+            alice.address(),
+            "address/private:a",
+            2,
+        ),
         &r,
         seal_time(after_activity + 10),
     );

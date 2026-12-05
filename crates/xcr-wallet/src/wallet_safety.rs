@@ -352,9 +352,8 @@ mod tests {
     fn review_notes_flag_new_known_and_look_alike_recipients() {
         let maya = format!("9f2{}b7e", "c".repeat(58));
         let lookalike = format!("9f2{}b7e", "d".repeat(58));
-        let maya_text = xcr_crypto::format_payable_address(
-            &xcr_crypto::parse_payable_address(&maya).unwrap(),
-        );
+        let maya_text =
+            xcr_crypto::format_payable_address(&xcr_crypto::parse_payable_address(&maya).unwrap());
         let mut v = SafetyView::default();
         apply(
             SafetyAction::AddContact {

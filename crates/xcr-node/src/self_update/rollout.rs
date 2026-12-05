@@ -55,8 +55,8 @@ impl NodeSwarmUpdater {
         }
         let manifest = self.manifests.get(&build)?;
         // Checked again now, not only when the manifest arrived: since then the policy may
-        // have been replaced, or the keys retired, and after the handover the build must have
-        // been backed for the whole grace period and still be. No mode skips this.
+        // have been replaced. The keys must still allow this update to be sent, and 85% of
+        // compute must have backed it for the whole grace period. No mode skips this.
         if !self.release_installable(manifest, active_epoch) {
             return None;
         }

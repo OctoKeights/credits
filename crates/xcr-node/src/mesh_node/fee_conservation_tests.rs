@@ -139,8 +139,13 @@ fn every_fee_is_burned_once_and_the_rest_paid_out_by_the_seal_to_the_bit() {
     assert_fee_step(start, after_payment, "payment");
 
     // A contract operation that charges a fee: Alice registers a handle.
-    let (name, owner, owner_pk, handle_fee, tx_id, sig65) =
-        sign_handle_register(&crate::test_chain(), &ALICE, "@alice.xcr", "address/private:t").unwrap();
+    let (name, owner, owner_pk, handle_fee, tx_id, sig65) = sign_handle_register(
+        &crate::test_chain(),
+        &ALICE,
+        "@alice.xcr",
+        "address/private:t",
+    )
+    .unwrap();
     let register = NodeRpcRequest::RegisterOrTransferHandle {
         is_transfer: false,
         tx_id,

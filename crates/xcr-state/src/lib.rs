@@ -112,5 +112,8 @@ pub use wal_record::*;
 
 #[cfg(test)]
 mod wal_table_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "release-suite"))]
 mod wal_vector_tests;
+
+#[cfg(feature = "release-suite")]
+pub use wal_vector_tests::check_release_suite;

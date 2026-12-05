@@ -71,19 +71,16 @@ pub struct NodeSwarmUpdater {
     /// The release authorities from the one this node pinned to the one that signs now
     /// (`docs/UPGRADES.md` §11, Phase 1).
     pub(super) chain: ReleaseAuthorityChain,
-    /// When the release keys retire, and the grace period after that.
+    /// The compute window and the grace period before a node installs. Both phases use them.
     pub(super) handover_rules: ReleaseHandoverRules,
-    /// Keyholders, or (for good) the network.
+    /// Phase 1, or the ledger's record that the Phase 2 thresholds were met.
     pub(super) phase: ReleaseAuthorityPhase,
     /// The compute the seals this node applied credit to each author in the window.
     pub(super) compute_window: SealedComputeWindow,
     /// Who signalled for which reproducible build.
     pub(super) signals: ReleaseSignalTally,
-    /// After the handover: the epoch each build was first seen backed by 85% of compute.
+    /// The epoch each build was first seen backed by 85% of compute, in both phases.
     pub(super) backed_since: BTreeMap<Hash32, u64>,
-    /// After the handover: manifests of builds not yet backed, kept (not passed on) so they can
-    /// be taken once their backing arrives.
-    pub(super) candidates: BTreeMap<Hash32, NodeReleaseManifest>,
     /// Verified manifests keyed by `build_number`.
     pub(super) manifests: BTreeMap<u64, NodeReleaseManifest>,
     /// Epoch when each `build_number` was first observed by this node.
@@ -140,7 +137,6 @@ impl NodeSwarmUpdater {
             compute_window: SealedComputeWindow::new(ReleaseHandoverRules::PHASE2.window_epochs),
             signals: ReleaseSignalTally::default(),
             backed_since: BTreeMap::new(),
-            candidates: BTreeMap::new(),
             manifests: BTreeMap::new(),
             first_seen_epoch: BTreeMap::new(),
             epochs_sealed_since_seen: BTreeMap::new(),
@@ -175,6 +171,12 @@ impl NodeSwarmUpdater {
 
     pub const fn mode(&self) -> AutoUpdateMode {
         self.mode
+    }
+
+    /// The compute this node has seen, which decides whether an 85% signal is required.
+    #[cfg(test)]
+    pub(crate) fn compute_window(&self) -> &SealedComputeWindow {
+        &self.compute_window
     }
 
     pub(super) fn releases_dir(&self) -> PathBuf {
@@ -269,16 +271,10 @@ impl NodeSwarmUpdater {
             return Err("malformed NodeReleaseManifest".to_owned());
         };
         if !self.release_authorized(&manifest, active_epoch) {
-            return Err(match self.phase {
-                ReleaseAuthorityPhase::Keyholders => {
-                    "SECURITY ALERT: rejected NodeReleaseManifest with invalid release signature"
-                        .to_owned()
-                }
-                ReleaseAuthorityPhase::Network { .. } => {
-                    self.keep_candidate(manifest);
-                    "refused NodeReleaseManifest: the release keys have retired, and less than 85% of compute has signalled for this build".to_owned()
-                }
-            });
+            return Err(
+                "SECURITY ALERT: rejected NodeReleaseManifest with invalid release signature"
+                    .to_owned(),
+            );
         }
         self.accept_manifest(manifest, active_epoch)
     }

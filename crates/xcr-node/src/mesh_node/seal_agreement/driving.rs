@@ -94,11 +94,11 @@ impl NodeState {
         let hold_ms = seal_timeouts(self.cfg.epoch_interval).prevote_ms;
         let defer = !due.is_empty()
             && self.endpoint.has_pending_datagram()
-            && self.seal.round.as_ref().is_some_and(|round| {
-                round
-                    .timeout_hold_until
-                    .is_none_or(|until| now < until)
-            });
+            && self
+                .seal
+                .round
+                .as_ref()
+                .is_some_and(|round| round.timeout_hold_until.is_none_or(|until| now < until));
         if defer {
             if let Some(round) = self.seal.round.as_mut() {
                 round

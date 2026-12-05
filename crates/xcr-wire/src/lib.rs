@@ -49,13 +49,18 @@
 pub mod frame;
 pub mod p2p;
 pub mod peer;
+#[cfg(any(test, feature = "release-suite"))]
+mod release_suite;
 pub mod rpc;
 pub mod rpc_family_guardian;
 pub mod rpc_key_rotation;
 pub mod rpc_node_update;
 pub mod rpc_vault_and_legacy;
-#[cfg(test)]
+#[cfg(any(test, feature = "release-suite"))]
 mod wire_test_kit;
+
+#[cfg(feature = "release-suite")]
+pub use release_suite::check_pinned_messages;
 
 pub use frame::{ChannelTag, RelayReceipt, WIRE_MAGIC, WIRE_VERSION, WireFrame};
 

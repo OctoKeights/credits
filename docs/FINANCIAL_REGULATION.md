@@ -79,13 +79,13 @@ Each item lists the rule, why it matters to Credits, and the response. Status is
   - **Optional screening at the edge.** Off-by-default screening in `xcr-gateway` against a list the merchant chooses. *(Planned)*
   - **Proofs of Innocence.** A payer proves their funds come from a published set of clean deposits without revealing their history (the Privacy Pools approach, which launched on Ethereum in 2025). For shielded-pool payments, wallets attach a zero-knowledge STARK proof bound to each note spent, and recipients verify it before accepting the payment. Clean sets can hold the outputs of payments whose inputs all proved clean, so received money and change can prove clean again. See [ZK_COMPLIANCE.md](ZK_COMPLIANCE.md), section 4. *(Built)*
 
-### 2.6 Phase 2 purchasing-power stability
+### 2.6 Purchasing power
 
-- **The rule.** Under the EU Markets in Crypto-Assets Regulation (MiCA), a token that keeps a stable value by referring to a basket of assets is an **asset-referenced token**, with heavy obligations on its issuer: authorisation, reserves and redemption rights. US stablecoin law (the GENIUS Act, 2025; the OCC's final rule followed in October 2026) covers tokens pegged to a single currency, so a basket fits it less clearly. It also requires issuers to be able to freeze tokens on lawful order, which an issuer-less design can't do.
-- **Why it matters.** Phase 2's Reserve Vaults and the 9-Pillar Civilization Basket are the part of Credits most likely to be read as a regulated stable token.
+- **The rule.** Under the EU Markets in Crypto-Assets Regulation (MiCA), a token that keeps a stable value by referring to a basket of assets is an **asset-referenced token**, with heavy obligations on its issuer: authorisation, reserves and redemption rights. US stablecoin law (the GENIUS Act, 2025; the OCC's final rule followed in October 2026) covers tokens pegged to a single currency and expects issuers to freeze tokens on lawful order.
+- **Why it matters.** A price basket, or a second coin steered toward one, is the part of a design most likely to be read as a regulated stable token.
 - **Response.**
-  - Keep the "no identifiable issuer" design. Users open their own over-collateralised vaults, and no company stands behind the value or offers redemption. MiCA largely excludes crypto-assets with no identifiable issuer, but how far that reaches is untested. *(Built in design)*
-  - Get a legal opinion before Phase 2 unlocks. This is the area most likely to need design changes, but it is years away. *(Planned)*
+  - The nine-pillar basket and the reserve vault that tracked it are withdrawn (December 2026).
+  - Purchasing power is the sealed work rate: verified compute per credit, from the seals. It does not refer to goods or to a national currency, and it does not create a loan or a second coin. *(Built in `xcr-consensus`, `work_credit.rs`.)*
 
 ### 2.7 Tax reporting
 
@@ -126,7 +126,7 @@ Each item lists the rule, why it matters to Credits, and the response. Status is
 1. Does AMLR's ban on anonymity-enhancing coins catch a coin that is private by default but has transparent public pockets for exchanges?
 2. Does the project's operation of seed nodes, the gateway and the explorer create any licensing obligation in the jurisdictions where its developers live?
 3. Which entity, if any, should publish the apps, and in which jurisdiction?
-4. Is the Phase 2 basket mechanism an asset-referenced token under MiCA, given there is no issuer?
+4. Does the sealed work-per-credit rate, which refers to verified compute and not to goods or a national currency, keep XCR outside the asset-referenced token rules?
 5. Does any default in the apps (a suggested arbiter, a default node, a featured exchange) put the project "in the middle" of users' payments?
 
 Four more questions about cross-chain swaps with Bitcoin, Ethereum and XRP are in [BITCOIN_ETHEREUM_XRP.md](BITCOIN_ETHEREUM_XRP.md), section 5.5.

@@ -177,7 +177,7 @@ Each entry gives the main advantages, the main disadvantages, and how Credits co
 ### 14. Chainlink (`LINK`)
 - **Advantages:** The leading oracle network and cross-chain messaging (CCIP), used by banks in tokenisation pilots.
 - **Disadvantages:** The token's value capture is debated, and much of the supply is held by the team.
-- **vs Credits:** Credits has its own trimmed-median oracle feeds for Phase 2, and could use Chainlink-style data at the edge.
+- **vs Credits:** Credits does not take a price feed. Purchasing power is verified work per credit, from the seals.
 
 ### 15. Cardano (`ADA`)
 - **Advantages:** Peer-reviewed design, Ouroboros proof of stake, a UTXO-style smart contract model, an active community.
@@ -187,7 +187,7 @@ Each entry gives the main advantages, the main disadvantages, and how Credits co
 ### 16. Ethena USDe (`USDe`)
 - **Advantages:** A dollar-like token backed by crypto collateral hedged with short futures, so it pays a yield.
 - **Disadvantages:** Depends on funding rates and on centralised exchanges holding collateral. Can lose its peg in a crisis.
-- **vs Credits:** A cautionary design for Credits' Phase 2: stability that depends on derivatives markets and custodians.
+- **vs Credits:** A caution against stability that depends on derivatives markets and custodians. Credits does not peg to a currency.
 
 ### 17. Stellar (`XLM`)
 - **Advantages:** Payments-focused, with 5-second settlement, low fees, built-in asset issuance, and "anchors" that connect to banks. Used for USDC and remittances.
@@ -197,7 +197,7 @@ Each entry gives the main advantages, the main disadvantages, and how Credits co
 ### 18. Dai (`DAI`)
 - **Advantages:** A decentralised, over-collateralised dollar (now part of Sky), and the original crypto-backed stablecoin.
 - **Disadvantages:** Much of its backing has come from USDC and real-world assets, which reintroduces central points of failure. Governance complexity.
-- **vs Credits:** The model for Credits' Phase 2 Reserve Vaults (over-collateralised, user-opened). Dai's experience shows the risks.
+- **vs Credits:** Dai was the shape once considered for a Credits vault. That vault is withdrawn. Credits publishes verified work per credit and does not lend credits from one person to another.
 
 ### 19. Bitcoin Cash (`BCH`)
 - **Advantages:** Bitcoin's design with bigger blocks, cheap on-chain payments, and the same 21 M cap.
@@ -237,7 +237,7 @@ Each entry gives the main advantages, the main disadvantages, and how Credits co
 ### 26. Tether Gold (`XAUt`)
 - **Advantages:** One token per troy ounce of physical gold held in Swiss vaults.
 - **Disadvantages:** Custodial: you trust Tether to hold and release the gold.
-- **vs Credits:** Gold is one of the commodities a Phase 2 basket would track. Tokenised gold is a natural swap counterpart.
+- **vs Credits:** Tokenised gold is a natural swap counterpart. Credits does not track a commodity basket.
 
 ### 27. Gram, previously Toncoin (`GRAM`)
 - **Advantages:** Built into Telegram's wallet and mini-apps, reaching a very large user base. A sharded, fast chain. (TON's native token was renamed from TON to GRAM on 15 June 2026; balances carried over unchanged.)

@@ -276,13 +276,9 @@ mod tests {
         let stealth_uri = xcr_crypto::StealthKeypair::from_seed(&[0x77; 32])
             .meta_address()
             .to_uri();
-        let (name, owner, pk, _fee, digest, sig) = sign_handle_register(
-            &crate::TEST_CHAIN,
-            &[0x77; 32],
-            "@Sam.xcr",
-            &stealth_uri,
-        )
-        .unwrap();
+        let (name, owner, pk, _fee, digest, sig) =
+            sign_handle_register(&crate::TEST_CHAIN, &[0x77; 32], "@Sam.xcr", &stealth_uri)
+                .unwrap();
         assert_eq!(name, "sam");
         assert!(verify_handle_sig(&pk, &owner, &digest, &sig));
 

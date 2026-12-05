@@ -85,10 +85,7 @@ fn derive_all(master: &[u8; 32], network: NetworkProfile) -> Vec<(&'static str, 
     let pool = pool_spending_key(&keys);
     vec![
         ("network seed", hex_encode(&keys)),
-        (
-            "pocket address",
-            format_payable_address(&pocket.address()),
-        ),
+        ("pocket address", format_payable_address(&pocket.address())),
         (
             "pocket key commitment",
             hex_encode(pocket.public_key().merkle_root.as_bytes()),

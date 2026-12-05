@@ -17,7 +17,7 @@ The genesis time above is the official Mainnet launch. If Mainnet launches earli
 2. **Base monetary unit (`Amount`).**
    - $1\text{ XCR} = 100\text{ Chips} = 1{,}000{,}000\text{ bits}$ ($u \in [0, 2^{64}-1]$).
    - Off-chain `SubBitPayChanVoucher` precision: $1\text{ bit} = 1{,}000{,}000\text{ pico-XCR}$ ($10^{-12}\text{ XCR}$).
-3. **Phase 1 epoch issuance ($E_k$, nominally one epoch every 60 seconds).**
+3. **Epoch issuance ($E_k$, nominally one epoch every 60 seconds).** One schedule, from epoch 0.
    Let $I_0 = 100{,}000{,}000\text{ bits}$ (`100 XCR`) and $I_{\text{tail}} = 5{,}000{,}000\text{ bits}$ (`5 XCR`). With $h = \min(\lfloor k / 525{,}600 \rfloor, 63)$:
 
 $$M(E_k) = I_{\text{tail}} + \left\lfloor \frac{I_0 - I_{\text{tail}}}{2^h} \right\rfloor$$

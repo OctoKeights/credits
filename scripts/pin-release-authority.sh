@@ -37,7 +37,7 @@
 # that carries a copy (docs/KEY_CEREMONY.md, "After the ceremony"). Run it on a normal computer,
 # in a checkout of xcr-core (on Windows, in Git Bash), with the public USB stick plugged in.
 #
-#   scripts/pin-release-authority.sh keys <classical key, 64 hex> <authority key, 66 hex>
+#   scripts/pin-release-authority.sh keys <authentication key, 64 hex> <release key, 66 hex>
 #                                    [--desktop <xcr-desktop checkout>]
 #   scripts/pin-release-authority.sh verifier <xcr-core release tag> [--desktop <xcr-desktop checkout>]
 #
@@ -48,7 +48,7 @@
 #                                                          RELEASE_CLASSICAL_KEY, RELEASE_AUTHORITY_KEY
 #             scripts/install.ps1                          $ReleaseClassicalKey, $ReleaseAuthorityKey
 #           and, with --desktop, the same two in scripts/install-desktop.sh and .ps1 there.
-#           The authority key must be a k-of-n release policy: 05 followed by its commitment.
+#           The release key must be a k-of-n group: 05 followed by its commitment.
 # verifier  downloads xcr-release-verify for Linux x86-64, Linux ARM64 and Windows from the
 #           GitHub release <tag> of xcr-org/xcr-core, checks each file's build-provenance
 #           attestation (built by that repository's release workflow from that tag), and writes
@@ -111,8 +111,8 @@ case "$MODE" in
         AUTHORITY="${ARGS[1]}"
         printf '%s' "$CLASSICAL" | grep -Eq '^[0-9a-f]{64}$' || fail "the classical key must be 64 lowercase hex characters"
         printf '%s' "$AUTHORITY" | grep -Eq '^05[0-9a-f]{64}$' ||
-            fail "the authority key must be 05 and 64 lowercase hex characters: the k-of-n policy key that release-policy printed"
-        printf '%s' "$AUTHORITY" | grep -Eq '^050{64}$' && fail "that is the all-zero placeholder, not a policy key"
+            fail "the release key must be 05 and 64 lowercase hex characters: the release key that release-policy printed"
+        printf '%s' "$AUTHORITY" | grep -Eq '^050{64}$' && fail "that is the all-zero placeholder, not a release key"
         echo "Pinning the release authority:"
         set_constant "$ROOT/crates/xcr-release/src/release_authority.rs" OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX "$CLASSICAL"
         set_constant "$ROOT/crates/xcr-release/src/release_authority.rs" OFFICIAL_RELEASE_AUTHORITY_KEY_HEX "$AUTHORITY"
@@ -132,7 +132,7 @@ case "$MODE" in
     verifier)
         [ ${#ARGS[@]} = 1 ] || usage
         TAG="${ARGS[0]}"
-        printf '%s' "$TAG" | grep -Eq '^[A-Za-z0-9._-]+$' || fail "'$TAG' is not a release tag"
+        printf '%s' "$TAG" | grep -Eq '^[A-Za-z0-9._-]+$' || fail "'$TAG' is not a tag"
         command -v gh >/dev/null 2>&1 || fail "needs the GitHub CLI (gh), signed in"
         WORK="$(mktemp -d)"
         trap 'rm -rf "$WORK"' EXIT

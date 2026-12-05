@@ -34,21 +34,22 @@
 
 //! Who may publish the releases this node installs (`docs/UPGRADES.md` §11).
 //!
-//! - **Phase 1:** a release must be signed by the head of the release authority chain: the
-//!   authority this build pinned, followed through every replacement policy the previous one
-//!   signed ([`ReleaseAuthorityChain`]).
-//! - **The handover:** the ledger decides it. Each seal records its compute and fees, and the
-//!   ledger records the epoch the keys retire at once the Phase 2 thresholds are met
-//!   (`xcr_state::release_handover`). The updater takes that epoch from the ledger after every
-//!   seal, at startup and after a catch-up sync, so a node that joins from a snapshot knows it
-//!   too. The keys retire for good: the node also writes the epoch to `releases/handover.txt`
-//!   and never reads the keys again.
-//! - **The compute window:** at every seal the node also measures the compute the seals of the
-//!   last 30 days credit to each author ([`SealedComputeWindow`]): build signals count at those
-//!   weights.
-//! - **Phase 2:** a release installs only once miners holding 85% of the window's compute have
-//!   signalled for its reproducible build ([`ReleaseBuildSignal`]), it has stayed above 85% for
-//!   the grace period, and it still is when it installs.
+//! The release keys decide when an update can be sent, in both phases. A release must be
+//! signed by the head of the release authority chain: the authority this build pinned, followed
+//! through every replacement policy the previous one signed ([`ReleaseAuthorityChain`]).
+//!
+//! A node installs that update only when the Phase 2 rules hold, and those rules apply in
+//! Phase 1 as well. Miners holding 85% of the window's compute must have signalled for its
+//! reproducible build ([`ReleaseBuildSignal`]), it must have stayed above 85% for the grace
+//! period, and it must still be there when it installs. The shadow run is a separate check,
+//! made before the binary is swapped.
+//!
+//! The ledger records the epoch the Phase 2 thresholds are met
+//! (`xcr_state::release_handover`). The updater takes that epoch from the ledger after every
+//! seal, at startup and after a catch-up sync. That record does not take the keys off the
+//! decision to send an update. At every seal the node measures the compute the seals of the
+//! last 30 days credit to each author ([`SealedComputeWindow`]): build signals count at those
+//! weights.
 //!
 //! Replacement policies and build signals travel between nodes in `AnnounceNodeRelease`, like
 //! a manifest: the text's `format=` line says which it is.
@@ -56,7 +57,7 @@
 use super::*;
 use xcr_release::{
     NODE_RELEASE_MANIFEST_FORMAT, RELEASE_POLICY_ROTATION_FORMAT, RELEASE_SIGNAL_FORMAT,
-    ReleaseBuildSignal, ReleasePolicyRotation, RotationRefused, verify_release_authority_at_epoch,
+    ReleaseBuildSignal, ReleasePolicyRotation, verify_release_authority_at_epoch,
 };
 
 /// The replacement policies this node accepted, in order.
@@ -166,9 +167,6 @@ impl NodeSwarmUpdater {
     ) -> Result<bool, String> {
         let rotation = ReleasePolicyRotation::from_text(text)
             .ok_or_else(|| "malformed release policy rotation".to_owned())?;
-        if matches!(self.phase, ReleaseAuthorityPhase::Network { .. }) {
-            return Err(RotationRefused::KeysRetired.to_string());
-        }
         let added = self
             .chain
             .extend(rotation, active_epoch)
@@ -217,39 +215,37 @@ impl NodeSwarmUpdater {
         Ok(added)
     }
 
-    /// Whether `manifest` is a release this node may take at `epoch`, before the grace period:
-    /// signed by the current authority while the keys hold, backed by 85% of the window's
-    /// compute after they retire.
+    /// Whether the keys have allowed this update to be sent. The same check in both phases:
+    /// the current authority signed it. A single founder key is refused from its sunset on.
     pub(super) fn release_authorized(&self, manifest: &NodeReleaseManifest, epoch: u64) -> bool {
-        match self.phase {
-            ReleaseAuthorityPhase::Keyholders => verify_release_authority_at_epoch(
-                epoch,
-                manifest,
-                self.chain.head(),
-                self.phase,
-                None,
-            ),
-            ReleaseAuthorityPhase::Network { .. } => {
-                self.build_backed(&manifest.reproducible_build_hash())
-            }
-        }
+        verify_release_authority_at_epoch(
+            epoch,
+            manifest,
+            self.chain.head(),
+            ReleaseAuthorityPhase::Keyholders,
+            None,
+        )
     }
 
-    /// Whether `manifest` may replace the running binary at `epoch`: authorized now, and after
-    /// the handover backed for the whole grace period.
+    /// Whether `manifest` may replace the running binary at `epoch`.
+    ///
+    /// The keys must have allowed it to be sent. There is no second phase. While this node's
+    /// window is too small or too concentrated for an 85% vote to mean a network, the keys and
+    /// the shadow run are the install rule, and compute cannot veto. Once the window is full
+    /// and the vote counts, 85% must have signalled for this build and stayed there for the
+    /// grace period.
     pub(super) fn release_installable(&self, manifest: &NodeReleaseManifest, epoch: u64) -> bool {
         if !self.release_authorized(manifest, epoch) {
             return false;
         }
-        match self.phase {
-            ReleaseAuthorityPhase::Keyholders => true,
-            ReleaseAuthorityPhase::Network { .. } => self
-                .backed_since
-                .get(&manifest.reproducible_build_hash())
-                .is_some_and(|since| {
-                    epoch >= since.saturating_add(self.handover_rules.grace_epochs)
-                }),
+        if !self.compute_window.requires_supermajority() {
+            return true;
         }
+        let build_hash = manifest.reproducible_build_hash();
+        self.build_backed(&build_hash)
+            && self.backed_since.get(&build_hash).is_some_and(|since| {
+                epoch >= since.saturating_add(self.handover_rules.grace_epochs)
+            })
     }
 
     /// 85% of the window's compute signalled for `build_hash`, measured over a whole window.
@@ -276,7 +272,7 @@ impl NodeSwarmUpdater {
             keys_retired_at_epoch: epoch,
         };
         eprintln!(
-            "[self-update] the ledger recorded the Phase 2 handover at epoch {epoch}: the release keys have retired for good; releases now install only with 85% of compute behind them"
+            "[self-update] the ledger recorded the Phase 2 thresholds at epoch {epoch}: the keys still decide when an update can be sent, and a node installs one only with 85% of compute behind it"
         );
         self.save_handover_state();
         self.refresh_backing(self.compute_window.last_epoch().unwrap_or(epoch));
@@ -315,12 +311,9 @@ impl NodeSwarmUpdater {
         self.refresh_backing(epoch);
     }
 
-    /// After the handover: notes when each build first reached 85%, forgets builds that fell
-    /// below it (their grace period starts again), and takes the manifests of backed builds.
+    /// Notes when each build first reached 85%, in both phases. Forgets builds that fell
+    /// below it, so their grace period starts again, and takes the manifests of backed builds.
     fn refresh_backing(&mut self, epoch: u64) {
-        if self.phase == ReleaseAuthorityPhase::Keyholders {
-            return;
-        }
         let before = self.backed_since.clone();
         let backed: BTreeSet<Hash32> = self
             .signals
@@ -334,27 +327,6 @@ impl NodeSwarmUpdater {
         }
         if self.backed_since != before {
             self.save_handover_state();
-        }
-        let ready: Vec<Hash32> = self
-            .candidates
-            .keys()
-            .filter(|b| backed.contains(b))
-            .copied()
-            .collect();
-        for b in ready {
-            if let Some(manifest) = self.candidates.remove(&b) {
-                let _ = self.accept_manifest(manifest, epoch);
-            }
-        }
-    }
-
-    /// Keeps a manifest refused only for want of backing, in case its backing arrives.
-    pub(super) fn keep_candidate(&mut self, manifest: NodeReleaseManifest) {
-        let b = manifest.reproducible_build_hash();
-        if self.candidates.len() < xcr_release::MAX_TRACKED_RELEASE_BUILDS
-            || self.candidates.contains_key(&b)
-        {
-            self.candidates.insert(b, manifest);
         }
     }
 

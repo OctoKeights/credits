@@ -253,7 +253,7 @@ impl Fixture {
     }
 }
 
-#[test]
+#[cfg_attr(test, test)]
 fn an_honest_chain_from_genesis_and_its_snapshot_are_adopted() {
     let root = hash("the ledger after seal 1");
     let f = fixture(2, root);
@@ -269,7 +269,7 @@ fn an_honest_chain_from_genesis_and_its_snapshot_are_adopted() {
     assert_eq!(tips.len(), 3);
 }
 
-#[test]
+#[cfg_attr(test, test)]
 fn a_node_checks_the_chain_from_its_own_latest_seal() {
     let root = hash("root");
     let f = fixture(3, root);
@@ -310,7 +310,7 @@ fn a_node_checks_the_chain_from_its_own_latest_seal() {
 
 /// A forged Epoch 0 seal is refused whatever work it claims: invented digests, inflated
 /// weight, too few authors, or an outcome its shares do not lead to.
-#[test]
+#[cfg_attr(test, test)]
 fn a_forged_genesis_seal_is_refused_whatever_work_it_claims() {
     let root = hash("root");
     let f = fixture(1, root);
@@ -378,7 +378,7 @@ fn a_forged_genesis_seal_is_refused_whatever_work_it_claims() {
     assert!(f.chain(&f.genesis(), &[link]).is_err());
 }
 
-#[test]
+#[cfg_attr(test, test)]
 fn only_epoch_0_is_proven_by_work() {
     let root = hash("root");
     let f = fixture(2, root);
@@ -397,7 +397,7 @@ fn only_epoch_0_is_proven_by_work() {
     );
 }
 
-#[test]
+#[cfg_attr(test, test)]
 fn a_certificate_signed_by_keys_outside_the_committee_is_refused() {
     let root = hash("root");
     let mut f = fixture(2, root);
@@ -438,7 +438,7 @@ fn a_certificate_signed_by_keys_outside_the_committee_is_refused() {
     );
 }
 
-#[test]
+#[cfg_attr(test, test)]
 fn a_gap_or_a_broken_link_refuses_the_chain() {
     let root = hash("root");
     let mut f = fixture(3, root);
@@ -497,7 +497,7 @@ fn a_gap_or_a_broken_link_refuses_the_chain() {
     );
 }
 
-#[test]
+#[cfg_attr(test, test)]
 fn a_state_whose_root_differs_from_the_certified_root_is_refused() {
     let root = hash("the honest ledger");
     let mut f = fixture(2, root);
@@ -622,7 +622,7 @@ impl Fixture {
 
 /// A node far behind, even a brand-new one starting from Epoch 0, checks one link per
 /// checkpoint interval and the seals since the last checkpoint, not every seal.
-#[test]
+#[cfg_attr(test, test)]
 fn a_joiner_far_behind_checks_one_link_per_checkpoint() {
     let root = hash("the ledger after seal 42");
     let mut f = fixture(43, root);
@@ -685,7 +685,7 @@ fn a_joiner_far_behind_checks_one_link_per_checkpoint() {
 
 /// A skip link is refused unless a quorum of the committee the previous checkpoint elected
 /// signed a handover to exactly that seal, from exactly that checkpoint.
-#[test]
+#[cfg_attr(test, test)]
 fn a_forged_skip_link_is_refused() {
     let root = hash("root");
     let mut f = fixture(27, root);
@@ -811,7 +811,7 @@ fn weight_of(committee: &QuorumCommittee, miners: &[u8]) -> (u128, u128) {
 /// an Epoch 0 of its own, and certified seals after it among itself, is refused even when one
 /// member of the node's committee signs with it; the chain the node's committee went on with is
 /// taken, checked from Epoch 0 like any chain.
-#[test]
+#[cfg_attr(test, test)]
 fn a_minority_epoch_0_cannot_pull_a_node_off_its_own() {
     let rules = RuleSchedule::for_network(NetworkProfile::LocalDevnet);
     let seed = hash("epoch 0");
@@ -902,10 +902,60 @@ fn tips_check(rules: &RuleSchedule, seed: &Hash32, links: &[SealLink]) {
     .expect("the chain checks from Epoch 0");
 }
 
+/// Every chain case, run by the pre-sign suite as well as by `cargo test`.
+pub(crate) fn run_release_cases() -> Result<(), String> {
+    let cases: &[(&str, fn())] = &[
+        (
+            "honest_chain",
+            an_honest_chain_from_genesis_and_its_snapshot_are_adopted,
+        ),
+        (
+            "from_own_seal",
+            a_node_checks_the_chain_from_its_own_latest_seal,
+        ),
+        (
+            "forged_genesis",
+            a_forged_genesis_seal_is_refused_whatever_work_it_claims,
+        ),
+        ("only_epoch_0_by_work", only_epoch_0_is_proven_by_work),
+        (
+            "outside_committee",
+            a_certificate_signed_by_keys_outside_the_committee_is_refused,
+        ),
+        (
+            "gap_or_broken_link",
+            a_gap_or_a_broken_link_refuses_the_chain,
+        ),
+        (
+            "wrong_root",
+            a_state_whose_root_differs_from_the_certified_root_is_refused,
+        ),
+        (
+            "checkpoint_skip",
+            a_joiner_far_behind_checks_one_link_per_checkpoint,
+        ),
+        ("forged_skip", a_forged_skip_link_is_refused),
+        (
+            "minority_epoch_0",
+            a_minority_epoch_0_cannot_pull_a_node_off_its_own,
+        ),
+        (
+            "rival_handover",
+            handover_signatures_of_the_own_committee_back_a_rival_epoch_0,
+        ),
+    ];
+    for (name, case) in cases {
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(case)).is_err() {
+            return Err(format!("kernel.seal_chain {name} failed"));
+        }
+    }
+    Ok(())
+}
+
 /// Proves CLAIM-ATK-04 for handovers: they count as signatures of the node's committee too. A
 /// chain that keeps only a checkpoint link signed by members of the node's committee backs the
 /// move; one signed only by others does not.
-#[test]
+#[cfg_attr(test, test)]
 fn handover_signatures_of_the_own_committee_back_a_rival_epoch_0() {
     let rules = RuleSchedule::for_network(NetworkProfile::LocalDevnet);
     let seed = hash("epoch 0");

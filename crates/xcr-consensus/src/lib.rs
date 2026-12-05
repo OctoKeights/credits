@@ -34,15 +34,15 @@
 
 #![forbid(unsafe_code)]
 //! Rolling Compute-Elected Quorum, **1-RTT Single-Owner Fast Path (~150–250 ms)**,
-//! **3-Round Uncertified Pipelined BFT DAG (~450 ms)**, and **Phase-2 Over-Collateralized
-//! Reserve Vaults (`GlobalBasketOracle` + Integer `PidRateController`)**.
+//! **3-Round Uncertified Pipelined BFT DAG (~450 ms)**, and the sealed **work-per-credit
+//! rate** (`EndogenousThermodynamicIndex`).
 
 pub mod btc_genesis;
 pub mod consensus_clock;
 pub mod governance;
 pub mod holder_consent;
 pub mod lifecycle;
-pub mod reserve_vault;
+pub mod work_credit;
 pub mod rules;
 pub mod seal_bft;
 pub mod sharding;
@@ -87,17 +87,12 @@ pub use lifecycle::{
     MAINNET_SEED_NODES, NetworkProfile, PRACTICE_NETWORK_RUN, SEED_NODE_REGIONS,
     TESTNET_SEED_NODES, VerifiableGenesisBeacon,
 };
-pub use reserve_vault::{
-    BasketObservation, BasketWeights, EndogenousThermodynamicIndex, GlobalBasketOracle,
-    LIQUIDATION_THRESHOLD_BPS, MIN_MINT_COLLATERAL_BPS, PidRateController, ReserveError,
-    ReserveVault, ReserveVaultEngine,
-};
+pub use work_credit::EndogenousThermodynamicIndex;
 pub use rules::{
     Activation, COMMITTEE_DECODE_BOUND, CancelWindowRules, HEIR_CLAIM_WINDOW_EPOCHS,
-    SignalTallyRow,
     HandleExpiryRules, KeyRotationRules, LegacyWindowRules, PRACTICE_SUPPLY_FLOOR_EPOCH,
     ProtocolRules, RuleEntry, RuleSchedule, SHIELDED_DEPOSITS_CLOSED, SIGNAL_VERSION_SHIFT,
-    SUPPLY_FLOOR_BPS, SignalledDeploymentStatus, signalled_protocol_version,
+    SUPPLY_FLOOR_BPS, SignalTallyRow, SignalledDeploymentStatus, signalled_protocol_version,
 };
 pub use sharding::{
     ShardConfig, ShardSettlementRoot, ShardedFastPathCluster, WaveExecutionSummary,

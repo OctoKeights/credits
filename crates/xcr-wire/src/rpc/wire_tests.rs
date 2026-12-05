@@ -32,6 +32,8 @@
 //                            :::::::::::                                                         //
 // ============================================================================================== //
 
+#![cfg_attr(not(test), allow(dead_code))]
+
 //! Checks on the message tables: every message survives a round trip, its size is exact, a
 //! corrupted message is refused or decodes to something that itself round-trips, and the bytes
 //! of every message match the pinned vectors.
@@ -56,9 +58,9 @@ use xcr_types::{Address, Amount, EpochId, Hash32, Transaction, TransactionKind};
 
 use super::wire::MAX_PEERS_IN_REPLY;
 use super::{NodeRpcRequest, NodeRpcResponse, request_table, response_table};
-use crate::wire_test_kit::{
-    XorShift, assert_never_panics, hex, hostile_variants, length_bombs, mutations,
-};
+#[cfg(test)]
+use crate::wire_test_kit::{XorShift, assert_never_panics, hostile_variants, length_bombs};
+use crate::wire_test_kit::{hex, mutations};
 use xcr_contracts::wire::SampleMode;
 
 const MODES: [SampleMode; 3] = [
@@ -229,7 +231,7 @@ fn every_response_round_trips_and_survives_corruption() {
 }
 
 /// One line per sampled message: what it is, how long it is and the SHA-256 of its bytes.
-fn vector_lines() -> String {
+pub(super) fn vector_lines() -> String {
     let mut out = String::new();
     let mut line = |kind: &str, mode: &str, name: &str, bytes: Vec<u8>| {
         let digest = hex(&xcr_crypto::sha256(&bytes));
@@ -258,6 +260,16 @@ fn vector_lines() -> String {
         line("response", "special", &format!("case{i}"), sample.encode());
     }
     out
+}
+
+/// This build's RPC bytes against the pins compiled into it.
+#[allow(dead_code)]
+pub(super) fn check_pinned_vectors() -> Result<usize, String> {
+    crate::release_suite::pinned_matches(
+        "rpc",
+        &vector_lines(),
+        include_str!("../../tests/vectors/rpc_wire.txt"),
+    )
 }
 
 /// The bytes of every table message are pinned in `tests/vectors/rpc_wire.txt`. A line may only

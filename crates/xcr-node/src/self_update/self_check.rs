@@ -90,7 +90,9 @@ pub fn run_preflight_self_check(staged_bin: &Path) -> Result<u64, String> {
         fs::set_permissions(staged_bin, fs::Permissions::from_mode(0o755))
             .map_err(|e| format!("chmod +x {} failed: {e}", staged_bin.display()))?;
     }
-    let mut child = Command::new(staged_bin)
+    let mut command = Command::new(staged_bin);
+    super::trial::isolate(&mut command);
+    let mut child = command
         .arg("--self-check")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

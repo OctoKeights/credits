@@ -257,7 +257,7 @@ A pool spend hides its sender, recipient and amount. What it shows is its **null
 What this does not cover: a spend's anonymity set is the notes in the tree under its anchor, so a wallet should prove against the newest anchor. A sender who signs two spends of one note freezes it until one of them is certified. Pool spends and payments from Pockets do not interact: a pool spend takes no money from a Pocket.
 
 ### 4.4 Path 2 (library only): the three-round BFT DAG
-`BftDagEngine` (`crates/xcr-consensus/src/bft_dag.rs`) is an uncertified, pipelined BFT DAG designed to order operations on shared, multi-party state, such as Phase 2 Reserve Vault positions, with deterministic finality in three message rounds (about 450 ms in the design).
+`BftDagEngine` (`crates/xcr-consensus/src/bft_dag.rs`) is an uncertified, pipelined BFT DAG designed to order operations on shared, multi-party state, such as order-book and pool positions, with deterministic finality in three message rounds (about 450 ms in the design).
 
 **Status: library only.** The engine is implemented in `xcr-consensus` and covered by unit tests, the fuzz suite (`xcr-bench-fuzz`) and the genesis simulation example (`crates/xcr-node/examples/genesis_simulation.rs`). The same applies to the sharded fast-path cluster (`ShardedFastPathCluster`, `crates/xcr-consensus/src/sharding.rs`) and the epoch lifecycle engine (`EpochLifecycleEngine`, `crates/xcr-consensus/src/lifecycle.rs`). The node does not call any of them, and no settlement runs through them today. Every contract operation, Savings Vault operations included, is ordered and executed by the epoch seal (§4.2.1 and §4.2.2), and single-owner payments use the path in §4.3.
 
@@ -272,7 +272,7 @@ What this does not cover: a spend's anonymity set is the notes in the tree under
   - **Six confirmations.** At least six valid headers must follow the crossing block (`GENESIS_CROSSING_CONFIRMATIONS`). A block that lost a race at that height never collects them. Epoch 0 therefore starts about an hour after the genesis time.
   - **Same answer from any proof.** A longer chain, or one with a different tip, selects the same block. Changing the answer would take a competing branch of seven blocks at Bitcoin's full difficulty. A node that has started Epoch 0 ignores any later proof.
   - Nodes fetch the headers themselves from public Bitcoin peers and pass the proof to each other (`AnnounceGenesisProof`). An operator can also supply it with `xcr-cli unlock-genesis-headers`. A bare block hash unlocks nothing.
-- **Phase 1 issuance** (`phase1_epoch_emission`):
+- **Issuance** (`phase1_epoch_emission`), one schedule from epoch 0:
   - 100 XCR per epoch in year 1. The part above a 5 XCR tail halves every 525,600 epochs (about a year).
   - That is about 52.56 M XCR in year 1 and 126.1 M after ten years.
   - The tail then adds 2.628 M XCR a year before burns, about 2.1% of supply in year 10, falling slowly as supply grows.

@@ -47,7 +47,7 @@ Credits (`XCR`, symbol `∀`) is an open-source currency protocol written in Rus
    - An optional quantum-safe shielded pool hides sender, recipient and amount using hash-based zero-knowledge proofs (STARKs), with viewing keys for auditors.
    - When a regulated merchant or institution needs assurance, the wallet can attach a zero-knowledge Proof of Innocence to a payment from the private balance, which shows that the funds come from a published set of clean deposits without showing which ones, plus an encrypted ISO 20022 receipt. Neither reveals the user's balance or history.
 
-4. **Stability in two phases.** Phase 1 issues new XCR on a fixed, declining schedule with no reliance on price feeds. Phase 2, once the network is large and well distributed, adds user-opened Reserve Vaults (at least 200% collateralised) that track a basket of nine everyday price categories.
+4. **One issuance schedule, from epoch 0.** New XCR follows a fixed, declining schedule with no price feed, no basket, and no loan between people. Each seal publishes how much verified compute one credit paid for. That rate is a measure. It does not move credits.
 
 5. **Self-custody and a built-in exchange.**
    - **Wallet:**
@@ -77,7 +77,7 @@ The workspace is kept in three layers. A crate may depend on the layers above it
 | `crates/xcr-ponc` | Proof of Network Compute: the CPU workload and the epoch reward ledger (Share-DAG) |
 | `crates/xcr-zk` | Pedersen commitments, Bulletproofs, epoch headers, Privacy Pools, ISO 20022 receipts |
 | `crates/xcr-stark` | Zero-knowledge STARKs, the RPO hash and the quantum-safe shielded pool |
-| `crates/xcr-consensus` | Committee election, the one-round-trip fast path, batched validator votes, committee-sealed epochs, the BFT DAG, 85% compute upgrade signalling, Reserve Vaults |
+| `crates/xcr-consensus` | Committee election, the one-round-trip fast path, batched validator votes, committee-sealed epochs, the BFT DAG, 85% compute upgrade signalling, the sealed work-per-credit rate |
 | `crates/xcr-contracts` | Contract rules: the types, signing digests, signature checks and limits of every contract operation |
 | `crates/xcr-wire` | Every message nodes and wallets exchange, byte for byte: `XCR1` framing, peer messages, RPC requests and replies |
 | `crates/xcr-kernel` | How an epoch is sealed: its seed and difficulty, which shares count and where their rewards go, the seal id, and when a validator may vote for a seal |
@@ -127,9 +127,9 @@ notepad install.ps1                  # read it
 $env:XCR_VERSION = "<tag>"; powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Credits Desktop has its own installers, one for each release, in [`xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop#install); see also [Getting started](docs/GETTING_STARTED.md).
+Credits Desktop has its own installers, one for each updated version, in [`xcr-org/xcr-desktop`](https://github.com/xcr-org/xcr-desktop#install); see also [Getting started](docs/GETTING_STARTED.md).
 
-What these commands trust: the script as it is at that tag. It installs the release `XCR_VERSION` names (without it, the newest release on a channel, `XCR_CHANNEL`, `testnet` until Mainnet launches, named by a signed archive manifest), and checks the manifest and the archive with `xcr-release-verify`, a small program whose SHA-256 the script pins, under the release keys the script pins. A forged or changed archive is refused even if whoever changed it also changed the checksum next to it. **Until the release authority key is pinned** (it is not yet) there is no signature to check: for a testnet release the script says so in a warning and checks the archive only against the SHA-256 file published in the same [release](https://github.com/xcr-org/xcr-core/releases), which catches a damaged download but not a forged one. **A Mainnet release is never installed that way:** asked for the `mainnet` channel or a tag without `testnet` in it, a script that can't verify a signature installs nothing and exits with status 1.
+What these commands trust: the script as it is at that tag. It installs the updated version `XCR_VERSION` names (without it, the newest updated version on a channel, `XCR_CHANNEL`, `testnet` until Mainnet launches, named by a signed archive manifest), and checks the manifest and the archive with `xcr-release-verify`, a small program whose SHA-256 the script pins, under the authentication key and the release key the script pins. A forged or changed archive is refused even if whoever changed it also changed the checksum next to it. **Until the release key is pinned** (it is not yet) there is no authorisation key to check: for a testnet updated version the script says so in a warning and checks the archive only against the SHA-256 file published with that [updated version](https://github.com/xcr-org/xcr-core/releases), which catches a damaged download but not a forged one. **A Mainnet updated version is never installed that way:** asked for the `mainnet` channel or a tag without `testnet` in it, a script that can't check the authentication key and the release key installs nothing and exits with status 1.
 
 Building from source, described below, needs no download other than the source itself.
 

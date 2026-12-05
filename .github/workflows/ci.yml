@@ -299,8 +299,8 @@ jobs:
         run: |
           bin="$PWD/target/debug"
           "$bin/xcr-cli" release-keygen --wallet ../release.wallet </dev/null > ../release-keys.txt
-          classical="$(sed -n 's/^Release Signing PubKey : //p' ../release-keys.txt)"
-          authority="$(sed -n 's/^Quantum-Safe Key       : //p' ../release-keys.txt)"
+          classical="$(sed -n 's/^Authentication key : //p' ../release-keys.txt)"
+          authority="$(sed -n 's/^Keyholder authentication key : //p' ../release-keys.txt)"
           "$bin/xcr-cli" release-archives-sign --wallet ../release.wallet --tag v0.0.1-testnet \
             --channel testnet --archive node-linux-x86_64 ../release/xcr-node-linux-x86_64.tar.gz \
             --out ../release/credits-archives.manifest

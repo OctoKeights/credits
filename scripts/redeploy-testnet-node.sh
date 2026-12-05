@@ -44,9 +44,9 @@
 #   1. Finds the validator listening on $XCR_PORT (default 9501), whatever its binary is called
 #      (older installs run `/usr/local/bin/credit-node`), and remembers its arguments, working
 #      directory and, if it runs under systemd, its unit.
-#   2. Gets the new xcr-node. By default it downloads the prebuilt one from the newest release
+#   2. Gets the new xcr-node. By default it downloads the prebuilt one from the newest updated version
 #      on the channel (a few MB; no source or Rust needed), checks it (see below), and keeps it in
-#      ~/xcr-releases/<version>/. It won't replace a node that is newer than the release, and
+#      ~/xcr-releases/<version>/. It won't replace a node that is newer than the updated version, and
 #      leaves a node alone that already runs that build. If there's no prebuilt node for this
 #      machine, or it won't run here, it builds from source in $XCR_SRC (default ~/credits).
 #   3. Backs up the node's data directory to ~/xcr-backups/ before touching anything. The
@@ -62,17 +62,17 @@
 # (Restart=always), copies the node to /usr/local/bin/xcr-node, and starts or restarts the node
 # as that service from then on.
 #
-# What the download check proves. Each release has a signed archive manifest (XCR_ARCHIVES_V1):
-# every archive's name and SHA-256, the tag and the channel, signed by the release authority (a
-# classical and a quantum-safe signature). The newest release of a channel is the manifest on
-# the `release-channels` branch, so this script never asks GitHub which release is "latest". The
+# What the download check proves. Each updated version has a signed archive manifest (XCR_ARCHIVES_V1):
+# every archive's name and SHA-256, the tag and the channel, approved with the authentication key and the release key (a
+# classical and a quantum-safe signature). The newest updated version on a channel is the manifest on
+# the `release-channels` branch, so this script never asks GitHub which updated version is "latest". The
 # manifest and the archive are checked by xcr-release-verify, a small program this script
-# downloads and checks against the SHA-256 pinned below, with the release keys pinned below. A
+# downloads and checks against the SHA-256 pinned below, with the authentication key and the release key pinned below. A
 # manifest or archive that fails is refused, and nothing is changed.
 #
-# Until the release authority key is pinned there is no signature to check. For a testnet
-# release the script then says so and checks the archive only against the .sha256 file published
-# next to it, which catches a damaged download but not a forged release. A Mainnet node is never
+# Until the release key is pinned there is no authorisation key to check. For a testnet
+# updated version the script then says so and checks the archive only against the .sha256 file published
+# next to it, which catches a damaged download but not a forged updated version. A Mainnet node is never
 # updated that way: when the channel is mainnet, the release tag has no "testnet" in it (the rule
 # release.yml uses), or the node runs or is to start with --mainnet / --network mainnet, the script
 # stops with exit status 1 unless it verified a signature. It doesn't fall back to building from
@@ -80,8 +80,8 @@
 #
 # Settings (environment variables):
 #   XCR_INSTALL=release|source   prebuilt download (default) or build from $XCR_BRANCH
-#   XCR_RELEASE=<tag>            the release to download, e.g. v0.4.2-testnet; by default (or
-#                                `latest`) the newest release on XCR_CHANNEL
+#   XCR_RELEASE=<tag>            the updated version to download, e.g. v0.4.2-testnet; by default (or
+#                                `latest`) the newest updated version on XCR_CHANNEL
 #   XCR_CHANNEL=testnet|mainnet  the channel whose newest release to install (default testnet)
 #   XCR_FORCE=1                  install and restart even if the node runs the same or newer build
 #   XCR_RESET=1                  for a practice-network restart: after the backup, move the data
@@ -112,7 +112,7 @@ if [ "$RESET" = 1 ]; then
 fi
 
 # The release authority (crates/xcr-release/src/release_authority.rs; a test keeps these equal).
-RELEASE_CLASSICAL_KEY="5209f3b372912a03d185bfa8c0523bd38dc09d5c7b62a73574ae380fa0f79902"
+RELEASE_CLASSICAL_KEY="595bf972fe2a4284ec08efe0715245a8d94ad00857c6e0cb352937ba4508cff9"
 RELEASE_AUTHORITY_KEY="040000000000000000000000000000000000000000000000000000000000000000"
 # xcr-release-verify for this machine: the release it is downloaded from and its SHA-256 for
 # each architecture (docs/RELEASE_AND_OPERATIONS.md, "Signed release archives").
@@ -131,7 +131,7 @@ plain() {
 }
 plain "$CHANNEL" || { echo "error: XCR_CHANNEL '$CHANNEL' is not a channel name" >&2; exit 2; }
 if [ -n "$RELEASE" ] && ! plain "$RELEASE"; then
-    echo "error: XCR_RELEASE '$RELEASE' is not a release tag" >&2
+    echo "error: XCR_RELEASE '$RELEASE' is not a tag" >&2
     exit 2
 fi
 case "${RELEASE_AUTHORITY_KEY#0[45]}" in
@@ -199,7 +199,7 @@ else
     say "No xcr-node is running."
 fi
 
-# A Mainnet node gets only a release whose signature was verified (see the top of this script).
+# A Mainnet node gets only an updated version whose signature was verified (see the top of this script).
 MAINNET=0
 [ "$CHANNEL" != mainnet ] || MAINNET=1
 case "$RELEASE" in "" | *testnet*) ;; *) MAINNET=1 ;; esac
@@ -207,9 +207,9 @@ case " ${ARGS:-${XCR_NODE_ARGS:-}} " in
     *" --mainnet "* | *" --network mainnet "* | *" --network=mainnet "*) MAINNET=1 ;;
 esac
 refuse_unsigned_mainnet() {
-    echo "error: $1 is Mainnet, and a Mainnet node is installed or updated only with a verified release" >&2
-    echo "       signature. This script doesn't pin the release authority key yet, so it can't check one." >&2
-    echo "       Nothing was changed. Use the script of a later release tag, or XCR_INSTALL=source." >&2
+    echo "error: $1 is Mainnet, and a Mainnet node is installed or updated only when the authentication" >&2
+    echo "       key and the release key both match. This script doesn't pin the release key yet, so it can't check one." >&2
+    echo "       Nothing was changed. Use the script of a later tag, or XCR_INSTALL=source." >&2
     exit 1
 }
 
@@ -231,7 +231,7 @@ download_release_archive() {
         esac
         if [ -z "$VERIFIER_TAG" ] || [ -z "$want" ]; then
             echo "error: this script pins the release authority but not the xcr-release-verify program for $arch_label," >&2
-            echo "       so it can't check a release; nothing was changed. Use XCR_INSTALL=source, or a newer script." >&2
+            echo "       so it can't check an updated version; nothing was changed. Use XCR_INSTALL=source, or a newer script." >&2
             exit 1
         fi
         verifier="$dir/xcr-release-verify"
@@ -251,7 +251,7 @@ download_release_archive() {
         if [ -n "$RELEASE" ]; then set -- --tag "$RELEASE"; else set -- --channel "$CHANNEL"; fi
         set -- "$@" --target "$target" --pubkey "$RELEASE_CLASSICAL_KEY" --authority "$RELEASE_AUTHORITY_KEY"
         if ! listing="$("$verifier" "$dir/manifest" "$@")"; then
-            echo "error: the release archive manifest was refused (see above); nothing was changed" >&2
+            echo "error: the archive manifest was refused (see above); nothing was changed" >&2
             exit 1
         fi
         TAG="$(printf '%s\n' "$listing" | sed -n 's/^tag=//p')"
@@ -268,17 +268,17 @@ download_release_archive() {
         if [ "$MAINNET" = 1 ]; then MAINNET_RELEASE=1; fi
         if [ "$MAINNET_RELEASE" = 1 ]; then set -- "$@" --mainnet; fi
         if ! "$verifier" "$dir/manifest" "$@" --archive "$dir/$NAME" >/dev/null; then
-            echo "error: $NAME doesn't match the signed release manifest; nothing was changed" >&2
+            echo "error: $NAME doesn't match the signed manifest; nothing was changed" >&2
             exit 1
         fi
         CHECKED="signature verified"
         return 0
     fi
     if [ "$MAINNET" = 1 ]; then refuse_unsigned_mainnet "this node or release"; fi
-    echo "WARNING: the Credits release authority key is not pinned yet, so this script can't check a" >&2
-    echo "WARNING: release signature. The download is checked only against the SHA-256 file published" >&2
-    echo "WARNING: next to it: that catches a damaged download, not a forged release. Testnet only:" >&2
-    echo "WARNING: a Mainnet node or release is refused until the key is pinned." >&2
+    echo "WARNING: the Credits release key is not pinned yet, so this script can't check an" >&2
+    echo "WARNING: updated version. The download is checked only against the SHA-256 file published" >&2
+    echo "WARNING: next to it: that catches a damaged download, not a forged updated version. Testnet only:" >&2
+    echo "WARNING: a Mainnet node or updated version is refused until the key is pinned." >&2
     TAG="$RELEASE"
     if [ -z "$TAG" ] && fetch "$(manifest_url)" "$dir/manifest" 2>/dev/null; then
         TAG="$(sed -n 's/^tag=//p' "$dir/manifest" | head -n1)"
@@ -294,7 +294,7 @@ download_release_archive() {
         TAG="local"
     fi
     if ! plain "$TAG"; then
-        say "Couldn't find a release to install (set XCR_RELEASE to a release tag)."
+        say "Couldn't find an updated version to install (set XCR_RELEASE to a tag)."
         return 1
     fi
     case "$TAG" in

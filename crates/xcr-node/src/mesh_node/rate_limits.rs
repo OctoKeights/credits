@@ -54,6 +54,10 @@ pub(super) fn current_unix_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+pub(super) fn clear_pocket_registration_counts() {
+    POCKET_REG_SENDERS.with(|senders| senders.borrow_mut().clear());
+}
+
 /// Counts a registration from `ip` and says whether it's within the per-minute allowance.
 pub(super) fn pocket_registration_allowed(ip: std::net::IpAddr, now: Instant) -> bool {
     POCKET_REG_SENDERS.with(|senders| {

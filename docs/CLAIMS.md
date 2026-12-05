@@ -174,7 +174,7 @@ Consequently, changing a guarantee's status requires an atomic commit updating t
 
 # Consensus
 
-## CLAIM-CONS-01: Shared multi-party contract state (including Phase 2 Reserve Vaults) is ordered via a certified BFT DAG with sharded fast paths integrated into the node epoch lifecycle
+## CLAIM-CONS-01: Shared multi-party contract state is ordered by the epoch seal; the BFT DAG that can order it is library-only
 
 - status: 🟡 planned
 - launch: 🔶 required
@@ -327,16 +327,17 @@ Adversarial exploit regressions executed against live `xcr-node` processes ([TES
 
 # Releases
 
-## CLAIM-REL-01: Nodes verify k-of-n threshold release signatures, follow signed Shamir/policy rotations from the pinned root, and permanently retire signing keys upon Phase 2 handover in favour of 85% compute-signalled builds
+## CLAIM-REL-01: Nodes verify k-of-n threshold release signatures and follow signed policy rotations from the pinned root. The keys decide when an update can be sent. A concentrated or incomplete window cannot veto a signed release whose shadow run passed. A full, wide window installs only after 85% have signalled for a rebuild and the grace period has passed
 
 - status: 🟢 active
 - launch: 🔶 required
 - proof: 🟦 wiring
 - doc: docs/UPGRADES.md | "**Status:** active in the node updater and in the ledger."
-- doc: docs/WHITEPAPER.md | "**Software releases:** at the same thresholds the release keyholders retire"
+- doc: docs/WHITEPAPER.md | "**Software releases:** the release keys decide when an update can be sent"
 - test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::a_release_signed_by_too_few_keyholders_is_refused
 - test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::a_replacement_policy_chain_is_checked_from_the_pinned_root
-- test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace_period
+- test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::keys_send_the_update_and_a_concentrated_window_cannot_veto_it
+- test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::a_broad_window_installs_only_after_a_real_rebuild_and_the_grace_period
 
 ## CLAIM-REL-02: Release-authority handover triggers deterministically from on-chain sealed metrics: ≥10,000 distinct compute authors comprising half of daily work, zero single author >15%, and non-fading fees in every epoch across 30 consecutive days
 
@@ -344,7 +345,7 @@ Adversarial exploit regressions executed against live `xcr-node` processes ([TES
 - launch: 🔶 required
 - proof: 🟥 attack
 - doc: docs/UPGRADES.md | "**When it starts.**"
-- doc: docs/WHITEPAPER.md | "**When it starts:** once the network's own seals show"
+- doc: docs/WHITEPAPER.md | "**Software releases.** The release keys decide when an update can be sent."
 - doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **3** | Self-updates |"
 - test: crates/xcr-state/src/release_handover_attack_tests.rs::one_operator_splitting_its_work_across_many_addresses_is_not_counted
 - test: crates/xcr-state/src/release_handover_attack_tests.rs::one_author_above_the_blocking_share_holds_the_keys
@@ -355,7 +356,7 @@ Adversarial exploit regressions executed against live `xcr-node` processes ([TES
 - test: crates/xcr-state/src/release_handover_attack_tests.rs::the_ledger_records_the_handover_and_a_snapshot_carries_it
 - test: crates/xcr-node/src/mesh_node/reward_binding_tests.rs::a_seal_records_its_compute_for_the_release_handover
 - test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::the_handover_comes_from_the_ledger_even_for_a_node_that_joined_from_a_snapshot
-- test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace_period
+- test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::keys_send_the_update_and_a_concentrated_window_cannot_veto_it
 - test: crates/xcr-cli/tests/release_authority.rs::a_miner_signals_a_build_with_its_node_key
 - note: Replaced earlier off-chain heuristics (autonomous-system counts and external DEX liquidity) with strictly objective on-chain sealed metrics (December 2026). Tracked from genesis on Mainnet and local devnets (`records_release_handover`); disabled on the practice network.
 
@@ -509,7 +510,7 @@ Tracks each of the 27 century-scale protocol risks documented in [LONG_TERM_SUST
 - doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **3** | Self-updates |"
 - test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::a_single_founder_key_sunsets_and_the_policy_it_handed_to_outlives_it
 - test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::a_replacement_policy_chain_is_checked_from_the_pinned_root
-- test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::after_the_handover_only_an_85_percent_backed_release_installs_after_the_grace_period
+- test: crates/xcr-node/src/self_update/release_authority_attack_tests.rs::keys_send_the_update_and_a_concentrated_window_cannot_veto_it
 
 ## CLAIM-SAFE-04a: Accounts can migrate seamlessly to purely hash-based signatures should lattice assumptions behind ML-DSA-65 ever weaken
 
@@ -736,12 +737,14 @@ Tracks each of the 27 century-scale protocol risks documented in [LONG_TERM_SUST
 - doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **23** | Key bundles |"
 - note: Paired with CLAIM-SAFE-02; state archival remains intentionally disabled at launch while keeping foundational structures tested.
 
-## CLAIM-SAFE-24: Phase 2 Reserve Vault basket weights adjust smoothly by at most 1 basis point per day
+## CLAIM-SAFE-24: The sealed work-per-credit rate steps by at most 1% in one epoch
 
 - status: 🟡 planned
-- launch: 🔶 required
-- proof: 🟦 wiring
-- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **24** | Basket drift |"
+- launch: 🔹 not required
+- proof: ⬜ unit
+- doc: docs/LONG_TERM_SUSTAINABILITY.md | "| **24** | Work-rate spike |"
+- test: crates/xcr-consensus/src/work_credit.rs::a_work_spike_moves_the_rate_by_at_most_one_percent
+- note: The nine-pillar basket and the reserve vault are withdrawn. The rate is a measure in the lifecycle library. The node ledger does not store it yet. People do not lend credits to each other.
 
 ## CLAIM-SAFE-25: Stale Pocket daily spending limits never trap funds—owners can always sweep full balances into their own Safety Vault
 

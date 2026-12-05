@@ -103,10 +103,8 @@ impl StealthMetaAddress {
 
     /// Parses a shareable `address/private:…` text string (checksum required).
     pub fn from_uri(uri: &str) -> Option<Self> {
-        let bytes = crate::address_text::parse_address_text(
-            crate::address_text::WORD_PRIVATE,
-            uri,
-        )?;
+        let bytes =
+            crate::address_text::parse_address_text(crate::address_text::WORD_PRIVATE, uri)?;
         Self::from_bytes(&bytes)
     }
 

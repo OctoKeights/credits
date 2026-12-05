@@ -66,8 +66,8 @@ tar -czf "$REL/$STAGE.tar.gz" -C "$WORK" "$STAGE"
 # A test release authority, and the archive manifest it signs.
 keys() {
     "$BIN/xcr-cli" release-keygen --wallet "$1" </dev/null >"$1.keys"
-    sed -n 's/^Release Signing PubKey : //p' "$1.keys" >"$1.classical"
-    sed -n 's/^Quantum-Safe Key       : //p' "$1.keys" >"$1.authority"
+    sed -n 's/^Authentication key : //p' "$1.keys" >"$1.classical"
+    sed -n 's/^Key custodian authentication key : //p' "$1.keys" >"$1.authority"
 }
 keys "$WORK/release.wallet"
 keys "$WORK/other.wallet"
@@ -105,7 +105,7 @@ nothing_installed() { [ ! -e "$WORK/installed/xcr-node" ]; }
 
 # 1. As shipped (key not pinned): a warning, and the .sha256 check.
 run "$ROOT/scripts/install.sh" "$REL" XCR_VERSION="$TAG" || { cat "$WORK/out.txt"; fail "unpinned install"; }
-grep -q "WARNING: the Credits release authority key is not pinned yet" "$WORK/out.txt" || fail "no warning before the key is pinned"
+grep -q "WARNING: the Credits release key is not pinned yet" "$WORK/out.txt" || fail "no warning before the key is pinned"
 installed || fail "unpinned install installed nothing"
 pass "before the key is pinned: installs with a warning and the SHA-256 check"
 
@@ -120,7 +120,7 @@ unsigned_mainnet_refused() { # what release-dir [NAME=value...]
     what="$1"
     shift
     if run "$ROOT/scripts/install.sh" "$@"; then cat "$WORK/out.txt"; fail "unpinned install took $what"; fi
-    grep -q "is a Mainnet release, and Mainnet is installed only with a verified release" "$WORK/out.txt" ||
+    grep -q "is a Mainnet updated version, and Mainnet installs one only when the authentication" "$WORK/out.txt" ||
         { cat "$WORK/out.txt"; fail "$what: refused, but not as unsigned Mainnet"; }
     nothing_installed || fail "installed $what without a signature"
     pass "before the key is pinned: refused $what"
@@ -133,7 +133,7 @@ unsigned_mainnet_refused "a channel whose newest release is a Mainnet tag" "$WOR
 
 # 2. Pinned: the signed manifest decides.
 run "$WORK/install-pinned.sh" "$REL" || { cat "$WORK/out.txt"; fail "pinned install of a signed release"; }
-grep -q "Verified: signed by the release authority" "$WORK/out.txt" || fail "pinned install didn't say it verified"
+grep -q "Verified: the authentication key and the release key match" "$WORK/out.txt" || fail "pinned install didn't say it verified"
 if grep -q WARNING "$WORK/out.txt"; then fail "pinned install warned"; fi
 installed || fail "pinned install installed nothing"
 cmp -s "$WORK/installed/xcr-node" "$BIN/xcr-node" || fail "installed a different xcr-node"
@@ -159,11 +159,11 @@ refused "a changed archive, even with a matching .sha256" "does not match the SH
 
 cp -r "$REL" "$WORK/forged"
 sign "$WORK/other.wallet" testnet "$WORK/forged/credits-archives.manifest"
-refused "a manifest signed by another key" "not signed by the release authority" "$WORK/install-pinned.sh" "$WORK/forged"
+refused "a manifest from another authentication key" "does not match the authentication key and the release key" "$WORK/install-pinned.sh" "$WORK/forged"
 
 cp -r "$REL" "$WORK/edited"
 sed -i 's/^tag=.*/tag=v9.9.9-testnet/' "$WORK/edited/credits-archives.manifest"
-refused "an edited manifest" "not signed by the release authority" "$WORK/install-pinned.sh" "$WORK/edited"
+refused "an edited manifest" "does not match the authentication key and the release key" "$WORK/install-pinned.sh" "$WORK/edited"
 
 refused "a manifest for another channel" "for another channel" "$WORK/install-pinned.sh" "$REL" XCR_CHANNEL=mainnet
 refused "a manifest for another release" "for another release" "$WORK/install-pinned.sh" "$REL" XCR_VERSION=v0.0.2-testnet
@@ -198,7 +198,7 @@ CLASSICAL="$(cat "$WORK/release.wallet.classical")"
     --members "$(cat "$WORK/member1.wallet.authority"),$(cat "$WORK/member2.wallet.authority"),$(cat "$WORK/member3.wallet.authority")" \
     --pubkey "$CLASSICAL" >"$WORK/policy.txt"
 POLICY="$(sed -n 's/^Release policy (share with every member): //p' "$WORK/policy.txt")"
-POLICY_KEY="$(sed -n 's/^Release authority key (pin this) *: //p' "$WORK/policy.txt")"
+POLICY_KEY="$(sed -n 's/^Release key *: //p' "$WORK/policy.txt")"
 case "$POLICY_KEY" in 05*) ;; *) cat "$WORK/policy.txt"; fail "release-policy printed no 05 key to pin" ;; esac
 "$BIN/xcr-cli" release-archives-sign --wallet "$WORK/release.wallet" --tag "$MTAG" --channel mainnet \
     --archive linux-x86_64 "$MREL/$MSTAGE.tar.gz" --policy "$POLICY" --out "$MREL/credits-archives.manifest" >/dev/null
@@ -206,7 +206,7 @@ SHARES=""
 for m in 1 3; do
     share="$("$BIN/xcr-cli" release-cosign --wallet "$WORK/member$m.wallet" --policy "$POLICY" \
         --pubkey "$CLASSICAL" --manifest "$MREL/credits-archives.manifest" </dev/null |
-        sed -n 's/^Member signature (send to the combiner): //p')"
+        sed -n 's/^Authorisation key (send to the combiner): //p')"
     SHARES="${SHARES:+$SHARES,}$share"
 done
 "$BIN/xcr-cli" release-combine --policy "$POLICY" --pubkey "$CLASSICAL" --signatures "$SHARES" \
@@ -218,7 +218,7 @@ pass "pinned: a Mainnet release signed by 2 of 3 members of the release policy i
 run "$WORK/install-policy.sh" "$MREL" XCR_CHANNEL=mainnet || { cat "$WORK/out.txt"; fail "Mainnet channel install"; }
 pass "pinned: the mainnet channel installs it too"
 
-# 4. scripts/pin-release-authority.sh writes the policy key into a copy of every file that pins it.
+# 4. scripts/pin-release-authority.sh writes the release key into a copy of every file that pins it.
 PIN="$WORK/pin"
 mkdir -p "$PIN/crates/xcr-release/src" "$PIN/scripts"
 cp "$ROOT/crates/xcr-release/src/release_authority.rs" "$PIN/crates/xcr-release/src/"
@@ -230,12 +230,12 @@ fi
 bash "$PIN/scripts/pin-release-authority.sh" keys "$CLASSICAL" "$POLICY_KEY" >/dev/null ||
     fail "pin-release-authority.sh keys"
 for f in scripts/install.sh scripts/redeploy-testnet-node.sh; do
-    grep -qx "RELEASE_AUTHORITY_KEY=\"$POLICY_KEY\"" "$PIN/$f" || fail "$f: policy key not pinned"
+    grep -qx "RELEASE_AUTHORITY_KEY=\"$POLICY_KEY\"" "$PIN/$f" || fail "$f: release key not pinned"
     grep -qx "RELEASE_CLASSICAL_KEY=\"$CLASSICAL\"" "$PIN/$f" || fail "$f: classical key not pinned"
 done
-grep -qx "\$ReleaseAuthorityKey = \"$POLICY_KEY\"" "$PIN/scripts/install.ps1" || fail "install.ps1: policy key not pinned"
+grep -qx "\$ReleaseAuthorityKey = \"$POLICY_KEY\"" "$PIN/scripts/install.ps1" || fail "install.ps1: release key not pinned"
 grep -A1 "^pub const OFFICIAL_RELEASE_AUTHORITY_KEY_HEX" "$PIN/crates/xcr-release/src/release_authority.rs" |
-    grep -q "\"$POLICY_KEY\"" || fail "release_authority.rs: policy key not pinned"
-pass "pin-release-authority.sh pins a policy key everywhere, and refuses a single key"
+    grep -q "\"$POLICY_KEY\"" || fail "release_authority.rs: release key not pinned"
+pass "pin-release-authority.sh pins a release key everywhere, and refuses a single key"
 
 echo "All install.sh checks passed."

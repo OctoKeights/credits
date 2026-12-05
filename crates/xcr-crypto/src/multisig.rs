@@ -173,6 +173,21 @@ impl MultisigPolicy {
     /// Combines shares into the account's spend signature, keeping the first valid share per
     /// member. `None` until at least `threshold` distinct members' valid shares are present.
     pub fn combine(&self, shares: &[(u8, Signature)], message: &[u8]) -> Option<Signature> {
+        self.combine_at(shares, message, self.threshold)
+    }
+
+    /// Like [`Self::combine`], keeping `required` shares. `required` is at least this policy's
+    /// threshold and at most the number of members. A group change asks for more signatures
+    /// than an updated version does, and the extra shares stay in the signature.
+    pub fn combine_at(
+        &self,
+        shares: &[(u8, Signature)],
+        message: &[u8],
+        required: u8,
+    ) -> Option<Signature> {
+        if required < self.threshold || usize::from(required) > self.members.len() {
+            return None;
+        }
         let mut kept: Vec<(u8, Signature)> = Vec::new();
         for (index, sig) in shares {
             if !kept.iter().any(|(i, _)| i == index) && self.verify_share(*index, sig, message) {
@@ -180,8 +195,8 @@ impl MultisigPolicy {
             }
         }
         kept.sort_by_key(|(i, _)| *i);
-        kept.truncate(usize::from(self.threshold));
-        (kept.len() == usize::from(self.threshold)).then(|| Signature::Multisig {
+        kept.truncate(usize::from(required));
+        (kept.len() == usize::from(required)).then(|| Signature::Multisig {
             policy: self.clone(),
             shares: kept,
         })

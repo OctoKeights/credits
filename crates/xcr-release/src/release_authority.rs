@@ -32,19 +32,19 @@
 //                            :::::::::::                                                         //
 // ============================================================================================== //
 
-//! The keys every app, node and installer trusts for signed releases.
+//! The authentication key and the release key every app, node and installer trusts.
 //!
-//! A release is accepted only when **both** of these check out:
+//! An updated version is accepted only when **both** of these check out:
 //!
-//! 1. the classical Curve25519 Schnorr signature, which apps built before the quantum-safe
-//!    signature understand, and
-//! 2. a quantum-safe signature under one pinned key: either a single
-//!    `HybridSchnorr25519MlDsa65` key, or a `k`-of-`n` [`MultisigPolicy`] of such keys.
+//! 1. an authorisation key from the pinned authentication key, and
+//! 2. authorisation keys from the keyholders who made the release key: a `k`-of-`n`
+//!    [`MultisigPolicy`] of authentication keys, or one authentication key where a single key
+//!    is still allowed.
 //!
-//! The quantum-safe key is never optional and is never read from the manifest being checked. A
-//! manifest names the key it was signed with, but a verifier compares that name with the key it
-//! already holds. Otherwise whoever forges the classical signature could strip the quantum-safe
-//! one, or swap in their own.
+//! The release key is never optional and is never taken from the updated version being checked. An
+//! updated version names the key it was made under, and the node compares that name with the release
+//! key it already holds. Otherwise someone who can make an authorisation key from the
+//! authentication key could drop the keyholders' authorisation keys, or swap in their own.
 //!
 //! The pinned values live here, in one place, so the desktop app, the node and the command line
 //! can't drift apart.
@@ -58,24 +58,24 @@ use xcr_types::Hash32;
 use crate::desktop_update::{derive_hybrid_release_keypair, derive_release_signing_keypair};
 use xcr_codec::hex::{hex_decode_array, hex_encode};
 
-/// Official classical Curve25519 release key (64 hex).
+/// The pinned authentication key (64 hex). The field in code is `classical_pubkey`.
 pub const OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX: &str =
-    "5209f3b372912a03d185bfa8c0523bd38dc09d5c7b62a73574ae380fa0f79902";
+    "595bf972fe2a4284ec08efe0715245a8d94ad00857c6e0cb352937ba4508cff9";
 
-/// Official quantum-safe release key (66 hex): one scheme byte (`04` for a single hybrid key,
-/// `05` for a `k`-of-`n` policy) followed by the 32-byte key commitment.
+/// The release key (66 hex). The keyholders make it from their authentication keys. It starts
+/// with `05` when they made it together, or `04` when it is still a single authentication key.
 ///
-/// `xcr-cli release-keygen` prints this value for a single signer, and
-/// `xcr-cli release-policy` prints it for a `k`-of-`n` policy.
+/// `xcr-cli release-keygen` prints one keyholder's authentication key, and
+/// `xcr-cli release-policy` prints the release key.
 pub const OFFICIAL_RELEASE_AUTHORITY_KEY_HEX: &str =
     "040000000000000000000000000000000000000000000000000000000000000000";
 
-/// Most signatures a `k`-of-`n` release policy may require. A node release manifest travels
-/// between nodes in one packet together with a chunk of the binary, and six member signatures
-/// are what fits.
+/// Most signatures a `k`-of-`n` release policy may require. A manifest for an updated version of
+/// the node travels between nodes in one packet together with a chunk of the binary, and six
+/// member signatures are what fits.
 pub const MAX_RELEASE_POLICY_THRESHOLD: usize = 6;
 
-/// The pair of keys a release must be signed with.
+/// The pair of keys an updated version must be signed with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReleaseAuthority {
     classical_pubkey: [u8; 32],

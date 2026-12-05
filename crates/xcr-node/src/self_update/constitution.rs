@@ -111,7 +111,9 @@ pub(super) fn run_bounded(
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(program, fs::Permissions::from_mode(0o755));
     }
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    super::trial::isolate(&mut command);
+    let mut child = command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

@@ -341,6 +341,7 @@ pub use release_authority::{
     MAX_RELEASE_POLICY_THRESHOLD, OFFICIAL_RELEASE_AUTHORITY_KEY_HEX,
     OFFICIAL_RELEASE_CLASSICAL_PUBKEY_HEX, RELEASE_POLICY_ROTATION_FORMAT, ReleaseArchive,
     ReleaseArchiveManifest, ReleaseAuthority, ReleaseAuthorityChain, ReleasePolicyRotation,
+    release_approval_threshold, release_group_change_threshold,
 };
 pub use seed_version::{
     MOVE_TO_NEW_WALLET_MEMO, SEED_MARK, is_current_seed, keystore_leaks_seed, new_master_seed,

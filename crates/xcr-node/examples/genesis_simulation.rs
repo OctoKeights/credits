@@ -46,9 +46,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use xcr_consensus::{
-    BasketObservation, BftDagEngine, DagVertex, FastPathEngine, FinalityCertificate, ProposalState,
-    QuorumCommittee, ReserveVaultEngine, ShardConfig, ShardedFastPathCluster,
-    UpgradeGovernanceEngine, assign_validators_to_shards, tx_signing_digest,
+    BftDagEngine, DagVertex, EndogenousThermodynamicIndex, FastPathEngine, FinalityCertificate,
+    ProposalState, QuorumCommittee, ShardConfig, ShardedFastPathCluster, UpgradeGovernanceEngine,
+    assign_validators_to_shards, tx_signing_digest,
 };
 use xcr_crypto::{Keypair, Scalar, Signature, SignatureScheme, domain_hash};
 use xcr_net::{ChannelTag, UdpQuicEndpoint};
@@ -56,8 +56,8 @@ use xcr_ponc::{ComputeShare, EpochSettlement, EpochShareDag, PoncVmConfig};
 use xcr_sdk::{CreditWallet, MobileLightClient};
 use xcr_storage::{PersistentLedger, WalRecord};
 use xcr_types::{
-    Address, Amount, CredchipStatus, EpochId, Hash32, MaturityMetrics, MonetaryPhase, PocketState,
-    Transaction, TransactionKind,
+    Address, Amount, CredchipStatus, EpochId, Hash32, MonetaryPhase, PocketState, Transaction,
+    TransactionKind,
 };
 use xcr_zk::{
     AuthenticatedStateTree, BulletproofRange64, ConfidentialTransferProof, EpochStateHeader,
@@ -78,8 +78,7 @@ pub struct GenesisSimulationSummary {
     pub bulletproof_verified: bool,
     pub merchant_zk_verified: bool,
     pub bft_3round_committed: bool,
-    pub phase2_basket_target_micros: u64,
-    pub phase2_converged_market_micros: u64,
+    pub work_rate_micros: u64,
     pub sharded_parallel_txs_settled: u32,
     pub mobile_header_bytes: usize,
     pub mobile_account_proof_bytes: usize,
@@ -185,16 +184,11 @@ pub fn run_genesis_simulation() -> GenesisSimulationSummary {
     let chain = xcr_consensus::NetworkProfile::LocalDevnet.chain_domain();
 
     // 1. Constitutional Fair-Launch Invariant: Genesis Premine == 0.000000 XCR.
-    let MonetaryPhase::Phase1Bootstrap {
-        circulating_supply: genesis_premine,
-        ..
-    } = (MonetaryPhase::Phase1Bootstrap {
+    let genesis_premine = Amount::ZERO;
+    let _ = MonetaryPhase::Phase1Bootstrap {
         epoch: EpochId(0),
-        circulating_supply: Amount::ZERO,
+        circulating_supply: genesis_premine,
         total_burned: Amount::ZERO,
-    })
-    else {
-        unreachable!()
     };
     assert_eq!(genesis_premine, Amount::ZERO);
 
@@ -403,76 +397,9 @@ pub fn run_genesis_simulation() -> GenesisSimulationSummary {
         .emergency_cancel_vault_withdrawal(duress_wid)
         .expect("emergency cancel restores vault");
 
-    // 9. Phase-2 Over-Collateralized Reserve Vault + Integer PID Global CPI Basket Stabilization.
-    let mut reserve_engine = ReserveVaultEngine::new(1_000_000);
-    assert!(reserve_engine.try_unlock_phase2(&MaturityMetrics {
-        active_compute_nodes: 15_000,
-        distinct_autonomous_systems: 650,
-        consecutive_deep_epochs: 50_000,
-    }));
-    let w_of = |addr: Address| -> u64 { committee.get_member(&addr).map_or(800, |m| m.weight) };
-    let basket_obs = vec![
-        BasketObservation {
-            validator: quorum_signers[0].0,
-            weight: w_of(quorum_signers[0].0),
-            shelter_materials_micros: 1_003_000,
-            food_staples_micros: 1_001_000,
-            energy_kwh_micros: 1_002_000,
-            healthcare_micros: 1_001_500,
-            education_micros: 1_001_200,
-            compute_bandwidth_micros: 999_000,
-            scientific_research_micros: 1_002_500,
-            emergency_resilience_micros: 1_001_800,
-            entertainment_micros: 1_000_500,
-        },
-        BasketObservation {
-            validator: quorum_signers[1].0,
-            weight: w_of(quorum_signers[1].0),
-            shelter_materials_micros: 1_002_800,
-            food_staples_micros: 1_001_200,
-            energy_kwh_micros: 1_002_200,
-            healthcare_micros: 1_001_600,
-            education_micros: 1_001_100,
-            compute_bandwidth_micros: 999_200,
-            scientific_research_micros: 1_002_400,
-            emergency_resilience_micros: 1_001_700,
-            entertainment_micros: 1_000_600,
-        },
-        BasketObservation {
-            validator: quorum_signers[2].0,
-            weight: w_of(quorum_signers[2].0),
-            shelter_materials_micros: 1_003_000,
-            food_staples_micros: 1_001_000,
-            energy_kwh_micros: 1_001_800,
-            healthcare_micros: 1_001_400,
-            education_micros: 1_001_200,
-            compute_bandwidth_micros: 999_000,
-            scientific_research_micros: 1_002_600,
-            emergency_resilience_micros: 1_001_800,
-            entertainment_micros: 1_000_500,
-        },
-    ];
-    let phase2_basket_target_micros = reserve_engine
-        .oracle
-        .update_from_quorum(EpochId(50_001), &basket_obs, quorum_threshold)
-        .expect("trimmed-median basket quorum update");
-
-    reserve_engine
-        .open_vault(
-            alice.pocket_address(),
-            Amount::from_credits(250).unwrap(),
-            Amount::from_credits(100).unwrap(),
-            phase2_basket_target_micros,
-        )
-        .expect("open 250% over-collateralized Reserve Vault");
-
-    let mut market_micros = 940_000i128; // -6% demand shock
-    for _ in 0..60 {
-        let (rate_bps, _) = reserve_engine
-            .pid
-            .step(phase2_basket_target_micros, market_micros as u64);
-        market_micros += (rate_bps as i128 - 200) * 8;
-    }
+    // 9. The sealed work rate. One wild epoch cannot move it by more than 1%.
+    let mut work_rate = EndogenousThermodynamicIndex::new(1_000_000);
+    let work_rate_micros = work_rate.observe_epoch(10_000, Amount::from_credits(1).unwrap());
 
     let credchip_status = alice.credchip_status(merchant_zk_verified, true);
 
@@ -639,8 +566,7 @@ pub fn run_genesis_simulation() -> GenesisSimulationSummary {
         bulletproof_verified,
         merchant_zk_verified,
         bft_3round_committed,
-        phase2_basket_target_micros,
-        phase2_converged_market_micros: market_micros as u64,
+        work_rate_micros,
         sharded_parallel_txs_settled,
         mobile_header_bytes: mobile_client.verified_headers_bytes,
         mobile_account_proof_bytes,
@@ -708,8 +634,8 @@ fn main() {
         report.bft_3round_committed
     );
     println!(
-        "  [7] Phase-2 Basket PID Vault     : target={} -> converged={} (>=200% CR)",
-        report.phase2_basket_target_micros, report.phase2_converged_market_micros
+        "  [7] Work per credit              : {} micros",
+        report.work_rate_micros
     );
     println!(
         "  [8] Vault Emergency Cancel       : restored {} (24h wrench-attack shield)",
@@ -794,12 +720,8 @@ mod tests {
         assert!(summary.confidential_range_proof_verified);
         assert!(summary.merchant_zk_verified);
         assert!(summary.bft_3round_committed);
-        assert!(
-            (summary.phase2_converged_market_micros as i128
-                - summary.phase2_basket_target_micros as i128)
-                .abs()
-                < 5_000
-        );
+        assert!(summary.work_rate_micros > 0);
+        assert!(summary.work_rate_micros <= 1_010_000);
         assert_eq!(
             summary.vault_restored_balance,
             Amount::from_credits(500).unwrap()

@@ -110,7 +110,7 @@ impl core::fmt::Display for ArchiveCheckError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
             Self::BadSignature => {
-                "the archive manifest is not signed by the release authority (it needs a valid classical signature and a valid quantum-safe signature under the pinned key)"
+                "the archive manifest does not match the authentication key and the release key"
             }
             Self::WrongChannel => "the archive manifest is for another channel",
             Self::WrongTag => "the archive manifest is for another release",

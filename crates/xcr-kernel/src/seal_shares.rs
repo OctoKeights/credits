@@ -116,11 +116,16 @@ pub fn select_seal_shares(
 ) -> SealShares {
     let all = dag_shares(dag, share_meta);
     let chosen = choose_authors(&author_shares(&all, |author| dag.worker_weight(author)));
-    let mut out: SealShares = all
+    let out: SealShares = all
         .into_iter()
         .filter(|(share, _, _)| chosen.contains(&share.author))
         .collect();
     // A share is only verifiable with its parents in the same seal.
+    shares_with_parents_present(out)
+}
+
+/// Drops every share whose parent is not in the same set, repeating until nothing more drops.
+pub(crate) fn shares_with_parents_present(mut out: SealShares) -> SealShares {
     loop {
         let ids: BTreeSet<Hash32> = out.iter().map(|(share, _, _)| share.id).collect();
         let before = out.len();

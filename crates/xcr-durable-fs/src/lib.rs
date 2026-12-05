@@ -257,3 +257,7 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+mod release_probe;
+
+pub use release_probe::release_probe;

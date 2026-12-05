@@ -14,7 +14,7 @@ use xcr_ponc::{ComputeShare, EpochShareDag, PoncVmConfig};
 use xcr_release::{CanaryWave, NodeReleaseManifest, chunk_leaf_hash, verify_binary_chunk};
 use xcr_state::{DailyLimitExceeded, WalRecord};
 use xcr_storage::{PersistentLedger, over_daily_limit};
-use xcr_types::{Address, Amount, EpochId, FeeSplit, Hash32};
+use xcr_types::{Address, Amount, EpochId, Hash32};
 use xcr_wire::{ChannelTag, WireFrame};
 use xcr_zk::BulletproofRange64;
 
@@ -25,9 +25,9 @@ use super::{AutoUpdateMode, is_release_side_document};
 
 pub(super) fn component_lines() -> Result<Vec<String>, String> {
     let mut lines = Vec::new();
-    lines.push(types_line()?);
-    lines.push(codec_line()?);
-    lines.push(os_rng_line()?);
+    lines.extend(xcr_types::release_probe()?);
+    lines.extend(xcr_codec::release_probe()?);
+    lines.extend(xcr_os_rng::release_probe()?);
     lines.push(crypto_line()?);
     lines.push(ponc_line()?);
     lines.push(zk_line()?);
@@ -38,58 +38,15 @@ pub(super) fn component_lines() -> Result<Vec<String>, String> {
     lines.push(storage_line()?);
     lines.push(contracts_line()?);
     lines.push(release_line()?);
-    lines.push(secrets_line()?);
+    lines.extend(xcr_secrets::release_probe()?);
     lines.push(stark_line()?);
     lines.push(gpu_line()?);
     lines.extend(kernel_lines()?);
     lines.push(ops_line()?);
-    lines.push(durable_fs_line()?);
+    lines.extend(xcr_durable_fs::release_probe()?);
     lines.extend(node_lines()?);
     lines.extend(crate::mesh_node::mesh_component_lines()?);
     Ok(lines)
-}
-
-fn types_line() -> Result<String, String> {
-    let fee = Amount::from_bits(1_000_003);
-    let split = FeeSplit::compute(fee);
-    let sum = split.worker_reward.bits() as u128
-        + split.endurance_deposit.bits() as u128
-        + split.burned.bits() as u128;
-    if sum != fee.bits() as u128 {
-        return Err("xcr-types paid out a different number of bits than the fee".to_owned());
-    }
-    if Amount::from_credits(u64::MAX).is_some() {
-        return Err("xcr-types accepted a credit count that does not fit".to_owned());
-    }
-    Ok("component xcr-types fee_conserved overflow_refused".to_owned())
-}
-
-fn codec_line() -> Result<String, String> {
-    let encoded = xcr_codec::hex::hex_encode(&[0xab, 0xcd]);
-    let decoded = xcr_codec::hex::hex_decode(&encoded);
-    if encoded != "abcd" || decoded.as_deref() != Some(&[0xab, 0xcd][..]) {
-        return Err("xcr-codec hex did not round-trip".to_owned());
-    }
-    if xcr_codec::hex::hex_decode("zz").is_some() {
-        return Err("xcr-codec accepted hex that is not hex".to_owned());
-    }
-    Ok("component xcr-codec hex_round_trip bad_hex_refused".to_owned())
-}
-
-fn os_rng_line() -> Result<String, String> {
-    let mut secret = [0x5au8; 32];
-    xcr_os_rng::wipe_bytes(&mut secret);
-    if secret != [0; 32] {
-        return Err("xcr-os-rng left a wiped buffer readable".to_owned());
-    }
-    let mut a = [0u8; 32];
-    let mut b = [0u8; 32];
-    xcr_os_rng::fill_bytes(&mut a).map_err(|e| format!("xcr-os-rng: {e}"))?;
-    xcr_os_rng::fill_bytes(&mut b).map_err(|e| format!("xcr-os-rng: {e}"))?;
-    if a == b {
-        return Err("xcr-os-rng returned the same bytes twice".to_owned());
-    }
-    Ok("component xcr-os-rng wiped differed".to_owned())
 }
 
 fn crypto_line() -> Result<String, String> {
@@ -308,20 +265,6 @@ fn release_line() -> Result<String, String> {
     Ok("component xcr-release chunk_accepted wrong_root_refused empty_refused waves_ok".to_owned())
 }
 
-fn secrets_line() -> Result<String, String> {
-    let master = [0x33; 32];
-    let main = xcr_secrets::network_seed(&master, NetworkProfile::Mainnet);
-    let test = xcr_secrets::network_seed(&master, NetworkProfile::TestnetBeta);
-    let again = xcr_secrets::network_seed(&master, NetworkProfile::Mainnet);
-    if main == test || main != again {
-        return Err(
-            "xcr-secrets derived the same key for two networks, or a different key the second time"
-                .to_owned(),
-        );
-    }
-    Ok("component xcr-secrets networks_differ repeat_stable".to_owned())
-}
-
 fn stark_line() -> Result<String, String> {
     if xcr_stark::pool_tx::note_from_bytes(&[]).is_some()
         || xcr_stark::pool_tx::note_from_bytes(&[0; 8]).is_some()
@@ -355,18 +298,6 @@ fn ops_line() -> Result<String, String> {
         return Err("xcr-ops used a contract id as its own spent marker".to_owned());
     }
     Ok("component xcr-ops burn_now burn_at_seal marker_differs".to_owned())
-}
-
-fn durable_fs_line() -> Result<String, String> {
-    let dir = temp_dir("durable")?;
-    let path = dir.join("note.txt");
-    xcr_durable_fs::write_synced(&path, b"kept").map_err(|e| format!("xcr-durable-fs: {e}"))?;
-    let got = std::fs::read(&path).map_err(|e| format!("xcr-durable-fs: {e}"))?;
-    if got != b"kept" {
-        return Err("xcr-durable-fs did not read back what it wrote".to_owned());
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-    Ok("component xcr-durable-fs write_read_back".to_owned())
 }
 
 fn node_lines() -> Result<Vec<String>, String> {

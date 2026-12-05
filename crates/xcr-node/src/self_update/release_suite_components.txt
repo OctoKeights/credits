@@ -1,6 +1,15 @@
-component xcr-types fee_conserved overflow_refused
-component xcr-codec hex_round_trip bad_hex_refused
-component xcr-os-rng wiped differed
+component xcr-types amounts_0_1_overflow fee_conserved settle_unburned charged_for_seal supply_guard endurance_drip
+types.amount checked_arith saturating_max display_keeps_one_bit
+types.fee 0_1_max guard_below guard_at_floor guard_above
+types.endurance empty_zero nonempty_at_least_one
+types.accounts pocket_vault_both_sides
+types.legacy conserves refuses
+types.ids commitment_round_trip
+component xcr-codec hex_both_cases odd_refused bad_digit_refused len_mismatch_refused nibble percent b64_0_1_2_3 whitespace_ignored bad_char_refused mod4_eq_1_refused stray_refused take_n
+codec.hex lower_upper_mixed empty
+codec.b64 canonical stray_low_bits
+codec.wire ints flags bytes text lists opt unique sampler tables
+component xcr-os-rng wiped_bytes wiped_slice wiped_vec empty_fill fills_differ random_32_differ
 component xcr-crypto signature_accepted flipped_refused
 component xcr-ponc share_accepted swapped_id_refused
 component xcr-zk proof_accepted flipped_refused bad_width_refused
@@ -11,7 +20,11 @@ component xcr-state empty_refused unknown_tag_refused
 component xcr-storage daily_limit_named other_error_not reopened_same
 component xcr-contracts handle_accepted short_refused reserved_refused
 component xcr-release chunk_accepted wrong_root_refused empty_refused waves_ok
-component xcr-secrets networks_differ repeat_stable
+component xcr-secrets networks_differ seed_mark key_file_refuses backup_width owner_only_round_trip
+secrets.network stable_three_networks
+secrets.seed zero_refused fresh_marked
+secrets.key_file current_ok newer_err foreign_none
+secrets.owner missing_fails written_private
 component xcr-stark empty_note_refused short_note_refused
 component xcr-gpu-sys zero_batch_refused batch_clamped kernel_present
 component xcr-kernel money_epochs=1051201 seal_chain_cases=11
@@ -22,7 +35,8 @@ kernel.seal time_bounded shares_checked verdicts_both_ways both_fee_splits signa
 kernel.seal_chain checkpoints unreachable_refused empty_ok cases=11
 kernel.constitution same_ok challenge_refused dropped_refused rules_shrink_refused fees_conserved new_entries restart_skips_rules
 component xcr-ops burn_now burn_at_seal marker_differs
-component xcr-durable-fs write_read_back
+component xcr-durable-fs sibling_tmp write_round_trip replace_no_tmp rename_moves sync_parent_ok
+durable.fs truncate failed_rename_keeps failed_tmp_keeps
 node.account_ops wrong_limit_refused owner_opened
 node.contracts offer_list_accepted junk_offer_refused
 node.exchange_and_polls summary_accepted unsigned_cancel_refused

@@ -121,6 +121,9 @@ pub use committee::*;
 pub use fast_path::*;
 pub use signing_digest::*;
 
+mod release_probe;
+pub use release_probe::release_probe;
+
 #[cfg(test)]
 mod robustness_tests;
 #[cfg(test)]

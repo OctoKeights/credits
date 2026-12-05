@@ -108,6 +108,9 @@ pub mod wallet_keys;
 pub mod wallet_notebook;
 pub mod wots_leaf_store;
 
+mod release_probe;
+pub use release_probe::release_probe;
+
 pub use address_check::{
     CHECK_WORDS, KnownRecipient, RecipientCheck, canonical_address, check_recipient, check_words,
     check_words_match,

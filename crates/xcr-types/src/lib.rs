@@ -109,3 +109,7 @@ pub use transactions::*;
 
 #[cfg(test)]
 mod tests;
+
+mod release_probe;
+
+pub use release_probe::release_probe;

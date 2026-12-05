@@ -63,5 +63,9 @@ pub const INITIAL_EPOCH_EMISSION_BITS: u64 = 100 * BITS_PER_CREDIT;
 /// supply in year 10, falling slowly as supply grows (about 1% near year 60), before fee burns.
 pub const TAIL_EPOCH_EMISSION_BITS: u64 = 5 * BITS_PER_CREDIT;
 
+mod release_probe;
+
+pub use release_probe::release_probe;
+
 #[cfg(test)]
 mod tests;

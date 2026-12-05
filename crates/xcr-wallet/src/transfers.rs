@@ -49,7 +49,6 @@ use xcr_sdk::{EncryptedActivityLog, HandleLookup, LocalHandleBook, resolve_steal
 use xcr_types::{Address, Amount, Hash32, Transaction, TransactionKind};
 use xcr_zk::BulletproofRange64;
 
-use crate::helpers::decode_hex32_cli;
 use crate::node_rpc::DEFAULT_RPC_TIMEOUT;
 use crate::wallet_file::{cli_sidecar_path, load_wallet_seed};
 
@@ -86,7 +85,7 @@ pub fn cli_send_bulletproof_payment(
 /// `@handle` lookup against `node_addr`.
 ///
 /// Unrecognised text is an error (`InvalidInput`); it is never hashed into an address. Public
-/// `xcr1_` pockets are paid with `pay-free` ([`cli_free_transfer_with_seed`]).
+/// `address:…` / raw-hex pockets are paid with `pay-free` ([`cli_free_transfer_with_seed`]).
 pub fn resolve_recipient_destination(
     wallet_path: Option<&Path>,
     recipient_str: &str,
@@ -327,14 +326,20 @@ pub(crate) fn send_bulletproof_payment_with_memo_inner(
     Ok(resp)
 }
 
-/// Resolves either a full 64-hex `Address` (`xcr1_<64-hex>` or `<64-hex>`) or a short `xcr1_<prefix>`
-/// via `InspectQuery` RPC, verifying that any RPC-returned `Address` actually matches the queried prefix.
+/// Resolves a full `Address`: `address:…` text, raw 64-hex, or (legacy short hex) via
+/// `InspectQuery` RPC when the string is an unambiguous hex prefix of a registered pocket.
 pub fn cli_resolve_pocket_address(addr_str: &str, node_addr: SocketAddr) -> io::Result<Address> {
     let trimmed = addr_str.trim();
-    let hex_candidate = trimmed.strip_prefix("xcr1_").unwrap_or(trimmed);
-    if let Some(raw) = decode_hex32_cli(hex_candidate) {
-        return Ok(Address::from_bytes(raw));
+    if xcr_crypto::is_node_address_text(trimmed) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "that identifies a node, so it can't be paid. Pay an address:… string (or raw 64 hex)",
+        ));
     }
+    if let Some(addr) = xcr_crypto::parse_payable_address(trimmed) {
+        return Ok(addr);
+    }
+    let hex_candidate = trimmed;
     if trimmed.starts_with('@') || trimmed.to_ascii_lowercase().ends_with(".xcr") {
         let canon = xcr_sdk::normalize_xcr_handle(trimmed).ok_or_else(|| {
             io::Error::new(

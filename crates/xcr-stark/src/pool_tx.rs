@@ -594,43 +594,22 @@ pub fn build_legacy_sweep_pool_tx_in_era(
     Ok(tx)
 }
 
-/// `xcrshield1_<hex: owner (32) ‖ ML-KEM-768 encapsulation key (1,184)>`.
-pub const SHIELDED_ADDRESS_PREFIX: &str = "xcrshield1_";
-
-#[inline]
-fn decode_hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
+/// Printed prefix for a shielded receiving address (`address/shielded:`).
+pub const SHIELDED_ADDRESS_PREFIX: &str = "address/shielded:";
 
 pub fn address_to_uri(a: &crate::pool::ShieldedAddress) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
     let owner_bytes = digest_bytes(&a.owner);
-    let raw_len = owner_bytes.len() + a.kem_ek.len();
-    let mut out = Vec::with_capacity(SHIELDED_ADDRESS_PREFIX.len() + raw_len * 2);
-    out.extend_from_slice(SHIELDED_ADDRESS_PREFIX.as_bytes());
-    for &b in owner_bytes.iter().chain(&a.kem_ek) {
-        out.push(HEX[(b >> 4) as usize]);
-        out.push(HEX[(b & 0x0f) as usize]);
-    }
-    String::from_utf8(out).expect("ASCII hex URI")
+    let mut raw = Vec::with_capacity(owner_bytes.len() + a.kem_ek.len());
+    raw.extend_from_slice(&owner_bytes);
+    raw.extend_from_slice(&a.kem_ek);
+    xcr_crypto::format_shielded_address(&raw)
 }
 
 pub fn address_from_uri(uri: &str) -> Option<crate::pool::ShieldedAddress> {
-    let hex = uri.trim().strip_prefix(SHIELDED_ADDRESS_PREFIX)?.as_bytes();
+    let raw = xcr_crypto::parse_address_text(xcr_crypto::WORD_SHIELDED, uri)?;
     let expected_raw_len = 32 + xcr_crypto::ML_KEM_768.encapsulation_key_bytes;
-    if hex.len() != 2 * expected_raw_len {
+    if raw.len() != expected_raw_len {
         return None;
-    }
-    let mut raw = Vec::with_capacity(expected_raw_len);
-    for pair in hex.as_chunks::<2>().0 {
-        let hi = decode_hex_nibble(pair[0])?;
-        let lo = decode_hex_nibble(pair[1])?;
-        raw.push((hi << 4) | lo);
     }
     let owner = digest_from_bytes(&raw[..32])?;
     let kem_ek = raw[32..].to_vec();

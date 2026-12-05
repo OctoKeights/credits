@@ -52,7 +52,13 @@ pub fn normalize_xcr_handle(raw: &str) -> Option<String> {
     if let Some(stripped) = s.strip_suffix(".xcr") {
         s = stripped.to_owned();
     }
-    if !(3..=24).contains(&s.len()) || s.starts_with("xcr1_") || s.starts_with("xcrstealth") {
+    if !(3..=24).contains(&s.len())
+        || s.starts_with("address")
+        || s.starts_with("node")
+        || s.starts_with("xcr1_")
+        || s.starts_with("xcrstealth")
+        || s.starts_with("xcrshield")
+    {
         return None;
     }
     if !s
@@ -262,6 +268,8 @@ mod tests {
         );
         assert!(normalize_xcr_handle("ab").is_none());
         assert!(normalize_xcr_handle("xcr1_deadbeef").is_none());
+        assert!(normalize_xcr_handle("address").is_none());
+        assert!(normalize_xcr_handle("node").is_none());
 
         assert_eq!(
             registration_fee_for_handle("dao"),

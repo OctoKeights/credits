@@ -39,19 +39,22 @@
 //! recipient silently burns the payment. Wallets (desktop and mobile) parse with
 //! [`parse_recipient`] first and only send to recipients it can classify:
 //!
-//! - [`Recipient::Stealth`] (`xcrstealth2_…`): a private payment straight to that meta-address.
+//! - [`Recipient::Stealth`] (`address/private:…`): a private payment straight to that meta-address.
 //! - [`Recipient::Handle`] (`@alice`, `alice.xcr`, `@alice.xcr`): an on-chain handle. The wallet
 //!   looks up its stealth address and pays that; an unregistered handle is an error.
 //! - [`Recipient::Remote`] (`user@domain`, `$domain`): a `.well-known/xcr-pay.json` handle,
 //!   resolved and point-checked before paying.
-//! - [`Recipient::Pocket`] (`xcr1_…` short id or 64-hex address): a public transfer. The node
-//!   resolves it to a registered pocket or refuses, so nothing is sent to a guess.
+//! - [`Recipient::Pocket`] (`address:…` or raw 64-hex): a public transfer. The node resolves it
+//!   to a registered pocket or refuses, so nothing is sent to a guess.
 //!
 //! Any of these may arrive wrapped in an `xcr:` payment request carrying an amount and memo.
 
 use core::fmt;
 
-use xcr_crypto::{StealthMetaAddress, parse_stealth_short_code};
+use xcr_crypto::{
+    StealthMetaAddress, format_payable_address, is_node_address_text, parse_payable_address,
+    parse_stealth_short_code,
+};
 use xcr_types::Amount;
 
 use crate::onchain_names::normalize_xcr_handle;
@@ -68,7 +71,7 @@ pub enum Recipient {
     Handle(String),
     /// A domain handle resolved over `.well-known/xcr-pay.json`.
     Remote(String),
-    /// A registered public pocket: `xcr1_` short id or full 64-hex address.
+    /// A registered public pocket: `address:…` text or full 64-hex address.
     Pocket(String),
 }
 
@@ -101,6 +104,8 @@ pub struct ParsedRecipient {
 pub enum RecipientError {
     Empty,
     Unrecognized,
+    /// A `node:` value names a node. A payment accepts an `address:` string (or raw 64 hex).
+    NodeAddress,
 }
 
 impl fmt::Display for RecipientError {
@@ -108,7 +113,10 @@ impl fmt::Display for RecipientError {
         f.write_str(match self {
             Self::Empty => "Enter who you're paying.",
             Self::Unrecognized => {
-                "That isn't an address this wallet recognises. Use an xcr1_ address, an @handle or an xcrstealth2_ private address."
+                "That isn't an address this wallet recognises. Use an address:… string, an @handle or an address/private:… private address."
+            }
+            Self::NodeAddress => {
+                "That identifies a node, so it can't be paid. Pay an address:… string (or raw 64 hex)."
             }
         })
     }
@@ -119,6 +127,9 @@ pub fn parse_recipient(input: &str) -> Result<ParsedRecipient, RecipientError> {
     if t.is_empty() {
         return Err(RecipientError::Empty);
     }
+    if is_node_address_text(t) {
+        return Err(RecipientError::NodeAddress);
+    }
     if let Some(r) = classify(t) {
         return Ok(ParsedRecipient {
             recipient: r,
@@ -127,6 +138,9 @@ pub fn parse_recipient(input: &str) -> Result<ParsedRecipient, RecipientError> {
         });
     }
     if let Some(req) = PaymentRequestUri::parse(t) {
+        if is_node_address_text(req.recipient.trim()) {
+            return Err(RecipientError::NodeAddress);
+        }
         let recipient = classify(req.recipient.trim()).ok_or(RecipientError::Unrecognized)?;
         let memo = match (req.invoice, req.memo) {
             (Some(i), Some(m)) => Some(format!("{i}: {m}")),
@@ -148,14 +162,13 @@ fn classify(t: &str) -> Option<Recipient> {
     if parse_stealth_short_code(t).is_some() {
         return Some(Recipient::StealthId(t.to_ascii_lowercase()));
     }
-    if let Some(hex) = t.strip_prefix("xcr1_")
-        && hex.len() == 12
-        && hex.bytes().all(|b| b.is_ascii_hexdigit())
-    {
-        return Some(Recipient::Pocket(t.to_ascii_lowercase()));
-    }
-    if t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Some(Recipient::Pocket(t.to_ascii_lowercase()));
+    if let Some(addr) = parse_payable_address(t) {
+        let stored = if t.contains(':') {
+            format_payable_address(&addr)
+        } else {
+            t.to_ascii_lowercase()
+        };
+        return Some(Recipient::Pocket(stored));
     }
     if is_remote_handle(t) {
         return Some(Recipient::Remote(t.trim_start_matches('@').to_owned()));
@@ -235,11 +248,11 @@ impl fmt::Display for ResolveError {
             Self::Empty => f.write_str("enter a recipient"),
             Self::Unrecognized(r) => write!(
                 f,
-                "unrecognised recipient `{r}`: nothing was sent. Use an xcrstealth2_ address, an @handle, a user@domain handle or a saved contact"
+                "unrecognised recipient `{r}`: nothing was sent. Use an address/private:… address, an @handle, a user@domain handle or a saved contact"
             ),
             Self::PublicPocket(r) => write!(
                 f,
-                "{r} is a public address: send it a public (fee-free) transfer, or ask for an @handle or xcrstealth2_ address to pay privately"
+                "{r} is a public address: send it a public (fee-free) transfer, or ask for an @handle or address/private:… address to pay privately"
             ),
             Self::HandleNotRegistered(h) => write!(f, "{h} isn't registered"),
             Self::HandleWithoutPrivateAddress(h) => write!(f, "{h} has no private address"),
@@ -353,7 +366,7 @@ pub fn resolve_stealth_target(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xcr_crypto::StealthKeypair;
+    use xcr_crypto::{StealthKeypair, format_node_address, format_payable_address};
 
     fn stealth() -> String {
         StealthKeypair::from_seed(&[7u8; 32])
@@ -393,15 +406,32 @@ mod tests {
     }
 
     #[test]
+    fn a_node_address_is_refused_as_a_payment() {
+        let addr = xcr_types::Address::from_bytes([0xab; 32]);
+        let node = format_node_address(&addr);
+        assert_eq!(parse_recipient(&node), Err(RecipientError::NodeAddress));
+        assert_eq!(
+            RecipientError::NodeAddress.to_string(),
+            "That identifies a node, so it can't be paid. Pay an address:… string (or raw 64 hex)."
+        );
+        assert_eq!(
+            parse_recipient(&format!("node_{}", "ab".repeat(32))),
+            Err(RecipientError::NodeAddress)
+        );
+    }
+
+    #[test]
     fn accepts_every_supported_form() {
         let s = stealth();
         assert_eq!(
             parse_recipient(&s).unwrap().recipient,
             Recipient::Stealth(s.clone())
         );
+        let addr = xcr_types::Address::from_bytes([0xcd; 32]);
+        let labeled = format_payable_address(&addr);
         assert_eq!(
-            parse_recipient(" xcr1_ABCDEF012345 ").unwrap().recipient,
-            Recipient::Pocket("xcr1_abcdef012345".into())
+            parse_recipient(&format!(" {labeled} ")).unwrap().recipient,
+            Recipient::Pocket(labeled.clone())
         );
         let full = "ab".repeat(32);
         assert_eq!(
@@ -427,8 +457,10 @@ mod tests {
 
     #[test]
     fn unwraps_payment_requests() {
-        let p = parse_recipient("xcr:xcr1_abcdef012345?bits=2500000&memo=coffee").unwrap();
-        assert_eq!(p.recipient, Recipient::Pocket("xcr1_abcdef012345".into()));
+        let addr = xcr_types::Address::from_bytes([0x12; 32]);
+        let labeled = format_payable_address(&addr);
+        let p = parse_recipient(&format!("xcr:{labeled}?bits=2500000&memo=coffee")).unwrap();
+        assert_eq!(p.recipient, Recipient::Pocket(labeled));
         assert_eq!(p.amount, Some(Amount::from_bits(2_500_000)));
         assert_eq!(p.memo.as_deref(), Some("coffee"));
         let p = parse_recipient("xcr:@alice.xcr").unwrap();
@@ -441,7 +473,7 @@ mod tests {
                 stealth_uri: stealth(),
             },
             "@broken" => HandleLookup::Found {
-                stealth_uri: "xcrstealth2_00".into(),
+                stealth_uri: "address/private:00".into(),
             },
             _ => HandleLookup::NotFound,
         })
@@ -476,10 +508,8 @@ mod tests {
             err("@broken"),
             ResolveError::HandleWithoutPrivateAddress(_)
         ));
-        assert!(matches!(
-            err("xcr1_abcdef012345"),
-            ResolveError::PublicPocket(_)
-        ));
+        let pay = format_payable_address(&xcr_types::Address::from_bytes([0x44; 32]));
+        assert!(matches!(err(&pay), ResolveError::PublicPocket(_)));
         assert!(matches!(err("xcr:bob"), ResolveError::Unrecognized(_)));
     }
     #[test]
@@ -534,7 +564,8 @@ mod tests {
             "alice",
             "xcr1_abc",
             "xcr1_zzzzzzzzzzzz",
-            "xcrstealth2_deadbeef",
+            "address/private:deadbeef",
+            "address:ff",
             "@x",
             "x.xcr",
             "bob@localhost",

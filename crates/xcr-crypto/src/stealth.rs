@@ -42,7 +42,7 @@ use crate::sha256::{chain_domain_hash, domain_hash};
 use crate::x25519::{x25519, x25519_basepoint};
 use xcr_types::{Address, ChainDomain, Hash32};
 
-/// Public stealth address shareable on invoices, profiles and QR codes (`xcrstealth2_...`).
+/// Public stealth address shareable on invoices, profiles and QR codes (`address/private:…`).
 ///
 /// Quantum-safe (`docs/QUANTUM_READINESS.md` item 9, §6.5): the sender derives each output's shared
 /// secret from **both** an X25519 exchange with `scan_pub` and an ML-KEM-768 encapsulation to
@@ -63,11 +63,13 @@ pub const STEALTH_KEM_EK_BYTES: usize = ML_KEM_768.encapsulation_key_bytes;
 pub const STEALTH_KEM_CT_BYTES: usize = ML_KEM_768.ciphertext_bytes;
 /// Encoded meta-address length: `scan_pub ‖ scan_kem_ek ‖ spend_pub` (1,248 bytes).
 pub const STEALTH_META_ADDRESS_BYTES: usize = 32 + STEALTH_KEM_EK_BYTES + 32;
-/// Length of an `xcrstealth2_` URI (2,508 characters): the most any field holding one may store.
-pub const STEALTH_URI_MAX_LEN: usize = 12 + 2 * STEALTH_META_ADDRESS_BYTES;
+/// Longest printed private address: `address/private:` + hex(meta) + 8-hex checksum.
+pub const STEALTH_URI_MAX_LEN: usize =
+    crate::address_text::WORD_PRIVATE.len() + 1 + 2 * STEALTH_META_ADDRESS_BYTES + 8;
 
 impl StealthMetaAddress {
-    pub const URI_PREFIX: &'static str = "xcrstealth2_";
+    /// Printed prefix (`address/private:`). Prefer [`Self::to_uri`] / [`Self::from_uri`].
+    pub const URI_PREFIX: &'static str = "address/private:";
 
     /// `scan_pub ‖ scan_kem_ek ‖ spend_pub`.
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -94,22 +96,17 @@ impl StealthMetaAddress {
             .then_some(meta)
     }
 
-    /// Formats this meta-address as a shareable `xcrstealth2_<hex>` URI (2,508 characters).
+    /// Formats this meta-address as a shareable `address/private:…` text string.
     pub fn to_uri(&self) -> String {
-        let bytes = self.to_bytes();
-        let mut out = String::with_capacity(Self::URI_PREFIX.len() + bytes.len() * 2);
-        out.push_str(Self::URI_PREFIX);
-        xcr_types::hex_encode_into(&mut out, &bytes);
-        out
+        crate::address_text::format_private_address(&self.to_bytes())
     }
 
-    /// Parses a shareable `xcrstealth2_<hex>` URI.
+    /// Parses a shareable `address/private:…` text string (checksum required).
     pub fn from_uri(uri: &str) -> Option<Self> {
-        let hex_part = uri.strip_prefix(Self::URI_PREFIX)?;
-        if hex_part.len() != STEALTH_META_ADDRESS_BYTES * 2 {
-            return None;
-        }
-        let bytes = xcr_types::decode_hex_vec(hex_part)?;
+        let bytes = crate::address_text::parse_address_text(
+            crate::address_text::WORD_PRIVATE,
+            uri,
+        )?;
         Self::from_bytes(&bytes)
     }
 

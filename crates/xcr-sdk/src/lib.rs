@@ -368,7 +368,11 @@ pub use wallet_notebook::{
     AlertSettings, Contact, Envelope, LimitStatus, PaidTo, Spend, WalletNotebook, month_of,
 };
 pub use wots_leaf_store::FileLeafStore;
-pub use xcr_crypto::{OneTimeLeafStore, OneTimeSignError, WOTS_MAX_SIGNATURES};
+pub use xcr_crypto::{
+    OneTimeLeafStore, OneTimeSignError, WOTS_MAX_SIGNATURES, format_node_address,
+    format_payable_address, format_private_address, format_shielded_address, is_node_address_text,
+    parse_node_address, parse_payable_address,
+};
 /// A miner's signal for a reproducible build, which releases need once the release keys retire
 /// (`docs/UPGRADES.md` §11).
 pub use xcr_release::{RELEASE_SIGNAL_FORMAT, ReleaseBuildSignal};
